@@ -207,6 +207,7 @@ import OfferBox from './app/OfferBox.jsx';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import CallsPanel from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
+import { offerChatKind, offerRate, buildOfferMessage } from './lib/offers.js';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
@@ -7730,7 +7731,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       )}
       <TruckLights />
       {/* 📱 Phone menu bar (src/app/PhoneNav.jsx; hidden on computers). */}
-      <PhoneNav view={view} hasOpenLoad={Boolean(selectedOrder)} onLoads={() => setView('loads')} onBilling={() => setView('booked')} onSettings={openProfileSettings} />
+      <PhoneNav view={view} hasOpenLoad={Boolean(selectedOrder)} onLoads={() => setView('loads')} onBilling={() => setView('booked')} onSettings={openProfileSettings}
+        onCalls={canSeeCalls ? () => setShowCalls(true) : null} callCount={newCallCount} />
       {/* Left Sidebar - Order List */}
       <div className="tms-sidebar w-full md:w-96 border-b md:border-b-0 md:border-r border-[#1c2541] flex flex-col">
         <div className="tms-sidebar-header p-3 border-b border-[#1c2541]">
@@ -8674,6 +8676,16 @@ export default function App({ sharing = null, userId = null } = {}) {
                   setShowCalls(false);
                   setOfferPrefill({ customer, id: String(load.id), rate: String(rate || ''), at: Date.now() });
                   handleSelectSearchResult(customer, load);
+                }}
+                margin={profile.offerMargin ?? 200}
+                onApproveOffer={async (customer, load, driverRate) => {
+                  // One tap in 📞 Calls: the same as Send in the load's offer box (driver's rate + margin).
+                  const margin = Number(profile.offerMargin ?? 200) || 0;
+                  const rate = offerRate(driverRate, margin);
+                  await sendDriverOffer(customer, load, {
+                    driverRate: Number(String(driverRate).replace(/[$,]/g, '')), margin, rate, eta: '', notes: 'Offer from a call (📞 Calls)',
+                    text: buildOfferMessage(load, { rate }), kind: offerChatKind(customer)
+                  });
                 }}
               />
             )}

@@ -207,6 +207,8 @@ import OfferBox from './app/OfferBox.jsx';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
+import SettlementPage from './app/SettlementPage.jsx';
+import { checkSettlement, applySettlement, settlementPay } from './lib/settlement.js';
 import { applyAssistantAction } from './lib/assistantActions.js';
 import CallsPanel from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
@@ -1495,6 +1497,8 @@ function getUserProfile() {
       carrierBook: saved.carrierBook && typeof saved.carrierBook === 'object' && !Array.isArray(saved.carrierBook) ? saved.carrierBook : {},
       // Drivers approved for new-load texts on their lanes, { phone: name } (src/lib/laneTexts.js).
       laneTextDrivers: saved.laneTextDrivers && typeof saved.laneTextDrivers === 'object' && !Array.isArray(saved.laneTextDrivers) ? saved.laneTextDrivers : {},
+      // Jorge's weekly settlements, newest first (src/app/SettlementPage.jsx).
+      settlements: Array.isArray(saved.settlements) ? saved.settlements.slice(0, 6) : [],
       // Stop / Resume RXO was forgotten on every reload before (2026-11-28).
       ...(typeof saved.rxoPostingStopped === 'boolean' ? { rxoPostingStopped: saved.rxoPostingStopped } : {})
     };
@@ -7648,6 +7652,42 @@ export default function App({ sharing = null, userId = null } = {}) {
   laneTextDriversRef.current = profile.laneTextDrivers || {};
   // 🎤 Talk to the TMS (src/app/AssistantPanel.jsx), Daniel only.
   const [showAssistant, setShowAssistant] = useState(false);
+  // 💵 Settlement check (Billing tab, src/app/SettlementPage.jsx): the TMS on this computer reads
+  // Jorge's settlement emails from Gmail every 3 hours, keeps the last 6 in My Settings (so the phone
+  // sees them), marks paid loads and learns freight bills of unpaid trips (src/lib/settlement.js).
+  const [settlementChecking, setSettlementChecking] = useState(false);
+  const [settlementError, setSettlementError] = useState('');
+  const profileNowRef = useRef(profile);
+  profileNowRef.current = profile;
+  const checkSettlementsNow = async () => {
+    setSettlementChecking(true);
+    setSettlementError('');
+    try {
+      const found = (await callParamountEmail({ action: 'settlements' })).settlements || [];
+      const current = profileNowRef.current;
+      const known = new Set((current.settlements || []).map(item => item.date));
+      const merged = [...found, ...(current.settlements || []).filter(item => !found.some(next => next.date === item.date))]
+        .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6);
+      const nextProfile = { ...current, settlements: merged };
+      if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+      setCustomerOrdersMap(prev => merged.reduce((map, item) => applySettlement(map, checkSettlement(item, map)), prev));
+      for (const item of found.filter(next => !known.has(next.date))) {
+        const check = checkSettlement(item, paramountLatest.map || {});
+        const flagged = check.waiting.filter(line => line.flag).length + check.missing.length;
+        pushNotice(`💵 Settlement ${item.date.slice(5).replace('-', '/')} from Jorge: ${check.paid.length} paid, your pay $${settlementPay(item).total.toFixed(2)}${flagged ? `, ${flagged} to check` : ''}. See Billing → Settlement.`, 'auto');
+      }
+    } catch (error) {
+      setSettlementError(error.message || 'Could not read the settlement emails.');
+    } finally {
+      setSettlementChecking(false);
+    }
+  };
+  useEffect(() => {
+    if (!canSeeCalls || !canStartBotHere()) return undefined;
+    const first = setTimeout(() => { void checkSettlementsNow(); }, 90000);
+    const timer = setInterval(() => { void checkSettlementsNow(); }, 3 * 60 * 60 * 1000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [canSeeCalls]);
   const saveLaneTextDriver = (phone, name, on) => {
     const drivers = { ...(profile.laneTextDrivers || {}) };
     if (on) drivers[phone] = name || ''; else delete drivers[phone];
@@ -9269,7 +9309,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         })()}
         {/* Billing in one place (Daniel 2026-11-27: "integrate the booked button and the bookings
             report"): BOOKED opens these two tabs. */}
-        {(view === 'booked' || view === 'report') && (
+        {(view === 'booked' || view === 'report' || view === 'settlement') && (
           <div className="tms-billing-tabs" role="tablist" aria-label="Billing">
             <span className="tms-filter-label">Billing</span>
             <button type="button" role="tab" aria-selected={view === 'booked'} aria-pressed={view === 'booked'} onClick={() => setView('booked')} className="tms-slim-btn" data-tone="violet">
@@ -9278,9 +9318,23 @@ export default function App({ sharing = null, userId = null } = {}) {
             <button type="button" role="tab" aria-selected={view === 'report'} aria-pressed={view === 'report'} onClick={() => setView('report')} className="tms-slim-btn" data-tone="sky">
               Bookings report
             </button>
+            {canSeeCalls && (
+              <button type="button" role="tab" aria-selected={view === 'settlement'} aria-pressed={view === 'settlement'} onClick={() => setView('settlement')} className="tms-slim-btn" data-tone="emerald">
+                💵 Settlement
+              </button>
+            )}
           </div>
         )}
-        {view === 'report' ? (
+        {view === 'settlement' ? (
+          <SettlementPage
+            settlements={profile.settlements || []}
+            customerOrdersMap={customerOrdersMap}
+            onOpen={(customer, load) => { setView('loads'); handleSelectSearchResult(customer, load); }}
+            onCheckNow={canStartBotHere() ? () => { void checkSettlementsNow(); } : null}
+            checking={settlementChecking}
+            checkError={settlementError}
+          />
+        ) : view === 'report' ? (
           <BookingsReportPage onBack={() => setView('loads')} fuelRates={profile.fuelSurcharge} />
         ) : view === 'booked' ? (
           <BookedLoadsPage

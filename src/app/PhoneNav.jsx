@@ -16,7 +16,7 @@ export default function PhoneNav({ view, onLoads, onBilling, onSettings, hasOpen
     { key: 'details', icon: '📄', label: 'Details', active: false, disabled: !hasOpenLoad, run: () => { onLoads(); scrollTo('.tms-workspace'); } },
     ...(onCalls ? [{ key: 'calls', icon: '📞', label: callCount ? `Calls (${callCount})` : 'Calls', active: false, badge: callCount > 0, run: onCalls }] : []),
     ...(onTalk ? [{ key: 'talk', icon: '🎤', label: 'Talk', active: false, run: onTalk }] : []),
-    { key: 'billing', icon: '💵', label: 'Billing', active: view === 'booked' || view === 'report', run: () => { onBilling(); scrollTo('.tms-workspace'); } },
+    { key: 'billing', icon: '💵', label: 'Billing', active: view === 'booked' || view === 'report' || view === 'settlement', run: () => { onBilling(); scrollTo('.tms-workspace'); } },
     { key: 'settings', icon: '⚙', label: 'Settings', active: false, run: onSettings }
   ];
   return (

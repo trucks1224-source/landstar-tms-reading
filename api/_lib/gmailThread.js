@@ -3,6 +3,8 @@
 // Used by the local TMS server (vite.config.js -> /api/paramount-email).
 import { getAccessToken, getMessageText, getServiceClient } from './server.js';
 import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/prospects.js';
+import JSZip from 'jszip';
+import { odtXmlToText, parseSettlementText } from '../../src/lib/settlement.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const oneLine = value => String(value || '').replace(/[\r\n]+/g, ' ').trim();
@@ -907,6 +909,33 @@ async function listBcoBills() {
   return { status: 200, body: { bills: bills.slice(0, 20) } };
 }
 
+// ---------- Jorge's weekly settlement (Daniel 2026-11-28) ----------
+// "Settlement" emails from Jorge Farinhas with a "... Settlement MM.DD.YYYY.odt" file: the newest
+// few, each read with src/lib/settlement.js. [{ messageId, date, paid, totals, unbilled }]
+export const SETTLEMENT_QUERY = 'from:trucks0221@live.com subject:Settlement has:attachment newer_than:60d';
+async function listSettlements() {
+  const { accessToken } = await connect();
+  const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(SETTLEMENT_QUERY)}&maxResults=4`);
+  const settlements = [];
+  for (const { id } of list.messages || []) {
+    const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
+    const parts = [];
+    const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+    walk(message.payload);
+    const file = parts.find(part => /\.odt$/i.test(part.filename || '') && part.body?.attachmentId);
+    if (!file) continue;
+    const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(file.body.attachmentId)}`);
+    const bytes = Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    const xml = await (await JSZip.loadAsync(bytes)).file('content.xml')?.async('string');
+    if (!xml) continue;
+    const fromName = String(file.filename).match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+    const date = fromName ? `${fromName[3]}-${fromName[1].padStart(2, '0')}-${fromName[2].padStart(2, '0')}` : '';
+    const settlement = parseSettlementText(odtXmlToText(xml), { date });
+    if (settlement.paid.length || settlement.unbilled.length) settlements.push({ messageId: id, filename: file.filename, ...settlement });
+  }
+  return { status: 200, body: { settlements } };
+}
+
 // ---------- Trucker Tools "Load Track has been started" (Paramount) ----------
 // noreply@truckertools.com sends "TT App - Load Track has been started - Load Number: 2282980"
 // once the driver starts tracking in the app. The load number is Paramount's order number.
@@ -1070,6 +1099,7 @@ export async function handleParamountEmail(request = {}) {
   if (action === 'driverPaperwork' || action === 'sendPaperwork') return handlePaperwork(request);
   if (action === 'fuelRates') return findFuelEmail();
   if (action === 'bcoBills') return listBcoBills();
+  if (action === 'settlements') return listSettlements();
   if (action === 'truckerToolsStarts') return listTruckerToolsStarts();
   const order = String(orderNumber || '').trim();
   if (!/^\d{4,}$/.test(order)) return { status: 400, body: { error: 'A Paramount order number is needed.' } };

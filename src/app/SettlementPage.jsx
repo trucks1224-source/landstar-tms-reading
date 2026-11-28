@@ -1,0 +1,100 @@
+// 💵 Settlement check (Daniel 2026-11-28), a Billing tab: Jorge's weekly settlement matched to the
+// TMS (src/lib/settlement.js). Your pay, the trips still not paid (problems first), booked loads on
+// neither list, and what got paid. Settlements are read from Gmail by the TMS on this computer and
+// kept in My Settings, so the phone shows them too.
+import React, { useMemo, useState } from 'react';
+import { checkSettlement } from '../lib/settlement.js';
+
+const dollars = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const day = iso => { const [y, m, d] = String(iso || '').split('-'); return y ? `${Number(m)}/${Number(d)}` : ''; };
+const who = line => (line.load ? `${line.load.driver || 'no driver'} · ${line.load.origCity || ''} → ${line.load.destCity || ''}` : '');
+
+export default function SettlementPage({ settlements = [], customerOrdersMap, onOpen, onCheckNow = null, checking = false, checkError = '' }) {
+  const [picked, setPicked] = useState('');
+  const settlement = settlements.find(item => item.date === picked) || settlements[0];
+  const check = useMemo(() => (settlement ? checkSettlement(settlement, customerOrdersMap) : null), [settlement, customerOrdersMap]);
+  const row = 'flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg bg-[#0b132b] border border-[#1c2541] px-3 py-2 text-sm text-gray-100';
+  const openButton = line => line.load && (
+    <button type="button" onClick={() => onOpen(line.customer, line.load)} className="ml-auto rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white text-sm" style={{ minHeight: 38 }}>Open</button>
+  );
+
+  return (
+    <div className="p-3 space-y-3 text-gray-100">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-bold flex-1">💵 Settlement check</h2>
+        {onCheckNow && (
+          <button type="button" onClick={onCheckNow} disabled={checking} className="rounded-lg bg-sky-700 hover:bg-sky-600 disabled:opacity-50 px-3 text-white text-sm font-semibold" style={{ minHeight: 38 }}>
+            {checking ? 'Checking Gmail…' : '🔄 Check Gmail now'}
+          </button>
+        )}
+      </div>
+      {checkError && <p className="text-amber-300 text-sm">⚠️ {checkError}</p>}
+      {!settlement && <p className="text-gray-400">No settlement yet. The TMS on your computer reads Jorge&apos;s “Settlement” emails from Gmail every few hours.</p>}
+      {settlements.length > 1 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Settlement week">
+          {settlements.map(item => (
+            <button key={item.date} type="button" aria-pressed={item === settlement} onClick={() => setPicked(item.date)}
+              className={`rounded-lg px-3 text-sm text-white ${item === settlement ? 'bg-violet-700' : 'bg-slate-700 hover:bg-slate-600'}`} style={{ minHeight: 38 }}>
+              {day(item.date)}
+            </button>
+          ))}
+        </div>
+      )}
+      {check && (
+        <>
+          <div className="rounded-lg border border-emerald-600 bg-emerald-950/40 px-3 py-2">
+            <div className="text-xl font-bold">Your pay {day(check.date)}: {dollars(check.pay.total)}</div>
+            <div className="text-sm text-emerald-100">
+              ANQ {dollars(check.pay.own)} + 1% of SNB {dollars(check.pay.onePercent)} · {check.paid.length} paid · {check.waiting.length} not paid yet
+            </div>
+          </div>
+
+          <section>
+            <h3 className="font-semibold mb-1">Not paid yet ({check.waiting.length})</h3>
+            <div className="space-y-1.5">
+              {[...check.waiting].sort((a, b) => Number(Boolean(b.flag)) - Number(Boolean(a.flag)) || b.age - a.age).map(line => (
+                <div key={line.freightBill} className={`${row} ${line.flag ? 'border-amber-500' : ''}`}>
+                  <b>{line.code} {line.freightBill}</b>
+                  <span>delivered {day(line.deliveryDate)}</span>
+                  <span className="text-gray-400">{line.shipper}</span>
+                  {line.load && <span>{who(line)}</span>}
+                  {line.flag && <span className="text-amber-300 font-semibold w-full">⚠️ {line.flag}</span>}
+                  {openButton(line)}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {check.missing.length > 0 && (
+            <section>
+              <h3 className="font-semibold mb-1">⚠️ Booked, on neither list ({check.missing.length})</h3>
+              <p className="text-xs text-gray-400 mb-1">Delivered a week or more before this settlement, not paid and not listed as unpaid. Ask Jorge, or it was paid on an older settlement.</p>
+              <div className="space-y-1.5">
+                {check.missing.map(line => (
+                  <div key={line.freightBill} className={`${row} border-amber-500`}>
+                    <b>FB {line.freightBill}</b><span>delivered {day(line.deliveryDate)}</span><span>{who(line)}</span>{openButton(line)}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section>
+            <h3 className="font-semibold mb-1">Paid ({check.paid.length})</h3>
+            <div className="space-y-1.5">
+              {check.paid.map(line => (
+                <div key={line.freightBill} className={row}>
+                  <b>{line.code} {line.freightBill}</b>
+                  <span>{dollars(line.gross)} gross</span>
+                  <span className="text-gray-400">{dollars(line.commissionRevenue)} commission revenue</span>
+                  {line.load && <span>{who(line)}</span>}
+                  {openButton(line)}
+                </div>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

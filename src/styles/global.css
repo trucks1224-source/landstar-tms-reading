@@ -1996,3 +1996,94 @@ body.tms-drawer-open .tms-sidebar {
 .tms-shell .tms-post-badge[data-state='unposted'] { color: #cbd5e1; background: rgba(51, 65, 85, 0.6); border-color: rgba(148, 163, 184, 0.5); border-style: dashed; }
 .tms-shell .tms-post-badge[data-state='error'] { color: #fff; background: #dc2626; border-color: #fca5a5; box-shadow: 0 0 10px rgba(248, 113, 113, 0.5); }
 .tms-shell .tms-post-badge[data-state='sent'] { color: #ddd6fe; background: rgba(124, 58, 237, 0.2); border-color: rgba(167, 139, 250, 0.6); }
+
+/* ---- 📱 Phone menu bar and slimmer phone layout (Daniel 2026-11-28: "make the app more phone
+   friendly"). Computers (768px and wider) never show the bar and are unchanged. ---- */
+.tms-phone-nav {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .tms-phone-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    padding: 6px max(8px, env(safe-area-inset-left, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-right, 0px));
+    background: rgba(8, 13, 28, 0.96);
+    border-top: 1px solid rgba(34, 211, 238, 0.35);
+    box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(8px);
+  }
+
+  .tms-shell .tms-phone-nav-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 54px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #cbd5e1;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .tms-shell .tms-phone-nav-btn[aria-current='page'] {
+    color: #ffffff;
+    background: rgba(34, 211, 238, 0.14);
+    border-color: rgba(34, 211, 238, 0.55);
+  }
+
+  .tms-shell .tms-phone-nav-btn:disabled {
+    opacity: 0.4;
+  }
+
+  .tms-phone-nav-icon {
+    font-size: 20px;
+    line-height: 1;
+  }
+
+  /* Room for the bar, so it never covers the last load or a button. */
+  .tms-shell {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* A taller load list. */
+  .tms-load-list {
+    max-height: 70vh;
+  }
+
+  /* Slimmer top of the details side: no big logos, one row of action buttons you swipe sideways. */
+  .tms-brand-logos {
+    display: none;
+  }
+
+  .tms-brand .tms-brand-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .tms-brand .tms-brand-actions > * {
+    flex-shrink: 0;
+  }
+
+  .tms-brand .tms-brand-actions button {
+    font-size: 14px;
+    padding: 6px 12px;
+  }
+
+  /* Load cards: easier to read at arm's length. */
+  .tms-shell .tms-load-card {
+    font-size: 14px;
+  }
+}

@@ -201,6 +201,7 @@ import {
 import TeamChatSettings from './app/TeamChatSettings.jsx';
 import TeamStatusPanel from './app/TeamStatusPanel.jsx';
 import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
+import PhoneNav from './app/PhoneNav.jsx';
 import { TEAM_STATUS_EVERY_MS, lastExportTime, buildTeamStatusRow } from './lib/teamStatus.js';
 import {
   InquiriesPanel,
@@ -7509,6 +7510,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         />
       )}
       <TruckLights />
+      {/* 📱 Phone menu bar (src/app/PhoneNav.jsx; hidden on computers). */}
+      <PhoneNav view={view} hasOpenLoad={Boolean(selectedOrder)} onLoads={() => setView('loads')} onBilling={() => setView('booked')} onSettings={openProfileSettings} />
       {/* Left Sidebar - Order List */}
       <div className="tms-sidebar w-full md:w-96 border-b md:border-b-0 md:border-r border-[#1c2541] flex flex-col">
         <div className="tms-sidebar-header p-3 border-b border-[#1c2541]">

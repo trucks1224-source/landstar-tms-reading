@@ -79,6 +79,31 @@ test('without the AI key the caller is told Daniel will call back', async () => 
   }
 });
 
+test("with Daniel's number set, a new call rings him first; the AI answers only if he misses it", async () => {
+  const saved = { token: process.env.TWILIO_AUTH_TOKEN, forward: process.env.FORWARD_TO_NUMBER, key: process.env.ANTHROPIC_API_KEY };
+  process.env.TWILIO_AUTH_TOKEN = TOKEN;
+  process.env.FORWARD_TO_NUMBER = '+15551234567';
+  process.env.ANTHROPIC_API_KEY = 'test';
+  try {
+    const db = fakeDb();
+    const getClient = () => db;
+    const ring = await processVoice(signed({ CallSid: 'CA9', From: '+1' }), { getClient });
+    assert.match(ring.xml, /<Dial timeout="20"[^>]*action="\/api\/voice\?stage=after-ring"/);
+    assert.match(ring.xml, /<Number>\+15551234567<\/Number>/);
+    const afterUrl = `${URL}?stage=after-ring`;
+    const answered = { CallSid: 'CA9', From: '+1', DialCallStatus: 'completed' };
+    const done = await processVoice({ params: answered, url: afterUrl, signature: twilioSignature(TOKEN, afterUrl, answered) }, { getClient });
+    assert.match(done.xml, /<Hangup\/>/, 'Daniel talked to them: nothing more');
+    const missed = { CallSid: 'CA9', From: '+1', DialCallStatus: 'no-answer' };
+    const ai = await processVoice({ params: missed, url: afterUrl, signature: twilioSignature(TOKEN, afterUrl, missed) }, { getClient });
+    assert.match(ai.xml, /What lane are you looking for/, 'missed: the AI answers');
+  } finally {
+    for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['FORWARD_TO_NUMBER', saved.forward], ['ANTHROPIC_API_KEY', saved.key]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});
+
 test('what the caller hears is safe XML', () => {
   assert.match(twiml('A & B <test>', { done: true }), /A &amp; B &lt;test&gt;/);
 });

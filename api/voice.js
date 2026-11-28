@@ -32,8 +32,25 @@ export function twiml(reply, { done = false, action = '/api/voice' } = {}) {
     + `<Say voice="${VOICE}">Sorry, I did not catch that. Daniel will call you back. Bye now.</Say><Hangup/></Response>`;
 }
 
+// Ring Daniel's own phone first (FORWARD_TO_NUMBER in Vercel, e.g. +15551234567); the AI answers
+// only if he doesn't pick up within RING_SECONDS (Daniel 2026-11-28: "only the calls I miss").
+const RING_SECONDS = 20;
+export function ringFirstTwiml(number) {
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="${RING_SECONDS}" answerOnBridge="true" action="/api/voice?stage=after-ring" method="POST"><Number>${escapeXml(number)}</Number></Dial></Response>`;
+}
+
 export async function processVoice({ params, url, signature }, { getClient = getServiceClient, agent = nextCallTurn } = {}) {
   if (!isFromTwilio(process.env.TWILIO_AUTH_TOKEN, url, params, signature)) return { status: 403, xml: '<Response><Reject/></Response>' };
+  const forwardTo = String(process.env.FORWARD_TO_NUMBER || '').trim();
+  const afterRing = /[?&]stage=after-ring\b/.test(url);
+  // A new call: ring Daniel first. After the ring: he talked to them -> done; otherwise the AI.
+  if (forwardTo && !afterRing && !params.SpeechResult && !params.DialCallStatus) {
+    const { data } = await (getClient()?.from('call_leads').select('call_sid').eq('call_sid', String(params.CallSid || '')).maybeSingle() || Promise.resolve({ data: null }));
+    if (!data) return { status: 200, xml: ringFirstTwiml(forwardTo) };
+  }
+  if (afterRing && String(params.DialCallStatus || '') === 'completed') {
+    return { status: 200, xml: '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>' };
+  }
   const callSid = String(params.CallSid || '');
   const from = String(params.From || '');
   const speech = String(params.SpeechResult || '').trim();

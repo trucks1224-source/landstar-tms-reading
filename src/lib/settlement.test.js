@@ -1,6 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { odtXmlToText, parseSettlementText, settlementPay, checkSettlement, applySettlement, buildIvanSettlement } from './settlement.js';
+import { odtXmlToText, parseSettlementText, settlementPay, checkSettlement, applySettlement, buildIvanSettlement, unpaidReport, agentUnpaid } from './settlement.js';
+
+test("each agent's unpaid trips: grouped by code, no money, matched to the agent's own loads", () => {
+  const settlement = parseSettlementText(odtXmlToText([
+    '<text:p>SNB 4472522 11/10/26 3,306.00 2,689.41</text:p>',
+    '<text:p>DATE: 11/21/26 LANDSTAR RANGER,INC. PAGE: 1</text:p>',
+    '<text:p>T581136 ANQ 5027039 11-20-26 2495299 PORTOBELLO 2429200 24619012 NO NO</text:p>',
+    '<text:p>T572213 SNB 3645747 10-27-26 1716520 HENKEL CORP 593772 572964219 10-29 10-29</text:p>'
+  ].join('')));
+  const report = unpaidReport(settlement);
+  assert.deepEqual(Object.keys(report.byCode).sort(), ['ANQ', 'SNB']);
+  assert.doesNotMatch(JSON.stringify(report), /3,306|2689|3306/, 'no pay amounts are shared');
+  const ivanLoads = { 'Para 593772 - X': [{ id: '572964219', status: 'BOOKED', driver: 'Luis', deliveryTime: '10/27/2026' }] };
+  const mine = agentUnpaid(report, 'snb', ivanLoads);
+  assert.equal(mine.length, 1, 'only SNB trips');
+  assert.equal(mine[0].load.driver, 'Luis');
+  assert.equal(mine[0].flag, 'Paperwork in 10-29, still not paid');
+  assert.deepEqual(agentUnpaid(report, '', ivanLoads), []);
+  // A newer week without an SNB unbilled page: SNB still comes from 11/21, minus what got paid since.
+  const newer = { date: '2026-11-28', paid: [{ code: 'SNB', freightBill: '3645747' }], unbilled: [{ code: 'ANQ', freightBill: '1', deliveryDate: '2026-11-27' }], totals: {} };
+  const both = unpaidReport([newer, settlement]);
+  assert.deepEqual(both.byCode.ANQ.map(line => line.freightBill), ['1']);
+  assert.deepEqual(both.byCode.SNB, [], 'paid on 11/28');
+  assert.equal(both.dates.SNB, '2026-11-21');
+});
 
 // Shaped like Jorge's settlement (made-up numbers).
 const xml = [
@@ -31,8 +55,8 @@ test("Jorge's settlement is read: paid loads, totals, unpaid trips", () => {
     parts: [{ code: 'ANQ', label: 'ANQ', amount: 99.64 }, { code: 'SNB', label: '1% of SNB', amount: 26.89 }], total: 126.53
   }, 'all of ANQ + 1% of SNB commission revenue');
   const withQnx = { totals: { ...settlement.totals, QNX: { gross: 2000, commissionRevenue: 1500, commission: 75 } } };
-  assert.deepEqual(settlementPay(withQnx).parts[2], { code: 'QNX', label: '11% of QNX', amount: 165 }, '11% of QNX commission revenue');
-  assert.equal(settlementPay(withQnx).total, 291.53);
+  assert.deepEqual(settlementPay(withQnx).parts[1], { code: 'QNX', label: 'QNX', amount: 75 }, 'QNX commission as the settlement shows it (already 11%)');
+  assert.equal(settlementPay(withQnx).total, 201.53);
 });
 
 test('matched to the TMS: paid, waiting with flags, booked loads on neither list; saved on the loads', () => {

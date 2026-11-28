@@ -4,12 +4,13 @@
 // ("ANQ $39,250.01 $27,184.52 = $1,359.22"). Its bottom part (Unbilled Trips Report) lists trips
 // not paid yet: unit, code + freight bill, delivery date, shipper, bill-to (customer #), bill of
 // lading (the customer's order #), and when the paperwork (TIR) came in, or NO.
-// Daniel's share: all of the ANQ commission (5%), 1% of SNB's commission revenue (SNB's total is
-// 6%: 5% SNB, 1% Daniel), and 11% of QNX's commission revenue. Tested in settlement.test.js.
+// Daniel's share: all of the ANQ commission (5%), all of the QNX commission (the settlement already
+// shows it at Daniel's 11%), and 1% of SNB's commission revenue (SNB's total is 6%: 5% SNB, 1%
+// Daniel). Tested in settlement.test.js.
 
-export const OWN_CODES = ['ANQ'];
+export const OWN_CODES = ['ANQ', 'QNX'];
 // Agents Daniel gets a share of: code -> share of that code's commission revenue.
-export const SHARE_OF_REVENUE = { SNB: 0.01, QNX: 0.11 };
+export const SHARE_OF_REVENUE = { SNB: 0.01 };
 
 const num = text => Number(String(text || '').replace(/[$,]/g, '')) || 0;
 const fullYear = year => (String(year).length === 2 ? 2000 + Number(year) : Number(year));
@@ -153,6 +154,35 @@ export function applySettlement(customerOrdersMap, check) {
       : loads;
   }
   return orders;
+}
+
+// 📋 Each agent's unpaid trips (Daniel 2026-11-28: "can each agent see the loads they have not been
+// paid on"). From the newest settlement, the unbilled trips grouped by posting code, no money in it.
+// Daniel's TMS shares it (team_data 'settlementUnpaid'); each agent's TMS shows only their code.
+// A week's settlement can leave out a code's unbilled page (11/28 had none for SNB), so each code
+// comes from the newest settlement that has it, minus trips a newer settlement shows as paid.
+// settlements: newest first (or one settlement).
+export function unpaidReport(settlements) {
+  const list = (Array.isArray(settlements) ? settlements : [settlements]).filter(Boolean)
+    .slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const byCode = {};
+  const dates = {};
+  list.forEach((settlement, index) => {
+    const paidLater = new Set(list.slice(0, index).flatMap(newer => (newer.paid || []).map(line => line.freightBill)));
+    for (const code of new Set((settlement.unbilled || []).map(line => line.code))) {
+      if (byCode[code]) continue;
+      byCode[code] = settlement.unbilled.filter(line => line.code === code && !paidLater.has(line.freightBill));
+      dates[code] = settlement.date || '';
+    }
+  });
+  return { date: list[0]?.date || '', dates, byCode };
+}
+
+// One agent's unpaid trips matched to their own loads, with the same flags as Daniel's check.
+export function agentUnpaid(report, code, customerOrdersMap) {
+  const key = String(code || '').toUpperCase();
+  const lines = report?.byCode?.[key] || [];
+  return checkSettlement({ date: report?.dates?.[key] || report?.date || '', paid: [], unbilled: lines }, customerOrdersMap).waiting;
 }
 
 // 📧 Ivan's settlement (Daniel 2026-11-28): the SNB part of Jorge's settlement as a branded HTML

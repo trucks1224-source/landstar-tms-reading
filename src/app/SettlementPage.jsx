@@ -3,7 +3,7 @@
 // neither list, and what got paid. Settlements are read from Gmail by the TMS on this computer and
 // kept in My Settings, so the phone shows them too.
 import React, { useMemo, useState } from 'react';
-import { checkSettlement, buildIvanSettlement } from '../lib/settlement.js';
+import { checkSettlement, buildIvanSettlement, agentUnpaid } from '../lib/settlement.js';
 
 const dollars = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = iso => { const [y, m, d] = String(iso || '').split('-'); return y ? `${Number(m)}/${Number(d)}` : ''; };
@@ -51,8 +51,53 @@ function IvanSettlementCard({ settlement, saved, onSendIvan }) {
   );
 }
 
+const ROW = 'flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg bg-[#0b132b] border border-[#1c2541] px-3 py-2 text-sm text-gray-100';
+
+// Unpaid trips, problems first (shared by Daniel's page and each agent's report).
+function UnpaidList({ lines, onOpen }) {
+  if (!lines.length) return <p className="text-gray-400 text-sm">Nothing unpaid. 🎉</p>;
+  return (
+    <div className="space-y-1.5">
+      {[...lines].sort((a, b) => Number(Boolean(b.flag)) - Number(Boolean(a.flag)) || b.age - a.age).map(line => (
+        <div key={line.freightBill} className={`${ROW} ${line.flag ? 'border-amber-500' : ''}`}>
+          <b>{line.code} {line.freightBill}</b>
+          <span>delivered {day(line.deliveryDate)}</span>
+          <span className="text-gray-400">{line.shipper}</span>
+          <span className={line.paperworkIn ? 'text-emerald-300' : 'text-amber-300'}>{line.paperworkIn ? `paperwork in ${line.paperworkIn}` : 'awaiting paperwork'}</span>
+          {line.load && <span>{who(line)}</span>}
+          {line.flag && <span className="text-amber-300 font-semibold w-full">⚠️ {line.flag}</span>}
+          {line.load && (
+            <button type="button" onClick={() => onOpen(line.customer, line.load)} className="ml-auto rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white text-sm" style={{ minHeight: 38 }}>Open</button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// 📋 A teammate's own report (Daniel 2026-11-28): their posting code's trips not paid yet, from the
+// newest settlement Daniel's TMS shared (team_data 'settlementUnpaid'). No pay amounts.
+export function AgentUnpaidPage({ report, code, customerOrdersMap, onOpen }) {
+  const lines = useMemo(() => agentUnpaid(report, code, customerOrdersMap), [report, code, customerOrdersMap]);
+  const problems = lines.filter(line => line.flag).length;
+  return (
+    <div className="p-3 space-y-3 text-gray-100">
+      <h2 className="text-lg font-bold">📋 Loads not paid yet{code ? ` · ${String(code).toUpperCase()}` : ''}</h2>
+      {!code && <p className="text-amber-300 text-sm">Add your posting code in ⚙ My Settings to see your unpaid loads.</p>}
+      {code && !report?.date && <p className="text-gray-400">No settlement has been shared yet.</p>}
+      {code && report?.date && (
+        <>
+          <p className="text-sm text-gray-300">From the Landstar settlement of {day(report.dates?.[String(code).toUpperCase()] || report.date)}: {lines.length} not paid yet{problems ? `, ${problems} need a look` : ''}.</p>
+          <UnpaidList lines={lines} onOpen={onOpen} />
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function SettlementPage({ settlements = [], customerOrdersMap, onOpen, onCheckNow = null, checking = false, checkError = '', ivanEmails = {}, onSendIvan = null }) {
   const [picked, setPicked] = useState('');
+  const [agent, setAgent] = useState('');
   const settlement = settlements.find(item => item.date === picked) || settlements[0];
   const check = useMemo(() => (settlement ? checkSettlement(settlement, customerOrdersMap) : null), [settlement, customerOrdersMap]);
   const row = 'flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg bg-[#0b132b] border border-[#1c2541] px-3 py-2 text-sm text-gray-100';
@@ -97,18 +142,19 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
 
           <section>
             <h3 className="font-semibold mb-1">Not paid yet ({check.waiting.length})</h3>
-            <div className="space-y-1.5">
-              {[...check.waiting].sort((a, b) => Number(Boolean(b.flag)) - Number(Boolean(a.flag)) || b.age - a.age).map(line => (
-                <div key={line.freightBill} className={`${row} ${line.flag ? 'border-amber-500' : ''}`}>
-                  <b>{line.code} {line.freightBill}</b>
-                  <span>delivered {day(line.deliveryDate)}</span>
-                  <span className="text-gray-400">{line.shipper}</span>
-                  {line.load && <span>{who(line)}</span>}
-                  {line.flag && <span className="text-amber-300 font-semibold w-full">⚠️ {line.flag}</span>}
-                  {openButton(line)}
-                </div>
-              ))}
+            {/* By agent (Daniel 2026-11-28): each agent's unpaid trips; agents see their own in their TMS. */}
+            <div className="flex flex-wrap gap-2 mb-2" role="group" aria-label="Agent">
+              {['', ...new Set(check.waiting.map(line => line.code))].map(code => {
+                const count = code ? check.waiting.filter(line => line.code === code).length : check.waiting.length;
+                return (
+                  <button key={code || 'all'} type="button" aria-pressed={agent === code} onClick={() => setAgent(code)}
+                    className={`rounded-lg px-3 text-sm text-white ${agent === code ? 'bg-violet-700' : 'bg-slate-700 hover:bg-slate-600'}`} style={{ minHeight: 38 }}>
+                    {code || 'All'} ({count})
+                  </button>
+                );
+              })}
             </div>
+            <UnpaidList lines={agent ? check.waiting.filter(line => line.code === agent) : check.waiting} onOpen={onOpen} />
           </section>
 
           {check.missing.length > 0 && (

@@ -207,8 +207,8 @@ import OfferBox from './app/OfferBox.jsx';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
-import SettlementPage from './app/SettlementPage.jsx';
-import { checkSettlement, applySettlement, settlementPay } from './lib/settlement.js';
+import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
+import { checkSettlement, applySettlement, settlementPay, unpaidReport } from './lib/settlement.js';
 import { applyAssistantAction } from './lib/assistantActions.js';
 import CallsPanel from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
@@ -7673,6 +7673,14 @@ export default function App({ sharing = null, userId = null } = {}) {
       const nextProfile = { ...current, settlements: merged };
       if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
       setCustomerOrdersMap(prev => merged.reduce((map, item) => applySettlement(map, checkSettlement(item, map)), prev));
+      // Each agent's unpaid trips (no money) for their own TMS (src/app/SettlementPage.jsx AgentUnpaidPage).
+      if (supabase && merged[0]) {
+        try {
+          await supabase.from('team_data').upsert({ key: 'settlementUnpaid', value: JSON.stringify(unpaidReport(merged)), updated_at: new Date().toISOString() }, { onConflict: 'key' });
+        } catch (error) {
+          console.warn('Could not share the unpaid loads with the team:', error);
+        }
+      }
       for (const item of found.filter(next => !known.has(next.date))) {
         const check = checkSettlement(item, paramountLatest.map || {});
         const flagged = check.waiting.filter(line => line.flag).length + check.missing.length;
@@ -7731,6 +7739,22 @@ export default function App({ sharing = null, userId = null } = {}) {
     void sendApproved();
     return () => clearInterval(timer);
   }, [canSeeCalls]);
+  // 📋 Teammates: their own loads not paid yet, from the settlement Daniel's TMS shared (team_data).
+  const isTeammate = Boolean(supabase && userId && !isTmsOwner(userId));
+  const [teamUnpaid, setTeamUnpaid] = useState(null);
+  useEffect(() => {
+    if (!isTeammate) return undefined;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const { data } = await supabase.from('team_data').select('value').eq('key', 'settlementUnpaid').maybeSingle();
+        if (!cancelled && data?.value) setTeamUnpaid(JSON.parse(data.value));
+      } catch { /* try again later */ }
+    };
+    void load();
+    const timer = setInterval(load, 30 * 60 * 1000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [isTeammate]);
   const saveLaneTextDriver = (phone, name, on) => {
     const drivers = { ...(profile.laneTextDrivers || {}) };
     if (on) drivers[phone] = name || ''; else delete drivers[phone];
@@ -9361,14 +9385,21 @@ export default function App({ sharing = null, userId = null } = {}) {
             <button type="button" role="tab" aria-selected={view === 'report'} aria-pressed={view === 'report'} onClick={() => setView('report')} className="tms-slim-btn" data-tone="sky">
               Bookings report
             </button>
-            {canSeeCalls && (
+            {(canSeeCalls || isTeammate) && (
               <button type="button" role="tab" aria-selected={view === 'settlement'} aria-pressed={view === 'settlement'} onClick={() => setView('settlement')} className="tms-slim-btn" data-tone="emerald">
-                💵 Settlement
+                {isTeammate ? '📋 Not paid yet' : '💵 Settlement'}
               </button>
             )}
           </div>
         )}
-        {view === 'settlement' ? (
+        {view === 'settlement' && isTeammate ? (
+          <AgentUnpaidPage
+            report={teamUnpaid}
+            code={profile.postingCode}
+            customerOrdersMap={customerOrdersMap}
+            onOpen={(customer, load) => { setView('loads'); handleSelectSearchResult(customer, load); }}
+          />
+        ) : view === 'settlement' ? (
           <SettlementPage
             settlements={profile.settlements || []}
             customerOrdersMap={customerOrdersMap}

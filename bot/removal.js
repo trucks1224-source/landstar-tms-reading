@@ -67,6 +67,12 @@ async function main() {
             console.error('Bulk Postings error check failed; it runs again in 5 minutes:', error.message);
           }
         }
+        // Why did these postings leave the board? (bot/repost-check.js; the TMS reposts canceled/expired ones)
+        try {
+          await require('./repost-check').runRepostCheck(context, console.log);
+        } catch (error) {
+          console.error('Repost check failed; it runs again shortly:', error.message);
+        }
         if (Date.now() >= boardSnapshotDueAt && !readQueue().length) {
           const { BOARD_SNAPSHOT_MS, takeBoardSnapshot } = require('./board-snapshot');
           boardSnapshotDueAt = Date.now() + BOARD_SNAPSHOT_MS;

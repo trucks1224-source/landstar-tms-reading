@@ -208,6 +208,7 @@ import CallsPanel from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
+import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
 import { TEAM_STATUS_EVERY_MS, lastExportTime, buildTeamStatusRow } from './lib/teamStatus.js';
 import {
   InquiriesPanel,
@@ -1863,6 +1864,10 @@ const LARGE_DROP_MIN = 10;
 const exportGuard = { running: false, finishedAt: 0 };
 // Accounts whose new chat list waits to be exported, oldest first (see queueAutoExport).
 const autoExportQueue = [];
+// RXO posting stopped? (read by the repost loop, which lives in an older effect).
+const rxoPostingLatest = { stopped: true };
+// Loads to export for an account in the line (only these, not the whole list): account -> [ids].
+const autoExportIds = new Map();
 // When each SNB list last came in tagged, and whether the one-time clean-up ran (src/lib/snbLists.js).
 const SNB_LISTS_SEEN_KEY = 'landstar_snbListsSeen';
 const EXPORT_REPEAT_MS = 15 * 1000;
@@ -5065,6 +5070,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // RXO posting on/off, saved in My Settings (Mass unpost RXO turns it off, Resume RXO on;
   // src/lib/rxoPosting.js). Until it is saved once, the code default applies.
   const rxoPostingStopped = profile.rxoPostingStopped ?? RXO_AUTO_EXPORT_STOPPED;
+  rxoPostingLatest.stopped = rxoPostingStopped;
   const saveRxoPostingStopped = stopped => {
     const nextProfile = { ...profile, rxoPostingStopped: stopped };
     try {
@@ -5073,8 +5079,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       console.error('Could not save RXO posting on/off:', error);
     }
   };
-  const queueAutoExport = (account, { force = false } = {}) => {
+  const queueAutoExport = (account, { force = false, ids = null } = {}) => {
     if (!account) return;
+    if (ids?.length) autoExportIds.set(account, [...new Set([...(autoExportIds.get(account) || []), ...ids.map(String)])]);
     // RXO posting stopped by Daniel: lists import, nothing exports (force: Resume RXO).
     if (!force && rxoPostingStopped && isDanielsChatAccount(account)) return;
     if (!autoExportQueue.includes(account)) autoExportQueue.push(account);
@@ -5148,6 +5155,13 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     if (!brokers.includes(account)) { nextInLine(); return; }
     if (account !== selectedBroker) { handleSelectBroker(account); return; }
+    // Only some loads of this account (reposts of dropped loads): check exactly those first.
+    const onlyIds = autoExportIds.get(account);
+    if (onlyIds?.length) {
+      const wanted = onlyIds.map(id => selectionKey(account, id));
+      if (wanted.length !== selectedIds.length || wanted.some(key => !selectedIds.includes(key))) { setSelectedIds(wanted); return; }
+      autoExportIds.delete(account);
+    }
     pushNotice(`🚀 Exporting the new ${account} list to Landstar automatically${selectedIds.length ? ` (${selectedIds.length} load${selectedIds.length === 1 ? '' : 's'})` : ''}...`, 'auto');
     Promise.resolve(handleAutoExport()).catch(error => console.error('Auto-export failed:', error)).finally(nextInLine);
   }, [autoExportFor, selectedBroker, selectedIds, customerOrdersMap, pendingChatSheet]);
@@ -5597,7 +5611,37 @@ export default function App({ sharing = null, userId = null } = {}) {
         // The bot is not answering: try again next time.
       }
     };
-    const syncAndReport = async () => { await syncPostedConfirmations(); await syncBoardPostings(); await reportUnconfirmed(); };
+    // Loads that fell off Landstar (Daniel 2026-11-28): the removal bot asks Landstar why; canceled or
+    // expired ones are exported again (only those loads), booked ones are flagged for Daniel.
+    let repostAskedAt = 0;
+    const syncReposts = async () => {
+      if (!canStartBotHere()) return;
+      try {
+        const status = await fetch(BOT_STATUS_URL, { cache: 'no-store', signal: AbortSignal.timeout(10000) }).then(r => r.json());
+        const results = status?.repostResults || {};
+        const applied = applyRepostResults(paramountLatest.map || {}, results);
+        if (applied.orders !== paramountLatest.map) {
+          setCustomerOrdersMap(prev => applyRepostResults(prev, results).orders);
+          for (const item of applied.booked) {
+            pushNotice(`📋 Load ${item.id} (${item.customer}) left Landstar because it was booked there (status "${item.status}", Landstar #${item.landstarLoadId}). It was not reposted; mark it booked if it is yours.`, 'warn');
+          }
+          for (const [account, ids] of Object.entries(applied.toExport)) {
+            pushNotice(`🔁 ${ids.length} load(s) in ${account} fell off Landstar (canceled or expired) and are being posted again.`, 'auto');
+            queueAutoExport(account, { force: true, ids });
+          }
+        }
+        if (Date.now() - repostAskedAt < 2 * 60 * 1000) return;
+        repostAskedAt = Date.now();
+        const mayRepost = customer => accountKey(customer) !== SNB_ACCOUNT_KEY && !(rxoPostingLatest.stopped && isDanielsChatAccount(customer));
+        const loads = repostCandidates(paramountLatest.map || {}, { mayRepost }).filter(item => !results[item.landstarLoadId]);
+        if (loads.length) {
+          await fetch('http://127.0.0.1:47615/repost-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loads }), signal: AbortSignal.timeout(10000) });
+        }
+      } catch {
+        // The bot is not answering: try again next time.
+      }
+    };
+    const syncAndReport = async () => { await syncPostedConfirmations(); await syncBoardPostings(); await syncReposts(); await reportUnconfirmed(); };
     void syncAndReport();
     const confirmationsTimer = setInterval(syncAndReport, 20000);
     const onRefreshIssue = event => {

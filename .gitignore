@@ -94,3 +94,7 @@ bot/call-offers.json
 # Live Landstar board snapshot for the TMS (bot/board-snapshot.js)
 bot/board-postings.json
 bot/board-postings.json.*.tmp
+# Why dropped postings left Landstar (bot/repost-check.js)
+bot/repost-check-job.json
+bot/repost-check-results.json
+bot/repost-check-*.tmp

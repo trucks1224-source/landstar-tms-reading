@@ -455,6 +455,7 @@ function start() {
       res.end(JSON.stringify({ ...status, ...(progress ? { progress } : {}), helper: readHelperStatus(), removal: readRemovalStatus(), rates: readRatesStatus(),
         postingRefresh: require('./refresh').readRefreshStatus(),
         massUnpost: require('./mass-unpost').readMassUnpost(),
+        repostResults: require('./repost-check').readRepostResults(),
         coordination: { dedicatedRates: process.argv.includes('--dedicated-rates') },
         // Which program answers here, so the watchdog and System check can tell it is the posting bot.
         bot: { pid: process.pid, script: SCRIPT },
@@ -501,6 +502,22 @@ function start() {
       req.on('end', () => {
         try {
           const result = require('./mass-unpost').requestMassUnpost(JSON.parse(body || '{}').customer);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...result }));
+        } catch (error) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: error.message }));
+        }
+      });
+      return;
+    }
+    // Loads that fell off the board: the removal bot asks Landstar why (bot/repost-check.js).
+    if (req.method === 'POST' && route === '/repost-check') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; if (body.length > 100000) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const result = require('./repost-check').requestRepostCheck(JSON.parse(body || '{}').loads);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true, ...result }));
         } catch (error) {

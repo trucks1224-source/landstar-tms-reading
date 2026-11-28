@@ -27,6 +27,7 @@
                   "ratecon.js",
                   "rate-work.js",
                   "refresh.js",
+                  "repost-check.js",
                   "review-settle.js",
                   "status-server.js",
                   "team-chat.js",

@@ -1490,7 +1490,11 @@ function getUserProfile() {
       customerRules: saved.customerRules && typeof saved.customerRules === 'object' && !Array.isArray(saved.customerRules) ? saved.customerRules : {},
       chatSheetAccounts: saved.chatSheetAccounts && typeof saved.chatSheetAccounts === 'object' && !Array.isArray(saved.chatSheetAccounts) ? saved.chatSheetAccounts : {},
       truckBook: saved.truckBook && typeof saved.truckBook === 'object' && !Array.isArray(saved.truckBook) ? saved.truckBook : {},
-      carrierBook: saved.carrierBook && typeof saved.carrierBook === 'object' && !Array.isArray(saved.carrierBook) ? saved.carrierBook : {}
+      carrierBook: saved.carrierBook && typeof saved.carrierBook === 'object' && !Array.isArray(saved.carrierBook) ? saved.carrierBook : {},
+      // Drivers approved for new-load texts on their lanes, { phone: name } (src/lib/laneTexts.js).
+      laneTextDrivers: saved.laneTextDrivers && typeof saved.laneTextDrivers === 'object' && !Array.isArray(saved.laneTextDrivers) ? saved.laneTextDrivers : {},
+      // Stop / Resume RXO was forgotten on every reload before (2026-11-28).
+      ...(typeof saved.rxoPostingStopped === 'boolean' ? { rxoPostingStopped: saved.rxoPostingStopped } : {})
     };
   } catch (error) {
     console.error('Could not load My Settings:', error);
@@ -7635,6 +7639,47 @@ export default function App({ sharing = null, userId = null } = {}) {
     return () => { cancelled = true; clearInterval(timer); };
   }, [canSeeCalls]);
 
+  // 📱 New-load texts to approved regular drivers (Daniel 2026-11-28): every 10 minutes the website
+  // (api/voice.js ?mode=notify) texts them live Landstar loads on lanes they hauled, each load once,
+  // never a rate. Daniel approves a driver on a load's lane history (src/app/LaneHistoryNote.jsx).
+  const laneTextDriversRef = useRef({});
+  laneTextDriversRef.current = profile.laneTextDrivers || {};
+  const saveLaneTextDriver = (phone, name, on) => {
+    const drivers = { ...(profile.laneTextDrivers || {}) };
+    if (on) drivers[phone] = name || ''; else delete drivers[phone];
+    const nextProfile = { ...profile, laneTextDrivers: drivers };
+    try {
+      if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+    } catch (error) {
+      console.error('Could not save the lane text drivers:', error);
+    }
+  };
+  useEffect(() => {
+    if (!canSeeCalls) return undefined;
+    let cancelled = false;
+    const send = async () => {
+      const approved = laneTextDriversRef.current;
+      if (!Object.keys(approved).length) return;
+      try {
+        const token = (await supabase.auth.getSession())?.data?.session?.access_token;
+        if (!token || cancelled) return;
+        const response = await fetch(`${publicSiteUrl}/api/voice?mode=notify`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ approved })
+        });
+        const result = await response.json().catch(() => ({}));
+        for (const item of result.texted || []) {
+          if (!cancelled) pushNotice(`📱 Texted ${item.name || 'a driver'} new loads on their lanes: Landstar #${item.loads.join(', #')}.`, 'auto');
+        }
+      } catch (error) {
+        console.warn('Lane texts did not go out this time:', error);
+      }
+    };
+    const first = setTimeout(send, 30000);
+    const timer = setInterval(send, 10 * 60000);
+    return () => { cancelled = true; clearTimeout(first); clearInterval(timer); };
+  }, [canSeeCalls]);
+
   const handleFieldChange = (field, value) => {
     handleInputChange(field, value);
   };
@@ -9449,7 +9494,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                 }}
               />
               {/* What drivers took on this lane before, with a low-rate warning (src/app/LaneHistoryNote.jsx). */}
-              <LaneHistoryNote customerOrdersMap={customerOrdersMap} load={selectedOrder} />
+              <LaneHistoryNote customerOrdersMap={customerOrdersMap} load={selectedOrder}
+                approvedDrivers={canSeeCalls ? (profile.laneTextDrivers || {}) : null} onToggleDriver={saveLaneTextDriver} />
               {/* Pickup, delivery, and rate and equipment side by side */}
               <div className="tms-detail-columns">
                 <div className="tms-detail-card" data-kind="pickup">

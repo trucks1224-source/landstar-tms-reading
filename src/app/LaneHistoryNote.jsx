@@ -3,11 +3,15 @@
 // more than 10% under what drivers took. Numbers come from src/lib/laneHistory.js.
 import React, { useMemo } from 'react';
 import { laneStats, rateWarning } from '../lib/laneHistory.js';
+import { laneDrivers } from '../lib/laneTexts.js';
 
 const dollars = value => `$${Number(value || 0).toLocaleString('en-US')}`;
 
-export default function LaneHistoryNote({ customerOrdersMap, load }) {
+// approvedDrivers ({ phone: name }, Daniel only, else null): drivers who hauled this lane get a
+// button to turn on texts about new loads on their lanes (src/lib/laneTexts.js).
+export default function LaneHistoryNote({ customerOrdersMap, load, approvedDrivers = null, onToggleDriver }) {
   const stats = useMemo(() => laneStats(customerOrdersMap, load), [customerOrdersMap, load]);
+  const drivers = useMemo(() => (approvedDrivers ? laneDrivers(customerOrdersMap, load).slice(0, 4) : []), [customerOrdersMap, load, approvedDrivers]);
   if (!stats) return null;
   const warning = rateWarning(load, stats);
   const lane = stats.scope === 'city' ? `${load.origCity} → ${load.destCity}` : `${load.origSt} → ${load.destSt}`;
@@ -23,6 +27,20 @@ export default function LaneHistoryNote({ customerOrdersMap, load }) {
       {warning.low && (
         <div className="mt-1 font-semibold">
           ⚠️ This rate is {warning.percent}% under what drivers took on this lane. Suggested: {dollars(warning.suggested)}
+        </div>
+      )}
+      {drivers.length > 0 && (
+        <div className="flex flex-wrap gap-2 mt-2" role="group" aria-label="Text drivers new loads on their lanes">
+          {drivers.map(driver => {
+            const on = Object.prototype.hasOwnProperty.call(approvedDrivers, driver.phone);
+            return (
+              <button key={driver.phone} type="button" aria-pressed={on} onClick={() => onToggleDriver?.(driver.phone, driver.name, !on)}
+                className={`rounded-lg px-3 text-sm font-semibold text-white ${on ? 'bg-emerald-700 hover:bg-emerald-600' : 'bg-slate-700 hover:bg-slate-600'}`}
+                style={{ minHeight: 38 }} title={on ? 'Texts about new loads on their lanes are on. Tap to stop.' : 'Text this driver new loads on lanes they hauled (no rates)'}>
+                {on ? '✅' : '📱'} {on ? 'Texting' : 'Text'} {driver.name || driver.phone} new loads
+              </button>
+            );
+          })}
         </div>
       )}
     </div>

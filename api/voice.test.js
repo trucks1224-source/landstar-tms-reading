@@ -247,3 +247,41 @@ test("a driver's text reply is saved for the load note; urgent words are flagged
     if (saved === undefined) delete process.env.TWILIO_AUTH_TOKEN; else process.env.TWILIO_AUTH_TOKEN = saved;
   }
 });
+
+test('lane texts: only the TMS owner may start them; approved drivers get each live load once', async () => {
+  const { processLaneTexts } = await import('./voice.js');
+  const { TMS_OWNER_ID } = await import('../src/lib/teamAdmin.js');
+  const saved = { from: process.env.TWILIO_FROM_NUMBER, sid: process.env.TWILIO_ACCOUNT_SID };
+  process.env.TWILIO_FROM_NUMBER = '+15555550199';
+  process.env.TWILIO_ACCOUNT_SID = 'AC1';
+  try {
+    const rows = new Map();
+    const db = {
+      auth: { getUser: async token => ({ data: { user: { id: token === 'owner' ? TMS_OWNER_ID : 'someone-else' } } }) },
+      from: () => ({
+        select: () => ({ eq: (_, key) => ({ maybeSingle: async () => ({ data: rows.get(key) || null }) }) }),
+        upsert: async row => { rows.set(row.key, row); return {}; }
+      })
+    };
+    const loadOrders = async () => ({ A: [
+      { id: '1', status: 'BOOKED', driver: 'Mike', driverPhone: '5555550100', origSt: 'TX', destSt: 'NJ' },
+      { id: '2', status: 'OPEN', landstarLoadId: '1901', origCity: 'LAREDO', origSt: 'TX', destCity: 'EDISON', destSt: 'NJ', pickupTime: '11/30/2026 0800', rateInput: '3000' }
+    ] });
+    const texts = [];
+    const text = async message => { texts.push(message); return { sent: true }; };
+    const now = new Date(2026, 10, 28, 10, 0);
+    const body = { approved: { 5555550100: 'Mike' } };
+    assert.equal((await processLaneTexts({ authorization: 'Bearer teammate', body }, { getClient: () => db, loadOrders, text, now })).status, 401);
+    const first = await processLaneTexts({ authorization: 'Bearer owner', body }, { getClient: () => db, loadOrders, text, now });
+    assert.equal(first.body.sent, 1, JSON.stringify(first));
+    assert.equal(texts[0].to, '+15555550100');
+    assert.match(texts[0].body, /Landstar #1901/);
+    assert.doesNotMatch(texts[0].body, /3000/);
+    const again = await processLaneTexts({ authorization: 'Bearer owner', body }, { getClient: () => db, loadOrders, text, now });
+    assert.equal(again.body.sent, 0, 'each load once per driver');
+  } finally {
+    for (const [name, value] of [['TWILIO_FROM_NUMBER', saved.from], ['TWILIO_ACCOUNT_SID', saved.sid]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});

@@ -3,6 +3,8 @@ import { getServiceClient } from './_lib/server.js';
 import { greeting, nextCallTurn } from './_lib/callAgent.js';
 import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall } from './_lib/driverText.js';
 import { dueCheckins, checkinText, isUrgentText, loadKey } from './_lib/checkins.js';
+import { laneTextsDue, laneText, sentKey } from '../src/lib/laneTexts.js';
+import { isTmsOwner } from '../src/lib/teamAdmin.js';
 
 // 📞 The AI phone line (Daniel 2026-11-28): calls Daniel misses forward to a Twilio number, Twilio
 // calls this webhook, and the AI (api/_lib/callAgent.js) asks the driver for the lane they want,
@@ -166,6 +168,40 @@ export async function processSms({ params, url, signature }, { getClient = getSe
   return { status: 200, xml: '<?xml version="1.0" encoding="UTF-8"?><Response><Message>Thanks, got it. Daniel will see this.</Message></Response>' };
 }
 
+// 📱 Texts to regular drivers about new loads on their lanes (POST /api/voice?mode=notify, Daniel
+// 2026-11-28). Daniel's TMS calls this every 10 minutes with his sign-in and the drivers he approved;
+// the website finds live Landstar loads on their past lanes (src/lib/laneTexts.js) and texts each
+// load once per driver (marks kept a week in team_data 'laneTextSent'). Never a rate.
+export async function processLaneTexts({ authorization, body }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, text = sendSms, now = new Date() } = {}) {
+  const db = getClient();
+  if (!db) return { status: 503, body: { error: 'No database.' } };
+  const token = String(authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const { data: caller } = token ? await db.auth.getUser(token) : { data: null };
+  if (!caller?.user || !isTmsOwner(caller.user.id)) return { status: 401, body: { error: 'Only the TMS owner can send lane texts.' } };
+  const from = process.env.TWILIO_FROM_NUMBER;
+  if (!from || !process.env.TWILIO_ACCOUNT_SID) return { status: 200, body: { sent: 0, note: 'Texting is not set up yet (Twilio).' } };
+  const approved = body?.approved && typeof body.approved === 'object' ? body.approved : {};
+  const { data } = await db.from('team_data').select('value').eq('key', 'laneTextSent').maybeSingle();
+  let sent = {};
+  try { sent = JSON.parse(data?.value || '{}') || {}; } catch { sent = {}; }
+  const today = now.toISOString().slice(0, 10);
+  const texted = [];
+  for (const item of laneTextsDue(await loadOrders(db), approved, sent, now)) {
+    const result = await text({ to: item.to, from, body: laneText(item.name, item.loads) });
+    if (!result.sent) continue;
+    for (const load of item.loads) sent[sentKey(item.phone, load)] = today;
+    texted.push({ name: item.name, loads: item.loads.map(load => String(load.landstarLoadId)) });
+  }
+  if (texted.length) {
+    const weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10);
+    sent = Object.fromEntries(Object.entries(sent).filter(([, day]) => day >= weekAgo));
+    await db.from('team_data').upsert({ key: 'laneTextSent', value: JSON.stringify(sent), updated_at: now.toISOString() }, { onConflict: 'key' });
+  }
+  return { status: 200, body: { sent: texted.length, texted } };
+}
+
+const NOTIFY_ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173', 'https://landstar-tms-reading-cffe.vercel.app'];
+
 function readParams(req) {
   if (req.body && typeof req.body === 'object') return req.body;
   return Object.fromEntries(new URLSearchParams(String(req.body || '')));
@@ -180,6 +216,23 @@ export default async function handler(req, res) {
     } catch (error) {
       console.error('Check-in texts failed:', error);
       return res.status(500).json({ error: 'Check-in texts failed.' });
+    }
+  }
+  if (mode === 'notify') {
+    const origin = String(req.headers.origin || '');
+    if (NOTIFY_ORIGINS.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    }
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+    try {
+      const result = await processLaneTexts({ authorization: req.headers.authorization, body: readParams(req) });
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      console.error('Lane texts failed:', error);
+      return res.status(500).json({ error: 'Lane texts failed.' });
     }
   }
   res.setHeader('Content-Type', 'text/xml');

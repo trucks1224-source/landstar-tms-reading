@@ -46,6 +46,11 @@ async function main() {
           await sleep(10000);
           continue;
         }
+        // TMS "Mass unpost" button (bot/mass-unpost.js).
+        if (require('./mass-unpost').readMassUnpost().pending) {
+          setStatus('working', 'Mass unpost: taking the loads off the board');
+          await require('./mass-unpost').runPendingMassUnpost(context, console.log);
+        }
         const count = readQueue().length;
         if (count) {
           setStatus('working', `Removing ${count} queued load(s)`);

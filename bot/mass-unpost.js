@@ -1,0 +1,126 @@
+// Mass unpost: takes every posting of one customer (e.g. RXO) off the Landstar board, under this
+// computer's own posting codes, hand-posted ones included; protected loads (protected-loads.json)
+// always stay. Used by the TMS's "Mass unpost RXO" button (Daniel 2026-11-28): the status server
+// saves the request (POST /mass-unpost), the removal bot runs it here and reports the result.
+// remove-customer.js does the same from the command line.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const JOB_FILE = path.join(__dirname, 'mass-unpost-job.json');
+const RESULT_FILE = path.join(__dirname, 'mass-unpost-result.json');
+const DOWNLOADS = path.join(os.homedir(), 'Downloads');
+const HELD_FOLDER = path.join(DOWNLOADS, 'landstar-held-rxo');
+
+// Which customers a button may clear, and how their names and export files look.
+const CUSTOMERS = {
+  RXO: { label: 'RXO', namePattern: /R\s*X\s*O/i, number: '2429200', exportPrefix: 'Landstar_Bulk_R_X_O_' }
+};
+
+const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
+const writeJson = (file, value) => {
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(value, null, 2));
+  fs.renameSync(temp, file);
+};
+
+function requestMassUnpost(customer, now = Date.now()) {
+  const key = String(customer || '').toUpperCase();
+  if (!CUSTOMERS[key]) throw new Error(`Mass unpost is only set up for ${Object.keys(CUSTOMERS).join(', ')}`);
+  const pending = readJson(JOB_FILE, null);
+  if (pending) return { queued: false, pending };
+  const job = { customer: key, requestedAt: now };
+  writeJson(JOB_FILE, job);
+  return { queued: true, job };
+}
+
+function readMassUnpost() {
+  return { pending: readJson(JOB_FILE, null), result: readJson(RESULT_FILE, null) };
+}
+
+// Waiting export files of that customer are set aside first, so the upload bot does not post
+// them again right after the board is cleared (not deleted: Downloads\landstar-held-rxo).
+function holdWaitingExports(prefix, folder = DOWNLOADS, held = HELD_FOLDER) {
+  let names = [];
+  try { names = fs.readdirSync(folder).filter(name => name.startsWith(prefix) && /\.xlsx$/i.test(name)); } catch { return 0; }
+  if (names.length) fs.mkdirSync(held, { recursive: true });
+  let moved = 0;
+  for (const name of names) {
+    try {
+      fs.renameSync(path.join(folder, name), path.join(held, name));
+      moved += 1;
+      try { fs.unlinkSync(path.join(folder, `${name}.helper-lock`)); } catch { /* no lock */ }
+    } catch { /* in use: left for the next run */ }
+  }
+  return moved;
+}
+
+// The customer of each posting, from the portal (the board list does not carry it).
+async function readPostingCustomers(portal, ids) {
+  return portal.evaluate(async ids => {
+    let token = null;
+    for (const store of [sessionStorage, localStorage]) {
+      for (let i = 0; i < store.length; i += 1) {
+        const key = store.key(i);
+        if (/oidc\.user/i.test(key)) { try { token = JSON.parse(store.getItem(key)).access_token; } catch { /* next */ } }
+      }
+    }
+    if (!token) throw new Error('Not signed in to the Landstar portal');
+    const out = [];
+    for (let i = 0; i < ids.length; i += 10) {
+      out.push(...await Promise.all(ids.slice(i, i + 10).map(async id => {
+        const response = await fetch(`/loadboards/v1/availableLoad/agent/PORTAL/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+        const body = await response.json().catch(() => ({}));
+        return { id, customerNumber: body?.data?.customerNumber, customerName: body?.data?.customerName };
+      })));
+    }
+    return out;
+  }, ids);
+}
+
+async function massUnpost(context, customer, log = console.log) {
+  const spec = CUSTOMERS[String(customer || '').toUpperCase()];
+  if (!spec) throw new Error(`Mass unpost is only set up for ${Object.keys(CUSTOMERS).join(', ')}`);
+  const { openBoard, OWN_POSTING_CODES } = require('./rate-check');
+  const { listPostings, cancelPostings, protectedLoadIds } = require('./dedupe');
+  const held = holdWaitingExports(spec.exportPrefix);
+  const board = await openBoard(context, log);
+  const postings = await listPostings(board, OWN_POSTING_CODES, log);
+  const portal = await context.newPage();
+  try {
+    await portal.goto('https://portal.landstaronline.com/agent', { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await portal.waitForURL(/portal\.landstaronline\.com\/agent/, { timeout: 60000 }).catch(() => {});
+    await portal.waitForTimeout(6000);
+    const details = await readPostingCustomers(portal, [...new Set(postings.map(posting => posting.LoadId))]);
+    const matches = details.filter(item => spec.namePattern.test(String(item.customerName || ''))
+      || String(item.customerNumber || '') === spec.number);
+    const protectedIds = protectedLoadIds();
+    const targets = matches.filter(item => !protectedIds.has(String(item.id))).map(item => item.id);
+    log(`Mass unpost ${spec.label}: ${targets.length} posting(s) under ${OWN_POSTING_CODES.join(', ')}; ${matches.length - targets.length} protected kept; ${held} waiting export file(s) set aside.`);
+    const removed = targets.length ? await cancelPostings(portal, targets, log, { confirmedAllOwnAvailable: true }) : 0;
+    const after = await listPostings(await openBoard(context, log), OWN_POSTING_CODES, log);
+    const left = new Set(after.map(posting => String(posting.LoadId)));
+    const stillUp = targets.filter(id => left.has(String(id))).length;
+    return { customer: spec.label, found: targets.length, removed, stillUp, protectedKept: matches.length - targets.length, held };
+  } finally {
+    await portal.close().catch(() => {});
+  }
+}
+
+// Called by the removal bot each loop: runs a waiting request once and saves its result.
+async function runPendingMassUnpost(context, log = console.log) {
+  const job = readJson(JOB_FILE, null);
+  if (!job) return false;
+  let result;
+  try {
+    result = { ...(await massUnpost(context, job.customer, log)), at: Date.now(), requestedAt: job.requestedAt };
+  } catch (error) {
+    result = { customer: job.customer, error: error.message, at: Date.now(), requestedAt: job.requestedAt };
+  }
+  writeJson(RESULT_FILE, result);
+  try { fs.unlinkSync(JOB_FILE); } catch { /* already gone */ }
+  log(result.error ? `Mass unpost ${job.customer} failed: ${result.error}` : `Mass unpost ${result.customer}: removed ${result.removed} of ${result.found}; still on the board: ${result.stillUp}.`);
+  return true;
+}
+
+module.exports = { CUSTOMERS, requestMassUnpost, readMassUnpost, holdWaitingExports, massUnpost, runPendingMassUnpost };

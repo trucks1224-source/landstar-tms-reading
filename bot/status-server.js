@@ -454,6 +454,7 @@ function start() {
       const duplicates = readDuplicateBills();
       res.end(JSON.stringify({ ...status, ...(progress ? { progress } : {}), helper: readHelperStatus(), removal: readRemovalStatus(), rates: readRatesStatus(),
         postingRefresh: require('./refresh').readRefreshStatus(),
+        massUnpost: require('./mass-unpost').readMassUnpost(),
         coordination: { dedicatedRates: process.argv.includes('--dedicated-rates') },
         // Which program answers here, so the watchdog and System check can tell it is the posting bot.
         bot: { pid: process.pid, script: SCRIPT },
@@ -489,6 +490,22 @@ function start() {
         } catch (error) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: error.message }));
+        }
+      });
+      return;
+    }
+    // TMS "Mass unpost RXO" button: saved here, run by the removal bot (bot/mass-unpost.js).
+    if (req.method === 'POST' && route === '/mass-unpost') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; if (body.length > 2000) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const result = require('./mass-unpost').requestMassUnpost(JSON.parse(body || '{}').customer);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...result }));
+        } catch (error) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: error.message }));
         }
       });
       return;

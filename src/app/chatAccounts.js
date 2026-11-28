@@ -40,6 +40,10 @@ function isDanielsChatAccount(customer) {
   return chatAutoExportAccounts.has(accountKey(normalizeCustomerName(customer)));
 }
 
+// RXO posting is stopped (Daniel 2026-11-28: "remove all of my RXO loads off the board", then
+// nothing goes back up until he says so). Lists still import; set to false to export again.
+const RXO_AUTO_EXPORT_STOPPED = true;
+
 function isChatAutoExportAccount(customer) {
   const key = accountKey(normalizeCustomerName(customer));
   return chatAutoExportAccounts.has(key) && !chatImportOnlyAccounts.has(key);
@@ -118,6 +122,7 @@ export {
   chatAutoExportAccounts,
   isChatAutoExportAccount,
   isDanielsChatAccount,
+  RXO_AUTO_EXPORT_STOPPED,
   SNB_CHAT_ACCOUNT,
   getSnbChatSheetAccount,
   getChatSheetKey,

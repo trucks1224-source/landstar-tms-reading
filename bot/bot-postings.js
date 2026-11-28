@@ -72,8 +72,36 @@ function mergeLedger(signatures, now, ledgerFile = LEDGER_FILE) {
 
 // Signatures of every load in the spreadsheets the bot uploaded recently.
 // onlyFiles: e.g. /^Landstar_Bulk_Nolan/i for one customer's uploads (files only, no ledger).
+// A file where Landstar refused only some rows (Downloads\landstar-upload-errors, with its
+// .review.json listing the refused drafts): the other rows did post (2026-11-28: 24 of 25 Flat
+// loads were live but showed NOT CONFIRMED for a day, because the whole file counted as failed).
+const ERRORS_FOLDER = path.join(os.homedir(), 'Downloads', 'landstar-upload-errors');
+const boardTimeFromIso = value => {
+  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  return match ? `${match[2]}/${match[3]}/${match[1].slice(2)} ${match[4]}:${match[5]}` : '';
+};
+function partlyPostedSignatures(folder = ERRORS_FOLDER, now = Date.now()) {
+  const posted = [];
+  let names = [];
+  try { names = fs.readdirSync(folder).filter(name => /\.xlsx$/i.test(name)); } catch { return posted; }
+  for (const name of names) {
+    const filePath = path.join(folder, name);
+    try {
+      if (now - fs.statSync(filePath).mtimeMs > MAX_FILE_AGE_MS) continue;
+      const review = JSON.parse(fs.readFileSync(`${filePath}.review.json`, 'utf8'));
+      const drafts = review?.landstar?.drafts;
+      if (!Array.isArray(drafts) || review.landstar.truncated) continue;
+      const refused = new Set(drafts.map(draft => draft.listing).filter(Boolean).map(listing => signature(
+        listing.originZipCode, listing.destinationZipCode, boardTimeFromIso(listing.pickupEndDateTime), listing.weight)));
+      fileSignatures(filePath).filter(sig => !refused.has(sig)).forEach(sig => posted.push(sig));
+    } catch { /* no review or unreadable: not counted */ }
+  }
+  return posted;
+}
+
 function uploadedSignatures(folder = UPLOADED_FOLDER, now = Date.now(), onlyFiles = null, ledgerFile = folder === UPLOADED_FOLDER ? LEDGER_FILE : null) {
   const all = new Set();
+  if (folder === UPLOADED_FOLDER && !onlyFiles) partlyPostedSignatures(ERRORS_FOLDER, now).forEach(sig => all.add(sig));
   let names = [];
   try { names = fs.readdirSync(folder).filter(name => /\.xlsx$/i.test(name) && (!onlyFiles || onlyFiles.test(name))); } catch { names = []; }
   for (const name of names) {
@@ -96,4 +124,4 @@ function isBotPosting(posting, signatures = uploadedSignatures()) {
   return signatures.has(postingSignature(posting));
 }
 
-module.exports = { isBotPosting, uploadedSignatures, mergeLedger, postingSignature, signature, serialToBoardTime, fileSignatures, UPLOADED_FOLDER };
+module.exports = { partlyPostedSignatures, isBotPosting, uploadedSignatures, mergeLedger, postingSignature, signature, serialToBoardTime, fileSignatures, UPLOADED_FOLDER };

@@ -201,9 +201,12 @@ async function cancelPostings(page, requestedIds, log = console.log, { refreshLo
       if (olderCopies || !isProtectedPosting(posting, snapshot)) return false;
       if (!refreshAllowed) return true;
       const key = require('./bot-postings').postingSignature(posting);
-      // A refresh may replace its own protected posting, never another protected load.
+      // A refresh may replace its own protected posting, never another protected load. A load and
+      // its -ALT copies are one load (2026-11-28: 24755553 and 24755553-ALTA shared one posting, so
+      // every refresh of 24755553 kept its old posting and warned "removal needs review").
+      const baseId = id => String(id || '').trim().replace(/-ALT[A-Z]+$/i, '');
       return !snapshot.loads.filter(item => postingKey(item.posting) === key)
-        .every(item => `${item.customer}|${item.loadId}` === `${refreshLoad.customer}|${refreshLoad.loadId}`);
+        .every(item => item.customer === refreshLoad.customer && baseId(item.loadId) === baseId(refreshLoad.loadId));
     }
   });
   if (unprotected.length < requestedIds.length) {

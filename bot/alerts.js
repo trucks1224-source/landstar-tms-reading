@@ -17,6 +17,10 @@ const STATE_FILE = process.env.ALERTS_STATE_FILE || path.join(__dirname, 'alerts
 const EMAIL_URL = 'http://127.0.0.1:5173/api/paramount-email';
 const LASTS_MS = 5 * 60 * 1000;
 const RESEND_MS = 4 * 60 * 60 * 1000;
+const UNCONFIRMED_RECENT_MS = 24 * 60 * 60 * 1000;
+const QUIET_FROM_HOUR = 21;
+const QUIET_UNTIL_HOUR = 6;
+const isQuietHour = now => { const hour = new Date(now).getHours(); return hour >= QUIET_FROM_HOUR || hour < QUIET_UNTIL_HOUR; };
 const GAP_MS = 10 * 60 * 1000;
 const CHAT_WAITING_MS = 15 * 60 * 1000;
 const CHECK_EVERY_MS = 60 * 1000;
@@ -35,12 +39,15 @@ function saveJson(file, value) {
 const UNCONFIRMED_FILE = process.env.UNCONFIRMED_FILE || path.join(__dirname, 'unconfirmed-loads.json');
 function unconfirmedProblem(report, now = Date.now()) {
   const loads = Array.isArray(report?.loads) ? report.loads : [];
-  if (!loads.length || now - Number(report.at || 0) > 30 * 60 * 1000) return null;
-  const ids = loads.map(load => load.id).sort();
+  if (now - Number(report?.at || 0) > 30 * 60 * 1000) return null;
+  // Only loads exported in the last day: older ones (pickups long gone) kept every email coming
+  // (2026-11-28: 186 loads, most from 11/12-11/25, emailed every few hours). One email a day.
+  const recent = loads.filter(load => now - (Date.parse(load.exportedAt) || 0) < UNCONFIRMED_RECENT_MS);
+  if (!recent.length) return null;
   return {
-    key: `unconfirmed-${ids.join(',')}`, level: 'bad',
-    title: `${loads.length} load${loads.length === 1 ? '' : 's'} exported 3+ hours ago never reached Landstar`,
-    detail: `${loads.slice(0, 8).map(load => `${load.customer} #${load.id}${load.route ? ` (${load.route})` : ''}`).join('; ')}${loads.length > 8 ? `; and ${loads.length - 8} more` : ''}. In the TMS: Landstar -> Errors, then check Bulk Postings or export them again.`
+    key: `unconfirmed-${new Date(now).toDateString()}`, level: 'bad', resendMs: 24 * 60 * 60 * 1000,
+    title: `${recent.length} load${recent.length === 1 ? '' : 's'} exported 3+ hours ago never reached Landstar`,
+    detail: `${recent.slice(0, 8).map(load => `${load.customer} #${load.id}${load.route ? ` (${load.route})` : ''}`).join('; ')}${recent.length > 8 ? `; and ${recent.length - 8} more` : ''}. In the TMS: Landstar -> Errors, then check Bulk Postings or export them again.`
   };
 }
 
@@ -67,9 +74,12 @@ function planAlerts(problems, state = {}, now = Date.now()) {
   for (const problem of problems) {
     if (!next.seen[problem.key]) next.seen[problem.key] = now;
     if (now - next.seen[problem.key] < LASTS_MS) continue;
-    if (next.sent[problem.key] && now - next.sent[problem.key] < RESEND_MS) continue;
+    if (next.sent[problem.key] && now - next.sent[problem.key] < (problem.resendMs || RESEND_MS)) continue;
     due.push(problem);
   }
+  // Quiet hours (Daniel 2026-11-28: "I don't want to get bombarded"): nothing between 9 PM and
+  // 6 AM; whatever is still wrong goes out at 6 AM.
+  if (isQuietHour(now)) return { send: [], state: next };
   if (!due.length || now - next.lastEmailAt < GAP_MS) return { send: [], state: next };
   for (const problem of due) next.sent[problem.key] = now;
   next.lastEmailAt = now;

@@ -298,6 +298,7 @@ import {
   chatAutoExportAccounts,
   isChatAutoExportAccount,
   isDanielsChatAccount,
+  RXO_AUTO_EXPORT_STOPPED,
   SNB_CHAT_ACCOUNT,
   getSnbChatSheetAccount,
   getChatSheetKey,
@@ -666,6 +667,12 @@ const landstarCityPhrases = [
 // 01580 was rejected 8 times as "Invalid Destination", 2026-11-17 to 11-25).
 const landstarZipFixes = { '01580': '01581' };
 const toLandstarZip = zip => landstarZipFixes[zip] || zip;
+// A Canadian airport stop ("Edmonton International Airport", postal T9E 0V6 near Leduc): Landstar
+// matches the city with the postal code and rejected Edmonton + T9E (2026-11-28 Haz, Anzac -> Edmonton).
+// The export sends the city and that city's own postal code instead.
+const AIRPORT_SUFFIX = /\s+((International|Intl\.?)(\s+Airport)?|Airport)\s*$/i;
+const withoutAirport = name => String(name || '').replace(AIRPORT_SUFFIX, '').trim();
+const isAirportName = name => AIRPORT_SUFFIX.test(String(name || ''));
 function toLandstarCity(value) {
   const city = String(value || '').trim();
   let abbreviated = landstarCityAbbreviations[city.toUpperCase()] || city;
@@ -5047,6 +5054,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [autoExportFor, setAutoExportFor] = useState('');
   const queueAutoExport = account => {
     if (!account) return;
+    // RXO posting stopped by Daniel (src/app/chatAccounts.js): lists import, nothing exports.
+    if (RXO_AUTO_EXPORT_STOPPED && isDanielsChatAccount(account)) return;
     if (!autoExportQueue.includes(account)) autoExportQueue.push(account);
     setAutoExportFor(current => current || autoExportQueue[0]);
   };
@@ -6317,6 +6326,42 @@ export default function App({ sharing = null, userId = null } = {}) {
   // A Google Chat list for an auto-export account was just imported: export its loads (the
   // import selected them). No "export again?" question and no pop-ups; the upload bot then
   // posts them with its usual checks (ATZ already posted, rates on the board).
+  // 🧹 Mass unpost RXO (Daniel 2026-11-28): every RXO posting under this computer's codes comes off
+  // the Landstar board, hand-posted too (protected loads stay); waiting RXO exports are set aside.
+  // The removal bot does it (bot/mass-unpost.js) and the result shows as a notice.
+  const [massUnpostBusy, setMassUnpostBusy] = useState(false);
+  const handleMassUnpostRxo = async () => {
+    if (massUnpostBusy) return;
+    if (!window.confirm('Take ALL your RXO loads off the Landstar board?\n\nHand-posted RXO loads come off too; protected loads stay. Waiting RXO export files are set aside so nothing reposts. This cannot be undone.')) return;
+    setMassUnpostBusy(true);
+    try {
+      const response = await fetch('http://127.0.0.1:47615/mass-unpost', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ customer: 'RXO' })
+      });
+      const reply = await response.json();
+      if (!response.ok) throw new Error(reply.error || 'the bot refused');
+      const job = reply.job || reply.pending;
+      pushNotice(`🧹 Mass unpost RXO ${reply.queued ? 'started' : 'is already running'}: the removal bot takes the loads down in a few minutes.`, 'auto');
+      // Wait for the removal bot's result (up to 30 minutes).
+      for (let check = 0; check < 120; check += 1) {
+        await new Promise(resolve => setTimeout(resolve, 15000));
+        const status = await fetch(BOT_STATUS_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+        const result = status?.massUnpost?.result;
+        if (result && job && Number(result.requestedAt) === Number(job.requestedAt)) {
+          pushNotice(result.error
+            ? `🧹 Mass unpost RXO failed: ${result.error}`
+            : `🧹 Mass unpost RXO done: ${result.removed} of ${result.found} posting(s) removed; still on the board: ${result.stillUp}${result.held ? `; ${result.held} waiting export file(s) set aside in Downloads\landstar-held-rxo` : ''}.`, result.error || result.stillUp ? 'warn' : 'auto');
+          return;
+        }
+      }
+      pushNotice('🧹 Mass unpost RXO: no result after 30 minutes. Check that the removal bot is running.', 'warn');
+    } catch (error) {
+      pushNotice(`🧹 Mass unpost RXO could not start: ${error.message}. Is the Landstar bot running?`, 'warn');
+    } finally {
+      setMassUnpostBusy(false);
+    }
+  };
+
   const handleAutoExport = async () => {
     if (exportGuard.running) return false;
     exportGuard.running = true;
@@ -6502,10 +6547,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       const originCountry = getCountryForRegion(originState);
       const destinationCountry = getCountryForRegion(destinationState);
       const enteredOriginZip = originCountry === 'CA'
-        ? normalizeCanadianPostalCode(ord.origZip)
+        ? (isAirportName(ord.origCity) ? '' : normalizeCanadianPostalCode(ord.origZip))
         : toLandstarZip(String(ord.origZip || '').replace(/\D/g, '').slice(0, 5));
       const enteredDestinationZip = destinationCountry === 'CA'
-        ? normalizeCanadianPostalCode(ord.destZip)
+        ? (isAirportName(ord.destCity) ? '' : normalizeCanadianPostalCode(ord.destZip))
         : toLandstarZip(String(ord.destZip || '').replace(/\D/g, '').slice(0, 5));
       const enteredOriginLocation = originCountry === 'US' && enteredOriginZip.length === 5
         ? lookupZip(enteredOriginZip)
@@ -6516,10 +6561,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       const originLocation = enteredOriginLocation || (originCountry === 'US' ? lookupCityState(ord.origCity, originState) : null);
       const destinationLocation = enteredDestinationLocation || (destinationCountry === 'US' ? lookupCityState(ord.destCity, destinationState) : null);
       const originZip = originCountry === 'CA'
-        ? enteredOriginZip || lookupCanadianPostalCode(ord.origCity, originState)
+        ? enteredOriginZip || lookupCanadianPostalCode(withoutAirport(ord.origCity), originState)
         : originLocation?.zip || (enteredOriginLocation ? enteredOriginZip : '');
       const destinationZip = destinationCountry === 'CA'
-        ? enteredDestinationZip || lookupCanadianPostalCode(ord.destCity, destinationState)
+        ? enteredDestinationZip || lookupCanadianPostalCode(withoutAirport(ord.destCity), destinationState)
         : destinationLocation?.zip || (enteredDestinationLocation ? enteredDestinationZip : '');
       // A ZIP found from the city name means the postal spelling matched, so send that spelling to Landstar.
       // When a ZIP was entered directly, still correct the city to the ZIP's postal spelling when it is
@@ -6534,8 +6579,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       const originPlace = getExportPlace(ord.origCity, originState, enteredOriginLocation);
       const destinationPlace = getExportPlace(ord.destCity, destinationState, enteredDestinationLocation);
       // Canada: the full city name the postal lookup matched ("BURLINGT" -> "BURLINGTON").
-      const originCanadaCity = originCountry === 'CA' && !enteredOriginZip ? findCanadianPlace(ord.origCity, originState)?.city : '';
-      const destinationCanadaCity = destinationCountry === 'CA' && !enteredDestinationZip ? findCanadianPlace(ord.destCity, destinationState)?.city : '';
+      const originCanadaCity = originCountry === 'CA' && !enteredOriginZip ? findCanadianPlace(withoutAirport(ord.origCity), originState)?.city : '';
+      const destinationCanadaCity = destinationCountry === 'CA' && !enteredDestinationZip ? findCanadianPlace(withoutAirport(ord.destCity), destinationState)?.city : '';
       const originCity = toLandstarCity(
         originCanadaCity || (originPlace.fromZip
           ? originPlace.city
@@ -8383,6 +8428,17 @@ export default function App({ sharing = null, userId = null } = {}) {
             >
               🚀 Export to Landstar
             </button>
+            {canStartBotHere() && /^\s*R\s*X\s*O\b/i.test(normalizeCustomerName(selectedBroker || '')) && (
+              <button
+                type="button"
+                onClick={handleMassUnpostRxo}
+                disabled={massUnpostBusy}
+                title="Take ALL your RXO postings off the Landstar board (hand-posted too; protected loads stay). Asks first."
+                className="bg-red-800 hover:bg-red-700 disabled:opacity-50 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
+              >
+                🧹 {massUnpostBusy ? 'Unposting RXO…' : 'Mass unpost RXO'}
+              </button>
+            )}
             {datAvailable && (
               <button
                 type="button"

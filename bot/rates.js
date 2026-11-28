@@ -54,7 +54,7 @@ async function main() {
           await sleep(5000);
           continue;
         }
-        const response = await fetch('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(3000) });
+        const response = await fetch('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(10000) });
         if (!response.ok || !dedicatedRatesReady(await response.json())) {
           setStatus('blocked', 'Waiting for posting and helper workers to restart in dedicated-rate mode');
           await sleep(5000);

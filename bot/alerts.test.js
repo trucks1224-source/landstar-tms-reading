@@ -2,7 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { planAlerts, buildAlertEmail, chatWaitingProblem, unconfirmedProblem, LASTS_MS, GAP_MS, RESEND_MS } = require('./alerts');
 
-const NOW = Date.parse('2026-11-27T20:00:00');
+// 8 AM: the reminder 4 hours later still falls outside the quiet hours (9 PM - 6 AM).
+const NOW = Date.parse('2026-11-27T08:00:00');
 const stuck = { key: 'chat-stuck-1', level: 'bad', title: "Google Chat bot can't read the chats (failing for 12 min)", detail: 'Look at the Chat bot window.' };
 const signIn = { key: 'upload-signin-2', level: 'bad', title: 'Upload bot needs the Landstar sign-in', detail: '' };
 
@@ -46,12 +47,31 @@ test('chat files waiting over 15 minutes are one problem', () => {
 
 test('loads the TMS marks NOT CONFIRMED are one problem; a stale report is ignored', () => {
   const report = { at: NOW - 60000, loads: [
-    { customer: 'R X O 2429200 - VAN', id: '24780975', route: 'GLENDALE, AZ -> ALBANY, OR' },
-    { customer: 'Para 1522166 - HAZ', id: '2291338', route: '' }
+    { customer: 'R X O 2429200 - VAN', id: '24780975', route: 'GLENDALE, AZ -> ALBANY, OR', exportedAt: new Date(NOW - 4 * 3600000).toISOString() },
+    { customer: 'Para 1522166 - HAZ', id: '2291338', route: '', exportedAt: new Date(NOW - 5 * 3600000).toISOString() },
+    { customer: 'R X O 2429200 - REEFER', id: '111', route: '', exportedAt: new Date(NOW - 5 * 24 * 3600000).toISOString() }
   ] };
   const problem = unconfirmedProblem(report, NOW);
   assert.equal(problem.title, '2 loads exported 3+ hours ago never reached Landstar');
   assert.match(problem.detail, /R X O 2429200 - VAN #24780975 \(GLENDALE, AZ -> ALBANY, OR\)/);
   assert.equal(unconfirmedProblem({ ...report, at: NOW - 31 * 60000 }, NOW), null, 'the TMS tab stopped reporting');
   assert.equal(unconfirmedProblem({ at: NOW, loads: [] }, NOW), null);
+});
+
+test('NOT CONFIRMED: only loads exported in the last day, one email a day', () => {
+  const old = { at: NOW, loads: [{ customer: 'R X O 2429200 - REEFER', id: '111', exportedAt: new Date(NOW - 3 * 24 * 3600000).toISOString() }] };
+  assert.equal(unconfirmedProblem(old, NOW), null, 'old exports no longer email');
+  const fresh = { at: NOW, loads: [{ customer: 'R X O 2429200 - VAN', id: '1', exportedAt: new Date(NOW - 4 * 3600000).toISOString() }] };
+  const more = { at: NOW, loads: [...fresh.loads, { customer: 'R X O 2429200 - VAN', id: '2', exportedAt: new Date(NOW - 4 * 3600000).toISOString() }] };
+  assert.equal(unconfirmedProblem(fresh, NOW).key, unconfirmedProblem(more, NOW).key, 'a changed list is the same email that day');
+  assert.equal(unconfirmedProblem(fresh, NOW).resendMs, 24 * 3600000);
+});
+
+test('no emails between 9 PM and 6 AM; they go out at 6 AM', () => {
+  const night = Date.parse('2026-11-27T23:00:00');
+  let { send, state } = planAlerts([stuck], {}, night);
+  ({ send, state } = planAlerts([stuck], state, night + LASTS_MS));
+  assert.deepEqual(send, [], 'quiet at night');
+  ({ send } = planAlerts([stuck], state, Date.parse('2026-11-28T06:00:00')));
+  assert.deepEqual(send.map(problem => problem.key), ['chat-stuck-1'], 'sent in the morning');
 });

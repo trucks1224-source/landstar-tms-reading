@@ -93,7 +93,7 @@ export {
   preservesImportedLoadStatus, getReimportedLoadStatus, getPendingDriverStatusReply, getEmailPostingCode, getRxoEmailPostingCodes, isValidPostingCode, describeRateWorker, hasPickupDayStarted, getCitySuggestions, applyLocationInput,
   keepPreviouslyExportedLoadsOpen, markDifferentScheduleLoadsEnt,
   countPreviouslyExportedLoads, createLaneDayKey, replaceImportedCustomerLoads,
-  parseScreenshotLines, correctCitiesFromZip, getLandstarCity, toLandstarCity, toLandstarZip,
+  parseScreenshotLines, correctCitiesFromZip, getLandstarCity, toLandstarCity, toLandstarZip, withoutAirport, isAirportName,
   normalizeCanadianPostalCode, getCountryForRegion, lookupCanadianPostalCode,
   createLaneRateKey, getSavedLaneRate, getFixedLaneRate, findCanadianPlace, getCarrierMc, parseCityGridScreenshotText, isCityGridScreenshot, applyAmeriLoadDefaults, isAmeriMenardsLoad, getTruckPay, buildDatPosting, getDatEquipment, isAmeriCustomer, getLandstarBrokerable, getLandstarCarrierAmount, getLandstarCarrierLoadAlerts, getEquipmentDescription, normalizeEquipmentCode, isSkippableEquipment,
   getLandstarEquipmentCode, getLandstarEquipment2, getLandstarExportEquipment2, getLoadCardRoute, getLoadCardDates, getChatSheetKey, getChatSheetAccount, rememberChatSheetAccount, getChatInboxChoices, isChatAutoExportAccount, isDanielsChatAccount, addMissingPhalanxHeader, noticeLevel, getLoadCardFacts, getLoadUrgency, isFlatbedOnlyPhalanx, isFlatbedLoad, getCustomerRules, getLandstarCommodity, getLandstarCommodityValue, isTeamEquipment, isTeamLoad, getRatePerMile, hasLoadRate, isHazmatLoad, isTankerLoad, getLoadCommodity, voteNtgLoadNumber, isFlatbedEquipment,
@@ -1009,6 +1009,12 @@ test('Landstar city names are capped at 18 characters with known abbreviations',
   // Westborough, MA 01580 is a business-only ZIP Landstar does not know; 01581 is the town's.
   assert.equal(policy.toLandstarZip('01580'), '01581');
   assert.equal(policy.toLandstarZip('77001'), '77001');
+  // A Canadian airport stop gets the city's own postal code (T9E 0V6 is near Leduc; Landstar
+  // rejected Edmonton + T9E, 2026-11-28).
+  assert.equal(policy.isAirportName('Edmonton International Airport'), true);
+  assert.equal(policy.isAirportName('Edmonton'), false);
+  assert.equal(policy.withoutAirport('EDMONTON INTERNATIONAL AIRPORT'), 'EDMONTON');
+  assert.match(String(policy.lookupCanadianPostalCode('Edmonton', 'AB')), /^T[56]/, "Edmonton's own postal code");
 });
 
 test('ZIP city verification still fills missing cities and fixes close OCR errors', () => {

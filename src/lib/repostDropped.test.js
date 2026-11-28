@@ -16,12 +16,15 @@ test('only open loads that fell off, with a Landstar #, future pickup, allowed a
 
 test('canceled or expired: exported again; booked on Landstar: flagged, never reposted; unclear: left alone', () => {
   const map = { 'Para 1522166 - HAZ': [off('1'), off('2'), off('3')] };
-  const results = { 191: { verdict: 'repost', status: 'Cancelled', at: now }, 192: { verdict: 'booked', status: 'Promoted', at: now }, 193: { verdict: 'unknown', status: '', at: now } };
+  const results = { 191: { verdict: 'repost', status: 'Cancelled', at: now }, 192: { verdict: 'booked', status: 'Promoted', freightBill: '5805226', at: now }, 193: { verdict: 'unknown', status: '', at: now } };
   const { orders, toExport, booked } = applyRepostResults(map, results, now);
   assert.deepEqual(toExport, { 'Para 1522166 - HAZ': ['1'] });
   assert.equal(orders['Para 1522166 - HAZ'][0].landstarExportedAt, undefined, 'posted marks cleared so it exports again');
   assert.deepEqual(booked.map(item => item.id), ['2']);
   assert.equal(orders['Para 1522166 - HAZ'][1].landstarBookedElsewhere.status, 'Promoted');
+  assert.equal(orders['Para 1522166 - HAZ'][1].status, 'BOOKED', 'booked on Landstar: booked in the TMS too');
+  assert.equal(orders['Para 1522166 - HAZ'][1].landstarFreightBill, '5805226');
+  assert.match(orders['Para 1522166 - HAZ'][1].notes, /FB 5805226\)\. Add the truck and driver\./);
   assert.ok(orders['Para 1522166 - HAZ'][2].repostCheckedAt, 'unclear: only stamped as asked');
   assert.deepEqual(applyRepostResults(orders, results, now).toExport, {}, 'the same answer is not used twice');
 });

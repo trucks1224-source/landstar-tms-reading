@@ -51,9 +51,16 @@ export function applyRepostResults(customerOrdersMap, results, now = Date.now())
         const { landstarExportedAt, landstarConfirmedAt, landstarOffBoardAt, landstarLoadId, ...rest } = load;
         return { ...rest, repostCheckedAt: stamp };
       }
+      // Booked on Landstar (Daniel 2026-11-28): marked BOOKED here too, with Landstar's freight bill.
       if (result.verdict === 'booked') {
-        booked.push({ customer, id: String(load.id), landstarLoadId: String(load.landstarLoadId), status: result.status || '' });
-        return { ...load, repostCheckedAt: stamp, landstarBookedElsewhere: { status: result.status || '', at: stamp } };
+        const freightBill = String(result.freightBill || '');
+        booked.push({ customer, id: String(load.id), landstarLoadId: String(load.landstarLoadId), status: result.status || '', freightBill });
+        const note = `Booked on Landstar (${result.status || 'booked'}, Landstar #${load.landstarLoadId}${freightBill ? `, FB ${freightBill}` : ''}). Add the truck and driver.`;
+        return {
+          ...load, repostCheckedAt: stamp, status: 'BOOKED', tag: 'BOOKED', bookedAt: load.bookedAt || stamp,
+          landstarBookedElsewhere: { status: result.status || '', at: stamp }, ...(freightBill ? { landstarFreightBill: freightBill } : {}),
+          notes: [load.notes, note].filter(Boolean).join('\n')
+        };
       }
       return { ...load, repostCheckedAt: stamp };
     });

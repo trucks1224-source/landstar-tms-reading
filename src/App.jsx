@@ -5625,7 +5625,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (applied.orders !== paramountLatest.map) {
           setCustomerOrdersMap(prev => applyRepostResults(prev, results).orders);
           for (const item of applied.booked) {
-            pushNotice(`📋 Load ${item.id} (${item.customer}) left Landstar because it was booked there (status "${item.status}", Landstar #${item.landstarLoadId}). It was not reposted; mark it booked if it is yours.`, 'warn');
+            pushNotice(`✅ Load ${item.id} (${item.customer}) was booked on Landstar (Landstar #${item.landstarLoadId}${item.freightBill ? `, FB ${item.freightBill}` : ''}): marked BOOKED. Add the truck and driver.`, 'auto');
           }
           for (const [account, ids] of Object.entries(applied.toExport)) {
             pushNotice(`🔁 ${ids.length} load(s) in ${account} fell off Landstar (canceled or expired) and are being posted again.`, 'auto');

@@ -29,7 +29,10 @@ function judgePosting(httpStatus, record) {
     if (/status/i.test(key || '') && typeof value === 'string' && value.trim()) statuses.push(value.trim());
   })(record, '');
   const status = statuses[0] || '';
-  if (statuses.some(s => /promot|assign|cover|book|dispatch|tender|accept/i.test(s))) return { verdict: 'booked', status };
+  // Booked: Landstar's record has no truck, but it carries the freight bill (Daniel 2026-11-28:
+  // the TMS marks the load BOOKED by itself).
+  const freightBill = String(record?.data?.reservedFreightBillNumber || '').trim();
+  if (statuses.some(s => /promot|assign|cover|book|dispatch|tender|accept/i.test(s))) return { verdict: 'booked', status, ...(freightBill ? { freightBill } : {}) };
   if (statuses.some(s => /^avail/i.test(s))) return { verdict: 'unknown', status }; // still live: the board read will catch it
   if (statuses.some(s => /cancel|expir|delet|inactive|withdraw|remov|void/i.test(s))) return { verdict: 'repost', status };
   return { verdict: 'unknown', status };

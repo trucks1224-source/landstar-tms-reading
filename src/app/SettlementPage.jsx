@@ -41,7 +41,7 @@ function IvanSettlementCard({ settlement, settlements = [], saved, onSendIvan })
           <div className="text-xs text-gray-400 mt-2">To {draft.to} · {draft.subject}</div>
           <label className="block text-xs text-gray-300 mt-2" htmlFor="ivan-note">Your message to Ivan (optional, replaces the first line)</label>
           <textarea id="ivan-note" value={note} onChange={event => setNote(event.target.value)} rows={2}
-            placeholder={`Here is your SNB settlement for the week, from Jorge's ${day(settlement.date)} settlement.`}
+            placeholder="Here is your SNB settlement for the week."
             className="w-full mt-1 bg-[#0b132b] border border-[#1c2541] rounded-lg p-2 text-white text-sm" />
           <iframe title="Ivan's settlement preview" srcDoc={draft.html} sandbox=""
             className="w-full mt-2 rounded-lg border border-[#1c2541] bg-[#05070f]" style={{ height: 520 }} />

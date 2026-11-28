@@ -261,11 +261,13 @@ export function buildIvanSettlement(settlement, { code = 'SNB', note = '', unpai
   const net = Math.round((yours - dat.amount) * 100) / 100;
   const subject = `${code} Settlement Statement · ${longDay(date)}`;
   const cleanNote = String(note || '').trim();
+  // From Daniel (Daniel 2026-11-28: never say it comes from Jorge).
+  const intro = `Here is your ${code} settlement for the week of ${longDay(date)}.`;
 
   // Plain-text copy.
   const lines = [
     `${code} SETTLEMENT STATEMENT · ${longDay(date)}`, 'Broski Transportation & Logistics', '',
-    'Hi Ivan,', '', cleanNote || `Here is your ${code} settlement for the week, from Jorge's ${shortDay(date)} settlement.`, '',
+    'Hi Ivan,', '', cleanNote || intro, '',
     `Gross revenue: ${money(total.gross)}`, `Commission revenue: ${money(total.commissionRevenue)}`, `Your 5%: ${money(yours)}`,
     ...(dat.amount ? [`DAT subscription (${dat.month}): -${money(dat.amount)}`] : []), `NET PAY: ${money(net)}`, '',
     `PAID THIS WEEK (${paid.length})`,
@@ -314,7 +316,7 @@ export function buildIvanSettlement(settlement, { code = 'SNB', note = '', unpai
       <div style="font:14px ${C.font};color:${C.dim};margin-top:4px;">Week of ${escapeHtml(longDay(date))} · Prepared for Ivan Lopez</div>
     </td></tr>
     <tr><td style="padding:20px 24px 4px;font:15px/1.6 ${C.font};color:${C.text};">
-      Hi Ivan,<br>${escapeHtml(cleanNote || `Here is your ${code} settlement for the week, from Jorge's ${shortDay(date)} settlement.`).replace(/\n/g, '<br>')}
+      Hi Ivan,<br>${escapeHtml(cleanNote || intro).replace(/\n/g, '<br>')}
     </td></tr>
     <tr><td style="padding:10px 18px 0;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>

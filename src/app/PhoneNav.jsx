@@ -9,11 +9,13 @@ const scrollTo = selector => {
 };
 
 // onCalls (Daniel only): 📞 Calls and offers, with a badge for new ones.
-export default function PhoneNav({ view, onLoads, onBilling, onSettings, hasOpenLoad, onCalls = null, callCount = 0 }) {
+// onTalk (Daniel only): 🎤 talk to the TMS (src/app/AssistantPanel.jsx).
+export default function PhoneNav({ view, onLoads, onBilling, onSettings, hasOpenLoad, onCalls = null, callCount = 0, onTalk = null }) {
   const items = [
     { key: 'loads', icon: '📋', label: 'Loads', active: view === 'loads', run: () => { onLoads(); scrollTo('.tms-sidebar'); } },
     { key: 'details', icon: '📄', label: 'Details', active: false, disabled: !hasOpenLoad, run: () => { onLoads(); scrollTo('.tms-workspace'); } },
     ...(onCalls ? [{ key: 'calls', icon: '📞', label: callCount ? `Calls (${callCount})` : 'Calls', active: false, badge: callCount > 0, run: onCalls }] : []),
+    ...(onTalk ? [{ key: 'talk', icon: '🎤', label: 'Talk', active: false, run: onTalk }] : []),
     { key: 'billing', icon: '💵', label: 'Billing', active: view === 'booked' || view === 'report', run: () => { onBilling(); scrollTo('.tms-workspace'); } },
     { key: 'settings', icon: '⚙', label: 'Settings', active: false, run: onSettings }
   ];

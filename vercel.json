@@ -21,6 +21,9 @@
     },
     "api/voice.js": {
       "maxDuration": 20
+    },
+    "api/assistant.js": {
+      "maxDuration": 30
     }
   }
 }

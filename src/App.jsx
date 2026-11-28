@@ -206,6 +206,8 @@ import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
+import AssistantPanel from './app/AssistantPanel.jsx';
+import { applyAssistantAction } from './lib/assistantActions.js';
 import CallsPanel from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { offerChatKind, offerRate, buildOfferMessage } from './lib/offers.js';
@@ -7644,6 +7646,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   // never a rate. Daniel approves a driver on a load's lane history (src/app/LaneHistoryNote.jsx).
   const laneTextDriversRef = useRef({});
   laneTextDriversRef.current = profile.laneTextDrivers || {};
+  // 🎤 Talk to the TMS (src/app/AssistantPanel.jsx), Daniel only.
+  const [showAssistant, setShowAssistant] = useState(false);
   const saveLaneTextDriver = (phone, name, on) => {
     const drivers = { ...(profile.laneTextDrivers || {}) };
     if (on) drivers[phone] = name || ''; else delete drivers[phone];
@@ -7778,7 +7782,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       <TruckLights />
       {/* 📱 Phone menu bar (src/app/PhoneNav.jsx; hidden on computers). */}
       <PhoneNav view={view} hasOpenLoad={Boolean(selectedOrder)} onLoads={() => setView('loads')} onBilling={() => setView('booked')} onSettings={openProfileSettings}
-        onCalls={canSeeCalls ? () => setShowCalls(true) : null} callCount={newCallCount} />
+        onCalls={canSeeCalls ? () => setShowCalls(true) : null} callCount={newCallCount}
+        onTalk={canSeeCalls ? () => setShowAssistant(true) : null} />
       {/* Left Sidebar - Order List */}
       <div className="tms-sidebar w-full md:w-96 border-b md:border-b-0 md:border-r border-[#1c2541] flex flex-col">
         <div className="tms-sidebar-header p-3 border-b border-[#1c2541]">
@@ -8710,6 +8715,31 @@ export default function App({ sharing = null, userId = null } = {}) {
               >
                 📞 Calls{newCallCount ? ` (${newCallCount} new)` : ''}
               </button>
+            )}
+            {canSeeCalls && (
+              <button
+                type="button"
+                onClick={() => setShowAssistant(true)}
+                title="Ask the TMS by voice or typing; changes wait for your tap"
+                className="text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal bg-violet-700 hover:bg-violet-600"
+              >
+                🎤 Talk
+              </button>
+            )}
+            {showAssistant && (
+              <AssistantPanel
+                supabase={supabase}
+                siteUrl={publicSiteUrl}
+                customerOrdersMap={customerOrdersMap}
+                onClose={() => setShowAssistant(false)}
+                onOpenLoad={(customer, load) => { setShowAssistant(false); handleSelectSearchResult(customer, load); }}
+                onApply={action => {
+                  const result = applyAssistantAction(customerOrdersMap, action);
+                  if (result.error) return result.error;
+                  setCustomerOrdersMap(prev => applyAssistantAction(prev, action).orders || prev);
+                  return '';
+                }}
+              />
             )}
             {showCalls && (
               <CallsPanel

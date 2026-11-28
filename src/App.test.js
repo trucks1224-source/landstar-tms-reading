@@ -33,6 +33,7 @@ import * as boardPostings from './lib/boardPostings.js';
 import * as repostDropped from './lib/repostDropped.js';
 import * as laneHistory from './lib/laneHistory.js';
 import * as laneTexts from './lib/laneTexts.js';
+import * as assistantActions from './lib/assistantActions.js';
 import * as aiScreenshot from './lib/aiScreenshot.js';
 import zipcodes from 'zipcodes';
 import automationPolicy from '../bot/automation-policy.json' with { type: 'json' };
@@ -165,6 +166,7 @@ const context = {
       if (name === './lib/repostDropped.js') return repostDropped;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
+      if (name === './lib/assistantActions.js') return assistantActions;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
     if (name === './lib/emailWorker.js') return emailWorker;
     if (['react', 'xlsx', './lib/supabase', './Prospects.jsx', './ChOffers.jsx', './TodayPanel.jsx', './LoadTable.jsx'].includes(name)) return {};
@@ -1694,6 +1696,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/repostDropped.js') return repostDropped;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
+      if (name === './lib/assistantActions.js') return assistantActions;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
       if (name === './lib/emailWorker.js') return extraContext.emailWorkerModule || emailWorker;
       if (name === '../bot/automation-policy.json') return automationPolicy;
@@ -1929,6 +1932,7 @@ function createSyncContext(storage) {
       if (name === './lib/repostDropped.js') return repostDropped;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
+      if (name === './lib/assistantActions.js') return assistantActions;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
       if (name === './lib/emailWorker.js') return emailWorker;
       if (['react', 'xlsx', './lib/supabase', './Prospects.jsx', './ChOffers.jsx', './TodayPanel.jsx', './LoadTable.jsx'].includes(name)) return {};

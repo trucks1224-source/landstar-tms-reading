@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { getServiceClient } from './_lib/server.js';
 import { greeting, nextCallTurn } from './_lib/callAgent.js';
-import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad } from './_lib/driverText.js';
+import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall } from './_lib/driverText.js';
 import { dueCheckins, checkinText, isUrgentText, loadKey } from './_lib/checkins.js';
 
 // 📞 The AI phone line (Daniel 2026-11-28): calls Daniel misses forward to a Twilio number, Twilio
@@ -81,7 +81,12 @@ export async function processVoice({ params, url, signature }, { getClient = get
   let turn;
   try {
     if (!process.env.ANTHROPIC_API_KEY) throw new Error('no AI key');
-    ({ turn } = await agent(withCaller, { from, known, turns: withCaller.filter(line => line.who === 'caller').length }));
+    // A driver who already named a lane: the open loads on Landstar that fit, for the AI to mention.
+    let matches = [];
+    if (Array.isArray(lead?.lanes) && lead.lanes.length) {
+      try { matches = laneMatchesForCall(lead.lanes, await loadOrders(db)); } catch { matches = []; }
+    }
+    ({ turn } = await agent(withCaller, { from, known, matches, turns: withCaller.filter(line => line.who === 'caller').length }));
   } catch (error) {
     console.error('Call helper failed:', error?.message || error);
     turn = { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true, summary: speech ? `Said: ${speech}` : 'Call ended early' };

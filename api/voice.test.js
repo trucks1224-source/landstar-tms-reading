@@ -165,6 +165,32 @@ test('a driver on a booked load is greeted by name; an urgent issue is saved wit
   }
 });
 
+test('once a driver names a lane, the AI is told the matching loads on Landstar (no rates)', async () => {
+  const saved = { token: process.env.TWILIO_AUTH_TOKEN, key: process.env.ANTHROPIC_API_KEY, forward: process.env.FORWARD_TO_NUMBER };
+  process.env.TWILIO_AUTH_TOKEN = TOKEN;
+  process.env.ANTHROPIC_API_KEY = 'test';
+  delete process.env.FORWARD_TO_NUMBER;
+  try {
+    const db = fakeDb();
+    db.rows.set('CA20', { call_sid: 'CA20', transcript: [{ who: 'agent', text: 'Hi' }, { who: 'caller', text: 'Laredo to Jersey' }],
+      lanes: [{ origin: 'Laredo, TX', destination: 'New Jersey', available: '', equipment: '' }] });
+    const loadOrders = async () => ({ 'R X O 2429200 - VAN': [
+      { id: '24808328', landstarLoadId: '191163714', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'EDISON', destSt: 'NJ', pickupTime: '12/01/2026 0800', eCode: 'V', rateInput: '3500' },
+      { id: '24800000', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'NEWARK', destSt: 'NJ', pickupTime: '12/02/2026 0800' }
+    ] });
+    let given = null;
+    const agent = async (transcript, options) => { given = options.matches; return { turn: { reply: 'I have a Laredo to Edison load picking up 12/01, Landstar 191163714. Want it?', done: false } }; };
+    await processVoice(signed({ CallSid: 'CA20', From: '+1', SpeechResult: 'Dry van, empty tomorrow' }), { getClient: () => db, loadOrders, agent });
+    assert.deepEqual(given, [{ landstarLoadId: '191163714', lane: 'Laredo, TX to Edison, NJ', pickupDay: '12/01', equipment: 'V' }], 'only loads live on Landstar, no rate');
+    const { matchesText } = await import('./_lib/callAgent.js');
+    assert.doesNotMatch(matchesText(given), /3500|\$/);
+  } finally {
+    for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});
+
 test('what the caller hears is safe XML', () => {
   assert.match(twiml('A & B <test>', { done: true }), /A &amp; B &lt;test&gt;/);
 });

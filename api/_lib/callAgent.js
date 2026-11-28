@@ -53,6 +53,7 @@ const SYSTEM = [
   '(2) asking about a specific load number: get the load number (drivers usually give the Landstar load number from the board) and the rate they want;',
   '(3) a problem on a load they are hauling (breakdown, accident, running late, shipper or receiver will not load or unload, wrong address, detention, lumper or extra charges, paperwork, pay): find out which load, what happened, where they are now, whether they are safe and the truck can move (for a breakdown or accident ask if they are safe first), the new ETA, and any charges with amounts.',
   'If you are told below which load this caller is hauling, use it: greet them by name and confirm it instead of asking for the load number.',
+  'If you are given matching open loads below, tell a driver looking for a lane about one or two of them in plain words: the lane, the pickup day and the Landstar load number (say the digits clearly). Never say a rate for them. If the driver wants one, ask what rate they want for it and record it as an offer on that Landstar load number.',
   'Ask one short question at a time, in plain friendly words, like a dispatcher would. Keep every reply under 30 words; this is a phone call.',
   'Never agree to a rate, a charge or any money, never book or promise a load, never quote or guess a rate, and never tell a driver to do something unsafe. If asked, say Daniel will call them back right away.',
   'If someone is hurt or in danger, tell them to call 911 first.',
@@ -77,7 +78,13 @@ const knownText = known => (known?.loadId
   : 'This caller is not on any of Daniel\'s booked loads.');
 
 // transcript: [{ who: 'caller' | 'agent', text }] -> { status, turn }.
-export async function nextCallTurn(transcript, { from = '', turns = 0, known = null, client = null } = {}) {
+// matches: open loads that fit the lane asked so far ({ landstarLoadId, lane, pickupDay, equipment }).
+export function matchesText(matches) {
+  if (!matches?.length) return '';
+  return `\nMatching open loads you may tell the caller about (no rates): ${matches.map(item => `Landstar load ${item.landstarLoadId}: ${item.lane}${item.pickupDay ? `, picks up ${item.pickupDay}` : ''}${item.equipment ? `, ${item.equipment}` : ''}`).join('; ')}.`;
+}
+
+export async function nextCallTurn(transcript, { from = '', turns = 0, known = null, matches = [], client = null } = {}) {
   if (turns >= MAX_TURNS) {
     return { status: 200, turn: { reply: 'Thanks, I have your info. Daniel will call you back shortly. Bye now.', done: true } };
   }
@@ -89,7 +96,7 @@ export async function nextCallTurn(transcript, { from = '', turns = 0, known = n
     max_tokens: 1500,
     system: SYSTEM,
     output_config: { format: betaZodOutputFormat(CallTurn) },
-    messages: [{ role: 'user', content: `Caller ID: ${from || 'unknown'}\n${knownText(known)}\n\nThe call so far:\n${lines}\n\nYour next reply and what you have learned.` }]
+    messages: [{ role: 'user', content: `Caller ID: ${from || 'unknown'}\n${knownText(known)}${matchesText(matches)}\n\nThe call so far:\n${lines}\n\nYour next reply and what you have learned.` }]
   });
   if (response.stop_reason === 'refusal' || !response.parsed_output) {
     return { status: 422, turn: { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true } };

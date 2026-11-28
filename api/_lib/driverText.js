@@ -10,10 +10,37 @@ const title = text => String(text || '').toLowerCase().replace(/\b\w/g, char => 
 const pickupDay = load => String(load?.pickupTime || '').match(/^(\d{1,2}\/\d{1,2})/)?.[1] || '';
 
 // Daniel's loads (his TMS saves them in app_data).
-export async function loadOwnerOrders(db) {
+// Kept for a minute, so a call does not reload every load on each thing the driver says.
+const ORDERS_CACHE_MS = 60 * 1000;
+let ordersCache = { at: 0, value: null };
+export async function loadOwnerOrders(db, now = Date.now()) {
   if (!db) return {};
+  if (ordersCache.value && now - ordersCache.at < ORDERS_CACHE_MS) return ordersCache.value;
   const { data } = await db.from('app_data').select('value').eq('key', 'landstar_customerOrdersMap').eq('user_id', TMS_OWNER_ID).maybeSingle();
-  try { return JSON.parse(data?.value || '{}') || {}; } catch { return {}; }
+  let value = {};
+  try { value = JSON.parse(data?.value || '{}') || {}; } catch { value = {}; }
+  ordersCache = { at: now, value };
+  return value;
+}
+
+// Open loads live on Landstar that fit the lanes a caller asked for, for the AI to mention on the
+// call (Daniel 2026-11-28): Landstar #, lane, pickup day, equipment; never a rate. At most `limit`.
+export function laneMatchesForCall(lanes, customerOrdersMap, limit = 3) {
+  const seen = new Set();
+  const out = [];
+  for (const lane of lanes || []) {
+    for (const { load } of matchLaneToLoads(lane, customerOrdersMap, 6)) {
+      if (!load.landstarLoadId || load.landstarOffBoardAt || seen.has(load.landstarLoadId) || out.length >= limit) continue;
+      seen.add(load.landstarLoadId);
+      out.push({
+        landstarLoadId: String(load.landstarLoadId),
+        lane: `${title(load.origCity)}, ${load.origSt} to ${title(load.destCity)}, ${load.destSt}`,
+        pickupDay: pickupDay(load),
+        equipment: String(load.eCode || '').trim()
+      });
+    }
+  }
+  return out;
 }
 
 // lanes -> the text, or '' when no open load fits.

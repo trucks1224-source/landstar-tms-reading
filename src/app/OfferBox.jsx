@@ -10,8 +10,8 @@ const stateText = { queued: 'waiting for the chat bot', sent: 'sent', check: 'se
 
 // prefillRate: from 📞 Calls -> Prepare offer (the driver's rate from the call); the box opens with
 // it filled in, and nothing is sent until Daniel taps Send.
-export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER_MARGIN, onSend, prefillRate = '' }) {
-  const [open, setOpen] = useState(Boolean(prefillRate));
+export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER_MARGIN, onSend, prefillRate = '', startOpen = false }) {
+  const [open, setOpen] = useState(Boolean(prefillRate) || startOpen);
   const [driverRate, setDriverRate] = useState(String(prefillRate || ''));
   const [margin, setMargin] = useState(String(defaultMargin));
   const [eta, setEta] = useState('');

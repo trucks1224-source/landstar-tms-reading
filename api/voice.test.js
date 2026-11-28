@@ -168,3 +168,56 @@ test('a driver on a booked load is greeted by name; an urgent issue is saved wit
 test('what the caller hears is safe XML', () => {
   assert.match(twiml('A & B <test>', { done: true }), /A &amp; B &lt;test&gt;/);
 });
+
+test('morning check-ins: only Vercel\'s timer may start them; each driver on the road gets one text', async () => {
+  const { processCheckins } = await import('./voice.js');
+  const saved = { secret: process.env.CRON_SECRET, from: process.env.TWILIO_FROM_NUMBER, sid: process.env.TWILIO_ACCOUNT_SID };
+  process.env.CRON_SECRET = 'cron';
+  process.env.TWILIO_FROM_NUMBER = '+15555550199';
+  process.env.TWILIO_ACCOUNT_SID = 'AC1';
+  try {
+    const rows = new Map();
+    const db = { from: () => ({
+      select: () => ({ eq: (_, key) => ({ maybeSingle: async () => ({ data: rows.get(key) || null }) }) }),
+      upsert: async row => { rows.set(row.key, row); return {}; }
+    }) };
+    const loadOrders = async () => ({ 'R X O 2429200 - Panels': [{ id: '24763776', status: 'BOOKED', driver: 'Rodney', driverPhone: '5555550100', pickupTime: '11/28/2026 0800', deliveryTime: '11/30/2026 1500' }] });
+    const texts = [];
+    const text = async message => { texts.push(message); return { sent: true }; };
+    const now = new Date(2026, 10, 29, 8, 0);
+    assert.equal((await processCheckins({ authorization: 'Bearer nope' }, { getClient: () => db, loadOrders, text, now })).status, 401);
+    const first = await processCheckins({ authorization: 'Bearer cron' }, { getClient: () => db, loadOrders, text, now });
+    assert.equal(first.body.sent, 1);
+    assert.equal(texts[0].to, '+15555550100');
+    assert.match(texts[0].body, /location and ETA/);
+    const again = await processCheckins({ authorization: 'Bearer cron' }, { getClient: () => db, loadOrders, text, now });
+    assert.equal(again.body.sent, 0, 'once a day');
+  } finally {
+    for (const [name, value] of [['CRON_SECRET', saved.secret], ['TWILIO_FROM_NUMBER', saved.from], ['TWILIO_ACCOUNT_SID', saved.sid]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});
+
+test("a driver's text reply is saved for the load note; urgent words are flagged", async () => {
+  const { processSms } = await import('./voice.js');
+  const saved = process.env.TWILIO_AUTH_TOKEN;
+  process.env.TWILIO_AUTH_TOKEN = TOKEN;
+  try {
+    const db = fakeDb();
+    const url = `${URL}?mode=sms`;
+    const params = { MessageSid: 'SM1', From: '+15555550100', Body: 'Broke down near Memphis, waiting on tow' };
+    const loadOrders = async () => ({ A: [{ id: '9', status: 'BOOKED', driver: 'Rodney', driverPhone: '5555550100', landstarLoadId: '191000777' }] });
+    const reply = await processSms({ params, url, signature: twilioSignature(TOKEN, url, params) }, { getClient: () => db, loadOrders });
+    assert.match(reply.xml, /Thanks, got it/);
+    const row = db.rows.get('SM1');
+    assert.equal(row.call_type, 'text');
+    assert.equal(row.urgent, true);
+    assert.equal(row.known_load.loadId, '9');
+    assert.equal(row.issue.loadId, '191000777');
+    const forged = await processSms({ params, url, signature: 'nope' }, { getClient: () => db, loadOrders });
+    assert.equal(forged.status, 403);
+  } finally {
+    if (saved === undefined) delete process.env.TWILIO_AUTH_TOKEN; else process.env.TWILIO_AUTH_TOKEN = saved;
+  }
+});

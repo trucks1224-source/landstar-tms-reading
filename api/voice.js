@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getServiceClient } from './_lib/server.js';
 import { greeting, nextCallTurn } from './_lib/callAgent.js';
 import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad } from './_lib/driverText.js';
+import { dueCheckins, checkinText, isUrgentText, loadKey } from './_lib/checkins.js';
 
 // 📞 The AI phone line (Daniel 2026-11-28): calls Daniel misses forward to a Twilio number, Twilio
 // calls this webhook, and the AI (api/_lib/callAgent.js) asks the driver for the lane they want,
@@ -112,16 +113,83 @@ export async function processVoice({ params, url, signature }, { getClient = get
   return { status: 200, xml: twiml(turn.reply, { done: turn.done }) };
 }
 
+// 📱 Morning check-ins (GET /api/voice?mode=checkin, Vercel's daily timer with CRON_SECRET): each
+// driver on the road gets one text asking for location and ETA (api/_lib/checkins.js).
+export async function processCheckins({ authorization }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, text = sendSms, now = new Date() } = {}) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || authorization !== `Bearer ${secret}`) return { status: 401, body: { error: 'Not allowed.' } };
+  const from = process.env.TWILIO_FROM_NUMBER;
+  if (!from || !process.env.TWILIO_ACCOUNT_SID) return { status: 200, body: { sent: 0, note: 'Texting is not set up (TWILIO_FROM_NUMBER, TWILIO_ACCOUNT_SID).' } };
+  const db = getClient();
+  if (!db) return { status: 503, body: { error: 'No database.' } };
+  const { data } = await db.from('team_data').select('value').eq('key', 'checkinSent').maybeSingle();
+  let sent = {};
+  try { sent = JSON.parse(data?.value || '{}') || {}; } catch { sent = {}; }
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString().slice(0, 10);
+  let count = 0;
+  for (const item of dueCheckins(await loadOrders(db), sent, now)) {
+    const result = await text({ to: item.to, from, body: checkinText(item.load) });
+    if (result.sent) { sent[loadKey(item.customer, item.load)] = today; count += 1; }
+  }
+  // Keep only this week's marks.
+  const weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10);
+  sent = Object.fromEntries(Object.entries(sent).filter(([, day]) => day >= weekAgo));
+  await db.from('team_data').upsert({ key: 'checkinSent', value: JSON.stringify(sent), updated_at: now.toISOString() }, { onConflict: 'key' });
+  return { status: 200, body: { sent: count } };
+}
+
+// 📱 A text a driver sends to the Twilio number (POST /api/voice?mode=sms): saved like a call
+// (call_type 'text') so the TMS adds it to that driver's load as a note; urgent words alert Daniel.
+export async function processSms({ params, url, signature }, { getClient = getServiceClient, loadOrders = loadOwnerOrders } = {}) {
+  if (!isFromTwilio(process.env.TWILIO_AUTH_TOKEN, url, params, signature)) return { status: 403, xml: '<Response/>' };
+  const db = getClient();
+  const from = String(params.From || '');
+  const body = String(params.Body || '').trim().slice(0, 1000);
+  const sid = String(params.MessageSid || params.SmsSid || '');
+  if (db && sid && body) {
+    let known = null;
+    try { known = findDriverLoad(await loadOrders(db), from); } catch { known = null; }
+    const urgent = isUrgentText(body);
+    const now = new Date().toISOString();
+    await db.from('call_leads').upsert({
+      call_sid: sid, from_number: from, transcript: [{ who: 'caller', text: body }], driver_name: known?.driver || '', truck: known?.truck || '',
+      summary: body, status: 'done', call_type: 'text', urgent, known_load: known || {},
+      issue: urgent ? { kind: 'other', loadId: known?.landstarLoadId || known?.loadId || '', location: '', safe: '', canMove: '', newEta: '', charges: '', details: `Text: ${body}` } : {},
+      created_at: now, updated_at: now
+    }, { onConflict: 'call_sid' });
+  }
+  return { status: 200, xml: '<?xml version="1.0" encoding="UTF-8"?><Response><Message>Thanks, got it. Daniel will see this.</Message></Response>' };
+}
+
 function readParams(req) {
   if (req.body && typeof req.body === 'object') return req.body;
   return Object.fromEntries(new URLSearchParams(String(req.body || '')));
 }
 
 export default async function handler(req, res) {
+  const mode = new URL(req.url, 'https://x').searchParams.get('mode') || '';
+  if (mode === 'checkin') {
+    try {
+      const result = await processCheckins({ authorization: req.headers.authorization });
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      console.error('Check-in texts failed:', error);
+      return res.status(500).json({ error: 'Check-in texts failed.' });
+    }
+  }
   res.setHeader('Content-Type', 'text/xml');
   if (req.method !== 'POST') return res.status(405).send('<Response/>');
   const host = req.headers['x-forwarded-host'] || req.headers.host;
   const url = `https://${host}${req.url}`;
+  if (mode === 'sms') {
+    try {
+      const result = await processSms({ params: readParams(req), url, signature: req.headers['x-twilio-signature'] });
+      return res.status(result.status).send(result.xml);
+    } catch (error) {
+      console.error('Text from driver failed:', error);
+      return res.status(200).send('<Response/>');
+    }
+  }
   try {
     const result = await processVoice({ params: readParams(req), url, signature: req.headers['x-twilio-signature'] });
     return res.status(result.status).send(result.xml);

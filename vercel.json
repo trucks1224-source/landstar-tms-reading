@@ -3,6 +3,10 @@
     {
       "path": "/api/gmail-poll",
       "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/voice?mode=checkin",
+      "schedule": "0 13 * * *"
     }
   ],
   "rewrites": [

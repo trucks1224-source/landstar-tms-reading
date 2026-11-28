@@ -204,6 +204,7 @@ import TeamStatusPanel from './app/TeamStatusPanel.jsx';
 import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
+import LoadQuickActions from './app/LoadQuickActions.jsx';
 import CallsPanel from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
@@ -7613,12 +7614,14 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     // Driver issue calls: a note on that load (once per call), so the problem stays with the load.
     const noteIssues = async () => {
-      const { data, error } = await supabase.from('call_leads').select('*').eq('call_type', 'issue').eq('noted', false).eq('status', 'done').limit(20);
+      const { data, error } = await supabase.from('call_leads').select('*').in('call_type', ['issue', 'text']).eq('noted', false).eq('status', 'done').limit(20);
       if (cancelled || error) return;
       for (const call of data || []) {
         const found = findOfferedLoad(call.issue?.loadId || call.known_load?.loadId, paramountLatest.map);
         if (found) {
-          const note = issueNote(call);
+          const note = call.call_type === 'text'
+            ? `📱 ${new Date(call.created_at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} driver texted: ${call.summary}`
+            : issueNote(call);
           patchParamountLoad(found.customer, found.load.id, load => ({ ...load, notes: [load.notes, note].filter(Boolean).join('\n') }));
         }
         await supabase.from('call_leads').update({ noted: true }).eq('call_sid', call.call_sid);
@@ -9422,6 +9425,16 @@ export default function App({ sharing = null, userId = null } = {}) {
                 </div>
               </div>
 
+              {/* Big buttons: call / text the driver, copy the Landstar #, send an offer (src/app/LoadQuickActions.jsx). */}
+              <LoadQuickActions
+                load={selectedOrder}
+                textBody={buildDriverText(selectedOrder, selectedBroker)}
+                onTextOnComputer={event => { void openDriverText(event, selectedOrder, selectedBroker); }}
+                onOpenOffer={() => {
+                  setOfferPrefill({ customer: selectedBroker, id: String(selectedOrder.id), rate: '', open: true, at: Date.now() });
+                  setTimeout(() => document.querySelector('[data-kind="offer"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+                }}
+              />
               {/* Pickup, delivery, and rate and equipment side by side */}
               <div className="tms-detail-columns">
                 <div className="tms-detail-card" data-kind="pickup">
@@ -9733,6 +9746,7 @@ export default function App({ sharing = null, userId = null } = {}) {
               <OfferBox
                 key={`${selectedBroker}|${selectedOrder.id}|${offerPrefill?.at || ''}`}
                 prefillRate={offerPrefill && offerPrefill.customer === selectedBroker && offerPrefill.id === String(selectedOrder.id) ? offerPrefill.rate : ''}
+                startOpen={Boolean(offerPrefill?.open && offerPrefill.customer === selectedBroker && offerPrefill.id === String(selectedOrder.id))}
                 load={selectedOrder}
                 customer={selectedBroker}
                 defaultMargin={profile.offerMargin ?? 200}

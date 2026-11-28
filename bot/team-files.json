@@ -13,6 +13,7 @@
                   "file-log.js",
                   "hazmat-watch.js",
                   "local-bot-control.js",
+                  "mass-unpost.js",
                   "mercurygate.js",
                   "mercurygate-job.js",
                   "package.json",

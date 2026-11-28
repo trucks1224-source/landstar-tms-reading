@@ -18,7 +18,7 @@ function loadMatchesSearch(order, searchQuery) {
     order.id, order.route, order.origCity, order.origSt, order.origZip,
     order.destCity, order.destSt, order.destZip, order.planningComment,
     order.driver, order.truck, order.trailer,
-    order.paramountTracking?.freightBill, order.landstarAssignment?.landstarLoadId
+    order.paramountTracking?.freightBill, order.landstarAssignment?.landstarLoadId, order.landstarLoadId
   ].map(value => String(value || '').toLowerCase());
   if (fields.some(value => value.includes(query))) return true;
 
@@ -57,7 +57,7 @@ function isExactNumberMatch(order, searchQuery) {
   const query = String(searchQuery || '').trim().toLowerCase().replace(/^#/, '');
   if (!/^[a-z0-9-]{3,}$/.test(query) || !/\d/.test(query)) return false;
   const base = value => String(value || '').trim().toLowerCase().replace(/-alt[a-z]+$/, '');
-  return [order.truck, order.trailer, order.id, order.paramountTracking?.freightBill, order.landstarAssignment?.landstarLoadId]
+  return [order.truck, order.trailer, order.id, order.paramountTracking?.freightBill, order.landstarAssignment?.landstarLoadId, order.landstarLoadId]
     .some(value => value && base(value) === query);
 }
 

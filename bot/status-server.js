@@ -510,6 +510,12 @@ function start() {
       });
       return;
     }
+    // What is live on the Landstar board right now (bot/board-snapshot.js, refreshed every 10 minutes).
+    if (req.method === 'GET' && route === '/board-postings') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(require('./board-snapshot').readBoardSnapshot() || { at: 0, postings: {} }));
+      return;
+    }
     if (req.method === 'GET' && route === '/posted') {
       const since = Number(new URL(req.url, 'http://x').searchParams.get('since')) || 0;
       let ledger = {};

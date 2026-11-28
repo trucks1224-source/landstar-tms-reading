@@ -31,7 +31,9 @@ export function buildDriverText(lanes, customerOrdersMap) {
   if (!picks.length) return '';
   const lines = picks.map(load => {
     const day = pickupDay(load);
-    return `#${String(load.id).replace(/-ALT[A-Z]+$/i, '')} ${title(load.origCity)}, ${load.origSt} -> ${title(load.destCity)}, ${load.destSt}${day ? ` (picks up ${day})` : ''}`;
+    // Drivers know Landstar's load number from the board, not the customer's order #.
+    const number = load.landstarLoadId && !load.landstarOffBoardAt ? `Landstar #${load.landstarLoadId} ` : '';
+    return `${number}${title(load.origCity)}, ${load.origSt} -> ${title(load.destCity)}, ${load.destSt}${day ? ` (picks up ${day})` : ''}`;
   });
   return `Broski Transportation: thanks for calling. Loads that fit your lane:\n${lines.join('\n')}\nCall or text this number to book.`;
 }

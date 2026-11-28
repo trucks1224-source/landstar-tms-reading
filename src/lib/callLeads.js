@@ -42,17 +42,24 @@ export function matchLaneToLoads(lane, customerOrdersMap, limit = 5) {
       if (destination.state && String(load.destSt || '').toUpperCase() !== destination.state) continue;
       const score = (origin.city && origCity.includes(origin.city) ? 2 : 0)
         + (destination.city && String(load.destCity || '').toLowerCase().includes(destination.city) ? 1 : 0);
-      matches.push({ customer, load, score });
+      // Loads live on Landstar first: drivers can find those on the board.
+      matches.push({ customer, load, score: score + (load.landstarLoadId && !load.landstarOffBoardAt ? 4 : 0) });
     }
   }
   return matches.sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
-// The load a caller offered on, by load number (an -ALT copy counts), across all customers.
+// The load a caller offered on, across all customers. Drivers see Landstar's load number on the
+// board (Daniel 2026-11-28), so that matches first; the customer's order # (an -ALT copy counts) too.
 export function findOfferedLoad(loadId, customerOrdersMap) {
   const id = String(loadId || '').replace(/\D/g, '');
   if (!id) return null;
-  for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+  const entries = Object.entries(customerOrdersMap || {});
+  for (const [customer, loads] of entries) {
+    const load = (loads || []).find(item => String(item?.landstarLoadId || '') === id);
+    if (load) return { customer, load };
+  }
+  for (const [customer, loads] of entries) {
     const load = (loads || []).find(item => String(item?.id || '').replace(/-ALT[A-Z]+$/i, '').replace(/\D/g, '') === id);
     if (load) return { customer, load };
   }

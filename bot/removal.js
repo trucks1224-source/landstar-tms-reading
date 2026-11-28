@@ -39,6 +39,8 @@ async function main() {
     await openBoard(context);
     console.log('Removal bot signed in. Processing the removal queue and Bulk Postings error drafts.');
     let errorDraftsDueAt = Date.now() + 60 * 1000;
+    // Live board snapshot for the TMS (bot/board-snapshot.js): the first one a minute after start.
+    let boardSnapshotDueAt = Date.now() + 60 * 1000;
     while (!closed) {
       try {
         if (!readBotControl()) {
@@ -63,6 +65,16 @@ async function main() {
             await cleanErrorDrafts(context, { apply: true, report: reportErrorDraft });
           } catch (error) {
             console.error('Bulk Postings error check failed; it runs again in 5 minutes:', error.message);
+          }
+        }
+        if (Date.now() >= boardSnapshotDueAt && !readQueue().length) {
+          const { BOARD_SNAPSHOT_MS, takeBoardSnapshot } = require('./board-snapshot');
+          boardSnapshotDueAt = Date.now() + BOARD_SNAPSHOT_MS;
+          setStatus('working', 'Reading the live Landstar board for the TMS');
+          try {
+            await takeBoardSnapshot(context, console.log);
+          } catch (error) {
+            console.error('Board snapshot failed; it runs again in 10 minutes:', error.message);
           }
         }
         setStatus('logged-in', 'Waiting for queued removals');

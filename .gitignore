@@ -91,3 +91,6 @@ bot/chat-outbox/
 bot/chat-practice.png
 # Driver offers from calls waiting for Daniel's alert email (bot/phone-control.js)
 bot/call-offers.json
+# Live Landstar board snapshot for the TMS (bot/board-snapshot.js)
+bot/board-postings.json
+bot/board-postings.json.*.tmp

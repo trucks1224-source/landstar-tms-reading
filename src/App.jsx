@@ -206,6 +206,7 @@ import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
 import CallsPanel from './app/CallsPanel.jsx';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
+import { applyBoardSnapshot } from './lib/boardPostings.js';
 import { TEAM_STATUS_EVERY_MS, lastExportTime, buildTeamStatusRow } from './lib/teamStatus.js';
 import {
   InquiriesPanel,
@@ -1891,7 +1892,9 @@ function getPostingState(load, now = Date.now()) {
   const exportErrorOpen = load.exportError && !(Number.isFinite(exportedAt) && exportedAt > Date.parse(load.exportError.at));
   if (hasOpenLandstarError(load) || exportErrorOpen) return 'error';
   if (!Number.isFinite(exportedAt)) return 'unposted';
-  if (load.landstarConfirmedAt || !usesPostingConfirmations()) return 'posted';
+  // The live board (src/lib/boardPostings.js): gone from Landstar since its export -> not posted.
+  if (load.landstarOffBoardAt && Date.parse(load.landstarOffBoardAt) > exportedAt) return 'unposted';
+  if (load.landstarLoadId || load.landstarConfirmedAt || !usesPostingConfirmations()) return 'posted';
   return now - exportedAt > POSTING_CONFIRM_LIMIT_MS ? 'error' : 'sent';
 }
 
@@ -5578,7 +5581,22 @@ export default function App({ sharing = null, userId = null } = {}) {
         // The bot is not answering: try again next time.
       }
     };
-    const syncAndReport = async () => { await syncPostedConfirmations(); await reportUnconfirmed(); };
+    // What is live on Landstar (bot/board-snapshot.js): posted = on the board now, with its Landstar #.
+    let boardSnapshotAt = 0;
+    const syncBoardPostings = async () => {
+      if (!canStartBotHere()) return;
+      try {
+        const response = await fetch('http://127.0.0.1:47615/board-postings', { signal: AbortSignal.timeout(15000) });
+        if (!response.ok) return;
+        const snapshot = await response.json();
+        if (!snapshot?.at || snapshot.at === boardSnapshotAt) return;
+        boardSnapshotAt = snapshot.at;
+        setCustomerOrdersMap(prev => applyBoardSnapshot(prev, snapshot, load => landstarPostingKey(load.landstarPosting)).orders);
+      } catch {
+        // The bot is not answering: try again next time.
+      }
+    };
+    const syncAndReport = async () => { await syncPostedConfirmations(); await syncBoardPostings(); await reportUnconfirmed(); };
     void syncAndReport();
     const confirmationsTimer = setInterval(syncAndReport, 20000);
     const onRefreshIssue = event => {
@@ -8446,6 +8464,9 @@ export default function App({ sharing = null, userId = null } = {}) {
                           <span className="tms-card-dates flex-1 min-w-0 truncate">
                             {[getLoadCardDates(ord), facts.milesText, facts.perMileText].filter(Boolean).join(' · ')}
                           </span>
+                          {ord.landstarLoadId && !ord.landstarOffBoardAt && (
+                            <span title="Landstar load number drivers see on the board" className="shrink-0 bg-sky-900 text-sky-100 text-[9px] px-1 py-px rounded font-bold whitespace-nowrap">LS #{ord.landstarLoadId}</span>
+                          )}
                           {getLoadUrgency(ord) === 'past' && (
                             <span title="The pickup day has passed and the load is not booked" className="shrink-0 bg-red-600 text-white text-[9px] px-1 py-px rounded font-extrabold whitespace-nowrap">PU PASSED</span>
                           )}

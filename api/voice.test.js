@@ -114,14 +114,15 @@ test('after the call the driver gets a text with loads on their lane, without ra
     const db = fakeDb();
     const texts = [];
     const loadOrders = async () => ({ 'R X O 2429200 - VAN': [
-      { id: '24808328', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'EDISON', destSt: 'NJ', pickupTime: '12/01/2026 0800 - 1000', rateInput: '3500' }
+      { id: '24808328', landstarLoadId: '191000123', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'EDISON', destSt: 'NJ', pickupTime: '12/01/2026 0800 - 1000', rateInput: '3500' }
     ] });
     const agent = async () => ({ turn: { reply: 'Thanks, bye.', done: true, driverName: '', company: '', truck: '', mc: '', callbackNumber: '', lanes: [{ origin: 'Laredo, TX', destination: 'New Jersey', available: '', equipment: '' }], offers: [], summary: '' } });
     await processVoice(signed({ CallSid: 'CA5', From: '+15555550100', To: '+15555550199', SpeechResult: 'Laredo to Jersey' }), { getClient: () => db, agent, loadOrders, text: async message => { texts.push(message); return { sent: true }; } });
     assert.equal(texts.length, 1);
     assert.equal(texts[0].to, '+15555550100');
     assert.equal(texts[0].from, '+15555550199', 'from the number they called');
-    assert.match(texts[0].body, /#24808328 Laredo, TX -> Edison, NJ \(picks up 12\/01\)/);
+    assert.match(texts[0].body, /Landstar #191000123 Laredo, TX -> Edison, NJ \(picks up 12\/01\)/, "drivers know Landstar's number");
+    assert.doesNotMatch(texts[0].body, /24808328/, "not the customer's order #");
     assert.doesNotMatch(texts[0].body, /3500|\$/, 'never a rate');
     assert.equal(db.rows.get('CA5').transcript.at(-1).who, 'text');
   } finally {

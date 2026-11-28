@@ -31,3 +31,12 @@ test('the load a caller offered on is found by its number', () => {
   assert.equal(findOfferedLoad('24808328', map).customer, 'Para 1522166 - HAZ');
   assert.equal(findOfferedLoad('999', map), null);
 });
+
+test("drivers' Landstar load numbers find the load; live loads come first in lane matches", () => {
+  const map = { 'R X O 2429200 - VAN': [
+    { id: '24808328', landstarLoadId: '191163714', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destSt: 'NJ' },
+    { id: '24800000', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destSt: 'NJ' }
+  ] };
+  assert.equal(findOfferedLoad('191163714', map).load.id, '24808328');
+  assert.equal(matchLaneToLoads({ origin: 'Texas', destination: 'NJ' }, map)[0].load.id, '24808328');
+});

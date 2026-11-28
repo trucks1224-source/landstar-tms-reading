@@ -60,6 +60,24 @@ export default defineConfig(({ mode }) => {
       {
         name: 'road-miles-api',
         configureServer(server) {
+          // 📱 Bots on/off from the phone (bot/phone-control.js): every 30 seconds this computer reads
+          // the switch Daniel sets on the TMS website, applies it and reports the bots' state back.
+          const phoneControl = requireLocal('./bot/phone-control.js')
+          const checkPhone = async () => {
+            try {
+              const botsUp = await fetch('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(3000) }).then(r => r.ok).catch(() => false)
+              await phoneControl.checkPhoneControl({
+                supabaseUrl: process.env.SUPABASE_URL, serviceKey: process.env.SUPABASE_SERVICE_ROLE_KEY,
+                readBotControl, writeBotControl, botsUp: () => botsUp,
+                log: message => console.log(`[phone] ${message}`)
+              })
+            } catch (error) {
+              console.error(`[phone] Bot switch check failed: ${error.message}`)
+            }
+          }
+          setTimeout(checkPhone, 5000)
+          const phoneTimer = setInterval(checkPhone, phoneControl.CHECK_EVERY_MS)
+          server.httpServer?.once('close', () => clearInterval(phoneTimer))
           // "Bot off" light in the TMS header -> starts the upload bot in its own window.
           // Only this computer's TMS can call it (the dev server listens on 127.0.0.1 and
           // requests from other web pages are refused by the Origin check).

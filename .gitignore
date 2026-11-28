@@ -81,3 +81,8 @@ bot/chat-debug.json
 bot/alerts-state.json
 bot/unconfirmed-loads.json
 bot/unconfirmed-loads.json.*.tmp
+# Last phone bot switch this computer applied (bot/phone-control.js)
+bot/phone-control-applied.json
+# Mass unpost request and result (bot/mass-unpost.js)
+bot/mass-unpost-job.json
+bot/mass-unpost-result.json

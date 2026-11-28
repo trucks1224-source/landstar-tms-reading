@@ -200,6 +200,7 @@ import {
 } from './app/BotLights.jsx';
 import TeamChatSettings from './app/TeamChatSettings.jsx';
 import TeamStatusPanel from './app/TeamStatusPanel.jsx';
+import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import { TEAM_STATUS_EVERY_MS, lastExportTime, buildTeamStatusRow } from './lib/teamStatus.js';
 import {
   InquiriesPanel,
@@ -8593,6 +8594,8 @@ export default function App({ sharing = null, userId = null } = {}) {
             {/* Signed in, the bot light and My Settings sit next to Sign out (bottom right);
                 local mode keeps them here. */}
             {!sharing && <BotStatusLight />}
+            {/* 📱 On the website (phone): turn the bots on Daniel's computer on or off (src/app/PhoneBotSwitch.jsx). */}
+            {supabase && userId && isTmsOwner(userId) && !canStartBotHere() && <PhoneBotSwitch supabase={supabase} />}
             <EmailWorkerStatus store={emailWorkerStatusStore} drafts={paramountDrafts} />
             {/* Signed in or not: only the TMS on this PC has bots to check. */}
             <button

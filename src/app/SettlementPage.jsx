@@ -3,7 +3,7 @@
 // neither list, and what got paid. Settlements are read from Gmail by the TMS on this computer and
 // kept in My Settings, so the phone shows them too.
 import React, { useMemo, useState } from 'react';
-import { checkSettlement, buildIvanSettlement, agentUnpaid } from '../lib/settlement.js';
+import { checkSettlement, buildIvanSettlement, agentUnpaid, unpaidReport } from '../lib/settlement.js';
 
 const dollars = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = iso => { const [y, m, d] = String(iso || '').split('-'); return y ? `${Number(m)}/${Number(d)}` : ''; };
@@ -12,13 +12,15 @@ const who = line => (line.load ? `${line.load.driver || 'no driver'} · ${line.l
 // 📧 Ivan's settlement: shown for review; sent only when Daniel taps Send to Ivan (onSendIvan).
 // ivanEmails: { [settlement date]: { subject, text, html, approvedAt, sentAt, error } } from My Settings.
 // The statement itself is built from the settlement (src/lib/settlement.js); Daniel can add a note.
-function IvanSettlementCard({ settlement, saved, onSendIvan }) {
+function IvanSettlementCard({ settlement, settlements = [], saved, onSendIvan }) {
+  // A week without an SNB unbilled page: his unpaid trips from the earlier settlements, minus paid ones.
+  const unpaidLines = useMemo(() => unpaidReport(settlements.filter(item => String(item.date) <= String(settlement.date))).byCode.SNB || [], [settlements, settlement]);
   const [note, setNote] = useState('');
   const [open, setOpen] = useState(false);
-  const draft = useMemo(() => buildIvanSettlement(settlement, { note }), [settlement, note]);
+  const draft = useMemo(() => buildIvanSettlement(settlement, { note, unpaidLines }), [settlement, note, unpaidLines]);
   const box = 'rounded-lg border px-3 py-2 text-sm';
   if (saved?.sentAt) {
-    return <div className={`${box} border-emerald-600 text-emerald-100`}>📧 Ivan&apos;s settlement was sent {new Date(saved.sentAt).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} (his 5%: ${draft.yours.toFixed(2)}).</div>;
+    return <div className={`${box} border-emerald-600 text-emerald-100`}>📧 Ivan&apos;s settlement was sent {new Date(saved.sentAt).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} (net pay: ${draft.net.toFixed(2)}).</div>;
   }
   if (saved?.approvedAt) {
     return (
@@ -31,7 +33,7 @@ function IvanSettlementCard({ settlement, saved, onSendIvan }) {
   return (
     <div className={`${box} border-violet-500 bg-violet-950/30`}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold flex-1">📧 Ivan&apos;s settlement is ready ({draft.paidCount} paid, his 5%: ${draft.yours.toFixed(2)}). Not sent yet.</span>
+        <span className="font-semibold flex-1">📧 Ivan&apos;s settlement is ready ({draft.paidCount} paid, his 5% ${draft.yours.toFixed(2)}{draft.datFee ? ` − $${draft.datFee} DAT` : ''} = net ${draft.net.toFixed(2)}). Not sent yet.</span>
         <button type="button" onClick={() => setOpen(value => !value)} className="rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white" style={{ minHeight: 38 }}>{open ? 'Hide' : 'Review'}</button>
       </div>
       {open && (
@@ -137,7 +139,7 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
           </div>
 
           {onSendIvan && (settlement.totals?.SNB || settlement.paid.some(line => line.code === 'SNB') || settlement.unbilled.some(line => line.code === 'SNB')) && (
-            <IvanSettlementCard key={settlement.date} settlement={settlement} saved={ivanEmails[settlement.date]} onSendIvan={onSendIvan} />
+            <IvanSettlementCard key={settlement.date} settlement={settlement} settlements={settlements} saved={ivanEmails[settlement.date]} onSendIvan={onSendIvan} />
           )}
 
           <section>

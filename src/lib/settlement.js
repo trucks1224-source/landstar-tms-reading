@@ -216,12 +216,39 @@ function pill(text, color) {
   return `<span style="display:inline-block;padding:3px 10px;border-radius:999px;border:1px solid ${color};color:${color};font:600 11px ${C.font};white-space:nowrap;">${escapeHtml(text)}</span>`;
 }
 
-export function buildIvanSettlement(settlement, { code = 'SNB', note = '' } = {}) {
+// DAT costs $50 a month per user (Daniel 2026-11-28: only Daniel and SNB use it). The agent's $50
+// comes off their statement once a month: on the month's last weekly settlement (the next one, a
+// week later, is in another month).
+export const DAT_FEE = { SNB: 50 };
+export function datFeeFor(code, date) {
+  const fee = DAT_FEE[String(code || '').toUpperCase()] || 0;
+  const [y, m, d] = String(date || '').split('-').map(Number);
+  if (!fee || !y) return { amount: 0, month: '' };
+  const day = new Date(y, m - 1, d);
+  const nextWeek = new Date(y, m - 1, d + 7);
+  if (nextWeek.getMonth() === day.getMonth()) return { amount: 0, month: '' };
+  return { amount: fee, month: day.toLocaleDateString('en-US', { month: 'long' }) };
+}
+
+// The agent's 5%: the code's commission on the settlement minus Daniel's 1% (so the cents add up to
+// Jorge's total: $315.57 - $52.60 = $262.97); 5% of commission revenue when there is no total.
+export function agentShare(total) {
+  const round = value => Math.round(value * 100) / 100;
+  if (total?.commission > 0) return round(total.commission - round((total.commissionRevenue || 0) * 0.01));
+  return round((total?.commissionRevenue || 0) * 0.05);
+}
+
+// unpaidLines: the agent's unpaid trips when this week's file has no page for them (from
+// unpaidReport over the kept settlements); otherwise this settlement's own unbilled trips.
+export function buildIvanSettlement(settlement, { code = 'SNB', note = '', unpaidLines = null } = {}) {
   const paid = (settlement?.paid || []).filter(line => line.code === code);
-  const unpaid = (settlement?.unbilled || []).filter(line => line.code === code);
+  const ownUnpaid = (settlement?.unbilled || []).filter(line => line.code === code);
+  const unpaid = ownUnpaid.length || !unpaidLines ? ownUnpaid : unpaidLines;
   const total = settlement?.totals?.[code] || { gross: 0, commissionRevenue: 0, commission: 0 };
-  const yours = Math.round(total.commissionRevenue * 5) / 100;
+  const yours = agentShare(total);
   const date = settlement?.date || '';
+  const dat = datFeeFor(code, date);
+  const net = Math.round((yours - dat.amount) * 100) / 100;
   const subject = `${code} Settlement Statement · ${longDay(date)}`;
   const cleanNote = String(note || '').trim();
 
@@ -229,7 +256,8 @@ export function buildIvanSettlement(settlement, { code = 'SNB', note = '' } = {}
   const lines = [
     `${code} SETTLEMENT STATEMENT · ${longDay(date)}`, 'Broski Transportation & Logistics', '',
     'Hi Ivan,', '', cleanNote || `Here is your ${code} settlement for the week, from Jorge's ${shortDay(date)} settlement.`, '',
-    `Gross revenue: ${money(total.gross)}`, `Commission revenue: ${money(total.commissionRevenue)}`, `Your 5%: ${money(yours)}`, '',
+    `Gross revenue: ${money(total.gross)}`, `Commission revenue: ${money(total.commissionRevenue)}`, `Your 5%: ${money(yours)}`,
+    ...(dat.amount ? [`DAT subscription (${dat.month}): -${money(dat.amount)}`] : []), `NET PAY: ${money(net)}`, '',
     `PAID THIS WEEK (${paid.length})`,
     ...(paid.length ? paid.map(line => `  ${code} ${line.freightBill} · ${shortDay(line.date)} · gross ${money(line.gross)} · commission revenue ${money(line.commissionRevenue)}`) : ['  None this week.']),
     ''
@@ -282,18 +310,25 @@ export function buildIvanSettlement(settlement, { code = 'SNB', note = '' } = {}
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
         ${statTile('Gross revenue', money(total.gross), C.cyan)}
         ${statTile('Commission revenue', money(total.commissionRevenue), C.violet)}
-        ${statTile('Your 5%', money(yours), C.green)}
+        ${statTile('Net pay', money(net), C.green)}
       </tr></table>
+    </td></tr>
+    <tr><td style="padding:12px 18px 0;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:${C.card};border:1px solid ${C.line};border-radius:12px;">
+        <tr><td style="padding:11px 14px;font:14px ${C.font};color:${C.text};border-bottom:1px solid ${C.line};">Your 5% of ${money(total.commissionRevenue)} commission revenue</td><td style="padding:11px 14px;font:600 14px ${C.font};color:${C.text};border-bottom:1px solid ${C.line};text-align:right;white-space:nowrap;">${money(yours)}</td></tr>
+        ${dat.amount ? `<tr><td style="padding:11px 14px;font:14px ${C.font};color:${C.text};border-bottom:1px solid ${C.line};">DAT subscription · ${escapeHtml(dat.month)}</td><td style="padding:11px 14px;font:600 14px ${C.font};color:${C.amber};border-bottom:1px solid ${C.line};text-align:right;white-space:nowrap;">−${money(dat.amount)}</td></tr>` : ''}
+        <tr><td style="padding:13px 14px;font:700 13px ${C.font};letter-spacing:1.5px;text-transform:uppercase;color:${C.green};">Net pay</td><td style="padding:13px 14px;font:800 18px ${C.font};color:${C.green};text-align:right;white-space:nowrap;">${money(net)}</td></tr>
+      </table>
     </td></tr>
     ${section('Paid this week', paid.length, C.cyan, `<th ${th}>Freight bill</th><th ${th}>Date</th><th ${thRight}>Gross</th><th ${thRight}>Commission rev.</th>`, paidRows)}
     ${unpaid.length ? section('Not paid yet', unpaid.length, C.amber, `<th ${th}>Freight bill</th><th ${th}>Delivered</th><th ${th}>Shipper</th><th ${thRight}>Status</th>`, unpaidRows) : ''}
     <tr><td style="padding:24px 24px 6px;font:15px/1.6 ${C.font};color:${C.text};">Thank you,<br><b>Daniel</b><br><span style="color:${C.dim};">Broski Transportation &amp; Logistics</span></td></tr>
     <tr><td style="padding:16px 24px 22px;font:11px/1.5 ${C.font};color:${C.dim};border-top:1px solid ${C.line};">
-      Figures from the Landstar settlement of ${escapeHtml(longDay(date))}. Your share is 5% of ${code} commission revenue. Questions? Just reply to this email.
+      Figures from the Landstar settlement of ${escapeHtml(longDay(date))}. Your share is 5% of ${code} commission revenue${dat.amount ? '; DAT is $50 a month, taken on the last settlement of the month' : ''}. Questions? Just reply to this email.
     </td></tr>
   </table>
 </td></tr></table>
 </body></html>`;
 
-  return { to: IVAN_EMAIL, subject, text: lines.join('\n'), html, yours, paidCount: paid.length };
+  return { to: IVAN_EMAIL, subject, text: lines.join('\n'), html, yours, datFee: dat.amount, net, paidCount: paid.length };
 }

@@ -99,4 +99,13 @@ test("Ivan's settlement: only SNB lines, his 5%, unpaid SNB trips", () => {
   assert.match(email.html, /Great week! &lt;thanks&gt;/, 'the note is escaped');
   assert.match(email.html, /25 days ago/, 'delivered 10/27, settlement 11/21');
   assert.doesNotMatch(email.text + email.html, /ANQ|4532973/, 'nothing from Daniel’s own loads');
+  assert.equal(email.datFee, 0, '11/21 is not the last settlement of November');
+  assert.equal(email.net, 134.47);
+  const lastOfMonth = buildIvanSettlement({ ...settlement, date: '2026-11-28', totals: { SNB: { gross: 7500, commissionRevenue: 5259.52, commission: 315.57 } } });
+  assert.equal(lastOfMonth.yours, 262.97, 'SNB commission minus Daniel 1%');
+  assert.equal(lastOfMonth.datFee, 50);
+  assert.equal(lastOfMonth.net, 212.97);
+  assert.match(lastOfMonth.text, /DAT subscription \(November\): -\$50\.00/);
+  assert.match(lastOfMonth.html, /DAT subscription · November/);
+  assert.match(lastOfMonth.html, /\$212\.97/);
 });

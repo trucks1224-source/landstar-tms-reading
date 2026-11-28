@@ -7731,6 +7731,13 @@ export default function App({ sharing = null, userId = null } = {}) {
       {/* Left Sidebar - Order List */}
       <div className="tms-sidebar w-full md:w-96 border-b md:border-b-0 md:border-r border-[#1c2541] flex flex-col">
         <div className="tms-sidebar-header p-3 border-b border-[#1c2541]">
+          {/* 📱 On the website (phone): turn the bots on Daniel's computer on or off, first thing on the
+              page (src/app/PhoneBotSwitch.jsx; Daniel 2026-11-28: it was hidden at the end of the button row). */}
+          {supabase && userId && isTmsOwner(userId) && !canStartBotHere() && (
+            <div className="mb-2 p-2 rounded border border-[#1c2541] bg-[#0b132b]">
+              <PhoneBotSwitch supabase={supabase} />
+            </div>
+          )}
           <ToolsDrawer selected={selectedBroker} count={brokers.length}>
           <div className="tms-top-controls flex flex-col items-start gap-2 mb-2">
             <button
@@ -8850,8 +8857,6 @@ export default function App({ sharing = null, userId = null } = {}) {
             {/* Signed in, the bot light and My Settings sit next to Sign out (bottom right);
                 local mode keeps them here. */}
             {!sharing && <BotStatusLight />}
-            {/* 📱 On the website (phone): turn the bots on Daniel's computer on or off (src/app/PhoneBotSwitch.jsx). */}
-            {supabase && userId && isTmsOwner(userId) && !canStartBotHere() && <PhoneBotSwitch supabase={supabase} />}
             <EmailWorkerStatus store={emailWorkerStatusStore} drafts={paramountDrafts} />
             {/* Signed in or not: only the TMS on this PC has bots to check. */}
             <button

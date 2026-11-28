@@ -38,7 +38,8 @@ export default function PhoneBotSwitch({ supabase }) {
   };
 
   return (
-    <div className="flex items-center gap-2 text-xs normal-case tracking-normal" title={view.detail}>
+    <div className="flex flex-wrap items-center gap-2 text-sm normal-case tracking-normal" title={view.detail}>
+      <span className="font-semibold text-gray-300">Bots on my computer:</span>
       <span className={`inline-block w-2.5 h-2.5 rounded-full ${view.level === 'ok' ? 'bg-emerald-400' : view.level === 'warn' ? 'bg-amber-400' : 'bg-red-500'}`} aria-hidden="true" />
       <span className="text-gray-200">{pending !== null ? `Turning bots ${pending ? 'on' : 'off'}…` : view.text}</span>
       <button type="button" onClick={flip} disabled={!supabase || pending !== null}

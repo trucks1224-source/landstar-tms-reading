@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { odtXmlToText, parseSettlementText, settlementPay, checkSettlement, applySettlement, buildIvanSettlement, unpaidReport, agentUnpaid } from './settlement.js';
+import { odtXmlToText, parseSettlementText, settlementPay, checkSettlement, applySettlement, buildIvanSettlement, unpaidReport, agentUnpaid, mergeUnbilledText } from './settlement.js';
+
+test("a code's unbilled list Jorge resends in the email replaces that code's trips", () => {
+  const settlement = { date: '2026-11-28', paid: [], totals: {}, unbilled: [{ code: 'ANQ', freightBill: '1' }, { code: 'SNB', freightBill: 'old' }] };
+  const reply = [
+    'DATE: 11/28/26 LANDSTAR RANGER,INC. PAGE: 1',
+    'TIME: 21:54 Unbilled Trips Report SL607',
+    'T564081 SNB 5665760 11-30-26 2788725 LOWES 2429200 24798620 NO NO',
+    'T424127 SNB 5323930 11-24-26 1567900 C G ROXANE LLC 2429200 24664307 11-25 11-25',
+    '', 'Thanks,', 'JORGE FARINHAS'
+  ].join('\n');
+  const merged = mergeUnbilledText(settlement, reply);
+  assert.deepEqual(merged.unbilled.map(line => `${line.code} ${line.freightBill}`), ['ANQ 1', 'SNB 5665760', 'SNB 5323930']);
+  assert.equal(merged.unbilled[2].paperworkIn, '11-25');
+  assert.equal(mergeUnbilledText(settlement, 'Thanks!'), settlement, 'no trips in the reply: unchanged');
+});
 
 test("each agent's unpaid trips: grouped by code, no money, matched to the agent's own loads", () => {
   const settlement = parseSettlementText(odtXmlToText([

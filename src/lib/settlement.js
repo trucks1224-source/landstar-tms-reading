@@ -66,6 +66,16 @@ export function parseSettlementText(text, { date = '' } = {}) {
 }
 
 // Daniel's pay from one settlement: { own, onePercent, total }.
+// Jorge sometimes leaves a code's unbilled page out and resends it as a reply in the same thread,
+// typed in the email (11/28: Ivan's SNB list). Codes found in that text replace the settlement's
+// unbilled trips for those codes; everything else stays.
+export function mergeUnbilledText(settlement, text) {
+  const extra = parseSettlementText(text).unbilled;
+  if (!extra.length) return settlement;
+  const codes = new Set(extra.map(line => line.code));
+  return { ...settlement, unbilled: [...(settlement.unbilled || []).filter(line => !codes.has(line.code)), ...extra] };
+}
+
 // Daniel's pay from one settlement: { parts: [{ code, label, amount }], total } (codes with money only).
 export function settlementPay(settlement) {
   const totals = settlement?.totals || {};

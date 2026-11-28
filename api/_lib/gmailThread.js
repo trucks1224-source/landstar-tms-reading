@@ -4,7 +4,7 @@
 import { getAccessToken, getMessageText, getServiceClient } from './server.js';
 import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/prospects.js';
 import JSZip from 'jszip';
-import { odtXmlToText, parseSettlementText, IVAN_EMAIL as IVAN_SETTLEMENT_EMAIL } from '../../src/lib/settlement.js';
+import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVAN_SETTLEMENT_EMAIL } from '../../src/lib/settlement.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const oneLine = value => String(value || '').replace(/[\r\n]+/g, ' ').trim();
@@ -930,7 +930,16 @@ async function listSettlements() {
     if (!xml) continue;
     const fromName = String(file.filename).match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
     const date = fromName ? `${fromName[3]}-${fromName[1].padStart(2, '0')}-${fromName[2].padStart(2, '0')}` : '';
-    const settlement = parseSettlementText(odtXmlToText(xml), { date });
+    let settlement = parseSettlementText(odtXmlToText(xml), { date });
+    // Lists Jorge resent later in the same thread, typed in the email (11/28: Ivan's SNB trips).
+    try {
+      const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(message.threadId)}?format=full`);
+      for (const reply of (thread.messages || []).filter(item => item.id !== id && Number(item.internalDate) > Number(message.internalDate))) {
+        if (!/trucks0221@live\.com/i.test(header(reply, 'From'))) continue;
+        const replyText = getMessageText(reply.payload).split(/\n_{8,}|\nFrom: /)[0];
+        if (/Unbilled Trips Report/i.test(replyText)) settlement = mergeUnbilledText(settlement, replyText);
+      }
+    } catch { /* the attachment alone is still good */ }
     if (settlement.paid.length || settlement.unbilled.length) settlements.push({ messageId: id, filename: file.filename, ...settlement });
   }
   return { status: 200, body: { settlements } };

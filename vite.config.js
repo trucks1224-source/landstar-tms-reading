@@ -63,7 +63,8 @@ export default defineConfig(({ mode }) => {
           // 📱 Bots on/off from the phone (bot/phone-control.js): every 30 seconds this computer reads
           // the switch Daniel sets on the TMS website, applies it and reports the bots' state back.
           // Driver offers sent from the phone ('chatOutbox') are handed to the chat bot the same way,
-          // and new driver offers from 📞 calls go to bot/call-offers.json for the alert email.
+          // and new driver offers and driver issues from 📞 calls go to bot/call-offers.json for the
+          // alert email.
           // Read fresh on every server restart (Node keeps the first copy otherwise, so an update to
           // these files only counted after the whole TMS was closed and opened again).
           for (const file of ['./bot/phone-control.js', './bot/chat-outbox.js', './bot/alerts.js']) {

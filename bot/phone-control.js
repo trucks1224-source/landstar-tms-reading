@@ -58,12 +58,14 @@ async function checkPhoneControl({ supabaseUrl, serviceKey, readBotControl, writ
   // Calls with a driver offer Daniel has not looked at yet -> bot/call-offers.json for the alert email.
   try {
     const since = new Date(now - 24 * 60 * 60 * 1000).toISOString();
-    const callsResponse = await fetchImpl(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/call_leads?select=call_sid,from_number,driver_name,truck,offers,summary&status=eq.done&seen=eq.false&created_at=gte.${encodeURIComponent(since)}`, { headers, signal: AbortSignal.timeout(10000) });
+    const callsResponse = await fetchImpl(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/call_leads?select=call_sid,from_number,driver_name,truck,offers,summary,call_type,urgent,issue,known_load&status=eq.done&seen=eq.false&created_at=gte.${encodeURIComponent(since)}`, { headers, signal: AbortSignal.timeout(10000) });
     if (callsResponse.ok) {
-      const calls = (await callsResponse.json()).filter(call => Array.isArray(call.offers) && call.offers.some(offer => offer.loadId));
+      // Calls Daniel must hear about: an offer on a load, or a problem on a load (bot/alerts.js).
+      const calls = (await callsResponse.json()).filter(call => (Array.isArray(call.offers) && call.offers.some(offer => offer.loadId)) || call.issue?.kind);
       fs.writeFileSync(CALL_OFFERS_FILE, JSON.stringify({ at: now, calls: calls.map(call => ({
         callSid: call.call_sid, from: call.from_number, driverName: call.driver_name, truck: call.truck,
-        offers: call.offers.filter(offer => offer.loadId), summary: call.summary
+        offers: (call.offers || []).filter(offer => offer.loadId), summary: call.summary,
+        issue: call.issue?.kind ? call.issue : null, urgent: Boolean(call.urgent), knownLoad: call.known_load?.loadId ? call.known_load : null
       })) }));
     }
   } catch (error) {

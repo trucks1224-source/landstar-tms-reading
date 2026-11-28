@@ -49,6 +49,15 @@ export function matchLaneToLoads(lane, customerOrdersMap, limit = 5) {
   return matches.sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
+// The note added to a load when its driver called about a problem (Daniel 2026-11-28).
+export function issueNote(call, when = new Date()) {
+  const issue = call?.issue || {};
+  const time = new Date(call?.created_at || when).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const facts = [issue.location && `at ${issue.location}`, issue.safe && `safe: ${issue.safe}`, issue.canMove && `truck moves: ${issue.canMove}`,
+    issue.newEta && `new ETA ${issue.newEta}`, issue.charges && `charges: ${issue.charges}`].filter(Boolean).join('; ');
+  return `📞 ${time} driver called (${issue.kind || 'issue'}${call?.urgent ? ', URGENT' : ''}): ${issue.details || call?.summary || ''}${facts ? ` (${facts})` : ''}`.trim();
+}
+
 // The load a caller offered on, across all customers. Drivers see Landstar's load number on the
 // board (Daniel 2026-11-28), so that matches first; the customer's order # (an -ALT copy counts) too.
 export function findOfferedLoad(loadId, customerOrdersMap) {

@@ -4,6 +4,8 @@
 import React, { useEffect, useState } from 'react';
 import { matchLaneToLoads, findOfferedLoad } from '../lib/callLeads.js';
 
+const issueLabel = { breakdown: 'Breakdown', accident: 'Accident', late: 'Running late', shipper: 'Shipper problem', receiver: 'Receiver problem', charges: 'Charges', paperwork: 'Paperwork', pay: 'Pay question', other: 'Issue' };
+
 const when = value => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -23,7 +25,8 @@ export default function CallsPanel({ supabase, customerOrdersMap, onOpenLoad, on
       if (cancelled) return;
       if (loadError) { setError(/does not exist|schema cache/i.test(loadError.message) ? 'The calls table is not set up yet.' : loadError.message); return; }
       setError('');
-      setCalls(data || []);
+      // Driver issues first (urgent ones on top), then the newest calls.
+      setCalls((data || []).slice().sort((a, b) => Number(Boolean(b.issue?.kind)) * (b.urgent ? 2 : 1) - Number(Boolean(a.issue?.kind)) * (a.urgent ? 2 : 1)));
       onCount?.((data || []).filter(call => !call.seen).length);
     };
     load();
@@ -49,7 +52,26 @@ export default function CallsPanel({ supabase, customerOrdersMap, onOpenLoad, on
         {!error && calls?.length === 0 && <p className="text-gray-400">No calls yet. Calls you miss show here after the AI talks to the driver.</p>}
         <ul className="space-y-3">
           {(calls || []).map(call => (
-            <li key={call.call_sid} className={`border rounded p-3 ${call.seen ? 'border-[#1c2541]' : 'border-cyan-500'}`} onMouseEnter={() => markSeen(call)} onFocus={() => markSeen(call)}>
+            <li key={call.call_sid} className={`border rounded p-3 ${call.issue?.kind ? 'border-red-500 bg-red-950/30' : call.seen ? 'border-[#1c2541]' : 'border-cyan-500'}`} onMouseEnter={() => markSeen(call)} onFocus={() => markSeen(call)}>
+              {call.issue?.kind && (() => {
+                const issue = call.issue;
+                const found = findOfferedLoad(issue.loadId || call.known_load?.loadId, customerOrdersMap);
+                return (
+                  <div className="mb-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded bg-red-700 text-white font-bold">⚠ {call.urgent ? 'URGENT · ' : ''}{issueLabel[issue.kind] || 'Issue'}</span>
+                      {issue.loadId && <span className="text-red-100">load #{issue.loadId}</span>}
+                      {found && (
+                        <button type="button" onClick={() => { markSeen(call); onOpenLoad(found.customer, found.load); }} className="px-3 rounded bg-red-800 hover:bg-red-700 text-white" style={{ minHeight: 38 }}>
+                          Open load ({found.customer})
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-1 text-red-100">{issue.details}</p>
+                    <p className="text-xs text-red-200">{[issue.location && `Where: ${issue.location}`, issue.safe && `Safe: ${issue.safe}`, issue.canMove && `Truck moves: ${issue.canMove}`, issue.newEta && `New ETA: ${issue.newEta}`, issue.charges && `Charges: ${issue.charges}`].filter(Boolean).join(' · ')}</p>
+                  </div>
+                );
+              })()}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold text-white">{call.driver_name || 'Caller'}{call.company ? ` · ${call.company}` : ''}</span>
                 <span className="text-cyan-300 select-all">{phone(call.callback_number || call.from_number)}</span>

@@ -30,3 +30,13 @@ create policy "owner marks call_leads seen" on public.call_leads
   for update to authenticated
   using ((select auth.uid()) = '1ad2f272-4490-4fe8-9c7d-bd692e107f8a'::uuid)
   with check ((select auth.uid()) = '1ad2f272-4490-4fe8-9c7d-bd692e107f8a'::uuid);
+
+-- Driver issues (Daniel 2026-11-28): what kind of call it was, whether it is urgent (alerts even at
+-- night), the issue details, which booked load the caller is on (matched by their phone), and
+-- whether the TMS added a note to that load.
+alter table public.call_leads
+  add column if not exists call_type text not null default 'lane',
+  add column if not exists urgent boolean not null default false,
+  add column if not exists issue jsonb not null default '{}'::jsonb,
+  add column if not exists known_load jsonb not null default '{}'::jsonb,
+  add column if not exists noted boolean not null default false;

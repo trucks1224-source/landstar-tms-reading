@@ -43,7 +43,22 @@ const CALL_OFFERS_FILE = process.env.CALL_OFFERS_FILE || path.join(__dirname, 'c
 // offer automatically"). Emailed right away; nothing goes to the customer until he approves it.
 function callOfferProblems(report, now = Date.now()) {
   if (!report || now - Number(report.at || 0) > 10 * 60 * 1000) return [];
-  return (Array.isArray(report.calls) ? report.calls : []).filter(call => (call.offers || []).length).map(call => {
+  const calls = Array.isArray(report.calls) ? report.calls : [];
+  // A driver with a problem on a load (Daniel 2026-11-28): right away; an urgent one (breakdown,
+  // accident, not safe, cannot deliver) even during quiet hours.
+  const issues = calls.filter(call => call.issue?.kind).map(call => {
+    const issue = call.issue;
+    const load = issue.loadId || call.knownLoad?.landstarLoadId || call.knownLoad?.loadId || '';
+    const who = [call.driverName, call.truck ? `truck ${call.truck}` : '', call.from].filter(Boolean).join(', ');
+    const facts = [issue.location && `at ${issue.location}`, issue.safe && `safe: ${issue.safe}`, issue.canMove && `truck moves: ${issue.canMove}`,
+      issue.newEta && `new ETA ${issue.newEta}`, issue.charges && `charges: ${issue.charges}`].filter(Boolean).join('; ');
+    return {
+      key: `call-issue-${call.callSid}`, level: 'bad', immediate: true, urgent: Boolean(call.urgent),
+      title: `${call.urgent ? 'URGENT ' : ''}Driver issue: ${issue.kind}${load ? ` on load #${load}` : ''}${who ? ` (${who})` : ''}`,
+      detail: `${issue.details || call.summary || ''}${facts ? ` (${facts})` : ''} Call the driver back. In the TMS: 📞 Calls.`.trim()
+    };
+  });
+  return [...issues, ...calls.filter(call => (call.offers || []).length).map(call => {
     const offers = call.offers.map(offer => `$${Number(offer.rate || 0).toLocaleString('en-US')} on load #${offer.loadId}`).join(', ');
     const who = [call.driverName, call.truck ? `truck ${call.truck}` : '', call.from].filter(Boolean).join(', ');
     return {
@@ -51,7 +66,7 @@ function callOfferProblems(report, now = Date.now()) {
       title: `Driver offer: ${offers}${who ? ` (${who})` : ''}`,
       detail: `${call.summary || ''} Not sent to the customer. In the TMS: 📞 Calls -> Prepare offer, check it, then Send.`.trim()
     };
-  });
+  })];
 }
 
 function unconfirmedProblem(report, now = Date.now()) {
@@ -96,11 +111,14 @@ function planAlerts(problems, state = {}, now = Date.now()) {
   }
   // Quiet hours (Daniel 2026-11-28: "I don't want to get bombarded"): nothing between 9 PM and
   // 6 AM; whatever is still wrong goes out at 6 AM.
-  if (isQuietHour(now)) return { send: [], state: next };
-  if (!due.length || now - next.lastEmailAt < GAP_MS) return { send: [], state: next };
-  for (const problem of due) next.sent[problem.key] = now;
+  // Urgent driver issues (breakdown, accident...) go out even then.
+  // An urgent one also skips the 10-minute gap between emails.
+  const sendNow = isQuietHour(now) ? due.filter(problem => problem.urgent) : due;
+  const urgent = sendNow.some(problem => problem.urgent);
+  if (!sendNow.length || (!urgent && now - next.lastEmailAt < GAP_MS)) return { send: [], state: next };
+  for (const problem of sendNow) next.sent[problem.key] = now;
   next.lastEmailAt = now;
-  return { send: due, state: next };
+  return { send: sendNow, state: next };
 }
 
 function buildAlertEmail(problems, now = Date.now()) {

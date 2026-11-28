@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { getServiceClient } from './_lib/server.js';
 import { greeting, nextCallTurn } from './_lib/callAgent.js';
-import { loadOwnerOrders, buildDriverText, sendSms } from './_lib/driverText.js';
+import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad } from './_lib/driverText.js';
 
 // 📞 The AI phone line (Daniel 2026-11-28): calls Daniel misses forward to a Twilio number, Twilio
 // calls this webhook, and the AI (api/_lib/callAgent.js) asks the driver for the lane they want,
@@ -67,17 +67,20 @@ export async function processVoice({ params, url, signature }, { getClient = get
     if (!db || !callSid) return;
     await db.from('call_leads').upsert({ call_sid: callSid, from_number: from, updated_at: now, ...patch }, { onConflict: 'call_sid' });
   };
-  // First request of the call: the greeting.
+  // First request of the call: is this a driver on one of Daniel's booked loads? Then the greeting.
   if (!speech && !transcript.length) {
-    const hello = greeting();
-    await save({ transcript: [{ who: 'agent', text: hello }], status: 'in_progress', created_at: now });
+    let known = null;
+    try { known = findDriverLoad(await loadOrders(db), from); } catch { known = null; }
+    const hello = greeting(known);
+    await save({ transcript: [{ who: 'agent', text: hello }], status: 'in_progress', created_at: now, known_load: known || {} });
     return { status: 200, xml: twiml(hello) };
   }
+  const known = lead?.known_load && lead.known_load.loadId ? lead.known_load : null;
   const withCaller = speech ? [...transcript, { who: 'caller', text: speech }] : transcript;
   let turn;
   try {
     if (!process.env.ANTHROPIC_API_KEY) throw new Error('no AI key');
-    ({ turn } = await agent(withCaller, { from, turns: withCaller.filter(line => line.who === 'caller').length }));
+    ({ turn } = await agent(withCaller, { from, known, turns: withCaller.filter(line => line.who === 'caller').length }));
   } catch (error) {
     console.error('Call helper failed:', error?.message || error);
     turn = { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true, summary: speech ? `Said: ${speech}` : 'Call ended early' };
@@ -101,7 +104,9 @@ export async function processVoice({ params, url, signature }, { getClient = get
     ...(turn.summary ? { summary: String(turn.summary).slice(0, 300) } : {}),
     ...(turn.driverName !== undefined ? {
       driver_name: turn.driverName || '', company: turn.company || '', truck: turn.truck || '', mc: turn.mc || '',
-      callback_number: turn.callbackNumber || '', lanes: turn.lanes || [], offers: turn.offers || []
+      callback_number: turn.callbackNumber || '', lanes: turn.lanes || [], offers: turn.offers || [],
+      call_type: turn.callType || 'lane', urgent: Boolean(turn.urgent),
+      issue: turn.issue && turn.issue.kind ? { ...turn.issue, loadId: turn.issue.loadId || known?.landstarLoadId || known?.loadId || '' } : {}
     } : {})
   });
   return { status: 200, xml: twiml(turn.reply, { done: turn.done }) };

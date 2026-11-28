@@ -205,6 +205,7 @@ import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
 import CallsPanel from './app/CallsPanel.jsx';
+import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
 import { TEAM_STATUS_EVERY_MS, lastExportTime, buildTeamStatusRow } from './lib/teamStatus.js';
@@ -7566,8 +7567,22 @@ export default function App({ sharing = null, userId = null } = {}) {
       const { count: unseen, error } = await supabase.from('call_leads').select('call_sid', { count: 'exact', head: true }).eq('seen', false);
       if (!cancelled && !error) setNewCallCount(unseen || 0);
     };
-    count();
-    const timer = setInterval(count, 60000);
+    // Driver issue calls: a note on that load (once per call), so the problem stays with the load.
+    const noteIssues = async () => {
+      const { data, error } = await supabase.from('call_leads').select('*').eq('call_type', 'issue').eq('noted', false).eq('status', 'done').limit(20);
+      if (cancelled || error) return;
+      for (const call of data || []) {
+        const found = findOfferedLoad(call.issue?.loadId || call.known_load?.loadId, paramountLatest.map);
+        if (found) {
+          const note = issueNote(call);
+          patchParamountLoad(found.customer, found.load.id, load => ({ ...load, notes: [load.notes, note].filter(Boolean).join('\n') }));
+        }
+        await supabase.from('call_leads').update({ noted: true }).eq('call_sid', call.call_sid);
+      }
+    };
+    const run = () => { count(); noteIssues(); };
+    run();
+    const timer = setInterval(run, 60000);
     return () => { cancelled = true; clearInterval(timer); };
   }, [canSeeCalls]);
 

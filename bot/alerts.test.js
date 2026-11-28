@@ -86,3 +86,19 @@ test('a driver offer from a call is emailed right away, saying nothing was sent 
   assert.deepEqual(send.map(item => item.key), ['call-offer-CA1'], 'no 5-minute wait');
   assert.deepEqual(callOfferProblems({ ...report, at: NOW - 11 * 60000 }, NOW), [], 'a stale report is ignored');
 });
+
+test('a driver issue is emailed right away; an urgent one even at night, alone', () => {
+  const { callOfferProblems } = require('./alerts');
+  const night = Date.parse('2026-11-27T23:30:00');
+  const report = { at: night, calls: [
+    { callSid: 'CA8', from: '+15555550100', driverName: 'Rodney', truck: '427767', offers: [], urgent: true,
+      issue: { kind: 'breakdown', loadId: '191000777', location: 'I-30 near Texarkana', safe: 'yes', canMove: 'no', newEta: '', charges: '', details: 'Blown tire.' } },
+    { callSid: 'CA9', from: '+1', driverName: 'Mike', truck: '', offers: [{ loadId: '1', rate: '900' }], summary: 'offer' }
+  ] };
+  const problems = callOfferProblems(report, night);
+  const issue = problems.find(problem => problem.key === 'call-issue-CA8');
+  assert.equal(issue.title, 'URGENT Driver issue: breakdown on load #191000777 (Rodney, truck 427767, +15555550100)');
+  assert.match(issue.detail, /Blown tire\. \(at I-30 near Texarkana; safe: yes; truck moves: no\)/);
+  const { send } = planAlerts(problems, { lastEmailAt: night - 60000 }, night);
+  assert.deepEqual(send.map(problem => problem.key), ['call-issue-CA8'], 'at night only the urgent one, even right after another email');
+});

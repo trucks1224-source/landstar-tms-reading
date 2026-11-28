@@ -38,6 +38,30 @@ export function buildDriverText(lanes, customerOrdersMap) {
   return `Broski Transportation: thanks for calling. Loads that fit your lane:\n${lines.join('\n')}\nCall or text this number to book.`;
 }
 
+// The booked load a caller is hauling, found by their phone number on Daniel's booked loads
+// (driverPhone; the newest booking wins). null when the number is not on any booked load.
+export function findDriverLoad(customerOrdersMap, phone) {
+  const digits = value => String(value || '').replace(/\D/g, '').slice(-10);
+  const caller = digits(phone);
+  if (caller.length !== 10) return null;
+  let best = null;
+  for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+    for (const load of loads || []) {
+      if (load?.status !== 'BOOKED' || digits(load.driverPhone) !== caller) continue;
+      const bookedAt = Date.parse(load.bookedAt || '') || 0;
+      if (!best || bookedAt > best.bookedAt) best = { customer, load, bookedAt };
+    }
+  }
+  if (!best) return null;
+  const { load, customer } = best;
+  return {
+    customer, loadId: String(load.id), landstarLoadId: String(load.landstarLoadId || load.landstarAssignment?.landstarLoadId || ''),
+    driver: String(load.driver || '').trim(), truck: String(load.truck || ''),
+    origCity: title(load.origCity), origSt: String(load.origSt || ''), destCity: title(load.destCity), destSt: String(load.destSt || ''),
+    pickupTime: String(load.pickupTime || '')
+  };
+}
+
 export async function sendSms({ to, from, body, fetchImpl = fetch }) {
   const sid = process.env.TWILIO_ACCOUNT_SID;
   const token = process.env.TWILIO_AUTH_TOKEN;

@@ -37,7 +37,7 @@ test('a call: greeting, the AI asks about the lane, the lead is saved, then it h
 
     const hello = await processVoice(signed({ CallSid: 'CA1', From: '+15555550100' }), { getClient });
     assert.match(hello.xml, /<Gather input="speech"/);
-    assert.match(hello.xml, /What lane are you looking for/);
+    assert.match(hello.xml, /looking for a load/);
 
     const agent = async transcript => ({
       turn: {
@@ -96,7 +96,7 @@ test("with Daniel's number set, a new call rings him first; the AI answers only 
     assert.match(done.xml, /<Hangup\/>/, 'Daniel talked to them: nothing more');
     const missed = { CallSid: 'CA9', From: '+1', DialCallStatus: 'no-answer' };
     const ai = await processVoice({ params: missed, url: afterUrl, signature: twilioSignature(TOKEN, afterUrl, missed) }, { getClient });
-    assert.match(ai.xml, /What lane are you looking for/, 'missed: the AI answers');
+    assert.match(ai.xml, /looking for a load/, 'missed: the AI answers');
   } finally {
     for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['FORWARD_TO_NUMBER', saved.forward], ['ANTHROPIC_API_KEY', saved.key]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
@@ -127,6 +127,39 @@ test('after the call the driver gets a text with loads on their lane, without ra
     assert.equal(db.rows.get('CA5').transcript.at(-1).who, 'text');
   } finally {
     for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['TWILIO_ACCOUNT_SID', saved.sid], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});
+
+test('a driver on a booked load is greeted by name; an urgent issue is saved with the load', async () => {
+  const saved = { token: process.env.TWILIO_AUTH_TOKEN, key: process.env.ANTHROPIC_API_KEY, forward: process.env.FORWARD_TO_NUMBER };
+  process.env.TWILIO_AUTH_TOKEN = TOKEN;
+  process.env.ANTHROPIC_API_KEY = 'test';
+  delete process.env.FORWARD_TO_NUMBER;
+  try {
+    const db = fakeDb();
+    const loadOrders = async () => ({ 'R X O 2429200 - Panels': [
+      { id: '24763776', landstarLoadId: '191000777', status: 'BOOKED', bookedAt: '2026-11-27T10:00:00Z', driver: 'Rodney', driverPhone: '(555) 555-0100', truck: '427767', origCity: 'LUCKEY', origSt: 'OH', destCity: 'WARREN', destSt: 'AR' }
+    ] });
+    const hello = await processVoice(signed({ CallSid: 'CA7', From: '+15555550100' }), { getClient: () => db, loadOrders });
+    assert.match(hello.xml, /Hi Rodney, this is Daniel&apos;s assistant\..*the Luckey to Warren load/);
+    assert.equal(db.rows.get('CA7').known_load.loadId, '24763776');
+    let seenKnown = null;
+    const agent = async (transcript, options) => {
+      seenKnown = options.known;
+      return { turn: { reply: 'Are you safe? Daniel will call you right away. Bye now.', done: true, callType: 'issue', urgent: true, driverName: 'Rodney', company: '', truck: '427767', mc: '', callbackNumber: '', lanes: [], offers: [],
+        issue: { kind: 'breakdown', loadId: '', location: 'I-30 near Texarkana', safe: 'yes', canMove: 'no', newEta: '', charges: '', details: 'Blown tire, waiting on road service.' }, summary: 'Rodney broke down near Texarkana' } };
+    };
+    await processVoice(signed({ CallSid: 'CA7', From: '+15555550100', SpeechResult: 'I blew a tire on I-30' }), { getClient: () => db, loadOrders, agent });
+    assert.equal(seenKnown.truck, '427767', 'the AI is told which load this driver is on');
+    const lead = db.rows.get('CA7');
+    assert.equal(lead.call_type, 'issue');
+    assert.equal(lead.urgent, true);
+    assert.equal(lead.issue.kind, 'breakdown');
+    assert.equal(lead.issue.loadId, '191000777', 'the known load fills in the load number');
+  } finally {
+    for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
   }

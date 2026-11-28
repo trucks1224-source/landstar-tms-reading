@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePlace, matchLaneToLoads, findOfferedLoad } from './callLeads.js';
+import { parsePlace, matchLaneToLoads, findOfferedLoad, issueNote } from './callLeads.js';
 
 test('places as drivers say them', () => {
   assert.deepEqual(parsePlace('Laredo, TX'), { city: 'laredo', state: 'TX' });
@@ -39,4 +39,9 @@ test("drivers' Landstar load numbers find the load; live loads come first in lan
   ] };
   assert.equal(findOfferedLoad('191163714', map).load.id, '24808328');
   assert.equal(matchLaneToLoads({ origin: 'Texas', destination: 'NJ' }, map)[0].load.id, '24808328');
+});
+
+test('the note added to a load when its driver calls about a problem', () => {
+  const note = issueNote({ created_at: '2026-11-28T21:40:00Z', urgent: true, issue: { kind: 'breakdown', details: 'Blown tire.', location: 'I-30 near Texarkana', canMove: 'no' } });
+  assert.match(note, /^📞 .* driver called \(breakdown, URGENT\): Blown tire\. \(at I-30 near Texarkana; truck moves: no\)$/);
 });

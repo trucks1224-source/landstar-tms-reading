@@ -149,10 +149,18 @@ function maybeRestart(key, isUp, start, label) {
   start();
 }
 
+let alertsLoadedAt = 0;
 async function check() {
   // Heartbeat for the TMS system check (bot/health.js).
   try { writeWatchdogHeartbeat(); } catch (error) { log(`Could not write the watchdog heartbeat: ${error.message}`); }
   // Email Daniel when something needs him (bot/alerts.js; at most once a minute, never blocks).
+  // An updated bot/alerts.js counts right away (the watchdog runs for days; Daniel 2026-11-28).
+  try {
+    const alertsFile = require.resolve('./alerts');
+    const changedAt = fs.statSync(alertsFile).mtimeMs;
+    if (alertsLoadedAt && changedAt !== alertsLoadedAt) delete require.cache[alertsFile];
+    alertsLoadedAt = changedAt;
+  } catch { /* keep the loaded copy */ }
   void require('./alerts').checkAlerts({ log }).catch(() => {});
   const [tmsUp, posting] = await Promise.all([answers(TMS_URL), postingBotState()]);
   maybeRestart('tms', tmsUp, launchTms, 'The TMS dev server');

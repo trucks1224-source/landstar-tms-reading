@@ -1,7 +1,8 @@
-// AI phone helper for calls Daniel misses (Daniel 2026-11-28: "answer the calls that come in, ask
-// the drivers what lane they're looking for, and take their offer"). One turn of the call: what the
-// caller said so far -> what to say next, plus what was learned (lanes, truck, offers). It never
-// agrees to a rate, never books, never quotes a rate: Daniel calls back. Used by api/voice.js.
+// AI phone helper for calls Daniel misses (Daniel 2026-11-28): drivers looking for a lane, offers on
+// a load, and drivers with a problem on a load they are hauling (breakdown, late, shipper or
+// receiver trouble, charges). One turn of the call: what was said so far -> what to say next, plus
+// what was learned. It never agrees to a rate or money, never books, never quotes a rate: Daniel
+// calls back. Used by api/voice.js.
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
@@ -18,9 +19,22 @@ const Offer = z.object({
   loadId: z.string().describe('The load number the caller mentioned, digits only'),
   rate: z.string().describe('The rate the caller asked for, digits only; empty if none')
 });
+const Issue = z.object({
+  kind: z.enum(['', 'breakdown', 'accident', 'late', 'shipper', 'receiver', 'charges', 'paperwork', 'pay', 'other'])
+    .describe('Type of problem: breakdown, accident, late (running late / missed appointment), shipper or receiver trouble, charges (detention, lumper, extra stop), paperwork, pay, other; empty when the call is not about a problem'),
+  loadId: z.string().describe('The load the problem is on (a Landstar or customer load number) if said or known; digits only'),
+  location: z.string().describe('Where the driver is now; empty if not said'),
+  safe: z.string().describe('For a breakdown or accident: whether the driver is safe, in their words; empty otherwise'),
+  canMove: z.string().describe('Whether the truck can still move, in their words; empty if not said'),
+  newEta: z.string().describe('New arrival time if they gave one; empty if not said'),
+  charges: z.string().describe('Any charge and amount mentioned (detention 2 hours, lumper $150...); empty if none'),
+  details: z.string().describe('What happened, in one or two plain sentences')
+});
 export const CallTurn = z.object({
   reply: z.string().describe('What to say to the caller next: one short, friendly sentence or question, under 30 words'),
   done: z.boolean().describe('True when the call can end now (you said goodbye in reply)'),
+  callType: z.enum(['lane', 'offer', 'issue', 'other']).describe('lane = looking for a load; offer = asking a rate on a specific load; issue = a problem on a load they are hauling; other = anything else'),
+  urgent: z.boolean().describe('True for an accident, a breakdown, a driver who is not safe, or a load that cannot be delivered or picked up today'),
   driverName: z.string(),
   company: z.string().describe('Carrier or company name; empty if not said'),
   truck: z.string().describe('Truck or unit number; empty if not said'),
@@ -28,37 +42,54 @@ export const CallTurn = z.object({
   callbackNumber: z.string().describe('A different callback number if the caller gave one; empty otherwise'),
   lanes: z.array(Lane),
   offers: z.array(Offer),
-  summary: z.string().describe('One line for Daniel: who called and what they want')
+  issue: Issue,
+  summary: z.string().describe('One line for Daniel: who called and what they want or what went wrong')
 });
 
 const SYSTEM = [
   'You answer missed phone calls for Daniel at Broski Transportation and Logistics, a Landstar agent that books freight for owner-operator truck drivers.',
-  'Callers are truck drivers or carriers. Your job: find out what lane they are looking for (where the truck is or will be empty, when, where they want to go, trailer type), their name, truck number or MC number, and if they ask about a specific load number, the rate they want for it.',
+  'Callers are truck drivers or carriers. First work out why they are calling:',
+  '(1) looking for a load: find out the lane (where the truck is or will be empty, when, where they want to go, trailer type), their name, truck or MC number;',
+  '(2) asking about a specific load number: get the load number (drivers usually give the Landstar load number from the board) and the rate they want;',
+  '(3) a problem on a load they are hauling (breakdown, accident, running late, shipper or receiver will not load or unload, wrong address, detention, lumper or extra charges, paperwork, pay): find out which load, what happened, where they are now, whether they are safe and the truck can move (for a breakdown or accident ask if they are safe first), the new ETA, and any charges with amounts.',
+  'If you are told below which load this caller is hauling, use it: greet them by name and confirm it instead of asking for the load number.',
   'Ask one short question at a time, in plain friendly words, like a dispatcher would. Keep every reply under 30 words; this is a phone call.',
-  'Never agree to a rate, never book or promise a load, and never quote or guess a rate. If asked, say Daniel will call them back shortly with an answer.',
+  'Never agree to a rate, a charge or any money, never book or promise a load, never quote or guess a rate, and never tell a driver to do something unsafe. If asked, say Daniel will call them back right away.',
+  'If someone is hurt or in danger, tell them to call 911 first.',
   'Never ask for passwords, bank details or social security numbers.',
-  'When you know the lane (or the load and rate they want) and how to reach them, thank them, say Daniel will call back shortly, and set done to true.',
+  'When you have what Daniel needs, thank them, say Daniel will call back shortly (right away for a problem), and set done to true.',
   'If the caller is not a driver (a customer, a sales call), take a one-line message, say Daniel will call back, and end.',
-  'Carry forward everything learned earlier in the call in each answer (lanes, truck, offers), not just what was said last.'
+  'Carry forward everything learned earlier in the call in each answer (lanes, truck, offers, issue), not just what was said last.'
 ].join(' ');
 
-export function greeting() {
-  return 'Thanks for calling Broski Transportation. Daniel is on another call. I can take your info. What lane are you looking for?';
+// The first thing the caller hears. A known driver (their phone is on one of Daniel's booked loads)
+// is greeted by name and asked about that load.
+export function greeting(known = null) {
+  if (known?.driver) {
+    const lane = known.origCity && known.destCity ? ` the ${known.origCity} to ${known.destCity} load` : ' your load';
+    return `Hi ${known.driver}, this is Daniel's assistant. Daniel is on another call. Are you calling about${lane}?`;
+  }
+  return 'Thanks for calling Broski Transportation. Daniel is on another call. I can take your info. Are you looking for a load, or calling about one you are hauling?';
 }
 
+const knownText = known => (known?.loadId
+  ? `This caller is the driver on Daniel's booked load: customer order ${known.loadId}${known.landstarLoadId ? `, Landstar load ${known.landstarLoadId}` : ''}, ${known.origCity || '?'}, ${known.origSt || ''} to ${known.destCity || '?'}, ${known.destSt || ''}, pickup ${known.pickupTime || 'unknown'}, driver ${known.driver || 'unknown'}, truck ${known.truck || 'unknown'}.`
+  : 'This caller is not on any of Daniel\'s booked loads.');
+
 // transcript: [{ who: 'caller' | 'agent', text }] -> { status, turn }.
-export async function nextCallTurn(transcript, { from = '', turns = 0, client = null } = {}) {
+export async function nextCallTurn(transcript, { from = '', turns = 0, known = null, client = null } = {}) {
   if (turns >= MAX_TURNS) {
     return { status: 200, turn: { reply: 'Thanks, I have your info. Daniel will call you back shortly. Bye now.', done: true } };
   }
   const anthropic = client || new Anthropic();
-  const lines = transcript.map(line => `${line.who === 'caller' ? 'Caller' : 'You'}: ${line.text}`).join('\n');
+  const lines = transcript.filter(line => line.who === 'caller' || line.who === 'agent')
+    .map(line => `${line.who === 'caller' ? 'Caller' : 'You'}: ${line.text}`).join('\n');
   const response = await anthropic.beta.messages.parse({
     model: 'claude-haiku-5-5',
     max_tokens: 1500,
     system: SYSTEM,
     output_config: { format: betaZodOutputFormat(CallTurn) },
-    messages: [{ role: 'user', content: `Caller ID: ${from || 'unknown'}\n\nThe call so far:\n${lines}\n\nYour next reply and what you have learned.` }]
+    messages: [{ role: 'user', content: `Caller ID: ${from || 'unknown'}\n${knownText(known)}\n\nThe call so far:\n${lines}\n\nYour next reply and what you have learned.` }]
   });
   if (response.stop_reason === 'refusal' || !response.parsed_output) {
     return { status: 422, turn: { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true } };

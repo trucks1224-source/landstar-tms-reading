@@ -107,7 +107,7 @@ export {
   writeSyncedKey, initSyncGuardFromStorage, readDataVersions, getChangedSyncedKeys,
   isUnversionedExternalChange, restoreLastSavedKey, markStorageAdopted, classifyChangedSyncedKeys,
   getStatusTag, bookLoad, addBookingEntry, removeBookingEntry, summarizeBookings, getBookingWeekStart, buildDriverDirectory, findKnownDriver, getPostingMaintenanceLoads, getPostingRefreshDetails,
-  getBookedLoads, getTrackingAlert, logCheckCall, parseScheduleStart, loadMatchesSearch, isBookedLoadComplete, getPaperworkStatus, getDeliveredAt, buildPaperworkEmail, getPaperworkTarget, getPaperworkSince, checkBeforePodRequest, isDailyCustomerUpdateDue, getLoadedTimeWarning, getNearStopWarning, getTrackingEmailWarning, milesBetween, createStatusStore, emailCheckRow, mergeSystemCheck, toUsPhoneE164, getGoogleVoiceUrl, buildDriverText, rememberLaneRate, fetchDatRateForImport,
+  getBookedLoads, getTrackingAlert, logCheckCall, parseScheduleStart, loadMatchesSearch, isExactNumberMatch, isBookedLoadComplete, getPaperworkStatus, getDeliveredAt, buildPaperworkEmail, getPaperworkTarget, getPaperworkSince, checkBeforePodRequest, isDailyCustomerUpdateDue, getLoadedTimeWarning, getNearStopWarning, getTrackingEmailWarning, milesBetween, createStatusStore, emailCheckRow, mergeSystemCheck, toUsPhoneE164, getGoogleVoiceUrl, buildDriverText, rememberLaneRate, fetchDatRateForImport,
   buildInquiryDetails, getInquiryUrl, getLandstarExportComment, getExportPlace, addRateHistoryEntries,
   getEarliestPickupSerial, adjustPickupWindow, adjustDeliveryEnd, removeCapacity, formatDriverInfo, formatOrderCopy, describeBotProgress, isNolanCustomer, isParaCustomer, createManualLoad, copyLoadDetails, estimateRoadMilesFromZips, getGoogleRoadMiles, getRoadMilesLaneKey, buildAssignRequest, applyAssignResult, getRxoAtzDatVanDiscount, isRxoSameCityLoad, getParamountWatchList, buildParamountEmail, getDueParamountEmails, markParamountEmail, applyParamountTrackingInfo, greetingNameFrom, isParamountTrackingCustomer, formatParamountTime, getRxoWatchList, findRxoLoadForRequest, getTrackingEmailBroker, getCustomerRequestOrders, buildRxoUpdateEmail, getDueDriverEmails, buildDriverEmail, markDriverEmail, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getTrackingWatchList, findDriverEta, buildParamountEtaEmail, getDueMercuryGateStep, applyMercuryGateResult, paramountMaySendItself,
   buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory
@@ -479,6 +479,12 @@ test('search finds load numbers, origin/destination cities and states across eve
 test('search matches city + state together and bare state codes', () => {
   const order = { ...load, route: '', origCity: 'CITY OF COMMERCE', origSt: 'CA', destCity: 'CALEXICO', destSt: 'CA' };
   assert.equal(policy.loadMatchesSearch(order, 'city of commerce ca'), true);
+  // Truck numbers (Daniel 2026-11-28): found, and a full number always shows past the filters.
+  assert.equal(policy.loadMatchesSearch({ truck: '427767' }, '427767'), true);
+  assert.equal(policy.isExactNumberMatch({ truck: '427767' }, '427767'), true);
+  assert.equal(policy.isExactNumberMatch({ id: '24755952-ALTC' }, '24755952'), true);
+  assert.equal(policy.isExactNumberMatch({ truck: '427767' }, '4277'), false, 'part of a number: normal search only');
+  assert.equal(policy.isExactNumberMatch({ origCity: 'Dallas' }, 'dallas'), false);
   assert.equal(policy.loadMatchesSearch(order, 'City of Commerce, CA'), true);
   assert.equal(policy.loadMatchesSearch(order, 'commerce ca'), true);
   assert.equal(policy.loadMatchesSearch(order, 'calexico ca'), true);

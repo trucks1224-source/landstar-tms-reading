@@ -150,6 +150,7 @@ import {
 } from './app/bookings.js';
 import {
   loadMatchesSearch,
+  isExactNumberMatch,
   getLoadSearchEntries
 } from './app/search.js';
 import {
@@ -7198,6 +7199,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   const hasMinMiles = loadFilters.minMiles !== '' && Number.isFinite(minMilesFilter);
   const hasMaxMiles = loadFilters.maxMiles !== '' && Number.isFinite(maxMilesFilter);
   const visibleOrderEntries = statusOrderEntries.filter(({ order: ord }) => {
+    // A truck, trailer, load # or freight bill typed in full always shows (src/app/search.js).
+    if (isGlobalSearch && isExactNumberMatch(ord, searchQuery)) return true;
     if (loadFilters.pickupDate && getPickupDay(ord) !== loadFilters.pickupDate) return false;
     if (loadFilters.posting && getPostingState(ord) !== loadFilters.posting) return false;
     // Searching all customers still honors the state, rate and miles filters (Daniel 2026-11-27:
@@ -8027,7 +8030,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           <div className="relative mb-2">
             <input
               type="text"
-              placeholder="🔍 Search all customers: load #, city, state..."
+              placeholder="🔍 Search all customers: load #, truck #, city, state..."
               aria-label="Search loads across all customers"
               value={searchQuery}
               onChange={(e) => handleGlobalSearch(e.target.value)}

@@ -51,7 +51,18 @@ function getLoadSearchEntries(customerOrdersMap, selectedBroker, searchQuery, al
     .map(order => ({ customer, order })));
 }
 
+// A number typed in full that is this load's truck, trailer, load # or freight bill (Daniel
+// 2026-11-28: "let me search truck numbers"): such a match always shows, whatever filters are on.
+function isExactNumberMatch(order, searchQuery) {
+  const query = String(searchQuery || '').trim().toLowerCase().replace(/^#/, '');
+  if (!/^[a-z0-9-]{3,}$/.test(query) || !/\d/.test(query)) return false;
+  const base = value => String(value || '').trim().toLowerCase().replace(/-alt[a-z]+$/, '');
+  return [order.truck, order.trailer, order.id, order.paramountTracking?.freightBill, order.landstarAssignment?.landstarLoadId]
+    .some(value => value && base(value) === query);
+}
+
 export {
+  isExactNumberMatch,
   loadMatchesSearch,
   getLoadSearchEntries
 };

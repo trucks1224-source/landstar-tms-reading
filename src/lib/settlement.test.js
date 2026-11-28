@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { odtXmlToText, parseSettlementText, settlementPay, checkSettlement, applySettlement } from './settlement.js';
+import { odtXmlToText, parseSettlementText, settlementPay, checkSettlement, applySettlement, buildIvanSettlement } from './settlement.js';
 
 // Shaped like Jorge's settlement (made-up numbers).
 const xml = [
@@ -55,4 +55,15 @@ test('matched to the TMS: paid, waiting with flags, booked loads on neither list
   assert.deepEqual(checkSettlement(settlement, { 'R X O 2429200 - VAN': saved }).missing.map(item => item.load.driver), ['Fred']);
   const again = applySettlement({ 'R X O 2429200 - VAN': saved }, checkSettlement(settlement, { 'R X O 2429200 - VAN': saved }));
   assert.equal(again['R X O 2429200 - VAN'], saved, 'nothing new to save');
+});
+
+test("Ivan's settlement: only SNB lines, his 5%, unpaid SNB trips", () => {
+  const settlement = parseSettlementText(odtXmlToText(xml + '<text:p>T572213 SNB 3645747 10-27-26 1716520 HENKEL CORP 593772 572964219 10-29 10-29</text:p>'));
+  const email = buildIvanSettlement(settlement);
+  assert.equal(email.to, 'ivanlopez@landstarmail.com');
+  assert.equal(email.subject, 'SNB settlement 11/21');
+  assert.match(email.text, /SNB 4472522 {2}11\/10 {2}gross \$3,306\.00 {2}commission revenue \$2,689\.41/);
+  assert.match(email.text, /Your 5%: \$134\.47/);
+  assert.match(email.text, /SNB 3645747 {2}delivered 10\/27 {2}HENKEL CORP {2}paperwork in 10-29/);
+  assert.doesNotMatch(email.text, /ANQ|4532973/, 'nothing from Daniel’s own loads');
 });

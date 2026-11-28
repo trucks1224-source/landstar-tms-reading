@@ -4,7 +4,7 @@
 import { getAccessToken, getMessageText, getServiceClient } from './server.js';
 import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/prospects.js';
 import JSZip from 'jszip';
-import { odtXmlToText, parseSettlementText } from '../../src/lib/settlement.js';
+import { odtXmlToText, parseSettlementText, IVAN_EMAIL as IVAN_SETTLEMENT_EMAIL } from '../../src/lib/settlement.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const oneLine = value => String(value || '').replace(/[\r\n]+/g, ' ').trim();
@@ -1083,6 +1083,26 @@ async function sendAlertToSelf({ subject, text }) {
   return { status: 200, body: { ok: true, id: sent.id } };
 }
 
+// 📧 Ivan's settlement (Daniel 2026-11-28): only after Daniel taps Send to Ivan on the Settlement
+// tab; always to Ivan's address, never anyone else (src/lib/settlement.js IVAN_EMAIL).
+async function sendSettlementToIvan({ subject, text }) {
+  const body = String(text || '').trim().slice(0, 20000);
+  if (!body) return { status: 400, body: { error: 'The settlement email is empty.' } };
+  const { accessToken } = await connect();
+  const encodedSubject = `=?UTF-8?B?${Buffer.from(oneLine(subject || 'SNB settlement').slice(0, 200), 'utf8').toString('base64')}?=`;
+  const raw = [
+    `To: ${IVAN_SETTLEMENT_EMAIL}`,
+    `Subject: ${encodedSubject}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64'
+  ].join('\r\n') + `\r\n\r\n${Buffer.from(body, 'utf8').toString('base64')}`;
+  const sent = await gmailJson(accessToken, `${GMAIL}/messages/send`, {
+    method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url') })
+  });
+  return { status: 200, body: { ok: true, id: sent.id } };
+}
+
 export async function handleParamountEmail(request = {}) {
   const { action, orderNumber, since, text } = request;
   if (action === 'alertSelf') return sendAlertToSelf(request);
@@ -1100,6 +1120,7 @@ export async function handleParamountEmail(request = {}) {
   if (action === 'fuelRates') return findFuelEmail();
   if (action === 'bcoBills') return listBcoBills();
   if (action === 'settlements') return listSettlements();
+  if (action === 'settlementSend') return sendSettlementToIvan(request);
   if (action === 'truckerToolsStarts') return listTruckerToolsStarts();
   const order = String(orderNumber || '').trim();
   if (!/^\d{4,}$/.test(order)) return { status: 400, body: { error: 'A Paramount order number is needed.' } };

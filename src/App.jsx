@@ -1499,6 +1499,8 @@ function getUserProfile() {
       laneTextDrivers: saved.laneTextDrivers && typeof saved.laneTextDrivers === 'object' && !Array.isArray(saved.laneTextDrivers) ? saved.laneTextDrivers : {},
       // Jorge's weekly settlements, newest first (src/app/SettlementPage.jsx).
       settlements: Array.isArray(saved.settlements) ? saved.settlements.slice(0, 6) : [],
+      // Ivan's settlement emails by settlement date: approved by Daniel's tap, then sent by this computer.
+      settlementEmails: saved.settlementEmails && typeof saved.settlementEmails === 'object' && !Array.isArray(saved.settlementEmails) ? saved.settlementEmails : {},
       // Stop / Resume RXO was forgotten on every reload before (2026-11-28).
       ...(typeof saved.rxoPostingStopped === 'boolean' ? { rxoPostingStopped: saved.rxoPostingStopped } : {})
     };
@@ -7674,7 +7676,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       for (const item of found.filter(next => !known.has(next.date))) {
         const check = checkSettlement(item, paramountLatest.map || {});
         const flagged = check.waiting.filter(line => line.flag).length + check.missing.length;
-        pushNotice(`💵 Settlement ${item.date.slice(5).replace('-', '/')} from Jorge: ${check.paid.length} paid, your pay $${settlementPay(item).total.toFixed(2)}${flagged ? `, ${flagged} to check` : ''}. See Billing → Settlement.`, 'auto');
+        pushNotice(`💵 Settlement ${item.date.slice(5).replace('-', '/')} from Jorge: ${check.paid.length} paid, your pay $${settlementPay(item).total.toFixed(2)}${flagged ? `, ${flagged} to check` : ''}. See Billing → Settlement${item.totals?.SNB ? " (Ivan's settlement is ready for you to review)" : ''}.`, 'auto');
       }
     } catch (error) {
       setSettlementError(error.message || 'Could not read the settlement emails.');
@@ -7687,6 +7689,46 @@ export default function App({ sharing = null, userId = null } = {}) {
     const first = setTimeout(() => { void checkSettlementsNow(); }, 90000);
     const timer = setInterval(() => { void checkSettlementsNow(); }, 3 * 60 * 60 * 1000);
     return () => { clearTimeout(first); clearInterval(timer); };
+  }, [canSeeCalls]);
+  // 📧 Ivan's settlement: Daniel's tap (here or on the phone) saves it as approved in My Settings;
+  // this computer sends it within a minute, once (email record key settlement-ivan-<date>).
+  const saveSettlementEmail = (date, patch) => {
+    const current = profileNowRef.current;
+    const emails = { ...(current.settlementEmails || {}) };
+    emails[date] = { ...(emails[date] || {}), ...patch };
+    const nextProfile = { ...current, settlementEmails: emails };
+    try {
+      if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+    } catch (error) {
+      console.error("Could not save Ivan's settlement:", error);
+    }
+  };
+  const approveIvanSettlement = (date, subject, text) => saveSettlementEmail(date, { subject, text, approvedAt: new Date().toISOString(), error: '' });
+  useEffect(() => {
+    if (!canSeeCalls || !canStartBotHere()) return undefined;
+    let busy = false;
+    const sendApproved = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        for (const [date, email] of Object.entries(profileNowRef.current.settlementEmails || {})) {
+          if (!email?.approvedAt || email.sentAt) continue;
+          try {
+            await callParamountEmail({ action: 'settlementSend', subject: email.subject, text: email.text, emailKey: `settlement-ivan-${date}`, emailMeta: { kind: 'settlement', to: 'Ivan' } });
+            saveSettlementEmail(date, { sentAt: new Date().toISOString(), error: '' });
+            pushNotice(`📧 Sent Ivan his settlement for ${date.slice(5).replace('-', '/')}.`, 'auto');
+          } catch (error) {
+            if (error.emailRecord === 'sent') saveSettlementEmail(date, { sentAt: new Date().toISOString(), error: '' });
+            else saveSettlementEmail(date, { error: error.message || 'Could not send.' });
+          }
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = setInterval(() => { void sendApproved(); }, 60000);
+    void sendApproved();
+    return () => clearInterval(timer);
   }, [canSeeCalls]);
   const saveLaneTextDriver = (phone, name, on) => {
     const drivers = { ...(profile.laneTextDrivers || {}) };
@@ -9333,6 +9375,8 @@ export default function App({ sharing = null, userId = null } = {}) {
             onCheckNow={canStartBotHere() ? () => { void checkSettlementsNow(); } : null}
             checking={settlementChecking}
             checkError={settlementError}
+            ivanEmails={profile.settlementEmails || {}}
+            onSendIvan={approveIvanSettlement}
           />
         ) : view === 'report' ? (
           <BookingsReportPage onBack={() => setView('loads')} fuelRates={profile.fuelSurcharge} />

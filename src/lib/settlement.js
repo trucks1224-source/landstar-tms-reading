@@ -148,3 +148,31 @@ export function applySettlement(customerOrdersMap, check) {
   }
   return orders;
 }
+
+// 📧 Ivan's settlement (Daniel 2026-11-28): the SNB part of Jorge's settlement as an email to Ivan.
+// Never sent on its own: Daniel reviews it on the Settlement tab and taps Send to Ivan.
+export const IVAN_EMAIL = 'ivanlopez@landstarmail.com';
+const money = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const shortDay = iso => { const [y, m, d] = String(iso || '').split('-'); return y ? `${Number(m)}/${Number(d)}` : ''; };
+
+export function buildIvanSettlement(settlement, code = 'SNB') {
+  const paid = (settlement?.paid || []).filter(line => line.code === code);
+  const unpaid = (settlement?.unbilled || []).filter(line => line.code === code);
+  const total = settlement?.totals?.[code] || { gross: 0, commissionRevenue: 0, commission: 0 };
+  const yours = Math.round(total.commissionRevenue * 5) / 100;
+  const lines = [
+    'Hi Ivan,', '',
+    `Here is your ${code} settlement from Jorge's ${shortDay(settlement?.date)} settlement.`, '',
+    `Paid this week (${paid.length}):`,
+    ...(paid.length ? paid.map(line => `  ${code} ${line.freightBill}  ${shortDay(line.date)}  gross ${money(line.gross)}  commission revenue ${money(line.commissionRevenue)}`) : ['  None this week.']),
+    '',
+    `Total gross ${money(total.gross)}, commission revenue ${money(total.commissionRevenue)}`,
+    `Your 5%: ${money(yours)}`, ''
+  ];
+  if (unpaid.length) {
+    lines.push(`Not paid yet (${unpaid.length}):`,
+      ...unpaid.map(line => `  ${code} ${line.freightBill}  delivered ${shortDay(line.deliveryDate)}  ${line.shipper}  paperwork ${line.paperworkIn ? `in ${line.paperworkIn}` : 'not in yet'}`), '');
+  }
+  lines.push('Thanks,', 'Daniel');
+  return { to: IVAN_EMAIL, subject: `${code} settlement ${shortDay(settlement?.date)}`, text: lines.join('\n'), yours, paidCount: paid.length };
+}

@@ -168,7 +168,7 @@ async function sendOnce(key, meta, send, options = {}) {
   return result;
 }
 
-const SEND_ACTIONS = new Set(['send', 'rxoSend', 'customerSend', 'driverSend', 'sendPaperwork', 'checkCallSend', 'driverStatusSend', 'dailyCustomerSend']);
+const SEND_ACTIONS = new Set(['send', 'rxoSend', 'customerSend', 'driverSend', 'sendPaperwork', 'checkCallSend', 'driverStatusSend', 'dailyCustomerSend', 'settlementSend']);
 
 module.exports = {
   claimEmail, markEmailSent, releaseEmail, markEmailSkipped, settleUnknownEmail, listUnknownEmails, sendOnce,

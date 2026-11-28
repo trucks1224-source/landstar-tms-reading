@@ -912,10 +912,12 @@ async function listBcoBills() {
 // ---------- Jorge's weekly settlement (Daniel 2026-11-28) ----------
 // "Settlement" emails from Jorge Farinhas with a "... Settlement MM.DD.YYYY.odt" file: the newest
 // few, each read with src/lib/settlement.js. [{ messageId, date, paid, totals, unbilled }]
-export const SETTLEMENT_QUERY = 'from:trucks0221@live.com subject:Settlement has:attachment newer_than:60d';
-async function listSettlements() {
+export const SETTLEMENT_QUERY = 'from:trucks0221@live.com subject:Settlement has:attachment';
+// days/max: how far back and how many (the weekly check reads the newest 4; the paid history
+// looks back further so loads paid on older settlements are marked paid too).
+async function listSettlements({ days = 60, max = 4 } = {}) {
   const { accessToken } = await connect();
-  const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(SETTLEMENT_QUERY)}&maxResults=4`);
+  const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(`${SETTLEMENT_QUERY} newer_than:${Math.min(Math.max(Number(days) || 60, 7), 400)}d`)}&maxResults=${Math.min(Math.max(Number(max) || 4, 1), 30)}`);
   const settlements = [];
   for (const { id } of list.messages || []) {
     const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
@@ -1134,7 +1136,7 @@ export async function handleParamountEmail(request = {}) {
   if (action === 'driverPaperwork' || action === 'sendPaperwork') return handlePaperwork(request);
   if (action === 'fuelRates') return findFuelEmail();
   if (action === 'bcoBills') return listBcoBills();
-  if (action === 'settlements') return listSettlements();
+  if (action === 'settlements') return listSettlements(request);
   if (action === 'settlementSend') return sendSettlementToIvan(request);
   if (action === 'truckerToolsStarts') return listTruckerToolsStarts();
   const order = String(orderNumber || '').trim();

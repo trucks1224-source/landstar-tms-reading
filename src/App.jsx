@@ -1501,6 +1501,7 @@ function getUserProfile() {
       settlements: Array.isArray(saved.settlements) ? saved.settlements.slice(0, 6) : [],
       // Ivan's settlement emails by settlement date: approved by Daniel's tap, then sent by this computer.
       settlementEmails: saved.settlementEmails && typeof saved.settlementEmails === 'object' && !Array.isArray(saved.settlementEmails) ? saved.settlementEmails : {},
+      settlementHistoryAt: String(saved.settlementHistoryAt || ''),
       // Stop / Resume RXO was forgotten on every reload before (2026-11-28).
       ...(typeof saved.rxoPostingStopped === 'boolean' ? { rxoPostingStopped: saved.rxoPostingStopped } : {})
     };
@@ -7673,6 +7674,17 @@ export default function App({ sharing = null, userId = null } = {}) {
       const nextProfile = { ...current, settlements: merged };
       if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
       setCustomerOrdersMap(prev => merged.reduce((map, item) => applySettlement(map, checkSettlement(item, map)), prev));
+      // Paid history (Daniel 2026-11-28: loads paid on older settlements showed unpaid): once a week,
+      // the last ~4 months of settlements mark every load they paid.
+      if (Date.now() - (Date.parse(current.settlementHistoryAt || '') || 0) > 7 * 86400000) {
+        const history = (await callParamountEmail({ action: 'settlements', days: 130, max: 20 })).settlements || [];
+        if (history.length) {
+          setCustomerOrdersMap(prev => history.reduce((map, item) => applySettlement(map, checkSettlement(item, map)), prev));
+          const latest = profileNowRef.current;
+          const withStamp = { ...latest, settlementHistoryAt: new Date().toISOString() };
+          if (writeSyncedKey('landstar_profile', JSON.stringify(withStamp))) setProfile(withStamp);
+        }
+      }
       // Each agent's unpaid trips (no money) for their own TMS (src/app/SettlementPage.jsx AgentUnpaidPage).
       if (supabase && merged[0]) {
         try {

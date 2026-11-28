@@ -205,6 +205,7 @@ import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
+import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import CallsPanel from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { offerChatKind, offerRate, buildOfferMessage } from './lib/offers.js';
@@ -9447,6 +9448,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                   setTimeout(() => document.querySelector('[data-kind="offer"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
                 }}
               />
+              {/* What drivers took on this lane before, with a low-rate warning (src/app/LaneHistoryNote.jsx). */}
+              <LaneHistoryNote customerOrdersMap={customerOrdersMap} load={selectedOrder} />
               {/* Pickup, delivery, and rate and equipment side by side */}
               <div className="tms-detail-columns">
                 <div className="tms-detail-card" data-kind="pickup">

@@ -4,7 +4,7 @@
 // export again (the lists in the TMS are the customer's current full lists, past pickups are
 // already deleted, booked loads never export). Tested in rxoPosting.test.js.
 
-const POSTED_FIELDS = ['landstarExportedAt', 'landstarPosting', 'landstarConfirmedAt', 'landstarError', 'landstarRemoval'];
+const POSTED_FIELDS = ['landstarExportedAt', 'landstarPosting', 'landstarConfirmedAt', 'landstarError', 'landstarRemoval', 'landstarLoadId', 'landstarOffBoardAt'];
 
 // customerOrdersMap -> the same map with the posted marks cleared on the given accounts' loads
 // (booked loads keep theirs). Returns { orders, cleared }; orders is the same object if nothing changed.

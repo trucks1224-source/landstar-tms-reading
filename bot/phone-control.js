@@ -25,11 +25,28 @@ async function checkPhoneControl({ supabaseUrl, serviceKey, readBotControl, writ
   if (!supabaseUrl || !serviceKey) return { skipped: 'no Supabase service key' };
   const headers = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, 'Content-Type': 'application/json' };
   const base = `${supabaseUrl.replace(/\/$/, '')}/rest/v1/team_data`;
-  const response = await fetchImpl(`${base}?key=eq.botControl&select=value`, { headers, signal: AbortSignal.timeout(10000) });
+  const response = await fetchImpl(`${base}?key=in.(botControl,chatOutbox)&select=key,value`, { headers, signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error(`team_data ${response.status}`);
   const rows = await response.json();
-  let remote = null;
-  try { remote = JSON.parse(rows?.[0]?.value || 'null'); } catch { remote = null; }
+  const valueOf = key => { try { return JSON.parse((rows || []).find(row => row.key === key)?.value || 'null'); } catch { return null; } };
+  const remote = valueOf('botControl');
+  // Driver offers sent from the phone (TMS website): handed to the chat bot's outbox here (each key
+  // once), and their state goes back to the phone under 'chatOutboxState'.
+  const phoneMessages = Array.isArray(valueOf('chatOutbox')) ? valueOf('chatOutbox') : [];
+  let outboxState = null;
+  if (phoneMessages.length) {
+    const outbox = require('./chat-outbox');
+    for (const message of phoneMessages) {
+      try {
+        const { queued } = outbox.addToOutbox(message, now);
+        if (queued) log(`Phone offer queued for the chat: ${message.text}`);
+      } catch (error) {
+        log(`Phone offer refused: ${error.message}`);
+      }
+    }
+    const keys = new Set(phoneMessages.map(message => message.key));
+    outboxState = Object.fromEntries(outbox.listOutbox(now).filter(item => keys.has(item.key)).map(item => [item.key, item.state]));
+  }
   const applied = readJson(APPLIED_FILE, {});
   const decision = decide(remote, applied.at);
   if (decision !== null) {
@@ -38,10 +55,12 @@ async function checkPhoneControl({ supabaseUrl, serviceKey, readBotControl, writ
     log(`Phone switch: bots turned ${decision ? 'ON' : 'OFF'}.`);
   }
   const state = { enabled: readBotControl(), botsUp: botsUp(), at: now };
+  const rowsToSave = [{ key: 'botState', value: JSON.stringify(state), updated_at: new Date(now).toISOString() }];
+  if (outboxState) rowsToSave.push({ key: 'chatOutboxState', value: JSON.stringify(outboxState), updated_at: new Date(now).toISOString() });
   await fetchImpl(`${base}?on_conflict=key`, {
     method: 'POST',
     headers: { ...headers, Prefer: 'resolution=merge-duplicates' },
-    body: JSON.stringify({ key: 'botState', value: JSON.stringify(state), updated_at: new Date(now).toISOString() }),
+    body: JSON.stringify(rowsToSave),
     signal: AbortSignal.timeout(10000)
   });
   return { decision, state };

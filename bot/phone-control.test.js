@@ -17,7 +17,7 @@ test('the computer applies the switch and reports its state', async () => {
   let control = false;
   const fetchImpl = async (url, options = {}) => {
     calls.push(`${options.method || 'GET'} ${url.replace(/^.*team_data/, 'team_data')}`);
-    if (!options.method) return { ok: true, json: async () => [{ value: JSON.stringify({ enabled: true, at: Date.now() + 1e9 }) }] };
+    if (!options.method) return { ok: true, json: async () => [{ key: 'botControl', value: JSON.stringify({ enabled: true, at: Date.now() + 1e9 }) }] };
     return { ok: true, json: async () => ({}) };
   };
   const result = await checkPhoneControl({
@@ -26,6 +26,29 @@ test('the computer applies the switch and reports its state', async () => {
   });
   assert.equal(control, true, 'bots turned on');
   assert.equal(result.state.enabled, true);
-  assert.deepEqual(calls, ['GET team_data?key=eq.botControl&select=value', 'POST team_data?on_conflict=key']);
+  assert.deepEqual(calls, ['GET team_data?key=in.(botControl,chatOutbox)&select=key,value', 'POST team_data?on_conflict=key']);
   assert.equal((await checkPhoneControl({ readBotControl: () => true, writeBotControl() {} })).skipped, 'no Supabase service key');
+});
+
+test('offers sent from the phone go to the chat outbox once and report their state', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  process.env.CHAT_OUTBOX_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'phone-outbox-'));
+  delete require.cache[require.resolve('./chat-outbox')];
+  const now = 1795890000000;
+  const message = { kind: 'rxo', text: 'Offer on load #1: $3,200.', key: 'offer|RXO|1|5' };
+  const saved = [];
+  const fetchImpl = async (url, options = {}) => {
+    if (!options.method) return { ok: true, json: async () => [{ key: 'chatOutbox', value: JSON.stringify([message]) }] };
+    saved.push(JSON.parse(options.body));
+    return { ok: true, json: async () => ({}) };
+  };
+  const run = () => checkPhoneControl({ supabaseUrl: 'https://x.supabase.co', serviceKey: 'k', fetchImpl, now, readBotControl: () => true, writeBotControl() {} });
+  await run();
+  await run();
+  const outbox = require('./chat-outbox').listOutbox(now);
+  assert.equal(outbox.length, 1, 'queued once even though the phone list was read twice');
+  const stateRow = saved[0].find(row => row.key === 'chatOutboxState');
+  assert.deepEqual(JSON.parse(stateRow.value), { 'offer|RXO|1|5': 'queued' });
 });

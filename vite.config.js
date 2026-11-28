@@ -62,6 +62,7 @@ export default defineConfig(({ mode }) => {
         configureServer(server) {
           // 📱 Bots on/off from the phone (bot/phone-control.js): every 30 seconds this computer reads
           // the switch Daniel sets on the TMS website, applies it and reports the bots' state back.
+          // Driver offers sent from the phone ('chatOutbox') are handed to the chat bot the same way.
           const phoneControl = requireLocal('./bot/phone-control.js')
           const checkPhone = async () => {
             try {

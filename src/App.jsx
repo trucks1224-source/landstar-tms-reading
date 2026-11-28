@@ -5235,13 +5235,31 @@ export default function App({ sharing = null, userId = null } = {}) {
     const at = Date.now();
     const key = `offer|${customer}|${load.id}|${at}`;
     const local = canStartBotHere();
-    const sendState = offer.kind && local ? 'queued' : 'saved';
+    // From the phone (TMS website, Daniel): the message waits in team_data 'chatOutbox' and his
+    // computer hands it to the chat bot within 30 seconds (bot/phone-control.js).
+    const viaPhone = !local && Boolean(supabase) && isTmsOwner(userId);
+    const sendState = offer.kind && (local || viaPhone) ? 'queued' : 'saved';
     patchParamountLoad(customer, load.id, current => ({
       ...current, status: 'OFFER', tag: 'OFFER',
       offer: { driverRate: offer.driverRate, margin: offer.margin, rate: offer.rate, eta: offer.eta, notes: offer.notes, at, key, sendState }
     }));
     if (!offer.kind) { pushNotice(`💬 Offer saved on load ${load.id} ($${offer.rate}); ${customer} has no watched chat.`, 'info'); return; }
-    if (!local) { pushNotice(`💬 Offer saved on load ${load.id}. Messages go out from the TMS on your computer; open it there to send.`, 'warn'); return; }
+    if (viaPhone) {
+      try {
+        const { data } = await supabase.from('team_data').select('value').eq('key', 'chatOutbox').maybeSingle();
+        let list = [];
+        try { list = JSON.parse(data?.value || '[]'); } catch { list = []; }
+        const next = [...(Array.isArray(list) ? list : []), { kind: offer.kind, text: offer.text, key, at }].slice(-30);
+        const { error } = await supabase.from('team_data').upsert({ key: 'chatOutbox', value: JSON.stringify(next), updated_at: new Date().toISOString() }, { onConflict: 'key' });
+        if (error) throw error;
+        pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) sent to your computer; the chat bot posts it within a minute.`, 'auto');
+      } catch (error) {
+        patchParamountLoad(customer, load.id, current => ({ ...current, offer: { ...current.offer, sendState: 'failed' } }));
+        pushNotice(`💬 Offer on load ${load.id} was saved but not sent: ${error.message}`, 'warn');
+      }
+      return;
+    }
+    if (!local) { pushNotice(`💬 Offer saved on load ${load.id}. Messages go out from Daniel's computer.`, 'warn'); return; }
     try {
       const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: offer.kind, text: offer.text, key }) });
       const reply = await response.json().catch(() => ({}));
@@ -7475,13 +7493,25 @@ export default function App({ sharing = null, userId = null } = {}) {
   // went out (sent / check the chat / not sent). This computer's TMS only.
   const offersWaiting = Object.values(customerOrdersMap || {}).some(loads => (loads || []).some(load => load?.offer?.sendState === 'queued'));
   useEffect(() => {
-    if (!offersWaiting || !canStartBotHere()) return undefined;
+    const local = canStartBotHere();
+    if (!offersWaiting || (!local && !(supabase && isTmsOwner(userId)))) return undefined;
     let cancelled = false;
+    // This computer asks the chat bot's outbox; the phone reads what the computer reported.
+    const readStates = async () => {
+      if (local) {
+        const { items = [] } = await fetch('/api/chat-outbox').then(response => response.json());
+        return items.map(item => [item.key, item.state]);
+      }
+      const { data } = await supabase.from('team_data').select('value').eq('key', 'chatOutboxState').maybeSingle();
+      let states = {};
+      try { states = JSON.parse(data?.value || '{}') || {}; } catch { states = {}; }
+      return Object.entries(states);
+    };
     const check = async () => {
       try {
-        const { items = [] } = await fetch('/api/chat-outbox').then(response => response.json());
+        const entries = await readStates();
         if (cancelled) return;
-        const stateByKey = new Map(items.filter(item => item.state !== 'queued').map(item => [item.key, item.state]));
+        const stateByKey = new Map(entries.filter(([, state]) => state && state !== 'queued'));
         if (!stateByKey.size) return;
         setCustomerOrdersMap(prev => {
           let changed = false;

@@ -102,3 +102,20 @@ test('a driver issue is emailed right away; an urgent one even at night, alone',
   const { send } = planAlerts(problems, { lastEmailAt: night - 60000 }, night);
   assert.deepEqual(send.map(problem => problem.key), ['call-issue-CA8'], 'at night only the urgent one, even right after another email');
 });
+
+test('a list that has not come in by its usual time is one alert that day', () => {
+  const { missingListProblems } = require('./alerts');
+  const at = (day, hour, minute) => new Date(2026, 10, day, hour, minute).getTime();
+  const items = [
+    { kind: 'rxo', type: 'spreadsheet', label: 'big list', savedAt: at(26, 8, 20) },
+    { kind: 'rxo', type: 'spreadsheet', label: 'gm guys - big list', savedAt: at(27, 8, 15) },
+    { kind: 'rxo', type: 'spreadsheet', label: 'big list', savedAt: at(27, 12, 7) },
+    { kind: 'rxo', type: 'spreadsheet', label: 'reefer', savedAt: at(27, 8, 16) }
+  ];
+  assert.deepEqual(missingListProblems(items, at(28, 9, 30)), [], 'not yet 90 minutes past 8:15');
+  const [problem] = missingListProblems(items, at(28, 9, 50));
+  assert.equal(problem.title, 'The big list has not come in today (usually by 8:15 AM)');
+  assert.equal(missingListProblems(items, at(28, 9, 50)).length, 1, 'reefer was seen on one day only: no alert');
+  assert.deepEqual(missingListProblems([...items, { kind: 'rxo', label: 'big list', savedAt: at(28, 9, 0) }], at(28, 9, 50)), [], 'came in today');
+  assert.deepEqual(missingListProblems(items, at(28, 18, 30)), [], 'not after 6 PM');
+});

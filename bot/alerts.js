@@ -69,6 +69,51 @@ function callOfferProblems(report, now = Date.now()) {
   })];
 }
 
+// A customer list that has not come in by its usual time (Daniel 2026-11-28). From the chat
+// imports of the past week (bot/chat-inbox/done): each list's usual first arrival of the day (the
+// earliest seen on at least 2 days); if none came today by that time + 90 minutes (before 6 PM),
+// one alert for that list today.
+const LIST_NAMES = [
+  ['big list', /big list/i], ['fbs', /\bfbs?\b|flatbed/i], ['reefer', /reefer/i], ['haz', /\bhaz/i],
+  ['$$', /\$\s*\$/], ['lowes', /lowe'?s/i], ['panels', /panel|solar/i]
+];
+const listNameOf = item => (item?.kind === 'para' && item?.type === 'picture' ? 'Para list'
+  : (LIST_NAMES.find(([, pattern]) => pattern.test(String(item?.label || ''))) || [])[0] || '');
+const minutesOfDay = time => { const date = new Date(time); return date.getHours() * 60 + date.getMinutes(); };
+const dayKey = time => { const date = new Date(time); return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`; };
+
+function missingListProblems(items, now = Date.now()) {
+  const hour = new Date(now).getHours();
+  if (hour >= 18) return [];
+  const today = dayKey(now);
+  const firstByListDay = new Map(); // list -> Map(day -> earliest minute)
+  for (const item of items || []) {
+    const at = Number(item?.savedAt) || 0;
+    const name = listNameOf(item);
+    if (!name || !at || now - at > 8 * 86400000) continue;
+    const days = firstByListDay.get(name) || new Map();
+    const day = dayKey(at);
+    days.set(day, Math.min(days.get(day) ?? Infinity, minutesOfDay(at)));
+    firstByListDay.set(name, days);
+  }
+  const nowMinutes = minutesOfDay(now);
+  const problems = [];
+  for (const [name, days] of firstByListDay) {
+    if (days.has(today)) continue;
+    const pastDays = [...days.values()];
+    if (pastDays.length < 2) continue;
+    const usual = Math.min(...pastDays);
+    if (nowMinutes < usual + 90) continue;
+    const usualText = new Date(2000, 0, 1, Math.floor(usual / 60), usual % 60).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    problems.push({
+      key: `missing-list-${name}-${today}`, level: 'warn', resendMs: 24 * 60 * 60 * 1000,
+      title: `The ${name} has not come in today (usually by ${usualText})`,
+      detail: 'Check the customer chat: the list may not have been sent, or the Chat bot may need a look.'
+    });
+  }
+  return problems;
+}
+
 function unconfirmedProblem(report, now = Date.now()) {
   const loads = Array.isArray(report?.loads) ? report.loads : [];
   if (now - Number(report?.at || 0) > 30 * 60 * 1000) return null;
@@ -159,6 +204,12 @@ async function checkAlerts({ log = console.log, now = Date.now(), fetchImpl = fe
     const unconfirmed = unconfirmedProblem(readJson(UNCONFIRMED_FILE, null), now);
     if (unconfirmed) problems.push(unconfirmed);
     problems.push(...callOfferProblems(readJson(CALL_OFFERS_FILE, null), now));
+    try {
+      const doneDir = path.join(__dirname, 'chat-inbox', 'done');
+      const items = fs.readdirSync(doneDir).filter(name => name.endsWith('.json'))
+        .map(name => readJson(path.join(doneDir, name), null)).filter(Boolean);
+      problems.push(...missingListProblems(items, now));
+    } catch { /* no chat history yet */ }
     const { send, state } = planAlerts(problems, readJson(STATE_FILE, {}), now);
     if (send.length) {
       const { subject, text } = buildAlertEmail(send, now);
@@ -183,4 +234,4 @@ async function checkAlerts({ log = console.log, now = Date.now(), fetchImpl = fe
   }
 }
 
-module.exports = { checkAlerts, planAlerts, buildAlertEmail, chatWaitingProblem, unconfirmedProblem, callOfferProblems, LASTS_MS, GAP_MS, RESEND_MS };
+module.exports = { checkAlerts, planAlerts, buildAlertEmail, chatWaitingProblem, unconfirmedProblem, callOfferProblems, missingListProblems, LASTS_MS, GAP_MS, RESEND_MS };

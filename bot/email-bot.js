@@ -94,10 +94,20 @@ function readReport() {
   try { return JSON.parse(fs.readFileSync(REPORT_FILE, 'utf8')); } catch { return {}; }
 }
 
+// OneDrive sometimes holds the file for a moment while it syncs (EPERM on rename): that crashed
+// the email bot twice on 2026-11-28. Then write the file directly; if even that fails, skip it
+// (the next save comes in a minute) instead of stopping the bot.
 function writeJson(file, value) {
+  const text = JSON.stringify(value, null, 1);
   const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(value, null, 1));
-  fs.renameSync(temp, file);
+  try {
+    fs.writeFileSync(temp, text);
+    fs.renameSync(temp, file);
+  } catch (error) {
+    try { fs.writeFileSync(file, text); } catch { /* saved next time */ }
+    try { fs.unlinkSync(temp); } catch { /* already gone */ }
+    if (!/EPERM|EBUSY|EACCES/.test(String(error?.code || error?.message))) throw error;
+  }
 }
 
 function setStatus(state, message) {

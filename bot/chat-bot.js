@@ -577,6 +577,64 @@ async function checkReplyThreads(context, tab, seen) {
   }
 }
 
+// ---------- Sending (Daniel 2026-11-28: driver offers go to the customer's chat by themselves) ----------
+// The message box at the bottom of the chat (Gmail's Chat runs in a frame).
+async function findComposeBox(page) {
+  for (const frame of page.frames()) {
+    const box = frame.locator('div[contenteditable="true"][role="textbox"]').last();
+    if (await box.count().catch(() => 0) && await box.isVisible().catch(() => false)) return box;
+  }
+  return null;
+}
+
+// How many times the text shows in the chat (to confirm a message went out).
+async function countInChat(page, text) {
+  const needle = String(text).slice(0, 60);
+  let count = 0;
+  for (const frame of page.frames()) {
+    const body = await frame.evaluate(() => document.body ? document.body.innerText : '').catch(() => '');
+    count += body.split(needle).length - 1;
+  }
+  return count;
+}
+
+// Types the message; send=true presses Enter. Returns 'sent', or 'check' when it cannot be confirmed.
+async function typeInChat(page, text, { send }) {
+  const box = await findComposeBox(page);
+  if (!box) throw new Error('the message box was not found');
+  const before = await countInChat(page, text);
+  await box.click();
+  await box.fill(text);
+  if (!send) return 'typed';
+  await box.press('Enter');
+  await page.waitForTimeout(4000);
+  return (await countInChat(page, text)) > before ? 'sent' : 'check';
+}
+
+// Queued messages (bot/chat-outbox.js) go out, one at a time, in the chat of their kind. A message
+// is never sent twice: if it cannot be confirmed it is marked "check the chat" for Daniel.
+async function sendQueuedMessages(tabs) {
+  const { listOutbox, markOutbox } = require('./chat-outbox');
+  for (const item of listOutbox().filter(entry => entry.state === 'queued')) {
+    const tab = tabs.find(entry => entry.chat.kind === item.kind);
+    if (!tab) {
+      markOutbox(item.name, 'failed', 'No watched chat for this customer');
+      log(`Outbox: no ${item.kind} chat is watched; not sent: ${item.text}`);
+      continue;
+    }
+    // Marked before Enter: if the bot stops mid-send, the message is never sent a second time.
+    markOutbox(item.name, 'check', 'Sending...');
+    try {
+      const result = await typeInChat(tab.page, item.text, { send: true });
+      markOutbox(item.name, result, result === 'sent' ? '' : 'Sent, but it did not show in the chat; check the chat before sending again.');
+      log(`${tab.chat.name}: ${result === 'sent' ? 'sent' : 'sent (not confirmed)'}: ${item.text}`);
+    } catch (error) {
+      markOutbox(item.name, 'failed', error.message);
+      log(`${tab.chat.name}: could not send "${item.text}": ${error.message}`);
+    }
+  }
+}
+
 // One look at one chat: remembers its pictures and spreadsheets the first time, saves new
 // ones after that.
 async function checkChat(context, tab, seen) {
@@ -733,6 +791,25 @@ async function main() {
     await context.close();
     return;
   }
+  // Practice:  node chat-bot.js --practice-send rxo "text"   types the text in that chat's message
+  // box WITHOUT pressing Enter, saves a picture to chat-practice.png, then clears the box.
+  const practiceAt = process.argv.indexOf('--practice-send');
+  if (practiceAt >= 0) {
+    const kind = process.argv[practiceAt + 1];
+    const text = process.argv[practiceAt + 2] || 'Practice message (not sent)';
+    const chat = config.chats.find(item => item.kind === kind);
+    if (!chat) throw new Error(`No ${kind} chat in chat-bot-config.json`);
+    if (firstPage.url() !== chat.url) await firstPage.goto(chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await firstPage.waitForTimeout(8000);
+    await typeInChat(firstPage, text, { send: false });
+    await firstPage.waitForTimeout(1000);
+    await firstPage.screenshot({ path: path.join(__dirname, 'chat-practice.png') });
+    const box = await findComposeBox(firstPage);
+    if (box) await box.fill('');
+    log(`Practice: typed in ${chat.name} without sending; picture saved to chat-practice.png; box cleared.`);
+    await context.close();
+    return;
+  }
   const testAt = process.argv.indexOf('--test-download');
   if (testAt >= 0) {
     const fs = require('fs');
@@ -803,6 +880,11 @@ async function main() {
         }
       }
       if (reload) lastReload = Date.now();
+      try {
+        await sendQueuedMessages(tabs);
+      } catch (error) {
+        log(`Outbox: ${error.message}`);
+      }
       if (chatFailed) {
         if (!failingSince) failingSince = Date.now();
         writeChatStatus('running', `Last check failed: ${chatFailed}`, Date.now(), { failingSince });

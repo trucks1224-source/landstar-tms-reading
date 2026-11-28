@@ -7,6 +7,7 @@
                   "bot-postings.js",
                   "chat-bot.js",
                   "chat-inbox.js",
+                  "chat-outbox.js",
                   "clarity.js",
                   "dedupe.js",
                   "desktop-exports.js",

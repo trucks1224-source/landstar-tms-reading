@@ -26,6 +26,8 @@ import * as teamAutoExport from './lib/teamAutoExport.js';
 import * as pastPickupCleanup from './lib/pastPickupCleanup.js';
 import * as teamStatus from './lib/teamStatus.js';
 import * as snbLists from './lib/snbLists.js';
+import * as rxoPosting from './lib/rxoPosting.js';
+import * as offers from './lib/offers.js';
 import * as aiScreenshot from './lib/aiScreenshot.js';
 import zipcodes from 'zipcodes';
 import automationPolicy from '../bot/automation-policy.json' with { type: 'json' };
@@ -151,6 +153,8 @@ const context = {
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;
+      if (name === './lib/rxoPosting.js') return rxoPosting;
+      if (name === './lib/offers.js') return offers;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
     if (name === './lib/emailWorker.js') return emailWorker;
     if (['react', 'xlsx', './lib/supabase', './Prospects.jsx', './ChOffers.jsx', './TodayPanel.jsx', './LoadTable.jsx'].includes(name)) return {};
@@ -1667,6 +1671,8 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;
+      if (name === './lib/rxoPosting.js') return rxoPosting;
+      if (name === './lib/offers.js') return offers;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
       if (name === './lib/emailWorker.js') return extraContext.emailWorkerModule || emailWorker;
       if (name === '../bot/automation-policy.json') return automationPolicy;
@@ -1895,6 +1901,8 @@ function createSyncContext(storage) {
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;
+      if (name === './lib/rxoPosting.js') return rxoPosting;
+      if (name === './lib/offers.js') return offers;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
       if (name === './lib/emailWorker.js') return emailWorker;
       if (['react', 'xlsx', './lib/supabase', './Prospects.jsx', './ChOffers.jsx', './TodayPanel.jsx', './LoadTable.jsx'].includes(name)) return {};

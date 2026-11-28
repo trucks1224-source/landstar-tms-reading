@@ -202,6 +202,8 @@ import TeamChatSettings from './app/TeamChatSettings.jsx';
 import TeamStatusPanel from './app/TeamStatusPanel.jsx';
 import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
+import OfferBox from './app/OfferBox.jsx';
+import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { TEAM_STATUS_EVERY_MS, lastExportTime, buildTeamStatusRow } from './lib/teamStatus.js';
 import {
   InquiriesPanel,
@@ -5054,10 +5056,21 @@ export default function App({ sharing = null, userId = null } = {}) {
   // in line (autoExportQueue): 2026-11-28 8:16 AM seven lists came within two minutes and each
   // import replaced the one waiting before it, so Flat and Haz were never exported.
   const [autoExportFor, setAutoExportFor] = useState('');
-  const queueAutoExport = account => {
+  // RXO posting on/off, saved in My Settings (Mass unpost RXO turns it off, Resume RXO on;
+  // src/lib/rxoPosting.js). Until it is saved once, the code default applies.
+  const rxoPostingStopped = profile.rxoPostingStopped ?? RXO_AUTO_EXPORT_STOPPED;
+  const saveRxoPostingStopped = stopped => {
+    const nextProfile = { ...profile, rxoPostingStopped: stopped };
+    try {
+      if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+    } catch (error) {
+      console.error('Could not save RXO posting on/off:', error);
+    }
+  };
+  const queueAutoExport = (account, { force = false } = {}) => {
     if (!account) return;
-    // RXO posting stopped by Daniel (src/app/chatAccounts.js): lists import, nothing exports.
-    if (RXO_AUTO_EXPORT_STOPPED && isDanielsChatAccount(account)) return;
+    // RXO posting stopped by Daniel: lists import, nothing exports (force: Resume RXO).
+    if (!force && rxoPostingStopped && isDanielsChatAccount(account)) return;
     if (!autoExportQueue.includes(account)) autoExportQueue.push(account);
     setAutoExportFor(current => current || autoExportQueue[0]);
   };
@@ -5214,6 +5227,30 @@ export default function App({ sharing = null, userId = null } = {}) {
     });
     setSelectedOrder(current => (current && paramountLatest.selectedBroker === customer && String(current.id) === String(id)
       ? change(current) : current));
+  };
+
+  // 💬 Driver offer (src/app/OfferBox.jsx): saved on the load (status OFFER) and, for RXO and Para,
+  // handed to the chat bot, which posts it in the customer's Google Chat (bot/chat-outbox.js).
+  const sendDriverOffer = async (customer, load, offer) => {
+    const at = Date.now();
+    const key = `offer|${customer}|${load.id}|${at}`;
+    const local = canStartBotHere();
+    const sendState = offer.kind && local ? 'queued' : 'saved';
+    patchParamountLoad(customer, load.id, current => ({
+      ...current, status: 'OFFER', tag: 'OFFER',
+      offer: { driverRate: offer.driverRate, margin: offer.margin, rate: offer.rate, eta: offer.eta, notes: offer.notes, at, key, sendState }
+    }));
+    if (!offer.kind) { pushNotice(`💬 Offer saved on load ${load.id} ($${offer.rate}); ${customer} has no watched chat.`, 'info'); return; }
+    if (!local) { pushNotice(`💬 Offer saved on load ${load.id}. Messages go out from the TMS on your computer; open it there to send.`, 'warn'); return; }
+    try {
+      const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: offer.kind, text: offer.text, key }) });
+      const reply = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+      pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) goes to the chat in a few seconds.`, 'auto');
+    } catch (error) {
+      patchParamountLoad(customer, load.id, current => ({ ...current, offer: { ...current.offer, sendState: 'failed' } }));
+      pushNotice(`💬 Offer on load ${load.id} was saved but not sent: ${error.message}`, 'warn');
+    }
   };
 
   const findParamountLoad = (customer, id) => (paramountLatest.map?.[customer] || []).find(load => String(load.id) === String(id));
@@ -6350,6 +6387,11 @@ export default function App({ sharing = null, userId = null } = {}) {
         const status = await fetch(BOT_STATUS_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null);
         const result = status?.massUnpost?.result;
         if (result && job && Number(result.requestedAt) === Number(job.requestedAt)) {
+          if (!result.error) {
+            // Nothing RXO is on the board now: RXO stops posting and its loads lose their posted marks.
+            saveRxoPostingStopped(true);
+            setCustomerOrdersMap(prev => clearPostedMarks(prev, isDanielsChatAccount).orders);
+          }
           pushNotice(result.error
             ? `🧹 Mass unpost RXO failed: ${result.error}`
             : `🧹 Mass unpost RXO done: ${result.removed} of ${result.found} posting(s) removed; still on the board: ${result.stillUp}${result.held ? `; ${result.held} waiting export file(s) set aside in Downloads\landstar-held-rxo` : ''}.`, result.error || result.stillUp ? 'warn' : 'auto');
@@ -6362,6 +6404,21 @@ export default function App({ sharing = null, userId = null } = {}) {
     } finally {
       setMassUnpostBusy(false);
     }
+  };
+
+  // ▶ Resume RXO (Daniel 2026-11-28): RXO posts again. The open loads of the RXO lists that export
+  // by themselves (Flat, Reefer, Haz, Panels; VAN stays yours to export) go out one list at a time.
+  // Their posted marks are cleared first: after a mass unpost none of them is on Landstar.
+  const handleResumeRxo = () => {
+    const accounts = brokers.filter(name => isChatAutoExportAccount(name));
+    const counts = countOpenLoads(customerOrdersMap, accounts);
+    const total = counts.reduce((sum, item) => sum + item.open, 0);
+    if (!window.confirm(`Start posting RXO again?\n\n${counts.map(item => `${item.account}: ${item.open} open load(s)`).join('\n')}\n\n${total} load(s) export now, one list at a time; new RXO lists from Google Chat post by themselves again. RXO VAN stays yours to export. The files set aside earlier (Downloads\\landstar-held-rxo) are not used: fresh files are made from today's lists.`)) return;
+    saveRxoPostingStopped(false);
+    setCustomerOrdersMap(prev => clearPostedMarks(prev, isDanielsChatAccount).orders);
+    setFilter('OPEN');
+    accounts.forEach(account => queueAutoExport(account, { force: true }));
+    pushNotice(`▶ RXO posting is back on: exporting ${accounts.length} RXO list(s) (${total} open loads), one at a time.`, 'auto');
   };
 
   const handleAutoExport = async () => {
@@ -7414,6 +7471,35 @@ export default function App({ sharing = null, userId = null } = {}) {
     return () => { cancelled = true; clearInterval(timer); };
   }, [userId, profile.postingCode]);
 
+  // 💬 Driver offers waiting for the chat bot: every 20 seconds the load shows whether the message
+  // went out (sent / check the chat / not sent). This computer's TMS only.
+  const offersWaiting = Object.values(customerOrdersMap || {}).some(loads => (loads || []).some(load => load?.offer?.sendState === 'queued'));
+  useEffect(() => {
+    if (!offersWaiting || !canStartBotHere()) return undefined;
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const { items = [] } = await fetch('/api/chat-outbox').then(response => response.json());
+        if (cancelled) return;
+        const stateByKey = new Map(items.filter(item => item.state !== 'queued').map(item => [item.key, item.state]));
+        if (!stateByKey.size) return;
+        setCustomerOrdersMap(prev => {
+          let changed = false;
+          const next = Object.fromEntries(Object.entries(prev).map(([customer, loads]) => [customer, (loads || []).map(load => {
+            const state = load?.offer?.sendState === 'queued' ? stateByKey.get(load.offer.key) : undefined;
+            if (!state) return load;
+            changed = true;
+            return { ...load, offer: { ...load.offer, sendState: state } };
+          })]));
+          return changed ? next : prev;
+        });
+      } catch { /* tried again in 20 seconds */ }
+    };
+    check();
+    const timer = setInterval(check, 20000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [offersWaiting]);
+
   const handleFieldChange = (field, value) => {
     handleInputChange(field, value);
   };
@@ -8432,6 +8518,16 @@ export default function App({ sharing = null, userId = null } = {}) {
             >
               🚀 Export to Landstar
             </button>
+            {canStartBotHere() && rxoPostingStopped && isDanielsChatAccount(selectedBroker) && (
+              <button
+                type="button"
+                onClick={handleResumeRxo}
+                title="RXO posting is stopped. Start it again: today's open RXO loads export, one list at a time. Asks first."
+                className="bg-emerald-700 hover:bg-emerald-600 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
+              >
+                ▶ Resume RXO
+              </button>
+            )}
             {canStartBotHere() && /^\s*R\s*X\s*O\b/i.test(normalizeCustomerName(selectedBroker || '')) && (
               <button
                 type="button"
@@ -9471,6 +9567,14 @@ export default function App({ sharing = null, userId = null } = {}) {
                 </div>
               </div>
 
+              {/* 💬 Driver offer from a call or text -> the customer's chat (src/app/OfferBox.jsx). */}
+              <OfferBox
+                key={`${selectedBroker}|${selectedOrder.id}`}
+                load={selectedOrder}
+                customer={selectedBroker}
+                defaultMargin={profile.offerMargin ?? 200}
+                onSend={offer => sendDriverOffer(selectedBroker, selectedOrder, offer)}
+              />
               {/* Driver and equipment (Daniel 2026-11-27): the truck # comes first and brings back the
                   saved driver; loads hauled by an outside carrier get its name and MC #. */}
               {(() => {

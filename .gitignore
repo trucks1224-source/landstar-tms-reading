@@ -86,3 +86,6 @@ bot/phone-control-applied.json
 # Mass unpost request and result (bot/mass-unpost.js)
 bot/mass-unpost-job.json
 bot/mass-unpost-result.json
+# Chat bot outbox (driver offers it posts) and its practice picture
+bot/chat-outbox/
+bot/chat-practice.png

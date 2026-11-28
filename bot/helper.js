@@ -196,7 +196,10 @@ const off = () => {
         console.log(`\n[${timeNow()}] MercuryGate: checking recent freight bills for duplicates...`);
         await checkDuplicateBills(context, line => console.log(line));
         lastActivity = Date.now();
-      } else if (!process.argv.includes('--dedicated-rates') && filesToHelpWith().length) {
+      // Long export lines (6+ files): the helper rate-checks from the back while the rate worker
+      // works from the front, so a 34-file export takes about half the time (Daniel 2026-11-28:
+      // "make the importing and exporting faster"). Each file is locked to one bot (prechecked.js).
+      } else if (filesToHelpWith().length) {
         setStatus('working', 'Rate-checking an export');
         await helpWithExports(context, line => console.log(line));
         lastActivity = Date.now();

@@ -148,6 +148,37 @@ export default defineConfig(({ mode }) => {
           //   GET  /api/chat-inbox              waiting items
           //   GET  /api/chat-inbox/file?name=   one item's file
           //   POST /api/chat-inbox/done {name}  imported or cancelled: move it out of the inbox
+          // 💬 Messages for the chat bot to post (driver offers; bot/chat-outbox.js).
+          //   POST /api/chat-outbox {kind, text, key}   queue one message (the same key only once)
+          //   GET  /api/chat-outbox                      messages and their state (queued/sent/check/failed)
+          server.middlewares.use('/api/chat-outbox', (req, res) => {
+            res.setHeader('Content-Type', 'application/json')
+            res.setHeader('Cache-Control', 'no-store')
+            const origin = req.headers.origin
+            if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) {
+              res.statusCode = 403
+              return res.end(JSON.stringify({ error: 'Only the local TMS can send chat messages.' }))
+            }
+            const outbox = requireLocal('./bot/chat-outbox.js')
+            if (req.method === 'GET') return res.end(JSON.stringify({ items: outbox.listOutbox() }))
+            if (req.method !== 'POST') {
+              res.statusCode = 405
+              return res.end(JSON.stringify({ error: 'Use GET or POST.' }))
+            }
+            let body = ''
+            req.on('data', chunk => {
+              body += chunk
+              if (body.length > 4000) req.destroy()
+            })
+            req.on('end', () => {
+              try {
+                res.end(JSON.stringify(outbox.addToOutbox(JSON.parse(body || '{}'))))
+              } catch (error) {
+                res.statusCode = 400
+                res.end(JSON.stringify({ error: error.message }))
+              }
+            })
+          })
           server.middlewares.use('/api/chat-inbox', (req, res) => {
             res.setHeader('Cache-Control', 'no-store')
             const origin = req.headers.origin

@@ -204,6 +204,7 @@ import TeamStatusPanel from './app/TeamStatusPanel.jsx';
 import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
+import CallsPanel from './app/CallsPanel.jsx';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { TEAM_STATUS_EVERY_MS, lastExportTime, buildTeamStatusRow } from './lib/teamStatus.js';
 import {
@@ -7533,6 +7534,23 @@ export default function App({ sharing = null, userId = null } = {}) {
     return () => { cancelled = true; clearInterval(timer); };
   }, [offersWaiting]);
 
+  // 📞 Calls the AI phone helper answered (src/app/CallsPanel.jsx), Daniel only: the button shows
+  // how many are new, checked every minute.
+  const [showCalls, setShowCalls] = useState(false);
+  const [newCallCount, setNewCallCount] = useState(0);
+  const canSeeCalls = Boolean(supabase && userId && isTmsOwner(userId));
+  useEffect(() => {
+    if (!canSeeCalls) return undefined;
+    let cancelled = false;
+    const count = async () => {
+      const { count: unseen, error } = await supabase.from('call_leads').select('call_sid', { count: 'exact', head: true }).eq('seen', false);
+      if (!cancelled && !error) setNewCallCount(unseen || 0);
+    };
+    count();
+    const timer = setInterval(count, 60000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [canSeeCalls]);
+
   const handleFieldChange = (field, value) => {
     handleInputChange(field, value);
   };
@@ -8543,6 +8561,25 @@ export default function App({ sharing = null, userId = null } = {}) {
             >
               📨 Inquiries{unseenInquiryCount ? ` (${unseenInquiryCount} new)` : ''}
             </button>
+            {canSeeCalls && (
+              <button
+                type="button"
+                onClick={() => setShowCalls(true)}
+                title="Calls the AI phone helper answered: lanes drivers want and their offers"
+                className={`text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal ${newCallCount ? 'bg-cyan-700 hover:bg-cyan-600' : 'bg-slate-700 hover:bg-slate-600'}`}
+              >
+                📞 Calls{newCallCount ? ` (${newCallCount} new)` : ''}
+              </button>
+            )}
+            {showCalls && (
+              <CallsPanel
+                supabase={supabase}
+                customerOrdersMap={customerOrdersMap}
+                onCount={setNewCallCount}
+                onClose={() => setShowCalls(false)}
+                onOpenLoad={(customer, load) => { setShowCalls(false); handleSelectSearchResult(customer, load); }}
+              />
+            )}
             <button
               type="button"
               onClick={handleExportToLandstar}

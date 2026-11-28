@@ -1,0 +1,97 @@
+import crypto from 'node:crypto';
+import { getServiceClient } from './_lib/server.js';
+import { greeting, nextCallTurn } from './_lib/callAgent.js';
+
+// 📞 The AI phone line (Daniel 2026-11-28): calls Daniel misses forward to a Twilio number, Twilio
+// calls this webhook, and the AI (api/_lib/callAgent.js) asks the driver for the lane they want,
+// their truck, and any offer on a load. Each call is saved in the call_leads table
+// (supabase/call-leads.sql) and shows in the TMS's 📞 Calls section. Only Twilio may call this:
+// every request is checked against TWILIO_AUTH_TOKEN (Vercel settings).
+const VOICE = 'Polly.Joanna';
+
+const escapeXml = text => String(text || '').replace(/[<>&'"]/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[char]));
+
+// Twilio's signature: HMAC-SHA1 of the full URL plus every POST field (sorted by name, name+value).
+export function twilioSignature(authToken, url, params) {
+  const data = Object.keys(params || {}).sort().reduce((text, key) => text + key + params[key], url);
+  return crypto.createHmac('sha1', authToken).update(Buffer.from(data, 'utf8')).digest('base64');
+}
+
+export function isFromTwilio(authToken, url, params, signature) {
+  if (!authToken || !signature) return false;
+  const expected = Buffer.from(twilioSignature(authToken, url, params));
+  const actual = Buffer.from(String(signature));
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+}
+
+// What the caller hears next: say + listen, or say + hang up.
+export function twiml(reply, { done = false, action = '/api/voice' } = {}) {
+  const say = `<Say voice="${VOICE}">${escapeXml(reply)}</Say>`;
+  if (done) return `<?xml version="1.0" encoding="UTF-8"?><Response>${say}<Hangup/></Response>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Gather input="speech" action="${action}" method="POST" speechTimeout="auto" timeout="6" language="en-US">${say}</Gather>`
+    + `<Say voice="${VOICE}">Sorry, I did not catch that. Daniel will call you back. Bye now.</Say><Hangup/></Response>`;
+}
+
+export async function processVoice({ params, url, signature }, { getClient = getServiceClient, agent = nextCallTurn } = {}) {
+  if (!isFromTwilio(process.env.TWILIO_AUTH_TOKEN, url, params, signature)) return { status: 403, xml: '<Response><Reject/></Response>' };
+  const callSid = String(params.CallSid || '');
+  const from = String(params.From || '');
+  const speech = String(params.SpeechResult || '').trim();
+  const db = getClient();
+  const now = new Date().toISOString();
+  let lead = null;
+  if (db && callSid) {
+    const { data } = await db.from('call_leads').select('*').eq('call_sid', callSid).maybeSingle();
+    lead = data;
+  }
+  const transcript = Array.isArray(lead?.transcript) ? lead.transcript : [];
+  const save = async patch => {
+    if (!db || !callSid) return;
+    await db.from('call_leads').upsert({ call_sid: callSid, from_number: from, updated_at: now, ...patch }, { onConflict: 'call_sid' });
+  };
+  // First request of the call: the greeting.
+  if (!speech && !transcript.length) {
+    const hello = greeting();
+    await save({ transcript: [{ who: 'agent', text: hello }], status: 'in_progress', created_at: now });
+    return { status: 200, xml: twiml(hello) };
+  }
+  const withCaller = speech ? [...transcript, { who: 'caller', text: speech }] : transcript;
+  let turn;
+  try {
+    if (!process.env.ANTHROPIC_API_KEY) throw new Error('no AI key');
+    ({ turn } = await agent(withCaller, { from, turns: withCaller.filter(line => line.who === 'caller').length }));
+  } catch (error) {
+    console.error('Call helper failed:', error?.message || error);
+    turn = { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true, summary: speech ? `Said: ${speech}` : 'Call ended early' };
+  }
+  const finalTranscript = [...withCaller, { who: 'agent', text: turn.reply }];
+  await save({
+    transcript: finalTranscript,
+    status: turn.done ? 'done' : 'in_progress',
+    ...(turn.summary ? { summary: String(turn.summary).slice(0, 300) } : {}),
+    ...(turn.driverName !== undefined ? {
+      driver_name: turn.driverName || '', company: turn.company || '', truck: turn.truck || '', mc: turn.mc || '',
+      callback_number: turn.callbackNumber || '', lanes: turn.lanes || [], offers: turn.offers || []
+    } : {})
+  });
+  return { status: 200, xml: twiml(turn.reply, { done: turn.done }) };
+}
+
+function readParams(req) {
+  if (req.body && typeof req.body === 'object') return req.body;
+  return Object.fromEntries(new URLSearchParams(String(req.body || '')));
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Content-Type', 'text/xml');
+  if (req.method !== 'POST') return res.status(405).send('<Response/>');
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  const url = `https://${host}${req.url}`;
+  try {
+    const result = await processVoice({ params: readParams(req), url, signature: req.headers['x-twilio-signature'] });
+    return res.status(result.status).send(result.xml);
+  } catch (error) {
+    console.error('Phone line failed:', error);
+    return res.status(200).send(twiml('Sorry, Daniel will call you back shortly. Bye now.', { done: true }));
+  }
+}

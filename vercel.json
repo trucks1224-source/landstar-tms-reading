@@ -14,6 +14,9 @@
   "functions": {
     "api/read-screenshot.js": {
       "maxDuration": 60
+    },
+    "api/voice.js": {
+      "maxDuration": 20
     }
   }
 }

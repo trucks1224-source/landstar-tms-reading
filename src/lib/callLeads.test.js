@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parsePlace, matchLaneToLoads, findOfferedLoad } from './callLeads.js';
+
+test('places as drivers say them', () => {
+  assert.deepEqual(parsePlace('Laredo, TX'), { city: 'laredo', state: 'TX' });
+  assert.deepEqual(parsePlace('Texas'), { city: '', state: 'TX' });
+  assert.deepEqual(parsePlace('laredo texas'), { city: 'laredo', state: 'TX' });
+  assert.deepEqual(parsePlace('New Jersey'), { city: '', state: 'NJ' });
+  assert.deepEqual(parsePlace('anywhere'), { city: '', state: '' });
+});
+
+const map = {
+  'R X O 2429200 - VAN': [
+    { id: '1', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'NEWARK', destSt: 'NJ' },
+    { id: '2', status: 'OPEN', origCity: 'DALLAS', origSt: 'TX', destCity: 'EDISON', destSt: 'NJ' },
+    { id: '3', status: 'BOOKED', origCity: 'LAREDO', origSt: 'TX', destCity: 'NEWARK', destSt: 'NJ' },
+    { id: '4', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'MIAMI', destSt: 'FL' }
+  ],
+  'Para 1522166 - HAZ': [{ id: '24808328-ALTA', status: 'OPEN', origCity: 'X', origSt: 'GA' }]
+};
+
+test('a lane matches open loads, best fit first', () => {
+  const found = matchLaneToLoads({ origin: 'Laredo, TX', destination: 'New Jersey' }, map);
+  assert.deepEqual(found.map(item => item.load.id), ['1', '2'], 'Laredo first; booked and Florida loads left out');
+  assert.equal(matchLaneToLoads({ origin: 'Texas', destination: 'anywhere' }, map).length, 3);
+  assert.deepEqual(matchLaneToLoads({ origin: '', destination: 'NJ' }, map), [], 'no pickup area: no guess');
+});
+
+test('the load a caller offered on is found by its number', () => {
+  assert.equal(findOfferedLoad('24808328', map).customer, 'Para 1522166 - HAZ');
+  assert.equal(findOfferedLoad('999', map), null);
+});

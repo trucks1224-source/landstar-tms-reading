@@ -27,7 +27,12 @@ test("Jorge's settlement is read: paid loads, totals, unpaid trips", () => {
   assert.deepEqual(settlement.unbilled[0], { unit: 'T568374', code: 'ANQ', freightBill: '1255096', deliveryDate: '2026-10-02', shipper: 'U S 28 DRUM SHIPM', billTo: '1522166', billOfLading: '2266388', paperworkIn: '10-07' });
   assert.equal(settlement.unbilled[2].billOfLading, '', 'N/A');
   assert.equal(settlement.unbilled[3].paperworkIn, '');
-  assert.deepEqual(settlementPay(settlement), { own: 99.64, onePercent: 26.89, total: 126.53 }, 'all of ANQ + 1% of SNB commission revenue');
+  assert.deepEqual(settlementPay(settlement), {
+    parts: [{ code: 'ANQ', label: 'ANQ', amount: 99.64 }, { code: 'SNB', label: '1% of SNB', amount: 26.89 }], total: 126.53
+  }, 'all of ANQ + 1% of SNB commission revenue');
+  const withQnx = { totals: { ...settlement.totals, QNX: { gross: 2000, commissionRevenue: 1500, commission: 75 } } };
+  assert.deepEqual(settlementPay(withQnx).parts[2], { code: 'QNX', label: '11% of QNX', amount: 165 }, '11% of QNX commission revenue');
+  assert.equal(settlementPay(withQnx).total, 291.53);
 });
 
 test('matched to the TMS: paid, waiting with flags, booked loads on neither list; saved on the loads', () => {
@@ -59,11 +64,15 @@ test('matched to the TMS: paid, waiting with flags, booked loads on neither list
 
 test("Ivan's settlement: only SNB lines, his 5%, unpaid SNB trips", () => {
   const settlement = parseSettlementText(odtXmlToText(xml + '<text:p>T572213 SNB 3645747 10-27-26 1716520 HENKEL CORP 593772 572964219 10-29 10-29</text:p>'));
-  const email = buildIvanSettlement(settlement);
-  assert.equal(email.to, 'ivanlopez@landstarmail.com');
-  assert.equal(email.subject, 'SNB settlement 11/21');
-  assert.match(email.text, /SNB 4472522 {2}11\/10 {2}gross \$3,306\.00 {2}commission revenue \$2,689\.41/);
+  const email = buildIvanSettlement(settlement, { note: 'Great week! <thanks>' });
+  assert.equal(email.to, 'ivan.lopez@landstarmail.com');
+  assert.equal(email.subject, 'SNB Settlement Statement · November 21, 2026');
+  assert.match(email.text, /SNB 4472522 · 11\/10 · gross \$3,306\.00 · commission revenue \$2,689\.41/);
   assert.match(email.text, /Your 5%: \$134\.47/);
-  assert.match(email.text, /SNB 3645747 {2}delivered 10\/27 {2}HENKEL CORP {2}paperwork in 10-29/);
-  assert.doesNotMatch(email.text, /ANQ|4532973/, 'nothing from Daniel’s own loads');
+  assert.match(email.text, /SNB 3645747 · delivered 10\/27 · HENKEL CORP · paperwork in 10-29/);
+  assert.match(email.html, /SNB Settlement Statement/);
+  assert.match(email.html, /\$134\.47/);
+  assert.match(email.html, /Great week! &lt;thanks&gt;/, 'the note is escaped');
+  assert.match(email.html, /25 days ago/, 'delivered 10/27, settlement 11/21');
+  assert.doesNotMatch(email.text + email.html, /ANQ|4532973/, 'nothing from Daniel’s own loads');
 });

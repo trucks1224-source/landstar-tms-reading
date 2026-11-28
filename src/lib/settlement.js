@@ -4,11 +4,12 @@
 // ("ANQ $39,250.01 $27,184.52 = $1,359.22"). Its bottom part (Unbilled Trips Report) lists trips
 // not paid yet: unit, code + freight bill, delivery date, shipper, bill-to (customer #), bill of
 // lading (the customer's order #), and when the paperwork (TIR) came in, or NO.
-// Daniel's share: all of the ANQ commission (5%), and 1% of SNB's commission revenue (SNB's total is
-// 6%: 5% SNB, 1% Daniel). Tested in settlement.test.js.
+// Daniel's share: all of the ANQ commission (5%), 1% of SNB's commission revenue (SNB's total is
+// 6%: 5% SNB, 1% Daniel), and 11% of QNX's commission revenue. Tested in settlement.test.js.
 
 export const OWN_CODES = ['ANQ'];
-export const ONE_PERCENT_CODES = ['SNB'];
+// Agents Daniel gets a share of: code -> share of that code's commission revenue.
+export const SHARE_OF_REVENUE = { SNB: 0.01, QNX: 0.11 };
 
 const num = text => Number(String(text || '').replace(/[$,]/g, '')) || 0;
 const fullYear = year => (String(year).length === 2 ? 2000 + Number(year) : Number(year));
@@ -64,12 +65,17 @@ export function parseSettlementText(text, { date = '' } = {}) {
 }
 
 // Daniel's pay from one settlement: { own, onePercent, total }.
+// Daniel's pay from one settlement: { parts: [{ code, label, amount }], total } (codes with money only).
 export function settlementPay(settlement) {
   const totals = settlement?.totals || {};
-  const own = OWN_CODES.reduce((sum, code) => sum + (totals[code]?.commission || 0), 0);
-  const onePercent = ONE_PERCENT_CODES.reduce((sum, code) => sum + (totals[code]?.commissionRevenue || 0) * 0.01, 0);
   const round = value => Math.round(value * 100) / 100;
-  return { own: round(own), onePercent: round(onePercent), total: round(own + onePercent) };
+  const parts = [
+    ...OWN_CODES.map(code => ({ code, label: code, amount: round(totals[code]?.commission || 0) })),
+    ...Object.entries(SHARE_OF_REVENUE).map(([code, share]) => ({
+      code, label: `${Math.round(share * 100)}% of ${code}`, amount: round((totals[code]?.commissionRevenue || 0) * share)
+    }))
+  ].filter(part => part.amount > 0);
+  return { parts, total: round(parts.reduce((sum, part) => sum + part.amount, 0)) };
 }
 
 export const freightBillOf = load => String(load?.paramountTracking?.freightBill || load?.landstarFreightBill || '');
@@ -149,30 +155,115 @@ export function applySettlement(customerOrdersMap, check) {
   return orders;
 }
 
-// 📧 Ivan's settlement (Daniel 2026-11-28): the SNB part of Jorge's settlement as an email to Ivan.
-// Never sent on its own: Daniel reviews it on the Settlement tab and taps Send to Ivan.
-export const IVAN_EMAIL = 'ivanlopez@landstarmail.com';
+// 📧 Ivan's settlement (Daniel 2026-11-28): the SNB part of Jorge's settlement as a branded HTML
+// statement for Ivan (plus a plain-text copy). Never sent on its own: Daniel reviews it on the
+// Settlement tab, can add a note, and taps Send to Ivan. Email-safe: tables and inline styles only.
+export const IVAN_EMAIL = 'ivan.lopez@landstarmail.com';
 const money = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const shortDay = iso => { const [y, m, d] = String(iso || '').split('-'); return y ? `${Number(m)}/${Number(d)}` : ''; };
+const longDay = iso => {
+  const [y, m, d] = String(iso || '').split('-').map(Number);
+  return y ? new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '';
+};
+const escapeHtml = text => String(text ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+const daysAfter = (from, to) => (from && to ? Math.round((Date.parse(to) - Date.parse(from)) / 86400000) : 0);
 
-export function buildIvanSettlement(settlement, code = 'SNB') {
+const C = {
+  page: '#05070f', card: '#0b1224', line: '#1b2745', text: '#e6ecff', dim: '#8b98c2',
+  cyan: '#22d3ee', violet: '#a78bfa', green: '#34d399', amber: '#fbbf24', font: "'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+  mono: "'SFMono-Regular', Consolas, 'Liberation Mono', monospace"
+};
+
+function statTile(label, value, color) {
+  return `<td width="33%" style="padding:6px;">
+    <div style="background:${C.card};border:1px solid ${C.line};border-top:3px solid ${color};border-radius:12px;padding:14px 12px;">
+      <div style="font:600 11px ${C.font};letter-spacing:1.5px;text-transform:uppercase;color:${C.dim};">${label}</div>
+      <div style="font:700 22px ${C.font};color:${color};margin-top:6px;">${value}</div>
+    </div></td>`;
+}
+
+function pill(text, color) {
+  return `<span style="display:inline-block;padding:3px 10px;border-radius:999px;border:1px solid ${color};color:${color};font:600 11px ${C.font};white-space:nowrap;">${escapeHtml(text)}</span>`;
+}
+
+export function buildIvanSettlement(settlement, { code = 'SNB', note = '' } = {}) {
   const paid = (settlement?.paid || []).filter(line => line.code === code);
   const unpaid = (settlement?.unbilled || []).filter(line => line.code === code);
   const total = settlement?.totals?.[code] || { gross: 0, commissionRevenue: 0, commission: 0 };
   const yours = Math.round(total.commissionRevenue * 5) / 100;
+  const date = settlement?.date || '';
+  const subject = `${code} Settlement Statement · ${longDay(date)}`;
+  const cleanNote = String(note || '').trim();
+
+  // Plain-text copy.
   const lines = [
-    'Hi Ivan,', '',
-    `Here is your ${code} settlement from Jorge's ${shortDay(settlement?.date)} settlement.`, '',
-    `Paid this week (${paid.length}):`,
-    ...(paid.length ? paid.map(line => `  ${code} ${line.freightBill}  ${shortDay(line.date)}  gross ${money(line.gross)}  commission revenue ${money(line.commissionRevenue)}`) : ['  None this week.']),
-    '',
-    `Total gross ${money(total.gross)}, commission revenue ${money(total.commissionRevenue)}`,
-    `Your 5%: ${money(yours)}`, ''
+    `${code} SETTLEMENT STATEMENT · ${longDay(date)}`, 'Broski Transportation & Logistics', '',
+    'Hi Ivan,', '', cleanNote || `Here is your ${code} settlement for the week, from Jorge's ${shortDay(date)} settlement.`, '',
+    `Gross revenue: ${money(total.gross)}`, `Commission revenue: ${money(total.commissionRevenue)}`, `Your 5%: ${money(yours)}`, '',
+    `PAID THIS WEEK (${paid.length})`,
+    ...(paid.length ? paid.map(line => `  ${code} ${line.freightBill} · ${shortDay(line.date)} · gross ${money(line.gross)} · commission revenue ${money(line.commissionRevenue)}`) : ['  None this week.']),
+    ''
   ];
   if (unpaid.length) {
-    lines.push(`Not paid yet (${unpaid.length}):`,
-      ...unpaid.map(line => `  ${code} ${line.freightBill}  delivered ${shortDay(line.deliveryDate)}  ${line.shipper}  paperwork ${line.paperworkIn ? `in ${line.paperworkIn}` : 'not in yet'}`), '');
+    lines.push(`NOT PAID YET (${unpaid.length})`,
+      ...unpaid.map(line => `  ${code} ${line.freightBill} · delivered ${shortDay(line.deliveryDate)} · ${line.shipper} · ${line.paperworkIn ? `paperwork in ${line.paperworkIn}` : 'awaiting paperwork'}`), '');
   }
-  lines.push('Thanks,', 'Daniel');
-  return { to: IVAN_EMAIL, subject: `${code} settlement ${shortDay(settlement?.date)}`, text: lines.join('\n'), yours, paidCount: paid.length };
+  lines.push('Thank you,', 'Daniel', 'Broski Transportation & Logistics');
+
+  const th = `style="padding:10px 12px;text-align:left;font:600 11px ${C.font};letter-spacing:1.2px;text-transform:uppercase;color:${C.dim};border-bottom:1px solid ${C.line};"`;
+  const thRight = th.replace('text-align:left', 'text-align:right');
+  const td = `style="padding:11px 12px;font:14px ${C.font};color:${C.text};border-bottom:1px solid ${C.line};"`;
+  const tdMono = `style="padding:11px 12px;font:600 14px ${C.mono};color:${C.cyan};border-bottom:1px solid ${C.line};white-space:nowrap;"`;
+  const tdRight = `style="padding:11px 12px;font:14px ${C.font};color:${C.text};border-bottom:1px solid ${C.line};text-align:right;white-space:nowrap;"`;
+
+  const paidRows = paid.length
+    ? paid.map(line => `<tr><td ${tdMono}>${code} ${escapeHtml(line.freightBill)}</td><td ${td}>${shortDay(line.date)}</td><td ${tdRight}>${money(line.gross)}</td><td ${tdRight}>${money(line.commissionRevenue)}</td></tr>`).join('')
+    : `<tr><td colspan="4" ${td}>No ${code} loads were paid this week.</td></tr>`;
+  const unpaidRows = unpaid.map(line => {
+    const status = line.paperworkIn ? pill(`Paperwork in ${line.paperworkIn}`, C.green) : pill('Awaiting paperwork', C.amber);
+    const age = daysAfter(line.deliveryDate, date);
+    return `<tr><td ${tdMono}>${code} ${escapeHtml(line.freightBill)}</td><td ${td}>${shortDay(line.deliveryDate)}${age > 0 ? `<div style="font:12px ${C.font};color:${C.dim};">${age} days ago</div>` : ''}</td><td ${td}>${escapeHtml(line.shipper)}</td><td ${tdRight}>${status}</td></tr>`;
+  }).join('');
+
+  const section = (title, count, color, head, rows) => `
+    <tr><td style="padding:22px 24px 8px;">
+      <div style="font:700 13px ${C.font};letter-spacing:2px;text-transform:uppercase;color:${color};">${title} <span style="color:${C.dim};">· ${count}</span></div>
+    </td></tr>
+    <tr><td style="padding:0 18px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:${C.card};border:1px solid ${C.line};border-radius:12px;">
+        <tr>${head}</tr>${rows}
+      </table>
+    </td></tr>`;
+
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(subject)}</title></head>
+<body style="margin:0;padding:0;background:${C.page};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.page};padding:24px 8px;"><tr><td align="center">
+  <table role="presentation" width="640" cellpadding="0" cellspacing="0" style="width:100%;max-width:640px;background:#080d1c;border:1px solid ${C.line};border-radius:18px;overflow:hidden;">
+    <tr><td style="height:4px;background:${C.cyan};background-image:linear-gradient(90deg,${C.cyan},${C.violet},${C.green});font-size:0;line-height:0;">&nbsp;</td></tr>
+    <tr><td style="padding:26px 24px 18px;background:#0a1430;background-image:linear-gradient(135deg,#0a1430 0%,#151036 100%);">
+      <div style="font:700 12px ${C.font};letter-spacing:3px;text-transform:uppercase;color:${C.cyan};">Broski Transportation &amp; Logistics</div>
+      <div style="font:800 26px ${C.font};color:#ffffff;margin-top:8px;">${code} Settlement Statement</div>
+      <div style="font:14px ${C.font};color:${C.dim};margin-top:4px;">Week of ${escapeHtml(longDay(date))} · Prepared for Ivan Lopez</div>
+    </td></tr>
+    <tr><td style="padding:20px 24px 4px;font:15px/1.6 ${C.font};color:${C.text};">
+      Hi Ivan,<br>${escapeHtml(cleanNote || `Here is your ${code} settlement for the week, from Jorge's ${shortDay(date)} settlement.`).replace(/\n/g, '<br>')}
+    </td></tr>
+    <tr><td style="padding:10px 18px 0;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+        ${statTile('Gross revenue', money(total.gross), C.cyan)}
+        ${statTile('Commission revenue', money(total.commissionRevenue), C.violet)}
+        ${statTile('Your 5%', money(yours), C.green)}
+      </tr></table>
+    </td></tr>
+    ${section('Paid this week', paid.length, C.cyan, `<th ${th}>Freight bill</th><th ${th}>Date</th><th ${thRight}>Gross</th><th ${thRight}>Commission rev.</th>`, paidRows)}
+    ${unpaid.length ? section('Not paid yet', unpaid.length, C.amber, `<th ${th}>Freight bill</th><th ${th}>Delivered</th><th ${th}>Shipper</th><th ${thRight}>Status</th>`, unpaidRows) : ''}
+    <tr><td style="padding:24px 24px 6px;font:15px/1.6 ${C.font};color:${C.text};">Thank you,<br><b>Daniel</b><br><span style="color:${C.dim};">Broski Transportation &amp; Logistics</span></td></tr>
+    <tr><td style="padding:16px 24px 22px;font:11px/1.5 ${C.font};color:${C.dim};border-top:1px solid ${C.line};">
+      Figures from the Landstar settlement of ${escapeHtml(longDay(date))}. Your share is 5% of ${code} commission revenue. Questions? Just reply to this email.
+    </td></tr>
+  </table>
+</td></tr></table>
+</body></html>`;
+
+  return { to: IVAN_EMAIL, subject, text: lines.join('\n'), html, yours, paidCount: paid.length };
 }

@@ -805,3 +805,14 @@ test('every email to RXO also copies chatracking2@rxo.com', () => {
   assert.doesNotMatch(buildReplyMessage({ to: ['x@paramount.com'], cc: [], subject: 'Load 1', text: 'hi' }), /chatracking2/);
   assert.match(decode(buildReplyWithAttachments({ to: ['a@rxo.com'], cc: [], subject: 'POD', text: 'hi', files: [] })), /chatracking2@rxo\.com/);
 });
+
+test("Ivan's settlement email: HTML statement with a plain-text copy, to Ivan only", async () => {
+  const { buildSettlementMime } = await import('./_lib/gmailThread.js');
+  const raw = buildSettlementMime({ to: 'ivan.lopez@landstarmail.com', subject: 'SNB Settlement Statement', text: 'Hi Ivan', html: '<b>Hi Ivan</b>', boundary: 'B1' });
+  const b64 = text => Buffer.from(text, 'utf8').toString('base64');
+  assert.ok(raw.startsWith('To: ivan.lopez@landstarmail.com\r\n'));
+  assert.ok(raw.includes('Content-Type: multipart/alternative; boundary="B1"'));
+  assert.ok(raw.includes(`Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64('Hi Ivan')}`));
+  assert.ok(raw.includes(`Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64('<b>Hi Ivan</b>')}`));
+  assert.ok(raw.includes('--B1--'));
+});

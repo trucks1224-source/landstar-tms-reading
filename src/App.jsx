@@ -7703,7 +7703,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       console.error("Could not save Ivan's settlement:", error);
     }
   };
-  const approveIvanSettlement = (date, subject, text) => saveSettlementEmail(date, { subject, text, approvedAt: new Date().toISOString(), error: '' });
+  // What Daniel saw in the preview is exactly what is sent (subject, plain text and HTML statement).
+  const approveIvanSettlement = (date, { subject, text, html }) => saveSettlementEmail(date, { subject, text, html, approvedAt: new Date().toISOString(), error: '' });
   useEffect(() => {
     if (!canSeeCalls || !canStartBotHere()) return undefined;
     let busy = false;
@@ -7714,7 +7715,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         for (const [date, email] of Object.entries(profileNowRef.current.settlementEmails || {})) {
           if (!email?.approvedAt || email.sentAt) continue;
           try {
-            await callParamountEmail({ action: 'settlementSend', subject: email.subject, text: email.text, emailKey: `settlement-ivan-${date}`, emailMeta: { kind: 'settlement', to: 'Ivan' } });
+            await callParamountEmail({ action: 'settlementSend', subject: email.subject, text: email.text, html: email.html, emailKey: `settlement-ivan-${date}`, emailMeta: { kind: 'settlement', to: 'Ivan' } });
             saveSettlementEmail(date, { sentAt: new Date().toISOString(), error: '' });
             pushNotice(`📧 Sent Ivan his settlement for ${date.slice(5).replace('-', '/')}.`, 'auto');
           } catch (error) {

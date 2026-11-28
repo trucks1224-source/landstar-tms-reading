@@ -2,7 +2,7 @@
 // TMS (src/lib/settlement.js). Your pay, the trips still not paid (problems first), booked loads on
 // neither list, and what got paid. Settlements are read from Gmail by the TMS on this computer and
 // kept in My Settings, so the phone shows them too.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { checkSettlement, buildIvanSettlement } from '../lib/settlement.js';
 
 const dollars = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -10,12 +10,12 @@ const day = iso => { const [y, m, d] = String(iso || '').split('-'); return y ? 
 const who = line => (line.load ? `${line.load.driver || 'no driver'} · ${line.load.origCity || ''} → ${line.load.destCity || ''}` : '');
 
 // 📧 Ivan's settlement: shown for review; sent only when Daniel taps Send to Ivan (onSendIvan).
-// ivanEmails: { [settlement date]: { subject, text, approvedAt, sentAt, error } } from My Settings.
+// ivanEmails: { [settlement date]: { subject, text, html, approvedAt, sentAt, error } } from My Settings.
+// The statement itself is built from the settlement (src/lib/settlement.js); Daniel can add a note.
 function IvanSettlementCard({ settlement, saved, onSendIvan }) {
-  const draft = useMemo(() => buildIvanSettlement(settlement), [settlement]);
-  const [text, setText] = useState(draft.text);
+  const [note, setNote] = useState('');
   const [open, setOpen] = useState(false);
-  useEffect(() => { setText(draft.text); }, [draft]);
+  const draft = useMemo(() => buildIvanSettlement(settlement, { note }), [settlement, note]);
   const box = 'rounded-lg border px-3 py-2 text-sm';
   if (saved?.sentAt) {
     return <div className={`${box} border-emerald-600 text-emerald-100`}>📧 Ivan&apos;s settlement was sent {new Date(saved.sentAt).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} (his 5%: ${draft.yours.toFixed(2)}).</div>;
@@ -36,10 +36,14 @@ function IvanSettlementCard({ settlement, saved, onSendIvan }) {
       </div>
       {open && (
         <>
-          <div className="text-xs text-gray-400 mt-2">To {draft.to} · {draft.subject}. You can change the words before sending.</div>
-          <textarea value={text} onChange={event => setText(event.target.value)} rows={12} aria-label="Ivan's settlement email"
-            className="w-full mt-1 bg-[#0b132b] border border-[#1c2541] rounded-lg p-2 text-white font-mono text-xs" />
-          <button type="button" onClick={() => onSendIvan(settlement.date, draft.subject, text)} disabled={!text.trim()}
+          <div className="text-xs text-gray-400 mt-2">To {draft.to} · {draft.subject}</div>
+          <label className="block text-xs text-gray-300 mt-2" htmlFor="ivan-note">Your message to Ivan (optional, replaces the first line)</label>
+          <textarea id="ivan-note" value={note} onChange={event => setNote(event.target.value)} rows={2}
+            placeholder={`Here is your SNB settlement for the week, from Jorge's ${day(settlement.date)} settlement.`}
+            className="w-full mt-1 bg-[#0b132b] border border-[#1c2541] rounded-lg p-2 text-white text-sm" />
+          <iframe title="Ivan's settlement preview" srcDoc={draft.html} sandbox=""
+            className="w-full mt-2 rounded-lg border border-[#1c2541] bg-[#05070f]" style={{ height: 520 }} />
+          <button type="button" onClick={() => onSendIvan(settlement.date, draft)}
             className="mt-2 w-full rounded-lg bg-violet-700 hover:bg-violet-600 text-white font-semibold" style={{ minHeight: 44 }}>📧 Send to Ivan</button>
         </>
       )}
@@ -83,7 +87,7 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
           <div className="rounded-lg border border-emerald-600 bg-emerald-950/40 px-3 py-2">
             <div className="text-xl font-bold">Your pay {day(check.date)}: {dollars(check.pay.total)}</div>
             <div className="text-sm text-emerald-100">
-              ANQ {dollars(check.pay.own)} + 1% of SNB {dollars(check.pay.onePercent)} · {check.paid.length} paid · {check.waiting.length} not paid yet
+              {check.pay.parts.map(part => `${part.label} ${dollars(part.amount)}`).join(' + ') || 'Nothing for you this week'} · {check.paid.length} paid · {check.waiting.length} not paid yet
             </div>
           </div>
 

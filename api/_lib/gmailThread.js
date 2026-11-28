@@ -1085,18 +1085,24 @@ async function sendAlertToSelf({ subject, text }) {
 
 // 📧 Ivan's settlement (Daniel 2026-11-28): only after Daniel taps Send to Ivan on the Settlement
 // tab; always to Ivan's address, never anyone else (src/lib/settlement.js IVAN_EMAIL).
-async function sendSettlementToIvan({ subject, text }) {
+// The branded HTML statement goes with a plain-text copy (multipart/alternative).
+export function buildSettlementMime({ to, subject, text, html, boundary = `stl_${Date.now().toString(36)}` }) {
+  const encodedSubject = `=?UTF-8?B?${Buffer.from(oneLine(subject || 'SNB settlement').slice(0, 200), 'utf8').toString('base64')}?=`;
+  const part = (type, content) => [`--${boundary}`, `Content-Type: ${type}; charset=UTF-8`, 'Content-Transfer-Encoding: base64', '',
+    Buffer.from(content, 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n')].join('\r\n');
+  const headers = [`To: ${to}`, `Subject: ${encodedSubject}`, 'MIME-Version: 1.0'];
+  if (!html) {
+    return [...headers, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64'].join('\r\n')
+      + `\r\n\r\n${Buffer.from(text, 'utf8').toString('base64')}`;
+  }
+  return [...headers, `Content-Type: multipart/alternative; boundary="${boundary}"`, '', part('text/plain', text), part('text/html', html), `--${boundary}--`, ''].join('\r\n');
+}
+
+async function sendSettlementToIvan({ subject, text, html }) {
   const body = String(text || '').trim().slice(0, 20000);
   if (!body) return { status: 400, body: { error: 'The settlement email is empty.' } };
   const { accessToken } = await connect();
-  const encodedSubject = `=?UTF-8?B?${Buffer.from(oneLine(subject || 'SNB settlement').slice(0, 200), 'utf8').toString('base64')}?=`;
-  const raw = [
-    `To: ${IVAN_SETTLEMENT_EMAIL}`,
-    `Subject: ${encodedSubject}`,
-    'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64'
-  ].join('\r\n') + `\r\n\r\n${Buffer.from(body, 'utf8').toString('base64')}`;
+  const raw = buildSettlementMime({ to: IVAN_SETTLEMENT_EMAIL, subject, text: body, html: String(html || '').slice(0, 60000) });
   const sent = await gmailJson(accessToken, `${GMAIL}/messages/send`, {
     method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url') })
   });

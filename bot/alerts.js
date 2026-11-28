@@ -37,6 +37,23 @@ function saveJson(file, value) {
 // Loads the TMS reports as NOT CONFIRMED (exported 3+ hours ago, Landstar never confirmed them;
 // status-server.js /unconfirmed). A report older than 30 minutes is stale (the TMS tab closed).
 const UNCONFIRMED_FILE = process.env.UNCONFIRMED_FILE || path.join(__dirname, 'unconfirmed-loads.json');
+// New driver offers the AI phone helper took (written by bot/phone-control.js from call_leads).
+const CALL_OFFERS_FILE = process.env.CALL_OFFERS_FILE || path.join(__dirname, 'call-offers.json');
+// One alert per call with an offer (Daniel 2026-11-28: "send me an alert before; don't send the
+// offer automatically"). Emailed right away; nothing goes to the customer until he approves it.
+function callOfferProblems(report, now = Date.now()) {
+  if (!report || now - Number(report.at || 0) > 10 * 60 * 1000) return [];
+  return (Array.isArray(report.calls) ? report.calls : []).filter(call => (call.offers || []).length).map(call => {
+    const offers = call.offers.map(offer => `$${Number(offer.rate || 0).toLocaleString('en-US')} on load #${offer.loadId}`).join(', ');
+    const who = [call.driverName, call.truck ? `truck ${call.truck}` : '', call.from].filter(Boolean).join(', ');
+    return {
+      key: `call-offer-${call.callSid}`, level: 'bad', immediate: true,
+      title: `Driver offer: ${offers}${who ? ` (${who})` : ''}`,
+      detail: `${call.summary || ''} Not sent to the customer. In the TMS: 📞 Calls -> Prepare offer, check it, then Send.`.trim()
+    };
+  });
+}
+
 function unconfirmedProblem(report, now = Date.now()) {
   const loads = Array.isArray(report?.loads) ? report.loads : [];
   if (now - Number(report?.at || 0) > 30 * 60 * 1000) return null;
@@ -73,7 +90,7 @@ function planAlerts(problems, state = {}, now = Date.now()) {
   const due = [];
   for (const problem of problems) {
     if (!next.seen[problem.key]) next.seen[problem.key] = now;
-    if (now - next.seen[problem.key] < LASTS_MS) continue;
+    if (!problem.immediate && now - next.seen[problem.key] < LASTS_MS) continue;
     if (next.sent[problem.key] && now - next.sent[problem.key] < (problem.resendMs || RESEND_MS)) continue;
     due.push(problem);
   }
@@ -123,6 +140,7 @@ async function checkAlerts({ log = console.log, now = Date.now(), fetchImpl = fe
     } catch { /* no inbox */ }
     const unconfirmed = unconfirmedProblem(readJson(UNCONFIRMED_FILE, null), now);
     if (unconfirmed) problems.push(unconfirmed);
+    problems.push(...callOfferProblems(readJson(CALL_OFFERS_FILE, null), now));
     const { send, state } = planAlerts(problems, readJson(STATE_FILE, {}), now);
     if (send.length) {
       const { subject, text } = buildAlertEmail(send, now);
@@ -147,4 +165,4 @@ async function checkAlerts({ log = console.log, now = Date.now(), fetchImpl = fe
   }
 }
 
-module.exports = { checkAlerts, planAlerts, buildAlertEmail, chatWaitingProblem, unconfirmedProblem, LASTS_MS, GAP_MS, RESEND_MS };
+module.exports = { checkAlerts, planAlerts, buildAlertEmail, chatWaitingProblem, unconfirmedProblem, callOfferProblems, LASTS_MS, GAP_MS, RESEND_MS };

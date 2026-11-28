@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 // A throwaway file: the real bot/phone-control-applied.json is never touched by the tests.
+process.env.CALL_OFFERS_FILE = require('path').join(require('os').tmpdir(), `call-offers-test-${process.pid}.json`);
 process.env.PHONE_CONTROL_APPLIED_FILE = require('path').join(require('os').tmpdir(), `phone-control-test-${process.pid}.json`);
 const { decide, checkPhoneControl } = require('./phone-control');
 
@@ -26,7 +27,9 @@ test('the computer applies the switch and reports its state', async () => {
   });
   assert.equal(control, true, 'bots turned on');
   assert.equal(result.state.enabled, true);
-  assert.deepEqual(calls, ['GET team_data?key=in.(botControl,chatOutbox)&select=key,value', 'POST team_data?on_conflict=key']);
+  assert.equal(calls[0], 'GET team_data?key=in.(botControl,chatOutbox)&select=key,value');
+  assert.match(calls[1], /^GET .*call_leads\?select=.*seen=eq\.false/, 'calls with new offers are checked');
+  assert.equal(calls[2], 'POST team_data?on_conflict=key');
   assert.equal((await checkPhoneControl({ readBotControl: () => true, writeBotControl() {} })).skipped, 'no Supabase service key');
 });
 

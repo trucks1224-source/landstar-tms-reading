@@ -89,3 +89,5 @@ bot/mass-unpost-result.json
 # Chat bot outbox (driver offers it posts) and its practice picture
 bot/chat-outbox/
 bot/chat-practice.png
+# Driver offers from calls waiting for Daniel's alert email (bot/phone-control.js)
+bot/call-offers.json

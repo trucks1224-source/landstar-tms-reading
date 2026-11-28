@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { getServiceClient } from './_lib/server.js';
 import { greeting, nextCallTurn } from './_lib/callAgent.js';
+import { loadOwnerOrders, buildDriverText, sendSms } from './_lib/driverText.js';
 
 // 📞 The AI phone line (Daniel 2026-11-28): calls Daniel misses forward to a Twilio number, Twilio
 // calls this webhook, and the AI (api/_lib/callAgent.js) asks the driver for the lane they want,
@@ -39,7 +40,7 @@ export function ringFirstTwiml(number) {
   return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="${RING_SECONDS}" answerOnBridge="true" action="/api/voice?stage=after-ring" method="POST"><Number>${escapeXml(number)}</Number></Dial></Response>`;
 }
 
-export async function processVoice({ params, url, signature }, { getClient = getServiceClient, agent = nextCallTurn } = {}) {
+export async function processVoice({ params, url, signature }, { getClient = getServiceClient, agent = nextCallTurn, text = sendSms, loadOrders = loadOwnerOrders } = {}) {
   if (!isFromTwilio(process.env.TWILIO_AUTH_TOKEN, url, params, signature)) return { status: 403, xml: '<Response><Reject/></Response>' };
   const forwardTo = String(process.env.FORWARD_TO_NUMBER || '').trim();
   const afterRing = /[?&]stage=after-ring\b/.test(url);
@@ -81,7 +82,19 @@ export async function processVoice({ params, url, signature }, { getClient = get
     console.error('Call helper failed:', error?.message || error);
     turn = { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true, summary: speech ? `Said: ${speech}` : 'Call ended early' };
   }
-  const finalTranscript = [...withCaller, { who: 'agent', text: turn.reply }];
+  let finalTranscript = [...withCaller, { who: 'agent', text: turn.reply }];
+  // Call over and the driver named a lane: a text with up to 3 loads that fit (no rates).
+  if (turn.done && (turn.lanes || []).length && process.env.TWILIO_ACCOUNT_SID) {
+    try {
+      const body = buildDriverText(turn.lanes, await loadOrders(db));
+      if (body) {
+        const result = await text({ to: from, from: String(params.To || ''), body });
+        finalTranscript = [...finalTranscript, { who: 'text', text: result.sent ? body : `Text not sent (${result.reason})` }];
+      }
+    } catch (error) {
+      console.error('Driver text failed:', error?.message || error);
+    }
+  }
   await save({
     transcript: finalTranscript,
     status: turn.done ? 'done' : 'in_progress',

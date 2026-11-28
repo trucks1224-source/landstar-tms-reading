@@ -75,3 +75,14 @@ test('no emails between 9 PM and 6 AM; they go out at 6 AM', () => {
   ({ send } = planAlerts([stuck], state, Date.parse('2026-11-28T06:00:00')));
   assert.deepEqual(send.map(problem => problem.key), ['chat-stuck-1'], 'sent in the morning');
 });
+
+test('a driver offer from a call is emailed right away, saying nothing was sent to the customer', () => {
+  const { callOfferProblems } = require('./alerts');
+  const report = { at: NOW, calls: [{ callSid: 'CA1', from: '+15555550100', driverName: 'Mike', truck: '4271', offers: [{ loadId: '24808328', rate: '3000' }], summary: 'Mike wants Laredo to NJ' }] };
+  const [problem] = callOfferProblems(report, NOW);
+  assert.equal(problem.title, 'Driver offer: $3,000 on load #24808328 (Mike, truck 4271, +15555550100)');
+  assert.match(problem.detail, /Not sent to the customer/);
+  const { send } = planAlerts([problem], {}, NOW);
+  assert.deepEqual(send.map(item => item.key), ['call-offer-CA1'], 'no 5-minute wait');
+  assert.deepEqual(callOfferProblems({ ...report, at: NOW - 11 * 60000 }, NOW), [], 'a stale report is ignored');
+});

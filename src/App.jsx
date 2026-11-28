@@ -7538,6 +7538,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   // how many are new, checked every minute.
   const [showCalls, setShowCalls] = useState(false);
   const [newCallCount, setNewCallCount] = useState(0);
+  // 📞 Calls -> Prepare offer: this load's offer box opens with the driver's rate filled in.
+  const [offerPrefill, setOfferPrefill] = useState(null);
   const canSeeCalls = Boolean(supabase && userId && isTmsOwner(userId));
   useEffect(() => {
     if (!canSeeCalls) return undefined;
@@ -8578,6 +8580,11 @@ export default function App({ sharing = null, userId = null } = {}) {
                 onCount={setNewCallCount}
                 onClose={() => setShowCalls(false)}
                 onOpenLoad={(customer, load) => { setShowCalls(false); handleSelectSearchResult(customer, load); }}
+                onPrepareOffer={(customer, load, rate) => {
+                  setShowCalls(false);
+                  setOfferPrefill({ customer, id: String(load.id), rate: String(rate || ''), at: Date.now() });
+                  handleSelectSearchResult(customer, load);
+                }}
               />
             )}
             <button
@@ -9639,7 +9646,8 @@ export default function App({ sharing = null, userId = null } = {}) {
 
               {/* 💬 Driver offer from a call or text -> the customer's chat (src/app/OfferBox.jsx). */}
               <OfferBox
-                key={`${selectedBroker}|${selectedOrder.id}`}
+                key={`${selectedBroker}|${selectedOrder.id}|${offerPrefill?.at || ''}`}
+                prefillRate={offerPrefill && offerPrefill.customer === selectedBroker && offerPrefill.id === String(selectedOrder.id) ? offerPrefill.rate : ''}
                 load={selectedOrder}
                 customer={selectedBroker}
                 defaultMargin={profile.offerMargin ?? 200}

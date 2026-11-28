@@ -9,6 +9,7 @@ const path = require('path');
 
 const APPLIED_FILE = process.env.PHONE_CONTROL_APPLIED_FILE || path.join(__dirname, 'phone-control-applied.json');
 const CHECK_EVERY_MS = 30 * 1000;
+const CALL_OFFERS_FILE = process.env.CALL_OFFERS_FILE || path.join(__dirname, 'call-offers.json');
 
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 
@@ -53,6 +54,20 @@ async function checkPhoneControl({ supabaseUrl, serviceKey, readBotControl, writ
     writeBotControl(decision);
     fs.writeFileSync(APPLIED_FILE, JSON.stringify({ at: Number(remote.at), enabled: decision, appliedAt: now }));
     log(`Phone switch: bots turned ${decision ? 'ON' : 'OFF'}.`);
+  }
+  // Calls with a driver offer Daniel has not looked at yet -> bot/call-offers.json for the alert email.
+  try {
+    const since = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+    const callsResponse = await fetchImpl(`${supabaseUrl.replace(/\/$/, '')}/rest/v1/call_leads?select=call_sid,from_number,driver_name,truck,offers,summary&status=eq.done&seen=eq.false&created_at=gte.${encodeURIComponent(since)}`, { headers, signal: AbortSignal.timeout(10000) });
+    if (callsResponse.ok) {
+      const calls = (await callsResponse.json()).filter(call => Array.isArray(call.offers) && call.offers.some(offer => offer.loadId));
+      fs.writeFileSync(CALL_OFFERS_FILE, JSON.stringify({ at: now, calls: calls.map(call => ({
+        callSid: call.call_sid, from: call.from_number, driverName: call.driver_name, truck: call.truck,
+        offers: call.offers.filter(offer => offer.loadId), summary: call.summary
+      })) }));
+    }
+  } catch (error) {
+    log(`Call offers check failed: ${error.message}`);
   }
   const state = { enabled: readBotControl(), botsUp: botsUp(), at: now };
   const rowsToSave = [{ key: 'botState', value: JSON.stringify(state), updated_at: new Date(now).toISOString() }];

@@ -8,9 +8,11 @@ import { DEFAULT_OFFER_MARGIN, offerChatKind, offerRate, buildOfferMessage } fro
 const chatNames = { rxo: 'LANDJA18 (RXO)', para: 'the Para group' };
 const stateText = { queued: 'waiting for the chat bot', sent: 'sent', check: 'sent, check the chat', failed: 'not sent' };
 
-export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER_MARGIN, onSend }) {
-  const [open, setOpen] = useState(false);
-  const [driverRate, setDriverRate] = useState('');
+// prefillRate: from 📞 Calls -> Prepare offer (the driver's rate from the call); the box opens with
+// it filled in, and nothing is sent until Daniel taps Send.
+export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER_MARGIN, onSend, prefillRate = '' }) {
+  const [open, setOpen] = useState(Boolean(prefillRate));
+  const [driverRate, setDriverRate] = useState(String(prefillRate || ''));
   const [margin, setMargin] = useState(String(defaultMargin));
   const [eta, setEta] = useState('');
   const [notes, setNotes] = useState('');

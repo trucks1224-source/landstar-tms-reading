@@ -104,6 +104,33 @@ test("with Daniel's number set, a new call rings him first; the AI answers only 
   }
 });
 
+test('after the call the driver gets a text with loads on their lane, without rates', async () => {
+  const saved = { token: process.env.TWILIO_AUTH_TOKEN, sid: process.env.TWILIO_ACCOUNT_SID, key: process.env.ANTHROPIC_API_KEY, forward: process.env.FORWARD_TO_NUMBER };
+  process.env.TWILIO_AUTH_TOKEN = TOKEN;
+  process.env.TWILIO_ACCOUNT_SID = 'AC1';
+  process.env.ANTHROPIC_API_KEY = 'test';
+  delete process.env.FORWARD_TO_NUMBER;
+  try {
+    const db = fakeDb();
+    const texts = [];
+    const loadOrders = async () => ({ 'R X O 2429200 - VAN': [
+      { id: '24808328', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'EDISON', destSt: 'NJ', pickupTime: '12/01/2026 0800 - 1000', rateInput: '3500' }
+    ] });
+    const agent = async () => ({ turn: { reply: 'Thanks, bye.', done: true, driverName: '', company: '', truck: '', mc: '', callbackNumber: '', lanes: [{ origin: 'Laredo, TX', destination: 'New Jersey', available: '', equipment: '' }], offers: [], summary: '' } });
+    await processVoice(signed({ CallSid: 'CA5', From: '+15555550100', To: '+15555550199', SpeechResult: 'Laredo to Jersey' }), { getClient: () => db, agent, loadOrders, text: async message => { texts.push(message); return { sent: true }; } });
+    assert.equal(texts.length, 1);
+    assert.equal(texts[0].to, '+15555550100');
+    assert.equal(texts[0].from, '+15555550199', 'from the number they called');
+    assert.match(texts[0].body, /#24808328 Laredo, TX -> Edison, NJ \(picks up 12\/01\)/);
+    assert.doesNotMatch(texts[0].body, /3500|\$/, 'never a rate');
+    assert.equal(db.rows.get('CA5').transcript.at(-1).who, 'text');
+  } finally {
+    for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['TWILIO_ACCOUNT_SID', saved.sid], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});
+
 test('what the caller hears is safe XML', () => {
   assert.match(twiml('A & B <test>', { done: true }), /A &amp; B &lt;test&gt;/);
 });

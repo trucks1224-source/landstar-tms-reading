@@ -10,7 +10,7 @@ const when = value => {
 };
 const phone = value => String(value || '').replace(/^\+1/, '').replace(/^(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3');
 
-export default function CallsPanel({ supabase, customerOrdersMap, onOpenLoad, onClose, onCount }) {
+export default function CallsPanel({ supabase, customerOrdersMap, onOpenLoad, onPrepareOffer, onClose, onCount }) {
   const [calls, setCalls] = useState(null);
   const [error, setError] = useState('');
   const [openTranscript, setOpenTranscript] = useState('');
@@ -64,8 +64,10 @@ export default function CallsPanel({ supabase, customerOrdersMap, onOpenLoad, on
                   <div key={offer.loadId} className="mt-2 flex flex-wrap items-center gap-2">
                     <span className="text-violet-200">Offer on #{offer.loadId}{offer.rate ? `: driver wants $${Number(offer.rate).toLocaleString('en-US')}` : ''}</span>
                     {found ? (
-                      <button type="button" onClick={() => onOpenLoad(found.customer, found.load)} className="px-3 rounded bg-violet-700 hover:bg-violet-600 text-white" style={{ minHeight: 38 }}>
-                        Open load ({found.customer})
+                      <button type="button" onClick={() => { markSeen(call); onPrepareOffer(found.customer, found.load, offer.rate); }}
+                        title="Opens the load with the driver's rate in the offer box. Nothing is sent until you tap Send."
+                        className="px-3 rounded bg-violet-700 hover:bg-violet-600 text-white" style={{ minHeight: 38 }}>
+                        Prepare offer ({found.customer})
                       </button>
                     ) : <span className="text-xs text-amber-300">not in the TMS</span>}
                   </div>
@@ -94,7 +96,7 @@ export default function CallsPanel({ supabase, customerOrdersMap, onOpenLoad, on
               {openTranscript === call.call_sid && (
                 <div className="mt-1 space-y-1 text-xs">
                   {(call.transcript || []).map((line, index) => (
-                    <p key={index}><span className={line.who === 'caller' ? 'text-cyan-300' : 'text-gray-400'}>{line.who === 'caller' ? 'Driver' : 'AI'}:</span> {line.text}</p>
+                    <p key={index}><span className={line.who === 'caller' ? 'text-cyan-300' : line.who === 'text' ? 'text-emerald-300' : 'text-gray-400'}>{line.who === 'caller' ? 'Driver' : line.who === 'text' ? 'Text sent' : 'AI'}:</span> {line.text}</p>
                   ))}
                 </div>
               )}

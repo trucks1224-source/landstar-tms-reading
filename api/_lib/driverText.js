@@ -1,0 +1,51 @@
+// After the AI phone helper takes a driver's call (api/voice.js), the driver gets a text with up to
+// three open loads that fit the lane they asked for (Daniel 2026-11-28). Load number, lane and
+// pickup day only, never a rate (the AI never quotes rates). Sent from the Twilio number they
+// called; needs TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in Vercel.
+import { matchLaneToLoads } from '../../src/lib/callLeads.js';
+import { TMS_OWNER_ID } from '../../src/lib/teamAdmin.js';
+
+const MAX_LOADS = 3;
+const title = text => String(text || '').toLowerCase().replace(/\b\w/g, char => char.toUpperCase());
+const pickupDay = load => String(load?.pickupTime || '').match(/^(\d{1,2}\/\d{1,2})/)?.[1] || '';
+
+// Daniel's loads (his TMS saves them in app_data).
+export async function loadOwnerOrders(db) {
+  if (!db) return {};
+  const { data } = await db.from('app_data').select('value').eq('key', 'landstar_customerOrdersMap').eq('user_id', TMS_OWNER_ID).maybeSingle();
+  try { return JSON.parse(data?.value || '{}') || {}; } catch { return {}; }
+}
+
+// lanes -> the text, or '' when no open load fits.
+export function buildDriverText(lanes, customerOrdersMap) {
+  const seen = new Set();
+  const picks = [];
+  for (const lane of lanes || []) {
+    for (const { customer, load } of matchLaneToLoads(lane, customerOrdersMap, MAX_LOADS)) {
+      const key = `${customer}|${load.id}`;
+      if (seen.has(key) || picks.length >= MAX_LOADS) continue;
+      seen.add(key);
+      picks.push(load);
+    }
+  }
+  if (!picks.length) return '';
+  const lines = picks.map(load => {
+    const day = pickupDay(load);
+    return `#${String(load.id).replace(/-ALT[A-Z]+$/i, '')} ${title(load.origCity)}, ${load.origSt} -> ${title(load.destCity)}, ${load.destSt}${day ? ` (picks up ${day})` : ''}`;
+  });
+  return `Broski Transportation: thanks for calling. Loads that fit your lane:\n${lines.join('\n')}\nCall or text this number to book.`;
+}
+
+export async function sendSms({ to, from, body, fetchImpl = fetch }) {
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  if (!sid || !token || !to || !from || !body) return { sent: false, reason: 'not set up' };
+  const response = await fetchImpl(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`, {
+    method: 'POST',
+    headers: { Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ To: to, From: from, Body: body }).toString(),
+    signal: AbortSignal.timeout(8000)
+  });
+  if (!response.ok) return { sent: false, reason: `Twilio ${response.status}` };
+  return { sent: true };
+}

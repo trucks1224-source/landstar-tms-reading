@@ -167,7 +167,7 @@ test('a driver on a booked load is greeted by name; an urgent issue is saved wit
   }
 });
 
-test('once a driver names a lane, the AI is told the matching loads on Landstar (no rates)', async () => {
+test('once a driver names a lane, the AI is told the matching loads on Landstar with their posted rate', async () => {
   const saved = { token: process.env.TWILIO_AUTH_TOKEN, key: process.env.ANTHROPIC_API_KEY, forward: process.env.FORWARD_TO_NUMBER };
   process.env.TWILIO_AUTH_TOKEN = TOKEN;
   process.env.ANTHROPIC_API_KEY = 'test';
@@ -183,9 +183,13 @@ test('once a driver names a lane, the AI is told the matching loads on Landstar 
     let given = null;
     const agent = async (transcript, options) => { given = options.matches; return { turn: { reply: 'I have a Laredo to Edison load picking up 12/01, Landstar 191163714. Want it?', done: false } }; };
     await processVoice(signed({ CallSid: 'CA20', From: '+1', SpeechResult: 'Dry van, empty tomorrow' }), { getClient: () => db, loadOrders, agent });
-    assert.deepEqual(given, [{ landstarLoadId: '191163714', lane: 'Laredo, TX to Edison, NJ', pickupDay: '12/01', equipment: 'V' }], 'only loads live on Landstar, no rate');
+    assert.deepEqual(given, [{ landstarLoadId: '191163714', lane: 'Laredo, TX to Edison, NJ', pickupDay: '12/01', equipment: 'V', postedRate: 3500 }], 'only loads live on Landstar');
+    // Daniel 2026-11-29: drivers call about the posted rate, so the AI is told it.
     const { matchesText } = await import('./_lib/callAgent.js');
-    assert.doesNotMatch(matchesText(given), /3500|\$/);
+    assert.match(matchesText(given), /posted rate \$3,500/);
+    const { postedRate } = await import('./_lib/driverText.js');
+    assert.equal(postedRate('AMERI18347ATZ', { rateInput: '2000' }), 0, 'AMERI posts no carrier amount');
+    assert.equal(postedRate('R X O 2429200 - ATZ', { rateInput: '1500', rateSource: 'dat-api', eCode: 'V' }), 1400, 'the same RXO ATZ discount as the export');
   } finally {
     for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;

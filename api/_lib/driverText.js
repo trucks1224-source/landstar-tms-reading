@@ -3,6 +3,8 @@
 // pickup day only, never a rate (the AI never quotes rates). Sent from the Twilio number they
 // called; needs TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in Vercel.
 import { matchLaneToLoads, isOnBoard, STATE_NAMES } from '../../src/lib/callLeads.js';
+import { getRxoAtzDatVanDiscount } from '../../src/app/loadCards.js';
+import { isAmeriCustomer } from '../../src/app/laneRates.js';
 import { TMS_OWNER_ID } from '../../src/lib/teamAdmin.js';
 
 const MAX_LOADS = 3;
@@ -29,14 +31,15 @@ export function laneMatchesForCall(lanes, customerOrdersMap, limit = 3) {
   const seen = new Set();
   const out = [];
   for (const lane of lanes || []) {
-    for (const { load } of matchLaneToLoads(lane, customerOrdersMap, 6, isOnBoard)) {
+    for (const { customer, load } of matchLaneToLoads(lane, customerOrdersMap, 6, isOnBoard)) {
       if (!load.landstarLoadId || load.landstarOffBoardAt || seen.has(load.landstarLoadId) || out.length >= limit) continue;
       seen.add(load.landstarLoadId);
       out.push({
         landstarLoadId: String(load.landstarLoadId),
         lane: `${title(load.origCity)}, ${load.origSt} to ${title(load.destCity)}, ${load.destSt}`,
         pickupDay: pickupDay(load),
-        equipment: String(load.eCode || '').trim()
+        equipment: String(load.eCode || '').trim(),
+        postedRate: postedRate(customer, load)
       });
     }
   }
@@ -144,7 +147,8 @@ export function findLoadByNumber(customerOrdersMap, number) {
         lane: `${title(load.origCity)}, ${load.origSt} to ${title(load.destCity)}, ${load.destSt}`,
         origCity: title(load.origCity), origSt: String(load.origSt || ''),
         pickupDay: pickupDay(load), equipment: String(load.eCode || '').trim(),
-        covered: load.status === 'BOOKED' || Boolean(load.landstarOffBoardAt)
+        covered: load.status === 'BOOKED' || Boolean(load.landstarOffBoardAt),
+        postedRate: postedRate(customer, load)
       };
     }
   }
@@ -163,4 +167,14 @@ export async function sendSms({ to, from, body, fetchImpl = fetch }) {
   });
   if (!response.ok) return { sent: false, reason: `Twilio ${response.status}` };
   return { sent: true };
+}
+
+// The carrier rate posted on Landstar for a load, the same as the export (App.jsx): the load's rate,
+// less the RXO ATZ DAT van discount; AMERI posts no carrier amount (0 = no posted rate).
+// Daniel 2026-11-29: drivers call about that rate, so the phone helper offers it first.
+export function postedRate(customer, load) {
+  if (isAmeriCustomer(customer)) return 0;
+  const quoted = Number(String(load?.rateInput || '').replace(/[$,]/g, ''));
+  if (!(quoted > 0)) return 0;
+  return Math.round(quoted - getRxoAtzDatVanDiscount(customer, load, quoted));
 }

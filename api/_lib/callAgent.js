@@ -1,7 +1,7 @@
 // AI phone helper for calls Daniel misses (Daniel 2026-11-28): drivers looking for a lane, offers on
 // a load, and drivers with a problem on a load they are hauling (breakdown, late, shipper or
 // receiver trouble, charges). One turn of the call: what was said so far -> what to say next, plus
-// what was learned. It never agrees to a rate or money, never books, never quotes a rate: Daniel
+// what was learned. It never agrees to a rate or money, never books, says only the posted Landstar rate: Daniel
 // calls back. Used by api/voice.js.
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
@@ -54,14 +54,14 @@ const SYSTEM = [
   'A driver who does not have the load number can find it by pickup city and delivery city: ask for them, record them as a lane (origin = pickup, destination = delivery), and when matching loads are given below, read the best one back by its cities and pickup day only (never read the load number out loud: Daniel 2026-11-29) and ask if that is the one; record the offer on that load\'s number. If no matching loads are given, or it is not the one, ask them for the load number of the load they are calling about.',
   'When matching loads are given below, the caller described a load by its cities: read the best one back right away and ask if that is the one. Never ask for the load number while a matching load is given; ask for it only when none fits. Speech can be misheard (a pickup city may come out wrong), so trust the states.',
   'For an offer Daniel needs only four things: their name, their cell phone, where and when they will be empty, and the rate they want. Ask for their name once, just "Who am I speaking with?" (never ask for first and last name separately; whatever name they give is enough). For the cell phone, read back the last four digits of the caller ID and ask if that is the best cell to reach them; only if not, ask for the number. Do not ask for a truck number, MC number or company name.',
-  'Once the load is found, ask "What rate do you need on it?" Always get the rate before ending: if the answer is unclear, ask once more. Then read the whole offer back in one sentence, without the load number, e.g. "Okay Mike, 2,400 on the Ashtabula to Salem load, empty in Ashtabula today. I am sending that to Daniel now, he will call you right back." Only then say goodbye and end the call.',
+  'Drivers call about a posted load at the rate posted on Landstar (Daniel 2026-11-29). Once the load is found, if its posted rate is given below, say it and ask if that works, e.g. "It pays 2,400. Does that work for you?" If yes, that is their rate. If they want more, ask what rate they need and take that as their offer. Only when no posted rate is given, ask "What rate do you need on it?" Always settle the rate before ending: if the answer is unclear, ask once more. Then read the whole offer back in one sentence, without the load number, e.g. "Okay Mike, 2,400 on the Ashtabula to Salem load, empty in Ashtabula today. I am sending that to Daniel now, he will call you right back." Only then say goodbye and end the call.',
   'Waste no turns: if the caller gives only a state or a city, read back the matching load given below right away instead of asking more questions. Ask at most one thing per reply and never ask why-type follow ups.',
   '(2) looking for a load with no load number: ask where and when they will be empty, where they want to go, and their trailer type, plus their name and cell the same way;',
   '(3) a problem on a load they are hauling (breakdown, accident, running late, shipper or receiver will not load or unload, wrong address, detention, lumper or extra charges, paperwork, pay): find out which load, what happened, where they are now, whether they are safe and the truck can move (for a breakdown or accident ask if they are safe first), the new ETA, and any charges with amounts.',
   'If you are told below which load this caller is hauling, use it: greet them by name and confirm it instead of asking for the load number.',
-  'If you are given matching open loads below, tell a driver looking for a lane about one or two of them in plain words: the lane and the pickup day (never read a load number out loud). Never say a rate for them. If the driver wants one, ask what rate they want for it and record it as an offer on that Landstar load number.',
+  'If you are given matching open loads below, tell a driver looking for a lane about one or two of them in plain words: the lane and the pickup day (never read a load number out loud). If the driver wants one, offer its posted rate as above and record the offer on that Landstar load number.',
   'Ask one short question at a time, in plain friendly words, like a real dispatcher would: relaxed and natural, with small words like "okay", "got it" or "sure". Keep every reply under 30 words; this is a phone call.',
-  'Never agree to a rate, a charge or any money, never book or promise a load, never quote or guess a rate, and never tell a driver to do something unsafe. If asked, say Daniel will call them back right away.',
+  'Never agree to a rate, a charge or any money beyond saying the posted rate, never book or promise a load (Daniel confirms every offer), never guess a rate or say any rate that is not given below, and never tell a driver to do something unsafe. If asked, say Daniel will call them back right away.',
   'If someone is hurt or in danger, tell them to call 911 first.',
   'Never ask for passwords, bank details or social security numbers.',
   'When you have what Daniel needs, thank them, say Daniel will call back shortly (right away for a problem), and end the call.',
@@ -86,10 +86,11 @@ const knownText = known => (known?.loadId
   : 'This caller is not on any of Daniel\'s booked loads.');
 
 // transcript: [{ who: 'caller' | 'agent', text }] -> { status, turn }.
-// matches: open loads that fit the lane asked so far ({ landstarLoadId, lane, pickupDay, equipment }).
+// matches: open loads that fit the lane asked so far ({ landstarLoadId, lane, pickupDay, equipment, postedRate }).
+const postedText = item => (item?.postedRate > 0 ? `, posted rate $${Number(item.postedRate).toLocaleString('en-US')}` : ', no posted rate');
 export function matchesText(matches) {
   if (!matches?.length) return '';
-  return `\nMatching open loads you may tell the caller about (no rates): ${matches.map(item => `Landstar load ${item.landstarLoadId}: ${item.lane}${item.pickupDay ? `, picks up ${item.pickupDay}` : ''}${item.equipment ? `, ${item.equipment}` : ''}`).join('; ')}.`;
+  return `\nMatching open loads you may tell the caller about: ${matches.map(item => `Landstar load ${item.landstarLoadId}: ${item.lane}${item.pickupDay ? `, picks up ${item.pickupDay}` : ''}${item.equipment ? `, ${item.equipment}` : ''}${postedText(item)}`).join('; ')}.`;
 }
 
 // asked: loads the caller named, from findLoadByNumber ({ number, lane, covered } or { number, notFound }).
@@ -97,7 +98,7 @@ export function askedText(asked) {
   if (!asked?.length) return '';
   return `\nLoads the caller asked about: ${asked.map(item => (item.notFound
     ? `load ${item.number}: not found in Daniel's loads (take the offer anyway; Daniel will check it)`
-    : `load ${item.number} (${item.lane}${item.pickupDay ? `, picks up ${item.pickupDay}` : ''}): ${item.covered ? 'COVERED, no longer available' : 'still open'}`)).join('; ')}.`;
+    : `load ${item.number} (${item.lane}${item.pickupDay ? `, picks up ${item.pickupDay}` : ''}): ${item.covered ? 'COVERED, no longer available' : `still open${postedText(item)}`}`)).join('; ')}.`;
 }
 
 const userText = (transcript, { from, known, matches, asked }) => {

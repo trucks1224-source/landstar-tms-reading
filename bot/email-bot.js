@@ -19,9 +19,10 @@ if (require.main === module) require('./file-log')('emailbot');
 //   node email-bot.js            (or "Start Email Bot.bat"; the watchdog keeps it running)
 const fs = require('fs');
 const path = require('path');
-const { readWorkspace } = require('./workspace');
+const { readWorkspace, serviceClient } = require('./workspace');
+const { runSettlementWork } = require('./settlement-worker');
 const { readResults } = require('./status-server');
-const { readRecord } = require('./email-record');
+const { readRecord, sendOnce } = require('./email-record');
 const { readBotControl } = require('./local-bot-control');
 const { EMAIL_BOT_STATUS_FILE } = require('./health');
 
@@ -137,6 +138,18 @@ async function checkOnce(lib) {
 
 async function main() {
   const lib = await import('../src/lib/trackingEmails.js');
+  // 💵 Settlements (bot/settlement-worker.js): read from Gmail and Ivan's approved email sent here,
+  // so they no longer wait for the TMS page to be open (Daniel 2026-11-28).
+  const settlementLib = await import('../src/lib/settlement.js');
+  const { TMS_OWNER_ID } = await import('../src/lib/teamAdmin.js');
+  let gmail = null;
+  const settlementPass = async () => {
+    if (!gmail) {
+      serviceClient(); // loads .env for the Gmail helper too
+      gmail = (await import('../api/_lib/gmailThread.js')).handleParamountEmail;
+    }
+    return runSettlementWork({ db: serviceClient(), ownerId: TMS_OWNER_ID, lib: settlementLib, gmail, sendOnce, log });
+  };
   log('Email bot started in DRY RUN: it decides which emails are due and logs them. It sends nothing.');
   setStatus('starting', 'Starting (dry run)');
   let message = 'Waiting for the first check';
@@ -149,6 +162,12 @@ async function main() {
         setStatus('working', 'Checking which emails are due (dry run)');
         message = await checkOnce(lib);
         log(message);
+        try {
+          const settled = await settlementPass();
+          if (settled) log(settled);
+        } catch (error) {
+          log(`Settlement check failed: ${error.message}`);
+        }
       }
       setStatus('logged-in', message);
     } catch (error) {

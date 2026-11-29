@@ -25,7 +25,7 @@ function IvanSettlementCard({ settlement, settlements = [], saved, onSendIvan })
   if (saved?.approvedAt) {
     return (
       <div className={`${box} border-sky-600 text-sky-100`}>
-        ⏳ Sending Ivan&apos;s settlement: your computer&apos;s TMS sends it within a minute.
+        ⏳ Sending Ivan&apos;s settlement: the email bot on your computer sends it within a few minutes (the TMS page does not need to be open).
         {saved.error && <div className="text-amber-300 mt-1">⚠️ Last try failed: {saved.error}. It tries again.</div>}
       </div>
     );
@@ -97,7 +97,51 @@ export function AgentUnpaidPage({ report, code, customerOrdersMap, onOpen }) {
   );
 }
 
-export default function SettlementPage({ settlements = [], customerOrdersMap, onOpen, onCheckNow = null, checking = false, checkError = '', ivanEmails = {}, onSendIvan = null }) {
+// 📈 Pay history (Daniel 2026-11-28): your pay per settlement week (ANQ + QNX + 1% of SNB), from the
+// email bot's read of the last ~4 months. Bars scaled to the best week.
+function PayHistory({ weeks }) {
+  const [showAll, setShowAll] = useState(false);
+  if (!weeks.length) return null;
+  const best = Math.max(...weeks.map(week => week.total), 1);
+  const sum = list => list.reduce((total, week) => total + week.total, 0);
+  const month = weeks[0].date.slice(0, 7);
+  const thisMonth = weeks.filter(week => week.date.startsWith(month));
+  const lastFour = weeks.slice(0, 4);
+  const monthName = new Date(`${month}-15T12:00:00`).toLocaleDateString('en-US', { month: 'long' });
+  const shown = showAll ? weeks : weeks.slice(0, 8);
+  return (
+    <section>
+      <h3 className="font-semibold mb-1">📈 Pay history</h3>
+      <div className="grid grid-cols-3 gap-2 mb-2 text-center">
+        {[[`${monthName} so far`, sum(thisMonth)], ['Last 4 weeks', sum(lastFour)], ['Weekly average', sum(weeks) / weeks.length]].map(([label, value]) => (
+          <div key={label} className="rounded-lg bg-[#0b132b] border border-[#1c2541] px-2 py-2">
+            <div className="text-xs text-gray-400">{label}</div>
+            <div className="text-base font-bold text-emerald-300">{dollars(value)}</div>
+          </div>
+        ))}
+      </div>
+      <div className="space-y-1">
+        {shown.map(week => (
+          <div key={week.date} className="flex items-center gap-2 text-sm" style={{ minHeight: 30 }}
+            title={(week.parts || []).map(part => `${part.label} ${dollars(part.amount)}`).join(' + ')}>
+            <span className="w-12 text-gray-300 shrink-0">{day(week.date)}</span>
+            <div className="flex-1 h-4 rounded bg-[#0b132b] overflow-hidden">
+              <div className="h-full rounded bg-emerald-600" style={{ width: `${Math.max(2, (week.total / best) * 100)}%` }} />
+            </div>
+            <span className="w-24 text-right font-semibold shrink-0">{dollars(week.total)}</span>
+          </div>
+        ))}
+      </div>
+      {weeks.length > 8 && (
+        <button type="button" onClick={() => setShowAll(value => !value)} className="mt-2 rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white text-sm" style={{ minHeight: 38 }}>
+          {showAll ? 'Show fewer weeks' : `Show all ${weeks.length} weeks`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+export default function SettlementPage({ settlements = [], customerOrdersMap, onOpen, onCheckNow = null, checking = false, checkError = '', ivanEmails = {}, onSendIvan = null, weeks = [], botCheckedAt = '' }) {
   const [picked, setPicked] = useState('');
   const [agent, setAgent] = useState('');
   const settlement = settlements.find(item => item.date === picked) || settlements[0];
@@ -118,7 +162,8 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
         )}
       </div>
       {checkError && <p className="text-amber-300 text-sm">⚠️ {checkError}</p>}
-      {!settlement && <p className="text-gray-400">No settlement yet. The TMS on your computer reads Jorge&apos;s “Settlement” emails from Gmail every few hours.</p>}
+      {botCheckedAt && <p className="text-xs text-gray-400">The email bot checked Gmail {new Date(botCheckedAt).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}; it checks every 3 hours, even with the TMS closed.</p>}
+      {!settlement && <p className="text-gray-400">No settlement yet. The email bot reads Jorge&apos;s “Settlement” emails from Gmail every 3 hours.</p>}
       {settlements.length > 1 && (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Settlement week">
           {settlements.map(item => (
@@ -137,6 +182,8 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
               {check.pay.parts.map(part => `${part.label} ${dollars(part.amount)}`).join(' + ') || 'Nothing for you this week'} · {check.paid.length} paid · {check.waiting.length} not paid yet
             </div>
           </div>
+
+          <PayHistory weeks={weeks} />
 
           {onSendIvan && (settlement.totals?.SNB || settlement.paid.some(line => line.code === 'SNB') || settlement.unbilled.some(line => line.code === 'SNB')) && (
             <IvanSettlementCard key={settlement.date} settlement={settlement} settlements={settlements} saved={ivanEmails[settlement.date]} onSendIvan={onSendIvan} />

@@ -208,7 +208,7 @@ import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
-import { checkSettlement, applySettlement, settlementPay, unpaidReport } from './lib/settlement.js';
+import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex } from './lib/settlement.js';
 import { applyAssistantAction } from './lib/assistantActions.js';
 import CallsPanel from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
@@ -7704,12 +7704,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       setSettlementChecking(false);
     }
   };
-  useEffect(() => {
-    if (!canSeeCalls || !canStartBotHere()) return undefined;
-    const first = setTimeout(() => { void checkSettlementsNow(); }, 90000);
-    const timer = setInterval(() => { void checkSettlementsNow(); }, 3 * 60 * 60 * 1000);
-    return () => { clearTimeout(first); clearInterval(timer); };
-  }, [canSeeCalls]);
+  // The email bot reads the settlements now (bot/settlement-worker.js), even with this page closed;
+  // the TMS only reads Gmail when Daniel taps Check Gmail now.
+  useEffect(() => undefined, [canSeeCalls]);
   // 📧 Ivan's settlement: Daniel's tap (here or on the phone) saves it as approved in My Settings;
   // this computer sends it within a minute, once (email record key settlement-ivan-<date>).
   const saveSettlementEmail = (date, patch) => {
@@ -7767,6 +7764,25 @@ export default function App({ sharing = null, userId = null } = {}) {
     const timer = setInterval(load, 30 * 60 * 1000);
     return () => { cancelled = true; clearInterval(timer); };
   }, [isTeammate]);
+  // 💵 What the email bot found (bot/settlement-worker.js): settlements, paid history, weekly pay and
+  // Ivan's emails it sent. Daniel's own private row (app_data 'settlement_state').
+  const [settlementState, setSettlementState] = useState(null);
+  useEffect(() => {
+    if (!canSeeCalls) return undefined;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const { data } = await supabase.from('app_data').select('value').eq('user_id', userId).eq('key', 'settlement_state').maybeSingle();
+        if (!cancelled && data?.value) setSettlementState(JSON.parse(data.value));
+      } catch { /* try again later */ }
+    };
+    void load();
+    const timer = setInterval(load, 5 * 60 * 1000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [canSeeCalls]);
+  useEffect(() => {
+    if (settlementState?.paid) setCustomerOrdersMap(prev => applyPaidIndex(prev, settlementState.paid));
+  }, [settlementState]);
   const saveLaneTextDriver = (phone, name, on) => {
     const drivers = { ...(profile.laneTextDrivers || {}) };
     if (on) drivers[phone] = name || ''; else delete drivers[phone];
@@ -9413,13 +9429,15 @@ export default function App({ sharing = null, userId = null } = {}) {
           />
         ) : view === 'settlement' ? (
           <SettlementPage
-            settlements={profile.settlements || []}
+            settlements={settlementState?.settlements?.length ? settlementState.settlements : (profile.settlements || [])}
+            weeks={settlementState?.weeks || []}
+            botCheckedAt={settlementState?.checkedAt || ''}
             customerOrdersMap={customerOrdersMap}
             onOpen={(customer, load) => { setView('loads'); handleSelectSearchResult(customer, load); }}
             onCheckNow={canStartBotHere() ? () => { void checkSettlementsNow(); } : null}
             checking={settlementChecking}
             checkError={settlementError}
-            ivanEmails={profile.settlementEmails || {}}
+            ivanEmails={Object.fromEntries(Object.entries(profile.settlementEmails || {}).map(([date, email]) => [date, settlementState?.sent?.[date] && !email.sentAt ? { ...email, sentAt: settlementState.sent[date] } : email]))}
             onSendIvan={approveIvanSettlement}
           />
         ) : view === 'report' ? (

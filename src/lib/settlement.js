@@ -166,6 +166,26 @@ export function applySettlement(customerOrdersMap, check) {
   return orders;
 }
 
+// The email bot's paid history (bot/settlement-worker.js, { fb: { date, code, gross,
+// commissionRevenue } }) marked on the loads. Same map back when nothing changes.
+export function applyPaidIndex(customerOrdersMap, paid) {
+  if (!paid || !Object.keys(paid).length) return customerOrdersMap;
+  let changed = false;
+  const orders = {};
+  for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+    let customerChanged = false;
+    const next = (loads || []).map(load => {
+      const hit = !load?.settlementPaid && paid[freightBillOf(load)];
+      if (!hit) return load;
+      customerChanged = true;
+      return { ...load, settlementPaid: { date: hit.date, gross: hit.gross, commissionRevenue: hit.commissionRevenue, code: hit.code } };
+    });
+    orders[customer] = customerChanged ? next : loads;
+    if (customerChanged) changed = true;
+  }
+  return changed ? orders : customerOrdersMap;
+}
+
 // 📋 Each agent's unpaid trips (Daniel 2026-11-28: "can each agent see the loads they have not been
 // paid on"). From the newest settlement, the unbilled trips grouped by posting code, no money in it.
 // Daniel's TMS shares it (team_data 'settlementUnpaid'); each agent's TMS shows only their code.

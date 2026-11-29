@@ -1,0 +1,99 @@
+// 💵 Settlements without the TMS page (Daniel 2026-11-28: Ivan's approved email and the paid marks
+// waited for the TMS page to be open). Runs inside the email bot (bot/email-bot.js), which the
+// watchdog keeps running:
+//   - every 3 hours: the newest settlements from Gmail (api/_lib/gmailThread.js 'settlements');
+//   - once a day: the last ~4 months, for the paid history and the weekly pay history;
+//   - every run: Ivan's settlement email once Daniel approved it (tap Send to Ivan), sent once.
+// Results go to Daniel's own app_data row 'settlement_state' (private to him: his pay) and the
+// agents' unpaid trips (no money) to team_data 'settlementUnpaid'. The TMS shows them
+// (src/app/SettlementPage.jsx). Tested in settlement-worker.test.js.
+
+const STATE_KEY = 'settlement_state';
+const CHECK_MS = 3 * 60 * 60 * 1000;
+const HISTORY_MS = 24 * 60 * 60 * 1000;
+
+const parse = (text, fallback) => { try { return text == null ? fallback : JSON.parse(text); } catch { return fallback; } };
+
+// Paid freight bills from every settlement read: { fb: { date, code, gross, commissionRevenue } }.
+function paidIndex(settlements, previous = {}) {
+  const paid = { ...previous };
+  for (const settlement of settlements || []) {
+    for (const line of settlement.paid || []) {
+      if (!paid[line.freightBill]) paid[line.freightBill] = { date: settlement.date, code: line.code, gross: line.gross, commissionRevenue: line.commissionRevenue };
+    }
+  }
+  return paid;
+}
+
+// Weekly pay history, newest first: [{ date, total, parts, paidCount }].
+function weeklyPay(lib, settlements, previous = []) {
+  const byDate = new Map((previous || []).map(week => [week.date, week]));
+  for (const settlement of settlements || []) {
+    const pay = lib.settlementPay(settlement);
+    byDate.set(settlement.date, { date: settlement.date, total: pay.total, parts: pay.parts, paidCount: (settlement.paid || []).length });
+  }
+  return [...byDate.values()].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60);
+}
+
+// One pass. deps: { db, ownerId, lib (src/lib/settlement.js), gmail (handleParamountEmail),
+// sendOnce (bot/email-record.js), now, log }. Returns a one-line summary.
+async function runSettlementWork({ db, ownerId, lib, gmail, sendOnce, now = Date.now(), log = () => {} }) {
+  const { data: stateRow } = await db.from('app_data').select('value').eq('user_id', ownerId).eq('key', STATE_KEY).maybeSingle();
+  const state = parse(stateRow?.value, {}) || {};
+  let changed = false;
+  const notes = [];
+
+  if (now - (Date.parse(state.checkedAt || '') || 0) >= CHECK_MS) {
+    const wantHistory = now - (Date.parse(state.historyAt || '') || 0) >= HISTORY_MS;
+    const result = await gmail(wantHistory ? { action: 'settlements', days: 130, max: 20 } : { action: 'settlements' });
+    if (result.status !== 200) throw new Error(result.body?.error || `Settlement read failed (${result.status})`);
+    const found = result.body?.settlements || [];
+    const known = new Set((state.settlements || []).map(item => item.date));
+    const newest = [...found, ...(state.settlements || []).filter(item => !found.some(next => next.date === item.date))]
+      .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6);
+    Object.assign(state, {
+      checkedAt: new Date(now).toISOString(),
+      settlements: newest,
+      paid: paidIndex(found, state.paid),
+      weeks: weeklyPay(lib, found, state.weeks)
+    });
+    if (wantHistory) state.historyAt = new Date(now).toISOString();
+    changed = true;
+    const fresh = found.filter(item => !known.has(item.date)).map(item => item.date);
+    notes.push(`settlements read (${found.length}${wantHistory ? ', with history' : ''}${fresh.length ? `, new: ${fresh.join(', ')}` : ''})`);
+    if (newest.length) {
+      await db.from('team_data').upsert({ key: 'settlementUnpaid', value: JSON.stringify(lib.unpaidReport(newest)), updated_at: new Date(now).toISOString() }, { onConflict: 'key' });
+    }
+  }
+
+  // Ivan's settlement: approved on the Settlement tab (My Settings), not sent yet.
+  const { data: profileRow } = await db.from('app_data').select('value').eq('user_id', ownerId).eq('key', 'landstar_profile').maybeSingle();
+  const emails = parse(profileRow?.value, {})?.settlementEmails || {};
+  state.sent = state.sent || {};
+  for (const [date, email] of Object.entries(emails)) {
+    if (!email?.approvedAt || email.sentAt || state.sent[date]) continue;
+    try {
+      const result = await sendOnce(`settlement-ivan-${date}`, { kind: 'settlement', to: 'Ivan' },
+        () => gmail({ action: 'settlementSend', subject: email.subject, text: email.text, html: email.html }));
+      if (result.status === 200 || result.body?.emailRecord === 'sent') {
+        state.sent[date] = new Date(now).toISOString();
+        changed = true;
+        const what = result.status === 200 ? 'sent' : 'already sent';
+        notes.push(`${what} Ivan's settlement for ${date}`);
+        log(`Ivan's settlement for ${date}: ${what}.`);
+      } else {
+        notes.push(`Ivan's settlement for ${date} not sent: ${result.body?.error || result.status}`);
+      }
+    } catch (error) {
+      notes.push(`Ivan's settlement for ${date} not sent: ${error.message}`);
+    }
+  }
+
+  if (changed) {
+    const { error } = await db.from('app_data').upsert([{ user_id: ownerId, key: STATE_KEY, value: JSON.stringify(state), updated_at: new Date(now).toISOString() }], { onConflict: 'user_id,key' });
+    if (error) throw new Error(`settlement_state: ${error.message}`);
+  }
+  return notes.length ? `Settlements: ${notes.join('; ')}` : '';
+}
+
+module.exports = { runSettlementWork, paidIndex, weeklyPay, STATE_KEY, CHECK_MS, HISTORY_MS };

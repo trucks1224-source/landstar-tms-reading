@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { odtXmlToText, parseSettlementText, settlementPay, checkSettlement, applySettlement, buildIvanSettlement, unpaidReport, agentUnpaid, mergeUnbilledText } from './settlement.js';
+import { odtXmlToText, parseSettlementText, settlementPay, checkSettlement, applySettlement, buildIvanSettlement, unpaidReport, agentUnpaid, mergeUnbilledText, applyPaidIndex } from './settlement.js';
+
+test("the bot's paid history marks loads paid on older settlements", () => {
+  const map = { A: [
+    { id: '1', status: 'BOOKED', paramountTracking: { freightBill: '4492905' } },
+    { id: '2', status: 'BOOKED', landstarFreightBill: '5' },
+    { id: '3', status: 'BOOKED', paramountTracking: { freightBill: '7' }, settlementPaid: { date: 'old' } }
+  ] };
+  const paid = { 4492905: { date: '2026-11-14', code: 'ANQ', gross: 3000, commissionRevenue: 2000 }, 7: { date: 'new' } };
+  const next = applyPaidIndex(map, paid);
+  assert.deepEqual(next.A[0].settlementPaid, { date: '2026-11-14', gross: 3000, commissionRevenue: 2000, code: 'ANQ' });
+  assert.equal(next.A[1], map.A[1]);
+  assert.equal(next.A[2].settlementPaid.date, 'old', 'already marked: kept');
+  assert.equal(applyPaidIndex(next, paid), next, 'nothing new: same map');
+});
 
 test("a code's unbilled list Jorge resends in the email replaces that code's trips", () => {
   const settlement = { date: '2026-11-28', paid: [], totals: {}, unbilled: [{ code: 'ANQ', freightBill: '1' }, { code: 'SNB', freightBill: 'old' }] };

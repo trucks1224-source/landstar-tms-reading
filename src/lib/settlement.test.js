@@ -181,3 +181,14 @@ test("Ivan's settlement: only SNB lines, his 5%, unpaid SNB trips", () => {
   assert.match(lastOfMonth.html, /DAT subscription · November/);
   assert.match(lastOfMonth.html, /\$212\.97/);
 });
+
+test("a sub-agent teammate's own pay: commission - Daniel's 1% - DAT once a month (Ivan's statement)", async () => {
+  const { rulesFor, settlementPay } = await import('./settlement.js');
+  const rules = rulesFor(null, 'SNB');
+  assert.deepEqual(rules.cuts, { SNB: 1 });
+  const lastOfMonth = { date: '2026-11-28', totals: { SNB: { commission: 315.57, commissionRevenue: 5260 } } };
+  assert.equal(settlementPay(lastOfMonth, rules).total, 212.97, 'matches the 11/28 statement');
+  assert.equal(settlementPay({ ...lastOfMonth, date: '2026-11-21' }, rules).total, 262.97, 'no DAT mid-month');
+  assert.equal(rulesFor({ own: ['snb'], shares: {} }, 'SNB').cuts.SNB, 1, 'saved rules keep Daniel\'s cut');
+  assert.equal(rulesFor(null, 'ATK').cuts, undefined, 'other agents: no cut');
+});

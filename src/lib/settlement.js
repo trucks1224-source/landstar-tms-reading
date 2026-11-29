@@ -87,11 +87,15 @@ export function mergeUnbilledText(settlement, text) {
 // { own: [codes whose commission is all theirs], shares: { code: percent of commission revenue } }.
 // Daniel's are the constants above; a teammate's come from their My Settings (settlementRules).
 export const DANIEL_RULES = { own: OWN_CODES, shares: Object.fromEntries(Object.entries(SHARE_OF_REVENUE).map(([code, share]) => [code, share * 100])) };
+// A teammate's rules. Codes Daniel takes a share of (SNB: his 1%) always carry that cut and the DAT
+// fee on the teammate's side (Daniel 2026-11-29: teammates see the same settlement page he does;
+// Ivan's pay is SNB commission - Daniel's 1% - $50 DAT once a month, like his emailed statement).
 export function rulesFor(saved, postingCode) {
-  if (saved && typeof saved === 'object' && (Array.isArray(saved.own) || saved.shares)) {
-    return { own: (saved.own || []).map(code => String(code).toUpperCase()), shares: saved.shares || {} };
-  }
-  return { own: postingCode ? [String(postingCode).toUpperCase()] : [], shares: {} };
+  const base = saved && typeof saved === 'object' && (Array.isArray(saved.own) || saved.shares)
+    ? { own: (saved.own || []).map(code => String(code).toUpperCase()), shares: saved.shares || {} }
+    : { own: postingCode ? [String(postingCode).toUpperCase()] : [], shares: {} };
+  const cuts = Object.fromEntries(base.own.filter(code => SHARE_OF_REVENUE[code]).map(code => [code, SHARE_OF_REVENUE[code] * 100]));
+  return Object.keys(cuts).length ? { ...base, cuts } : base;
 }
 
 export function settlementPay(settlement, rules = DANIEL_RULES) {
@@ -103,6 +107,14 @@ export function settlementPay(settlement, rules = DANIEL_RULES) {
       code, label: `${Number(percent)}% of ${code}`, amount: round((totals[code]?.commissionRevenue || 0) * (Number(percent) || 0) / 100)
     }))
   ].filter(part => part.amount > 0);
+  // A sub-agent's own view (rulesFor cuts): Daniel's share and the monthly DAT fee come off.
+  for (const [code, percent] of Object.entries(rules.cuts || {})) {
+    if (!totals[code]) continue;
+    const cut = round((totals[code].commissionRevenue || 0) * (Number(percent) || 0) / 100);
+    if (cut > 0) parts.push({ code, label: `Daniel's ${Number(percent)}%`, amount: -cut });
+    const dat = datFeeFor(code, settlement?.date).amount;
+    if (dat > 0) parts.push({ code, label: 'DAT', amount: -dat });
+  }
   return { parts, total: round(parts.reduce((sum, part) => sum + part.amount, 0)) };
 }
 

@@ -6,6 +6,8 @@ import React, { useMemo, useState } from 'react';
 import { checkSettlement, buildIvanSettlement, agentUnpaid, unpaidReport, agentWeeks, settlementPay, DANIEL_RULES } from '../lib/settlement.js';
 
 const dollars = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// Pay parts: "ANQ $131.46 + 1% of SNB $52.60"; a sub-agent's cuts read "- Daniel's 1% $52.60 - DAT $50.00".
+const partsText = parts => (parts || []).map((part, index) => `${index ? (part.amount < 0 ? ' − ' : ' + ') : ''}${part.label} ${dollars(Math.abs(part.amount))}`).join('');
 const day = iso => { const [y, m, d] = String(iso || '').split('-'); return y ? `${Number(m)}/${Number(d)}` : ''; };
 const who = line => (line.load ? `${line.load.driver || 'no driver'} · ${line.load.origCity || ''} → ${line.load.destCity || ''}` : '');
 
@@ -111,7 +113,7 @@ function PayHistory({ weeks, settlements, showSnb = true }) {
       date: week.date, value: week.net, cut: week.danielCut,
       detail: `gross ${dollars(week.gross)} · his 5% ${dollars(week.share)}${week.dat ? ` − ${dollars(week.dat)} DAT` : ''} · your 1% ${dollars(week.danielCut)}`
     }))
-    : weeks.map(week => ({ date: week.date, value: week.total, detail: (week.parts || []).map(part => `${part.label} ${dollars(part.amount)}`).join(' + ') }));
+    : weeks.map(week => ({ date: week.date, value: week.total, detail: partsText(week.parts) }));
   if (!rows.length) return null;
   const best = Math.max(...rows.map(row => row.value), 1);
   const sum = (list, field = 'value') => list.reduce((total, row) => total + (row[field] || 0), 0);
@@ -258,7 +260,7 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
           <div className="rounded-lg border border-emerald-600 bg-emerald-950/40 px-3 py-2">
             <div className="text-xl font-bold">Your pay {day(check.date)}: {dollars(check.pay.total)}</div>
             <div className="text-sm text-emerald-100">
-              {check.pay.parts.map(part => `${part.label} ${dollars(part.amount)}`).join(' + ') || 'Nothing for you this week'} · {check.paid.length} paid · {check.waiting.length} not paid yet
+              {partsText(check.pay.parts) || 'Nothing for you this week'} · {check.paid.length} paid · {check.waiting.length} not paid yet
             </div>
           </div>
 

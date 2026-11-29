@@ -1502,6 +1502,8 @@ function getUserProfile() {
       // Ivan's settlement emails by settlement date: approved by Daniel's tap, then sent by this computer.
       settlementEmails: saved.settlementEmails && typeof saved.settlementEmails === 'object' && !Array.isArray(saved.settlementEmails) ? saved.settlementEmails : {},
       settlementHistoryAt: String(saved.settlementHistoryAt || ''),
+      // A teammate's pay history: { date, totals, paidCount } per settlement, up to 60 weeks (2026-11-29).
+      settlementWeeks: Array.isArray(saved.settlementWeeks) ? saved.settlementWeeks.slice(0, 60) : [],
       // A teammate's own pay rules for their settlements: { own: [codes], shares: { code: percent } }.
       ...(saved.settlementRules && typeof saved.settlementRules === 'object' ? { settlementRules: saved.settlementRules } : {}),
       // Stop / Resume RXO was forgotten on every reload before (2026-11-28).
@@ -7791,6 +7793,14 @@ export default function App({ sharing = null, userId = null } = {}) {
   // (settlementRules, set on the Settlement tab). Nothing is sent to anyone.
   const [mySettlementCheck, setMySettlementCheck] = useState({ busy: false, error: '', needsGmail: false });
   const myRules = rulesFor(profile.settlementRules, profile.postingCode);
+  // A teammate's pay history (up to 60 weeks) with their own rules, like Daniel's weeks from the email bot.
+  const myPayWeeks = (() => {
+    if (!isTeammate) return [];
+    const byDate = new Map((profile.settlementWeeks || []).map(week => [week.date, week]));
+    for (const item of profile.settlements || []) byDate.set(item.date, { date: item.date, totals: item.totals || {}, paidCount: (item.paid || []).length });
+    return [...byDate.values()].sort((a, b) => String(b.date).localeCompare(String(a.date)))
+      .map(week => ({ ...week, ...settlementPay(week, myRules) }));
+  })();
   const saveMyRules = rules => {
     const nextProfile = { ...profileNowRef.current, settlementRules: rules };
     try {
@@ -7812,14 +7822,31 @@ export default function App({ sharing = null, userId = null } = {}) {
   const checkMySettlements = async () => {
     setMySettlementCheck(current => ({ ...current, busy: true, error: '' }));
     try {
-      const found = (await callMyGmail({ action: 'settlements', max: 6 })).settlements || [];
+      // Daniel 2026-11-29: teammates get the same settlement page he has. Once a day the last ~4 months
+      // (up to 20 settlements, like his email bot) for the pay history and loads paid on older weeks.
+      const wantHistory = Date.now() - (Date.parse(profileNowRef.current.settlementHistoryAt || '') || 0) > 24 * 60 * 60 * 1000;
+      let found;
+      let gotHistory = false;
+      try {
+        found = (await callMyGmail(wantHistory ? { action: 'settlements', days: 130, max: 20 } : { action: 'settlements', max: 6 })).settlements || [];
+        gotHistory = wantHistory;
+      } catch (error) {
+        // 20 weeks can be slow for the website: the newest 6 still come in; the history tries again next time.
+        if (!wantHistory || /connect your gmail/i.test(error.message || '')) throw error;
+        found = (await callMyGmail({ action: 'settlements', max: 6 })).settlements || [];
+      }
       const current = profileNowRef.current;
       const merged = [...found, ...(current.settlements || []).filter(item => !found.some(next => next.date === item.date))]
-        .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 12);
-      const nextProfile = { ...current, settlements: merged };
+        .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 6);
+      const weekOf = item => ({ date: item.date, totals: item.totals || {}, paidCount: (item.paid || []).length });
+      const weeks = [...found.map(weekOf), ...(current.settlementWeeks || []).filter(week => !found.some(item => item.date === week.date))]
+        .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60);
+      const nextProfile = { ...current, settlements: merged, settlementWeeks: weeks, ...(gotHistory ? { settlementHistoryAt: new Date().toISOString() } : {}) };
       if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
       const rules = rulesFor(current.settlementRules, current.postingCode);
-      setCustomerOrdersMap(prev => merged.reduce((map, item) => applySettlement(map, checkSettlement(item, map, rules)), prev));
+      // Oldest first, so the newest settlement has the last word on each load.
+      const toApply = [...found].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      setCustomerOrdersMap(prev => toApply.reduce((map, item) => applySettlement(map, checkSettlement(item, map, rules)), prev));
       setMySettlementCheck({ busy: false, error: found.length ? '' : 'No “Settlement” emails from Jorge in your Gmail in the last 60 days.', needsGmail: false });
     } catch (error) {
       const needsGmail = /connect your gmail/i.test(error.message || '');
@@ -9495,6 +9522,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                 onCheckNow={() => { void checkMySettlements(); }}
                 checking={mySettlementCheck.busy}
                 checkError={mySettlementCheck.error}
+                weeks={myPayWeeks}
                 rules={myRules}
                 isOwner={false}
                 onRulesChange={saveMyRules}

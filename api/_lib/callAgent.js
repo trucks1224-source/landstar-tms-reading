@@ -77,7 +77,7 @@ export function greeting(known = null) {
     return `Hi ${known.driver}, thanks for calling Landstar. Are you calling about${lane}?`;
   }
   // Daniel 2026-11-29: callers hear Landstar, never Broski.
-  return 'Hi, thanks for calling Landstar. Which load are you calling about? A load number, or the pickup and delivery city, works.';
+  return 'Hi, thanks for calling Landstar. Which load are you calling about?';
 }
 
 const knownText = known => (known?.loadId

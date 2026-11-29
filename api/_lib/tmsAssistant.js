@@ -36,6 +36,7 @@ export async function askTmsAssistant({ question, history = [], loads = [], now 
   const response = await anthropic.beta.messages.parse({
     model: 'claude-haiku-5-5',
     max_tokens: 1500,
+    thinking: { type: 'disabled' }, // Haiku 5.5 thinks by default: slower, and it can use up the answer's room
     system: SYSTEM,
     output_config: { format: betaZodOutputFormat(AssistantTurn) },
     messages: [{

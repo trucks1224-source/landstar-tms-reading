@@ -144,7 +144,8 @@ test('a driver on a booked load is greeted by name; an urgent issue is saved wit
       { id: '24763776', landstarLoadId: '191000777', status: 'BOOKED', bookedAt: '2026-11-27T10:00:00Z', driver: 'Rodney', driverPhone: '(555) 555-0100', truck: '427767', origCity: 'LUCKEY', origSt: 'OH', destCity: 'WARREN', destSt: 'AR' }
     ] });
     const hello = await processVoice(signed({ CallSid: 'CA7', From: '+15555550100' }), { getClient: () => db, loadOrders });
-    assert.match(hello.xml, /Hi Rodney, this is Daniel&apos;s assistant\..*the Luckey to Warren load/);
+    assert.match(hello.xml, /Hi Rodney, thanks for calling Landstar\. Are you calling about the Luckey to Warren load/);
+    assert.doesNotMatch(hello.xml, /another (call|line)/, "never says Daniel is busy");
     assert.equal(db.rows.get('CA7').known_load.loadId, '24763776');
     let seenKnown = null;
     const agent = async (transcript, options) => {

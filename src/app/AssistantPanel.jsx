@@ -65,22 +65,54 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
     }
   };
 
+  // Daniel 2026-11-29: "when I click the microphone for my assistant it is not working". On the
+  // iPhone the words often never come back as "final", and errors were silent: now whatever was
+  // heard is sent when listening stops, and a problem says what to do.
+  const askRef = useRef(ask);
+  askRef.current = ask;
+  const micProblems = {
+    'not-allowed': 'The microphone is blocked for this site. iPhone: Settings > Apps > Safari > Microphone > Allow (or tap "aA" in the address bar > Website Settings > Microphone > Allow), then reload.',
+    'service-not-allowed': 'The phone is not letting the site listen. iPhone: Settings > Siri > turn on Siri (and Settings > General > Keyboard > Enable Dictation), then reload. You can also type, or tap the 🎤 on your keyboard.',
+    'audio-capture': 'No microphone was found.',
+    network: 'Listening needs internet. Check the connection and try again.'
+  };
   const listen = () => {
-    if (!Recognition) return;
+    if (!Recognition) {
+      setMessages(current => [...current, { who: 'tms', text: '⚠️ This browser cannot listen. Tap the box and use the 🎤 on your keyboard instead, then press Ask.' }]);
+      return;
+    }
     if (listening) { recognitionRef.current?.stop?.(); return; }
+    let heard = '';
+    let sent = false;
+    const send = () => {
+      if (sent || !heard.trim()) return;
+      sent = true;
+      askRef.current(heard);
+    };
     const recognition = new Recognition();
     recognition.lang = 'en-US';
     recognition.interimResults = true;
+    recognition.continuous = false;
     recognition.onresult = event => {
-      const text = [...event.results].map(result => result[0].transcript).join(' ');
-      setDraft(text);
-      if (event.results[event.results.length - 1].isFinal) ask(text);
+      heard = [...event.results].map(result => result[0].transcript).join(' ');
+      setDraft(heard);
+      if (event.results[event.results.length - 1].isFinal) send();
     };
-    recognition.onend = () => setListening(false);
-    recognition.onerror = () => setListening(false);
+    recognition.onend = () => { setListening(false); send(); };
+    recognition.onerror = event => {
+      setListening(false);
+      const problem = micProblems[event?.error];
+      if (problem) setMessages(current => [...current, { who: 'tms', text: `⚠️ ${problem}` }]);
+      else if (event?.error === 'no-speech') setMessages(current => [...current, { who: 'tms', text: 'I did not hear anything. Tap 🎤 Talk and speak right away.' }]);
+    };
     recognitionRef.current = recognition;
-    setListening(true);
-    recognition.start();
+    try {
+      recognition.start();
+      setListening(true);
+    } catch (error) {
+      setListening(false);
+      setMessages(current => [...current, { who: 'tms', text: `⚠️ The microphone could not start (${error?.message || error}). Tap the box and use the 🎤 on your keyboard instead.` }]);
+    }
   };
 
   const doIt = () => {
@@ -134,7 +166,7 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
           <div ref={endRef} />
         </div>
         <form className="flex gap-2 p-3 border-t border-[#1c2541]" onSubmit={event => { event.preventDefault(); ask(draft); }}>
-          {Recognition && (
+          {(
             <button type="button" onClick={listen} className={`rounded-lg px-4 text-white font-semibold ${listening ? 'bg-red-700' : 'bg-violet-700 hover:bg-violet-600'}`} style={big}
               aria-pressed={listening}>{listening ? '⏹ Stop' : '🎤 Talk'}</button>
           )}

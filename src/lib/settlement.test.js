@@ -192,3 +192,10 @@ test("a sub-agent teammate's own pay: commission - Daniel's 1% - DAT once a mont
   assert.equal(rulesFor({ own: ['snb'], shares: {} }, 'SNB').cuts.SNB, 1, 'saved rules keep Daniel\'s cut');
   assert.equal(rulesFor(null, 'ATK').cuts, undefined, 'other agents: no cut');
 });
+
+test("Ivan's pay history keeps a week whose saved totals lost the SNB line (fresher settlement wins)", async () => {
+  const { agentWeeks } = await import('./settlement.js');
+  const weeks = [{ date: '2026-11-28', totals: { ANQ: { commission: 131.46 } } }, { date: '2026-11-14', totals: { SNB: { commission: 689.88, commissionRevenue: 11498.13 } } }];
+  const settlements = [{ date: '2026-11-28', totals: { ANQ: { commission: 131.46 }, SNB: { commission: 315.57, commissionRevenue: 5260 } }, paid: [] }];
+  assert.deepEqual(agentWeeks(weeks, settlements, 'SNB').map(week => [week.date, week.net]), [['2026-11-28', 212.97], ['2026-11-14', 574.9]]);
+});

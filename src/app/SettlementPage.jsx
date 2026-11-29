@@ -122,7 +122,8 @@ function PayHistory({ weeks, settlements, showSnb = true }) {
   const lastFour = rows.slice(0, 4);
   const monthName = new Date(`${month}-15T12:00:00`).toLocaleDateString('en-US', { month: 'long' });
   const boxes = isSnb
-    ? [[`Ivan, ${monthName}`, sum(thisMonth)], ['Ivan, last 4 weeks', sum(lastFour)], ['Your 1%, last 4 weeks', sum(lastFour, 'cut')]]
+    // Daniel 2026-11-29: Ivan's weekly average too.
+    ? [[`Ivan, ${monthName}`, sum(thisMonth)], ['Ivan, last 4 weeks', sum(lastFour)], ['Ivan, weekly average', sum(rows) / rows.length], ['Your 1%, last 4 weeks', sum(lastFour, 'cut')]]
     : [[`${monthName} so far`, sum(thisMonth)], ['Last 4 weeks', sum(lastFour)], ['Weekly average', sum(rows) / rows.length]];
   const shown = showAll ? rows : rows.slice(0, 8);
   const tab = active => `rounded-lg px-3 text-sm text-white ${active ? 'bg-violet-700' : 'bg-slate-700 hover:bg-slate-600'}`;
@@ -138,7 +139,7 @@ function PayHistory({ weeks, settlements, showSnb = true }) {
         )}
       </div>
       {isSnb && <p className="text-xs text-gray-400 mb-2">Ivan&apos;s net pay per week: his 5% of SNB commission revenue, minus $50 DAT on the month&apos;s last settlement.</p>}
-      <div className="grid grid-cols-3 gap-2 mb-2 text-center">
+      <div className={`grid ${boxes.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"} gap-2 mb-2 text-center`}>
         {boxes.map(([label, value]) => (
           <div key={label} className="rounded-lg bg-[#0b132b] border border-[#1c2541] px-2 py-2">
             <div className="text-xs text-gray-400">{label}</div>

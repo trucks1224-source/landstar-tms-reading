@@ -250,11 +250,17 @@ export function agentUnpaid(report, code, customerOrdersMap) {
 // history has no totals for yet. Weeks without that code are left out.
 export function agentWeeks(weeks = [], settlements = [], code = 'SNB') {
   const round = value => Math.round(value * 100) / 100;
+  // The saved weeks first, then the settlements this TMS read itself on top: those are the freshest
+  // (2026-11-29: weeks saved by an older email bot had no SNB line, so Ivan's newest weeks went missing).
   const byDate = new Map();
-  for (const settlement of settlements || []) byDate.set(settlement.date, { totals: settlement.totals || {}, paidCount: (settlement.paid || []).filter(line => line.code === code).length });
-  for (const week of weeks || []) {
-    if (week.totals && Object.keys(week.totals).length) byDate.set(week.date, { totals: week.totals, paidCount: byDate.get(week.date)?.paidCount });
-    else if (!byDate.has(week.date)) byDate.set(week.date, { totals: {} });
+  for (const week of weeks || []) byDate.set(week.date, { totals: week.totals || {} });
+  for (const settlement of settlements || []) {
+    const totals = settlement.totals || {};
+    const week = byDate.get(settlement.date);
+    byDate.set(settlement.date, {
+      totals: totals[code] || !week ? totals : week.totals,
+      paidCount: (settlement.paid || []).filter(line => line.code === code).length
+    });
   }
   return [...byDate.entries()]
     .filter(([, item]) => item.totals[code])

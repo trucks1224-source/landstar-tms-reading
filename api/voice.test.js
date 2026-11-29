@@ -37,7 +37,8 @@ test('a call: greeting, the AI asks about the lane, the lead is saved, then it h
 
     const hello = await processVoice(signed({ CallSid: 'CA1', From: '+15555550100' }), { getClient });
     assert.match(hello.xml, /<Gather input="speech"/);
-    assert.match(hello.xml, /looking for a load/);
+    assert.match(hello.xml, /Which load are you calling about/);
+    assert.match(hello.xml, /voice="Google.en-US-Chirp3-HD-Aoede"/, "the more natural voice");
 
     const agent = async transcript => ({
       turn: {
@@ -96,7 +97,7 @@ test("with Daniel's number set, a new call rings him first; the AI answers only 
     assert.match(done.xml, /<Hangup\/>/, 'Daniel talked to them: nothing more');
     const missed = { CallSid: 'CA9', From: '+1', DialCallStatus: 'no-answer' };
     const ai = await processVoice({ params: missed, url: afterUrl, signature: twilioSignature(TOKEN, afterUrl, missed) }, { getClient });
-    assert.match(ai.xml, /looking for a load/, 'missed: the AI answers');
+    assert.match(ai.xml, /Which load are you calling about/, 'missed: the AI answers');
   } finally {
     for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['FORWARD_TO_NUMBER', saved.forward], ['ANTHROPIC_API_KEY', saved.key]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
@@ -184,6 +185,62 @@ test('once a driver names a lane, the AI is told the matching loads on Landstar 
     assert.deepEqual(given, [{ landstarLoadId: '191163714', lane: 'Laredo, TX to Edison, NJ', pickupDay: '12/01', equipment: 'V' }], 'only loads live on Landstar, no rate');
     const { matchesText } = await import('./_lib/callAgent.js');
     assert.doesNotMatch(matchesText(given), /3500|\$/);
+  } finally {
+    for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});
+
+test('a driver asks about a covered load: the AI is told it is covered and gets other loads near it', async () => {
+  const saved = { token: process.env.TWILIO_AUTH_TOKEN, key: process.env.ANTHROPIC_API_KEY, forward: process.env.FORWARD_TO_NUMBER };
+  process.env.TWILIO_AUTH_TOKEN = TOKEN;
+  process.env.ANTHROPIC_API_KEY = 'test';
+  delete process.env.FORWARD_TO_NUMBER;
+  try {
+    const db = fakeDb();
+    db.rows.set('CA30', { call_sid: 'CA30', transcript: [{ who: 'agent', text: 'Which load are you calling about?' }] });
+    const loadOrders = async () => ({ 'R X O 2429200 - VAN': [
+      { id: '24808328', landstarLoadId: '191163714', status: 'BOOKED', origCity: 'LAREDO', origSt: 'TX', destCity: 'EDISON', destSt: 'NJ', pickupTime: '12/01/2026 0800' },
+      { id: '24808400', landstarLoadId: '191163800', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'ATLANTA', destSt: 'GA', pickupTime: '12/02/2026 0800', eCode: 'V' }
+    ] });
+    let options = null;
+    const agent = async (transcript, given) => { options = given; return { turn: { reply: 'That one is covered. Want to hear about others?', done: false } }; };
+    await processVoice(signed({ CallSid: 'CA30', From: '+15551234567', SpeechResult: 'Load 191 163 714, my cell is 555 123 4567' }), { getClient: () => db, loadOrders, agent });
+    assert.equal(options.asked.length, 1, 'the phone number is not treated as a load');
+    assert.equal(options.asked[0].covered, true);
+    assert.deepEqual(options.matches.map(item => item.landstarLoadId), ['191163800'], 'other open loads near the covered one');
+    const { askedText } = await import('./_lib/callAgent.js');
+    assert.match(askedText(options.asked), /191163714.*COVERED/);
+  } finally {
+    for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});
+
+test('a driver with no load number searches by pickup and delivery city: the AI answers with the load in the same reply', async () => {
+  const saved = { token: process.env.TWILIO_AUTH_TOKEN, key: process.env.ANTHROPIC_API_KEY, forward: process.env.FORWARD_TO_NUMBER };
+  process.env.TWILIO_AUTH_TOKEN = TOKEN;
+  process.env.ANTHROPIC_API_KEY = 'test';
+  delete process.env.FORWARD_TO_NUMBER;
+  try {
+    const db = fakeDb();
+    db.rows.set('CA40', { call_sid: 'CA40', transcript: [{ who: 'agent', text: 'Which load are you calling about?' }] });
+    const loadOrders = async () => ({ 'R X O 2429200 - VAN': [
+      { id: '24808328', landstarLoadId: '191163714', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'EDISON', destSt: 'NJ', pickupTime: '12/01/2026 0800', eCode: 'V' }
+    ] });
+    const calls = [];
+    const agent = async (transcript, given) => {
+      calls.push(given.matches);
+      return given.matches.length
+        ? { turn: { reply: 'I have Laredo to Edison picking up 12/01, Landstar 191163714. That one?', done: false, lanes: [{ origin: 'Laredo, TX', destination: 'Edison, NJ' }] } }
+        : { turn: { reply: 'Let me look.', done: false, lanes: [{ origin: 'Laredo, TX', destination: 'Edison, NJ' }] } };
+    };
+    const result = await processVoice(signed({ CallSid: 'CA40', From: '+15551234567', SpeechResult: 'The one from Laredo to Edison' }), { getClient: () => db, loadOrders, agent });
+    assert.equal(calls.length, 2, 'asked again once the cities were looked up');
+    assert.deepEqual(calls[1].map(item => item.landstarLoadId), ['191163714']);
+    assert.match(result.xml, /191163714/);
   } finally {
     for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;

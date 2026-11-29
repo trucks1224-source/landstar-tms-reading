@@ -128,6 +128,7 @@ export default function CallsPanel({ supabase, customerOrdersMap, margin = DEFAU
                   return (
                     <div key={offer.loadId} className="mt-3 rounded-lg border border-violet-500/60 p-3 bg-violet-950/20">
                       <p className="text-violet-100 font-semibold">Offer on #{offer.loadId}{offer.rate ? `: driver wants ${money(offer.rate)}` : ''}</p>
+                      {offer.emptyLocation && <p className="text-sm text-gray-300">Empty: <span className="text-white">{offer.emptyLocation}</span></p>}
                       {!found && <p className="text-sm text-amber-300">This load is not in the TMS.</p>}
                       {found && offer.sentAt && <p className="mt-1 text-emerald-300">✓ Sent to {chatNames[kind] || 'the chat'} ({when(offer.sentAt)})</p>}
                       {found && !offer.sentAt && (

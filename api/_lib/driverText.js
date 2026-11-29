@@ -89,6 +89,34 @@ export function findDriverLoad(customerOrdersMap, phone) {
   };
 }
 
+// Load numbers a caller said ("191 000 777" -> "191000777"): runs of 6+ digits, spaces/dashes allowed.
+export function loadNumbersIn(text) {
+  const joined = String(text || '').replace(/(\d)[\s.-]+(?=\d)/g, '$1');
+  return [...new Set(joined.match(/\d{6,}/g) || [])];
+}
+
+// A load number (Landstar # or customer order #) -> the load and whether it is still open.
+// Covered = booked in the TMS or off the Landstar board (Daniel 2026-11-29: "if that load is covered,
+// ask if there's any other loads I can offer").
+export function findLoadByNumber(customerOrdersMap, number) {
+  const wanted = String(number || '').replace(/\D/g, '');
+  if (!wanted) return null;
+  for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+    for (const load of loads || []) {
+      const landstarLoadId = String(load?.landstarLoadId || load?.landstarAssignment?.landstarLoadId || '');
+      if (landstarLoadId !== wanted && String(load?.id || '') !== wanted) continue;
+      return {
+        customer, number: wanted, loadId: String(load.id), landstarLoadId,
+        lane: `${title(load.origCity)}, ${load.origSt} to ${title(load.destCity)}, ${load.destSt}`,
+        origCity: title(load.origCity), origSt: String(load.origSt || ''),
+        pickupDay: pickupDay(load), equipment: String(load.eCode || '').trim(),
+        covered: load.status === 'BOOKED' || Boolean(load.landstarOffBoardAt)
+      };
+    }
+  }
+  return { number: wanted, notFound: true };
+}
+
 export async function sendSms({ to, from, body, fetchImpl = fetch }) {
   const sid = process.env.TWILIO_ACCOUNT_SID;
   const token = process.env.TWILIO_AUTH_TOKEN;

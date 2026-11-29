@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { getServiceClient } from './_lib/server.js';
 import { greeting, nextCallTurn } from './_lib/callAgent.js';
-import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall } from './_lib/driverText.js';
+import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall, loadNumbersIn, findLoadByNumber } from './_lib/driverText.js';
 import { dueCheckins, checkinText, isUrgentText, loadKey } from './_lib/checkins.js';
 import { laneTextsDue, laneText, sentKey } from '../src/lib/laneTexts.js';
 import { isTmsOwner } from '../src/lib/teamAdmin.js';
@@ -11,7 +11,9 @@ import { isTmsOwner } from '../src/lib/teamAdmin.js';
 // their truck, and any offer on a load. Each call is saved in the call_leads table
 // (supabase/call-leads.sql) and shows in the TMS's 📞 Calls section. Only Twilio may call this:
 // every request is checked against TWILIO_AUTH_TOKEN (Vercel settings).
-const VOICE = 'Polly.Joanna';
+// Daniel 2026-11-29: "I don't like that voice ... wanted to sound more real": Google's Chirp3-HD
+// voice (Twilio beta). TWILIO_VOICE in Vercel can swap it, e.g. Google.en-US-Chirp3-HD-Charon (male).
+const VOICE = String(process.env.TWILIO_VOICE || '').trim() || 'Google.en-US-Chirp3-HD-Aoede';
 
 const escapeXml = text => String(text || '').replace(/[<>&'"]/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[char]));
 
@@ -83,12 +85,38 @@ export async function processVoice({ params, url, signature }, { getClient = get
   let turn;
   try {
     if (!process.env.ANTHROPIC_API_KEY) throw new Error('no AI key');
-    // A driver who already named a lane: the open loads on Landstar that fit, for the AI to mention.
+    // Load numbers the caller said: open or covered. A driver who named a lane, or asked about a
+    // covered load: the open loads on Landstar that fit (near the covered load's pickup), for the AI to mention.
     let matches = [];
-    if (Array.isArray(lead?.lanes) && lead.lanes.length) {
-      try { matches = laneMatchesForCall(lead.lanes, await loadOrders(db)); } catch { matches = []; }
+    let asked = [];
+    let orders = null;
+    const numbers = loadNumbersIn(withCaller.filter(line => line.who === 'caller').map(line => line.text).join(' '));
+    const lanes = Array.isArray(lead?.lanes) ? lead.lanes : [];
+    const findMatches = (laneList, skip) => laneMatchesForCall(laneList, orders, 5).filter(item => !skip.has(item.landstarLoadId)).slice(0, 3);
+    let skip = new Set();
+    if (numbers.length || lanes.length) {
+      try {
+        orders = await loadOrders(db);
+        asked = numbers.slice(0, 3).map(number => findLoadByNumber(orders, number))
+          // A 10-digit number we don't know is a phone number, not a load.
+          .filter(item => item && !(item.notFound && item.number.length >= 10));
+        const near = asked.filter(item => item.covered && item.origSt).map(item => ({ origin: `${item.origCity}, ${item.origSt}`, destination: '' }));
+        skip = new Set(asked.map(item => item.landstarLoadId).filter(Boolean));
+        matches = findMatches([...lanes, ...near], skip);
+      } catch { matches = []; }
     }
-    ({ turn } = await agent(withCaller, { from, known, matches, turns: withCaller.filter(line => line.who === 'caller').length }));
+    const turns = withCaller.filter(line => line.who === 'caller').length;
+    ({ turn } = await agent(withCaller, { from, known, matches, asked, turns }));
+    // Daniel 2026-11-29: drivers can search by pickup and delivery city instead of a load number.
+    // The cities were just said, so look them up now and let the AI answer with the loads in this reply.
+    const newLanes = (turn?.lanes || []).filter(lane => lane?.origin && !lanes.some(old => old.origin === lane.origin && old.destination === lane.destination));
+    if (!turn?.done && newLanes.length) {
+      try {
+        orders = orders || await loadOrders(db);
+        const fresh = findMatches(newLanes, skip);
+        if (fresh.length) ({ turn } = await agent(withCaller, { from, known, matches: fresh, asked, turns }));
+      } catch { /* keep the first answer */ }
+    }
   } catch (error) {
     console.error('Call helper failed:', error?.message || error);
     turn = { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true, summary: speech ? `Said: ${speech}` : 'Call ended early' };

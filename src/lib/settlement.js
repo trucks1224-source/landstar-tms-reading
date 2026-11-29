@@ -27,7 +27,9 @@ export function odtXmlToText(xml) {
 }
 
 const PAID = /^([A-Z]{3})\s+(\d{6,8})\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+([\d,]+\.\d{1,2})\s+([\d,]+\.\d{1,2})/;
-const TOTAL = /^([A-Z]{3})\s+\$([\d,]+\.\d{1,2})\s+\$([\d,]+\.\d{1,2})\s*=\s*\$([\d,]+\.\d{1,2})/;
+// Amounts can have spaces after the $ ("HJK $ 5,200.00 $ 3,951.36 = $  237.08"); missing those
+// dropped most weeks' totals before (2026-11-28).
+const TOTAL = /^([A-Z]{3})\s+\$\s*([\d,]+\.\d{1,2})\s+\$\s*([\d,]+\.\d{1,2})\s*=\s*\$\s*([\d,]+\.\d{1,2})/;
 const UNBILLED = /^(T\d{4,})\s+([A-Z]{3})\s+(\d{6,8})\s+(\d{1,2})-(\d{1,2})-(\d{2,4})\s+\d+\s+(.+?)\s+(\d{5,8})\s+(\S+)(?:\s+(\S+))?(?:\s+(\S+))?\s*$/;
 const isoDay = (month, day, year) => `${fullYear(year)}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
@@ -215,6 +217,32 @@ export function agentUnpaid(report, code, customerOrdersMap) {
   return checkSettlement({ date: report?.dates?.[key] || report?.date || '', paid: [], unbilled: lines }, customerOrdersMap).waiting;
 }
 
+// 📈 An agent's weekly pay history (Daniel 2026-11-28: "a pay history for SNB"), newest first:
+// [{ date, gross, commissionRevenue, share (their 5%), dat, net, danielCut (1%), paidCount }].
+// Totals come from the email bot's weekly history, or from the kept settlements for weeks the
+// history has no totals for yet. Weeks without that code are left out.
+export function agentWeeks(weeks = [], settlements = [], code = 'SNB') {
+  const round = value => Math.round(value * 100) / 100;
+  const byDate = new Map();
+  for (const settlement of settlements || []) byDate.set(settlement.date, { totals: settlement.totals || {}, paidCount: (settlement.paid || []).filter(line => line.code === code).length });
+  for (const week of weeks || []) {
+    if (week.totals && Object.keys(week.totals).length) byDate.set(week.date, { totals: week.totals, paidCount: byDate.get(week.date)?.paidCount });
+    else if (!byDate.has(week.date)) byDate.set(week.date, { totals: {} });
+  }
+  return [...byDate.entries()]
+    .filter(([, item]) => item.totals[code])
+    .map(([date, item]) => {
+      const total = item.totals[code];
+      const share = agentShare(total);
+      const dat = datFeeFor(code, date).amount;
+      return {
+        date, gross: total.gross || 0, commissionRevenue: total.commissionRevenue || 0, share, dat,
+        net: round(share - dat), danielCut: round((total.commissionRevenue || 0) * (SHARE_OF_REVENUE[code] || 0)), paidCount: item.paidCount ?? null
+      };
+    })
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+
 // 📧 Ivan's settlement (Daniel 2026-11-28): the SNB part of Jorge's settlement as a branded HTML
 // statement for Ivan (plus a plain-text copy). Never sent on its own: Daniel reviews it on the
 // Settlement tab, can add a note, and taps Send to Ivan. Email-safe: tables and inline styles only.
@@ -250,10 +278,12 @@ function pill(text, color) {
 // comes off their statement once a month: on the month's last weekly settlement (the next one, a
 // week later, is in another month).
 export const DAT_FEE = { SNB: 50 };
+// The DAT charge started in November 2026 ("as of right now", Daniel 2026-11-28): older weeks have none.
+export const DAT_FROM_MONTH = '2026-11';
 export function datFeeFor(code, date) {
   const fee = DAT_FEE[String(code || '').toUpperCase()] || 0;
   const [y, m, d] = String(date || '').split('-').map(Number);
-  if (!fee || !y) return { amount: 0, month: '' };
+  if (!fee || !y || String(date).slice(0, 7) < DAT_FROM_MONTH) return { amount: 0, month: '' };
   const day = new Date(y, m - 1, d);
   const nextWeek = new Date(y, m - 1, d + 7);
   if (nextWeek.getMonth() === day.getMonth()) return { amount: 0, month: '' };

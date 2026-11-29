@@ -3,7 +3,7 @@
 // neither list, and what got paid. Settlements are read from Gmail by the TMS on this computer and
 // kept in My Settings, so the phone shows them too.
 import React, { useMemo, useState } from 'react';
-import { checkSettlement, buildIvanSettlement, agentUnpaid, unpaidReport } from '../lib/settlement.js';
+import { checkSettlement, buildIvanSettlement, agentUnpaid, unpaidReport, agentWeeks } from '../lib/settlement.js';
 
 const dollars = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = iso => { const [y, m, d] = String(iso || '').split('-'); return y ? `${Number(m)}/${Number(d)}` : ''; };
@@ -99,42 +99,68 @@ export function AgentUnpaidPage({ report, code, customerOrdersMap, onOpen }) {
 
 // 📈 Pay history (Daniel 2026-11-28): your pay per settlement week (ANQ + QNX + 1% of SNB), from the
 // email bot's read of the last ~4 months. Bars scaled to the best week.
-function PayHistory({ weeks }) {
+function PayHistory({ weeks, settlements }) {
   const [showAll, setShowAll] = useState(false);
-  if (!weeks.length) return null;
-  const best = Math.max(...weeks.map(week => week.total), 1);
-  const sum = list => list.reduce((total, week) => total + week.total, 0);
-  const month = weeks[0].date.slice(0, 7);
-  const thisMonth = weeks.filter(week => week.date.startsWith(month));
-  const lastFour = weeks.slice(0, 4);
+  const [view, setView] = useState('me');
+  // SNB (Daniel 2026-11-28: "a pay history for SNB"): Ivan's weekly pay and Daniel's 1% of it.
+  const snbWeeks = useMemo(() => agentWeeks(weeks, settlements, 'SNB'), [weeks, settlements]);
+  if (!weeks.length && !snbWeeks.length) return null;
+  const isSnb = view === 'SNB' && snbWeeks.length > 0;
+  const rows = isSnb
+    ? snbWeeks.map(week => ({
+      date: week.date, value: week.net, cut: week.danielCut,
+      detail: `gross ${dollars(week.gross)} · his 5% ${dollars(week.share)}${week.dat ? ` − ${dollars(week.dat)} DAT` : ''} · your 1% ${dollars(week.danielCut)}`
+    }))
+    : weeks.map(week => ({ date: week.date, value: week.total, detail: (week.parts || []).map(part => `${part.label} ${dollars(part.amount)}`).join(' + ') }));
+  if (!rows.length) return null;
+  const best = Math.max(...rows.map(row => row.value), 1);
+  const sum = (list, field = 'value') => list.reduce((total, row) => total + (row[field] || 0), 0);
+  const month = rows[0].date.slice(0, 7);
+  const thisMonth = rows.filter(row => row.date.startsWith(month));
+  const lastFour = rows.slice(0, 4);
   const monthName = new Date(`${month}-15T12:00:00`).toLocaleDateString('en-US', { month: 'long' });
-  const shown = showAll ? weeks : weeks.slice(0, 8);
+  const boxes = isSnb
+    ? [[`Ivan, ${monthName}`, sum(thisMonth)], ['Ivan, last 4 weeks', sum(lastFour)], ['Your 1%, last 4 weeks', sum(lastFour, 'cut')]]
+    : [[`${monthName} so far`, sum(thisMonth)], ['Last 4 weeks', sum(lastFour)], ['Weekly average', sum(rows) / rows.length]];
+  const shown = showAll ? rows : rows.slice(0, 8);
+  const tab = active => `rounded-lg px-3 text-sm text-white ${active ? 'bg-violet-700' : 'bg-slate-700 hover:bg-slate-600'}`;
   return (
     <section>
-      <h3 className="font-semibold mb-1">📈 Pay history</h3>
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <h3 className="font-semibold flex-1">📈 Pay history</h3>
+        {snbWeeks.length > 0 && (
+          <div className="flex gap-2" role="group" aria-label="Whose pay">
+            <button type="button" aria-pressed={!isSnb} onClick={() => setView('me')} className={tab(!isSnb)} style={{ minHeight: 38 }}>You</button>
+            <button type="button" aria-pressed={isSnb} onClick={() => setView('SNB')} className={tab(isSnb)} style={{ minHeight: 38 }}>SNB (Ivan)</button>
+          </div>
+        )}
+      </div>
+      {isSnb && <p className="text-xs text-gray-400 mb-2">Ivan&apos;s net pay per week: his 5% of SNB commission revenue, minus $50 DAT on the month&apos;s last settlement.</p>}
       <div className="grid grid-cols-3 gap-2 mb-2 text-center">
-        {[[`${monthName} so far`, sum(thisMonth)], ['Last 4 weeks', sum(lastFour)], ['Weekly average', sum(weeks) / weeks.length]].map(([label, value]) => (
+        {boxes.map(([label, value]) => (
           <div key={label} className="rounded-lg bg-[#0b132b] border border-[#1c2541] px-2 py-2">
             <div className="text-xs text-gray-400">{label}</div>
             <div className="text-base font-bold text-emerald-300">{dollars(value)}</div>
           </div>
         ))}
       </div>
-      <div className="space-y-1">
-        {shown.map(week => (
-          <div key={week.date} className="flex items-center gap-2 text-sm" style={{ minHeight: 30 }}
-            title={(week.parts || []).map(part => `${part.label} ${dollars(part.amount)}`).join(' + ')}>
-            <span className="w-12 text-gray-300 shrink-0">{day(week.date)}</span>
-            <div className="flex-1 h-4 rounded bg-[#0b132b] overflow-hidden">
-              <div className="h-full rounded bg-emerald-600" style={{ width: `${Math.max(2, (week.total / best) * 100)}%` }} />
+      <div className="space-y-1.5">
+        {shown.map(row => (
+          <div key={row.date} className="text-sm" style={{ minHeight: 30 }}>
+            <div className="flex items-center gap-2">
+              <span className="w-12 text-gray-300 shrink-0">{day(row.date)}</span>
+              <div className="flex-1 h-4 rounded bg-[#0b132b] overflow-hidden">
+                <div className={`h-full rounded ${isSnb ? 'bg-violet-600' : 'bg-emerald-600'}`} style={{ width: `${Math.max(2, (row.value / best) * 100)}%` }} />
+              </div>
+              <span className="w-24 text-right font-semibold shrink-0">{dollars(row.value)}</span>
             </div>
-            <span className="w-24 text-right font-semibold shrink-0">{dollars(week.total)}</span>
+            {row.detail && <div className="pl-14 text-xs text-gray-400">{row.detail}</div>}
           </div>
         ))}
       </div>
-      {weeks.length > 8 && (
+      {rows.length > 8 && (
         <button type="button" onClick={() => setShowAll(value => !value)} className="mt-2 rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white text-sm" style={{ minHeight: 38 }}>
-          {showAll ? 'Show fewer weeks' : `Show all ${weeks.length} weeks`}
+          {showAll ? 'Show fewer weeks' : `Show all ${rows.length} weeks`}
         </button>
       )}
     </section>
@@ -183,7 +209,7 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
             </div>
           </div>
 
-          <PayHistory weeks={weeks} />
+          <PayHistory weeks={weeks} settlements={settlements} />
 
           {onSendIvan && (settlement.totals?.SNB || settlement.paid.some(line => line.code === 'SNB') || settlement.unbilled.some(line => line.code === 'SNB')) && (
             <IvanSettlementCard key={settlement.date} settlement={settlement} settlements={settlements} saved={ivanEmails[settlement.date]} onSendIvan={onSendIvan} />

@@ -30,7 +30,8 @@ function weeklyPay(lib, settlements, previous = []) {
   const byDate = new Map((previous || []).map(week => [week.date, week]));
   for (const settlement of settlements || []) {
     const pay = lib.settlementPay(settlement);
-    byDate.set(settlement.date, { date: settlement.date, total: pay.total, parts: pay.parts, paidCount: (settlement.paid || []).length });
+    // totals per posting code too, for each agent's own pay history (SNB: Ivan's 5% and Daniel's 1%).
+    byDate.set(settlement.date, { date: settlement.date, total: pay.total, parts: pay.parts, paidCount: (settlement.paid || []).length, totals: settlement.totals || {} });
   }
   return [...byDate.values()].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60);
 }

@@ -2,6 +2,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { odtXmlToText, parseSettlementText, settlementPay, checkSettlement, applySettlement, buildIvanSettlement, unpaidReport, agentUnpaid, mergeUnbilledText, applyPaidIndex } from './settlement.js';
 
+test("SNB pay history: Ivan's 5% (minus DAT on the month's last week) and Daniel's 1%, week by week", async () => {
+  const { agentWeeks } = await import('./settlement.js');
+  const weeks = [
+    { date: '2026-11-21', totals: { SNB: { gross: 26801, commissionRevenue: 18760.32, commission: 1125.61 } } },
+    { date: '2026-11-14', totals: { ANQ: { gross: 1, commissionRevenue: 1, commission: 1 } } },
+    { date: '2026-11-28' }
+  ];
+  const settlements = [{ date: '2026-11-28', totals: { SNB: { gross: 7500, commissionRevenue: 5259.52, commission: 315.57 } }, paid: [{ code: 'SNB' }, { code: 'SNB' }, { code: 'ANQ' }] }];
+  const list = agentWeeks(weeks, settlements, 'SNB');
+  assert.deepEqual(list.map(week => week.date), ['2026-11-28', '2026-11-21'], 'weeks without SNB are left out');
+  assert.deepEqual(list[0], { date: '2026-11-28', gross: 7500, commissionRevenue: 5259.52, share: 262.97, dat: 50, net: 212.97, danielCut: 52.6, paidCount: 2 });
+  assert.equal(list[1].share, 938.01);
+  assert.equal(list[1].dat, 0);
+  assert.equal(list[1].danielCut, 187.6);
+  const october = agentWeeks([{ date: '2026-10-31', totals: { SNB: { gross: 1, commissionRevenue: 100, commission: 6 } } }], [], 'SNB');
+  assert.equal(october[0].dat, 0, 'DAT started in November 2026');
+});
+
+test('totals with spaces after the $ are read (most weeks were missed before)', () => {
+  const totals = parseSettlementText([
+    'ANQ $32,371.00 $23,041.60 = $1,152.08',
+    'HJK $ 5,200.00 $ 3,951.36 = $  237.08',
+    'SNB $16,856.36 $11,498.13 = $  689.88'
+  ].join('\n')).totals;
+  assert.deepEqual(Object.keys(totals), ['ANQ', 'HJK', 'SNB']);
+  assert.deepEqual(totals.SNB, { gross: 16856.36, commissionRevenue: 11498.13, commission: 689.88 });
+  assert.equal(totals.HJK.gross, 5200);
+});
+
 test("the bot's paid history marks loads paid on older settlements", () => {
   const map = { A: [
     { id: '1', status: 'BOOKED', paramountTracking: { freightBill: '4492905' } },

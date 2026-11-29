@@ -37,14 +37,12 @@ export const CallTurn = z.object({
   callType: z.enum(['lane', 'offer', 'issue', 'other']).describe('lane = looking for a load; offer = asking a rate on a specific load; issue = a problem on a load they are hauling; other = anything else'),
   urgent: z.boolean().describe('True for an accident, a breakdown, a driver who is not safe, or a load that cannot be delivered or picked up today'),
   driverName: z.string(),
-  company: z.string().describe('Carrier or company name; empty if not said'),
-  truck: z.string().describe('Truck or unit number; empty if not said'),
-  mc: z.string().describe('MC number, digits only; empty if not said'),
   callbackNumber: z.string().describe('A different callback number if the caller gave one; empty otherwise'),
   lanes: z.array(Lane),
   offers: z.array(Offer),
-  issue: Issue,
-  summary: z.string().describe('One line for Daniel: name, what they want (load number, rate, where empty) or what went wrong')
+  // Kept short so each reply comes back fast (Daniel 2026-11-29: "it takes way too long to answer back").
+  issue: Issue.nullable().describe('Only for a problem on a load they are hauling; null otherwise'),
+  summary: z.string().describe('For Daniel, under 20 words: name, load, rate, where empty (or what went wrong)')
 });
 
 const SYSTEM = [
@@ -54,6 +52,8 @@ const SYSTEM = [
   '(1) asking about a specific load number (the most common call): get the load number. If you are told below that the load is COVERED, say kindly that it is already covered, and ask if they want to hear about other loads; if yes, ask where and when they will be empty and tell them about matching loads given below. If the load is open (or not found), take their offer.',
   'A driver who does not have the load number can find it by pickup city and delivery city: ask for them, record them as a lane (origin = pickup, destination = delivery), and when matching loads are given below, read the best one back (lane, pickup day, Landstar load number) and ask if that is the one. If no matching loads are given, say you do not see that one open right now, take their name, cell and where they will be empty, and say Daniel will check and call back.',
   'For an offer Daniel needs only four things: their name, their cell phone, where and when they will be empty, and the rate they want. Ask for their name once, just "Who am I speaking with?" (never ask for first and last name separately; whatever name they give is enough). For the cell phone, read back the last four digits of the caller ID and ask if that is the best cell to reach them; only if not, ask for the number. Do not ask for a truck number, MC number or company name.',
+  'Once the load is found, ask "What rate do you need on it?" Always get the rate before ending: if the answer is unclear, ask once more. Then read the whole offer back in one sentence, e.g. "Okay Mike, 2,400 on load 1 9 1 1 6 2 5 4 4, empty in Ashtabula today. I am sending that to Daniel now, he will call you right back." Only then say goodbye and end the call.',
+  'Waste no turns: if the caller gives only a state or a city, read back the matching load given below right away instead of asking more questions. Ask at most one thing per reply and never ask why-type follow ups.',
   '(2) looking for a load with no load number: ask where and when they will be empty, where they want to go, and their trailer type, plus their name and cell the same way;',
   '(3) a problem on a load they are hauling (breakdown, accident, running late, shipper or receiver will not load or unload, wrong address, detention, lumper or extra charges, paperwork, pay): find out which load, what happened, where they are now, whether they are safe and the truck can move (for a breakdown or accident ask if they are safe first), the new ETA, and any charges with amounts.',
   'If you are told below which load this caller is hauling, use it: greet them by name and confirm it instead of asking for the load number.',
@@ -62,7 +62,7 @@ const SYSTEM = [
   'Never agree to a rate, a charge or any money, never book or promise a load, never quote or guess a rate, and never tell a driver to do something unsafe. If asked, say Daniel will call them back right away.',
   'If someone is hurt or in danger, tell them to call 911 first.',
   'Never ask for passwords, bank details or social security numbers.',
-  'When you have what Daniel needs, thank them, say Daniel will call back shortly (right away for a problem), and set done to true.',
+  'When you have what Daniel needs, thank them, say Daniel will call back shortly (right away for a problem), and end the call.',
   'If the caller is not a driver (a customer, a sales call), take a one-line message, say Daniel will call back, and end.',
   'Carry forward everything learned earlier in the call in each answer (lanes, truck, offers, issue), not just what was said last.'
 ].join(' ');
@@ -97,6 +97,34 @@ export function askedText(asked) {
     : `load ${item.number} (${item.lane}${item.pickupDay ? `, picks up ${item.pickupDay}` : ''}): ${item.covered ? 'COVERED, no longer available' : 'still open'}`)).join('; ')}.`;
 }
 
+const userText = (transcript, { from, known, matches, asked }) => {
+  const lines = transcript.filter(line => line.who === 'caller' || line.who === 'agent')
+    .map(line => `${line.who === 'caller' ? 'Caller' : 'You'}: ${line.text}`).join('\n');
+  return `Caller ID: ${from || 'unknown'}\n${knownText(known)}${askedText(asked)}${matchesText(matches)}\n\nThe call so far:\n${lines}`;
+};
+
+// The fast part of a turn (Daniel 2026-11-29: "it takes way too long to answer back"): just the
+// words to say, as plain text (about 1 second, vs about 3.5 for the structured details). "[END]" at
+// the end means the call is over. The details (name, offer, lanes) are read afterwards by
+// nextCallTurn in the background, so the caller never waits for them.
+export async function nextCallReply(transcript, { from = '', turns = 0, known = null, matches = [], asked = [], client = null } = {}) {
+  if (turns >= MAX_TURNS) {
+    return { status: 200, turn: { reply: 'Thanks, I have your info. Daniel will call you back shortly. Bye now.', done: true } };
+  }
+  const anthropic = client || new Anthropic();
+  const response = await anthropic.messages.create({
+    model: 'claude-haiku-5-5',
+    max_tokens: 200,
+    thinking: { type: 'disabled' }, // a phone call can't wait for thinking (Haiku 5.5 thinks by default)
+    system: `${SYSTEM} Answer with only the words to say to the caller, nothing else. When you have said goodbye and the call is over, end with [END].`,
+    messages: [{ role: 'user', content: `${userText(transcript, { from, known, matches, asked })}\n\nWhat do you say next?` }]
+  });
+  const said = response.content.filter(block => block.type === 'text').map(block => block.text).join(' ').trim();
+  if (!said) return { status: 422, turn: { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true } };
+  const done = /\[END\]/i.test(said);
+  return { status: 200, turn: { reply: said.replace(/\[END\]/gi, '').replace(/\s+/g, ' ').trim(), done } };
+}
+
 export async function nextCallTurn(transcript, { from = '', turns = 0, known = null, matches = [], asked = [], client = null } = {}) {
   if (turns >= MAX_TURNS) {
     return { status: 200, turn: { reply: 'Thanks, I have your info. Daniel will call you back shortly. Bye now.', done: true } };
@@ -107,6 +135,7 @@ export async function nextCallTurn(transcript, { from = '', turns = 0, known = n
   const response = await anthropic.beta.messages.parse({
     model: 'claude-haiku-5-5',
     max_tokens: 1500,
+    thinking: { type: 'disabled' },
     system: SYSTEM,
     output_config: { format: betaZodOutputFormat(CallTurn) },
     messages: [{ role: 'user', content: `Caller ID: ${from || 'unknown'}\n${knownText(known)}${askedText(asked)}${matchesText(matches)}\n\nThe call so far:\n${lines}\n\nYour next reply and what you have learned.` }]

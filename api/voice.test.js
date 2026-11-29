@@ -248,6 +248,33 @@ test('a driver with no load number searches by pickup and delivery city: the AI 
   }
 });
 
+test('the caller hears the fast reply right away; the details are saved afterwards in the background', async () => {
+  const saved = { token: process.env.TWILIO_AUTH_TOKEN, key: process.env.ANTHROPIC_API_KEY, forward: process.env.FORWARD_TO_NUMBER };
+  process.env.TWILIO_AUTH_TOKEN = TOKEN;
+  process.env.ANTHROPIC_API_KEY = 'test';
+  delete process.env.FORWARD_TO_NUMBER;
+  try {
+    const db = fakeDb();
+    db.rows.set('CA50', { call_sid: 'CA50', transcript: [{ who: 'agent', text: 'What rate do you need on it?' }] });
+    const agent = async () => ({ turn: { reply: 'Okay Mike, 2,400 on load 1 9 1 1 6 2 5 4 4. Sending that to Daniel now. Bye!', done: true } });
+    let seen = null;
+    const extract = async transcript => { seen = transcript; await new Promise(resolve => setTimeout(resolve, 20)); return { turn: { driverName: 'Mike', offers: [{ loadId: '191162544', rate: '2400', emptyLocation: 'Ashtabula today' }], lanes: [], callType: 'offer', summary: 'Mike, 2400 on 191162544' } }; };
+    const pending = [];
+    const result = await processVoice(signed({ CallSid: 'CA50', From: '+15551234567', SpeechResult: '2400' }), { getClient: () => db, agent, extract, later: work => pending.push(work), loadOrders: async () => ({}) });
+    assert.match(result.xml, /2,400 on load/);
+    assert.equal(db.rows.get('CA50').status, 'done', 'transcript and status saved before answering');
+    assert.equal(db.rows.get('CA50').offers, undefined, 'details not waited for');
+    await Promise.all(pending);
+    assert.equal(seen.at(-1).text.startsWith('Okay Mike'), true, 'details read from the whole call, reply included');
+    assert.deepEqual(db.rows.get('CA50').offers, [{ loadId: '191162544', rate: '2400', emptyLocation: 'Ashtabula today' }]);
+    assert.equal(db.rows.get('CA50').driver_name, 'Mike');
+  } finally {
+    for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});
+
 test('what the caller hears is safe XML', () => {
   assert.match(twiml('A & B <test>', { done: true }), /A &amp; B &lt;test&gt;/);
 });

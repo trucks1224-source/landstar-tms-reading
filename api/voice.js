@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { getServiceClient } from './_lib/server.js';
-import { greeting, nextCallTurn } from './_lib/callAgent.js';
+import { waitUntil } from '@vercel/functions';
+import { greeting, nextCallTurn, nextCallReply } from './_lib/callAgent.js';
 import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall, loadNumbersIn, findLoadByNumber, lanesFromSpeech } from './_lib/driverText.js';
 import { dueCheckins, checkinText, isUrgentText, loadKey } from './_lib/checkins.js';
 import { laneTextsDue, laneText, sentKey } from '../src/lib/laneTexts.js';
@@ -47,7 +48,10 @@ export function ringFirstTwiml(number) {
   return `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="${RING_SECONDS}" answerOnBridge="true" action="/api/voice?stage=after-ring" method="POST"><Number>${escapeXml(number)}</Number></Dial></Response>`;
 }
 
-export async function processVoice({ params, url, signature }, { getClient = getServiceClient, agent = nextCallTurn, text = sendSms, loadOrders = loadOwnerOrders } = {}) {
+// agent: the fast spoken reply. extract: the call details (name, offer, lanes), read after the reply
+// is sent (later = Vercel's waitUntil), so the caller never waits for them. Tests pass their own agent,
+// which returns the details itself.
+export async function processVoice({ params, url, signature }, { getClient = getServiceClient, agent = nextCallReply, extract = agent === nextCallReply ? nextCallTurn : null, later = waitUntil, text = sendSms, loadOrders = loadOwnerOrders } = {}) {
   if (!isFromTwilio(process.env.TWILIO_AUTH_TOKEN, url, params, signature)) return { status: 403, xml: '<Response><Reject/></Response>' };
   const forwardTo = String(process.env.FORWARD_TO_NUMBER || '').trim();
   const afterRing = /[?&]stage=after-ring\b/.test(url);
@@ -85,6 +89,7 @@ export async function processVoice({ params, url, signature }, { getClient = get
   const known = lead?.known_load && lead.known_load.loadId ? lead.known_load : null;
   const withCaller = speech ? [...transcript, { who: 'caller', text: speech }] : transcript;
   let turn;
+  let context = { from, known, matches: [], asked: [], turns: 0 };
   try {
     if (!process.env.ANTHROPIC_API_KEY) throw new Error('no AI key');
     // Load numbers the caller said: open or covered. A driver who named a lane, or asked about a
@@ -110,40 +115,55 @@ export async function processVoice({ params, url, signature }, { getClient = get
       } catch { matches = []; }
     }
     const turns = withCaller.filter(line => line.who === 'caller').length;
+    context = { from, known, matches, asked, turns };
     // Twilio says "application error" and hangs up after 15 seconds: give up on the AI at 11.
     let timer;
     const tooSlow = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('AI took too long')), AI_LIMIT_MS); });
     try {
-      ({ turn } = await Promise.race([agent(withCaller, { from, known, matches, asked, turns }), tooSlow]));
+      ({ turn } = await Promise.race([agent(withCaller, context), tooSlow]));
     } finally { clearTimeout(timer); }
   } catch (error) {
     console.error('Call helper failed:', error?.message || error);
     turn = { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true, summary: speech ? `Said: ${speech}` : 'Call ended early' };
   }
-  let finalTranscript = [...withCaller, { who: 'agent', text: turn.reply }];
-  // Call over and the driver named a lane: a text with up to 3 loads that fit (no rates).
-  if (turn.done && (turn.lanes || []).length && process.env.TWILIO_ACCOUNT_SID) {
-    try {
-      const body = buildDriverText(turn.lanes, await loadOrders(db));
-      if (body) {
-        const result = await text({ to: from, from: String(params.To || ''), body });
-        finalTranscript = [...finalTranscript, { who: 'text', text: result.sent ? body : `Text not sent (${result.reason})` }];
+  const finalTranscript = [...withCaller, { who: 'agent', text: turn.reply }];
+  // The transcript is saved before answering: the caller's next words come in a few seconds.
+  await save({ transcript: finalTranscript, status: turn.done ? 'done' : 'in_progress', ...(turn.summary && !extract ? { summary: String(turn.summary).slice(0, 300) } : {}) });
+
+  // The details: name, offers, lanes, problem; then, when the call is over and the driver named a
+  // lane, a text with up to 3 loads that fit (no rates).
+  const saveDetails = async () => {
+    let details = turn;
+    if (extract && process.env.ANTHROPIC_API_KEY) {
+      try { details = { ...(await extract(finalTranscript, context)).turn, reply: turn.reply, done: turn.done }; } catch (error) {
+        console.error('Call details failed:', error?.message || error);
+        return;
       }
-    } catch (error) {
-      console.error('Driver text failed:', error?.message || error);
     }
-  }
-  await save({
-    transcript: finalTranscript,
-    status: turn.done ? 'done' : 'in_progress',
-    ...(turn.summary ? { summary: String(turn.summary).slice(0, 300) } : {}),
-    ...(turn.driverName !== undefined ? {
-      driver_name: turn.driverName || '', company: turn.company || '', truck: turn.truck || '', mc: turn.mc || '',
-      callback_number: turn.callbackNumber || '', lanes: turn.lanes || [], offers: turn.offers || [],
-      call_type: turn.callType || 'lane', urgent: Boolean(turn.urgent),
-      issue: turn.issue && turn.issue.kind ? { ...turn.issue, loadId: turn.issue.loadId || known?.landstarLoadId || known?.loadId || '' } : {}
-    } : {})
-  });
+    const patch = {
+      ...(details.summary ? { summary: String(details.summary).slice(0, 300) } : {}),
+      ...(details.driverName !== undefined ? {
+        driver_name: details.driverName || '', company: details.company || '', truck: details.truck || '', mc: details.mc || '',
+        callback_number: details.callbackNumber || '', lanes: details.lanes || [], offers: details.offers || [],
+        call_type: details.callType || 'lane', urgent: Boolean(details.urgent),
+        issue: details.issue && details.issue.kind ? { ...details.issue, loadId: details.issue.loadId || known?.landstarLoadId || known?.loadId || '' } : {}
+      } : {})
+    };
+    if (turn.done && (details.lanes || []).length && process.env.TWILIO_ACCOUNT_SID) {
+      try {
+        const body = buildDriverText(details.lanes, await loadOrders(db));
+        if (body) {
+          const result = await text({ to: from, from: String(params.To || ''), body });
+          patch.transcript = [...finalTranscript, { who: 'text', text: result.sent ? body : `Text not sent (${result.reason})` }];
+        }
+      } catch (error) {
+        console.error('Driver text failed:', error?.message || error);
+      }
+    }
+    if (Object.keys(patch).length) await save(patch);
+  };
+  if (extract) later(saveDetails().catch(error => console.error('Call details failed:', error?.message || error)));
+  else await saveDetails();
   return { status: 200, xml: twiml(turn.reply, { done: turn.done }) };
 }
 

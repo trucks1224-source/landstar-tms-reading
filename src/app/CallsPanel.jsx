@@ -3,6 +3,7 @@
 // to the customer's chat: driver's rate + margin), then the other calls. Big call-back and text
 // buttons on every call. Full screen on a phone. Reads the call_leads table.
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { matchLaneToLoads, findOfferedLoad } from '../lib/callLeads.js';
 import { offerChatKind, offerRate, buildOfferMessage, DEFAULT_OFFER_MARGIN } from '../lib/offers.js';
 
@@ -29,7 +30,7 @@ export function callOrder(call) {
 
 const big = 'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-white font-semibold';
 
-export default function CallsPanel({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MARGIN, onOpenLoad, onPrepareOffer, onApproveOffer, onClose, onCount }) {
+function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MARGIN, onOpenLoad, onPrepareOffer, onApproveOffer, onClose, onCount }) {
   const [calls, setCalls] = useState(null);
   const [error, setError] = useState('');
   const [openTranscript, setOpenTranscript] = useState('');
@@ -74,7 +75,7 @@ export default function CallsPanel({ supabase, customerOrdersMap, margin = DEFAU
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-start justify-center sm:p-3 normal-case tracking-normal text-left" role="dialog" aria-label="Calls">
+    <div className="fixed inset-0 z-[60] bg-black/60 flex items-start justify-center sm:p-3 normal-case tracking-normal text-left" role="dialog" aria-label="Calls">
       <div className="bg-[#121829] sm:border border-cyan-600 sm:rounded-lg shadow-2xl w-full h-full sm:w-[44rem] sm:h-auto sm:max-h-[90vh] overflow-y-auto p-4 text-base sm:text-sm text-gray-200">
         <div className="flex items-center gap-2 mb-3 sticky top-0 bg-[#121829] py-1 z-10">
           <h2 className="text-lg sm:text-base font-bold text-cyan-200">📞 Calls and offers</h2>
@@ -185,4 +186,10 @@ export default function CallsPanel({ supabase, customerOrdersMap, margin = DEFAU
       </div>
     </div>
   );
+}
+
+// Drawn on the page itself (Daniel 2026-11-29: "it is hard to see the missed calls on the app"):
+// inside the button row a phone clipped it to a thin strip under the banner.
+export default function CallsPanel(props) {
+  return typeof document === 'undefined' ? <CallsPanelBody {...props} /> : createPortal(<CallsPanelBody {...props} />, document.body);
 }

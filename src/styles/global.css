@@ -2050,6 +2050,19 @@ body.tms-drawer-open .tms-sidebar {
     line-height: 1;
   }
 
+  /* Synced / My Settings / Sign out: at the end of the page on phones, never over the menu bar
+     (Daniel 2026-11-29: it covered 📞 Calls). The bot light is left out: phones run no bots. */
+  .tms-sync-badge {
+    position: static !important;
+    justify-content: center;
+    margin: 8px 8px calc(84px + env(safe-area-inset-bottom, 0px));
+    font-size: 13px !important;
+  }
+  .tms-sync-badge .tms-sync-bot,
+  .tms-sync-badge .tms-sync-email {
+    display: none;
+  }
+
   /* Room for the bar, so it never covers the last load or a button. */
   .tms-shell {
     padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));

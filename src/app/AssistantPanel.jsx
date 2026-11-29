@@ -3,12 +3,13 @@
 // shows as a card with Do it / Cancel and happens only on Do it; a text opens the phone's Messages
 // app with the words filled in (Daniel presses Send). Opening a load needs no tap.
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { describeAction, findActionLoad, needsConfirm } from '../lib/assistantActions.js';
 import { smsLink } from './LoadQuickActions.jsx';
 
 const Recognition = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 
-export default function AssistantPanel({ supabase, siteUrl, customerOrdersMap, onClose, onOpenLoad, onApply }) {
+function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onOpenLoad, onApply }) {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -105,7 +106,7 @@ export default function AssistantPanel({ supabase, siteUrl, customerOrdersMap, o
 
   const big = { minHeight: 44 };
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-end md:items-center justify-center" role="dialog" aria-label="Talk to the TMS">
+    <div className="fixed inset-0 z-[60] bg-black/60 flex items-end md:items-center justify-center" role="dialog" aria-label="Talk to the TMS">
       <div className="bg-[#0b132b] border border-[#1c2541] w-full md:max-w-xl md:rounded-xl rounded-t-xl flex flex-col" style={{ maxHeight: '90vh' }}>
         <div className="flex items-center gap-2 px-3 py-2 border-b border-[#1c2541]">
           <h2 className="text-white font-bold flex-1">🎤 Talk to the TMS</h2>
@@ -144,4 +145,10 @@ export default function AssistantPanel({ supabase, siteUrl, customerOrdersMap, o
       </div>
     </div>
   );
+}
+
+// Drawn on the page itself (Daniel 2026-11-29: "it is hard to see the missed calls on the app"):
+// inside the button row a phone clipped it to a thin strip under the banner.
+export default function AssistantPanel(props) {
+  return typeof document === 'undefined' ? <AssistantPanelBody {...props} /> : createPortal(<AssistantPanelBody {...props} />, document.body);
 }

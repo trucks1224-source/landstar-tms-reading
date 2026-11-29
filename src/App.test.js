@@ -171,6 +171,7 @@ const context = {
       if (name === './lib/settlement.js') return settlementLib;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
     if (name === './lib/emailWorker.js') return emailWorker;
+    if (name === 'react-dom') return { createPortal: node => node };
     if (['react', 'xlsx', './lib/supabase', './Prospects.jsx', './ChOffers.jsx', './TodayPanel.jsx', './LoadTable.jsx'].includes(name)) return {};
     if (name.startsWith('./app/')) return loadAppModule(name, context);
     throw new Error(`Unexpected dependency: ${name}`);
@@ -1704,6 +1705,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/emailWorker.js') return extraContext.emailWorkerModule || emailWorker;
       if (name === '../bot/automation-policy.json') return automationPolicy;
       if (name === 'react') return react;
+      if (name === 'react-dom') return { createPortal: node => node };
       if (name === 'xlsx') return XLSX;
       if (name === './lib/supabase') return { supabase };
       if (name === './Prospects.jsx' || name === './ChOffers.jsx' || name === './LoadTable.jsx') return { default: () => null };
@@ -1939,6 +1941,7 @@ function createSyncContext(storage) {
       if (name === './lib/settlement.js') return settlementLib;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
       if (name === './lib/emailWorker.js') return emailWorker;
+      if (name === 'react-dom') return { createPortal: node => node };
       if (['react', 'xlsx', './lib/supabase', './Prospects.jsx', './ChOffers.jsx', './TodayPanel.jsx', './LoadTable.jsx'].includes(name)) return {};
       if (name.startsWith('./app/')) return loadAppModule(name, ctx);
       throw new Error(`Unexpected dependency: ${name}`);

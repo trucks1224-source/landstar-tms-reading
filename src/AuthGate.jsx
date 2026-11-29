@@ -161,12 +161,13 @@ function SyncBadge({ email }) {
   };
 
   return (
-    <div className="fixed bottom-2 right-2 z-50 flex items-center gap-2 rounded bg-[#161f36]/90 border border-[#1c2541] px-2 py-1 text-[10px] text-gray-300">
+    // tms-sync-badge: on phones it sits at the end of the page instead of covering the 📞 Calls menu.
+    <div className="tms-sync-badge fixed bottom-2 right-2 z-50 flex items-center gap-2 rounded bg-[#161f36]/90 border border-[#1c2541] px-2 py-1 text-[10px] text-gray-300">
       <span className={status === 'error' ? 'text-red-400' : status === 'synced' ? 'text-emerald-400' : ''}>
         {statusLabels[status]}
       </span>
-      <span className="text-gray-500">{email}</span>
-      <BotStatusLight />
+      <span className="tms-sync-email text-gray-500">{email}</span>
+      <span className="tms-sync-bot"><BotStatusLight /></span>
       <button
         type="button"
         onClick={() => window.__tmsOpenSettings?.()}

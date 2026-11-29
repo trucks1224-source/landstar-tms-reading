@@ -427,3 +427,32 @@ export function buildIvanSettlement(settlement, { code = 'SNB', note = '', unpai
 
   return { to: IVAN_EMAIL, subject, text: lines.join('\n'), html, yours, datFee: dat.amount, net, paidCount: paid.length };
 }
+
+// 💵 A teammate's own part of Daniel's settlements (Daniel 2026-11-29: teammates see the same totals,
+// weekly averages and pay history he does; most of them have no Gmail for the TMS to read). Only that
+// code's totals and trips, never Daniel's codes. Codes that are Daniel's own (ANQ, QNX) or on hold are
+// never shared. The email bot writes it to the teammate's private row 'settlement_shared'.
+export function sharedCode(code) {
+  const upper = String(code || '').toUpperCase();
+  return Boolean(upper) && !OWN_CODES.includes(upper) && !isOnHold(upper) ? upper : '';
+}
+export function agentPart(settlement, code) {
+  const totals = settlement?.totals || {};
+  return {
+    date: settlement?.date,
+    totals: totals[code] ? { [code]: totals[code] } : {},
+    paid: (settlement?.paid || []).filter(line => line.code === code),
+    unbilled: (settlement?.unbilled || []).filter(line => line.code === code)
+  };
+}
+// { code, settlements (newest 6), weeks: [{ date, totals }] } or null when the code is in none of them.
+export function sharedSettlements(code, settlements = [], weeks = []) {
+  const mine = sharedCode(code);
+  if (!mine) return null;
+  const parts = (settlements || []).map(item => agentPart(item, mine)).filter(item => item.totals[mine] || item.paid.length || item.unbilled.length);
+  const byDate = new Map((weeks || []).filter(week => week?.totals?.[mine]).map(week => [week.date, { date: week.date, totals: { [mine]: week.totals[mine] } }]));
+  for (const part of parts) if (part.totals[mine]) byDate.set(part.date, { date: part.date, totals: part.totals, paidCount: part.paid.length });
+  if (!parts.length && !byDate.size) return null;
+  const newestFirst = (a, b) => String(b.date).localeCompare(String(a.date));
+  return { code: mine, settlements: parts.sort(newestFirst).slice(0, 6), weeks: [...byDate.values()].sort(newestFirst).slice(0, 60) };
+}

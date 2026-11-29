@@ -199,3 +199,20 @@ test("Ivan's pay history keeps a week whose saved totals lost the SNB line (fres
   const settlements = [{ date: '2026-11-28', totals: { ANQ: { commission: 131.46 }, SNB: { commission: 315.57, commissionRevenue: 5260 } }, paid: [] }];
   assert.deepEqual(agentWeeks(weeks, settlements, 'SNB').map(week => [week.date, week.net]), [['2026-11-28', 212.97], ['2026-11-14', 574.9]]);
 });
+
+test("a teammate's part of Daniel's settlements: only their code, never ANQ/QNX or on-hold codes", async () => {
+  const { sharedSettlements, sharedCode } = await import('./settlement.js');
+  assert.equal(sharedCode('snb'), 'SNB');
+  assert.equal(sharedCode('ANQ'), '', "Daniel's own code (Olga's too) is never shared");
+  assert.equal(sharedCode('AHP'), '', 'on hold');
+  const settlements = [{ date: '2026-11-28', totals: { ANQ: { commission: 131.46 }, SNB: { commission: 315.57, commissionRevenue: 5260 } },
+    paid: [{ code: 'ANQ', freightBill: '1' }, { code: 'SNB', freightBill: '2' }], unbilled: [{ code: 'SNB', freightBill: '3' }, { code: 'ANQ', freightBill: '4' }] }];
+  const weeks = [{ date: '2026-11-14', totals: { ANQ: { commission: 1152.08 }, SNB: { commission: 689.88 } } }, { date: '2026-11-07', totals: { ANQ: { commission: 1 } } }];
+  const part = sharedSettlements('SNB', settlements, weeks);
+  assert.deepEqual(part.settlements[0].totals, { SNB: { commission: 315.57, commissionRevenue: 5260 } });
+  assert.deepEqual(part.settlements[0].paid.map(line => line.freightBill), ['2']);
+  assert.deepEqual(part.settlements[0].unbilled.map(line => line.freightBill), ['3']);
+  assert.deepEqual(part.weeks.map(week => week.date), ['2026-11-28', '2026-11-14'], 'only weeks with their code');
+  assert.equal(JSON.stringify(part).includes('ANQ'), false, "nothing of Daniel's");
+  assert.equal(sharedSettlements('ATK', settlements, weeks), null, 'not in these settlements');
+});

@@ -71,3 +71,27 @@ test("sends Ivan's approved settlement once; one already sent by the TMS is only
   await runSettlementWork({ db, ownerId: 'o', lib, gmail, sendOnce, now: now + 60000 });
   assert.equal(sent.length, 1, 'never twice');
 });
+
+test('each teammate whose code is in the settlements gets only their part, in their own row', async () => {
+  const lib = await import('../src/lib/settlement.js');
+  const { shareWithTeammates } = require('./settlement-worker');
+  const writes = [];
+  const profiles = [
+    { user_id: 'owner', value: JSON.stringify({ postingCode: 'ANQ' }) },
+    { user_id: 'ivan', value: JSON.stringify({ postingCode: 'SNB' }) },
+    { user_id: 'olga', value: JSON.stringify({ postingCode: 'ANQ' }) },
+    { user_id: 'atk', value: JSON.stringify({ postingCode: 'ATK' }) }
+  ];
+  const db = { from: () => ({
+    select: () => ({ eq: async () => ({ data: profiles, error: null }) }),
+    upsert: async rows => { writes.push(...rows); return { error: null }; }
+  }) };
+  const settlements = [{ date: '2026-11-28', totals: { ANQ: { commission: 131.46 }, SNB: { commission: 315.57, commissionRevenue: 5260 } }, paid: [], unbilled: [] }];
+  const codes = await shareWithTeammates({ db, ownerId: 'owner', lib, settlements, weeks: [], now: Date.parse('2026-11-29T20:00:00Z') });
+  assert.deepEqual(codes, ['SNB']);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].user_id, 'ivan');
+  assert.equal(writes[0].key, 'settlement_shared');
+  assert.equal(JSON.parse(writes[0].value).settlements[0].totals.SNB.commission, 315.57);
+  assert.equal(writes[0].value.includes('ANQ'), false);
+});

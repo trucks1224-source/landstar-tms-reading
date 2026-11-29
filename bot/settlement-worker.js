@@ -36,6 +36,28 @@ function weeklyPay(lib, settlements, previous = []) {
   return [...byDate.values()].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 60);
 }
 
+// Teammates whose posting code is in Daniel's settlements (and not his own or on hold) get
+// app_data 'settlement_shared' = { at, code, settlements, weeks }. Returns the codes written.
+const SHARED_KEY = 'settlement_shared';
+async function shareWithTeammates({ db, ownerId, lib, settlements, weeks, now = Date.now() }) {
+  const { data: profiles, error } = await db.from('app_data').select('user_id, value').eq('key', 'landstar_profile');
+  if (error) throw new Error(error.message);
+  const written = [];
+  for (const row of profiles || []) {
+    if (!row?.user_id || row.user_id === ownerId) continue;
+    const code = lib.sharedCode(parse(row.value, {})?.postingCode);
+    if (!code) continue;
+    const part = lib.sharedSettlements(code, settlements, weeks);
+    if (!part) continue;
+    const { error: writeError } = await db.from('app_data').upsert([{
+      user_id: row.user_id, key: SHARED_KEY, value: JSON.stringify({ at: new Date(now).toISOString(), ...part }), updated_at: new Date(now).toISOString()
+    }], { onConflict: 'user_id,key' });
+    if (writeError) throw new Error(writeError.message);
+    written.push(code);
+  }
+  return written;
+}
+
 // One pass. deps: { db, ownerId, lib (src/lib/settlement.js), gmail (handleParamountEmail),
 // sendOnce (bot/email-record.js), now, log }. Returns a one-line summary.
 async function runSettlementWork({ db, ownerId, lib, gmail, sendOnce, now = Date.now(), log = () => {} }) {
@@ -64,6 +86,16 @@ async function runSettlementWork({ db, ownerId, lib, gmail, sendOnce, now = Date
     notes.push(`settlements read (${found.length}${wantHistory ? ', with history' : ''}${fresh.length ? `, new: ${fresh.join(', ')}` : ''})`);
     if (newest.length) {
       await db.from('team_data').upsert({ key: 'settlementUnpaid', value: JSON.stringify(lib.unpaidReport(newest)), updated_at: new Date(now).toISOString() }, { onConflict: 'key' });
+    }
+    // Each teammate's own part (Daniel 2026-11-29: their totals, weekly averages and pay history,
+    // like his page): their posting code only, into their own private row.
+    if (typeof lib.sharedSettlements === 'function') {
+      try {
+        const shared = await shareWithTeammates({ db, ownerId, lib, settlements: newest, weeks: state.weeks, now });
+        if (shared.length) notes.push(`shared with ${shared.join(', ')}`);
+      } catch (error) {
+        notes.push(`teammates not updated: ${error.message}`);
+      }
     }
   }
 
@@ -97,4 +129,4 @@ async function runSettlementWork({ db, ownerId, lib, gmail, sendOnce, now = Date
   return notes.length ? `Settlements: ${notes.join('; ')}` : '';
 }
 
-module.exports = { runSettlementWork, paidIndex, weeklyPay, STATE_KEY, CHECK_MS, HISTORY_MS };
+module.exports = { runSettlementWork, shareWithTeammates, paidIndex, weeklyPay, STATE_KEY, SHARED_KEY, CHECK_MS, HISTORY_MS };

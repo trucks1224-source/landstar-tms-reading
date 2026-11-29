@@ -7755,6 +7755,9 @@ export default function App({ sharing = null, userId = null } = {}) {
   // 📋 Teammates: their own loads not paid yet, from the settlement Daniel's TMS shared (team_data).
   const isTeammate = Boolean(supabase && userId && !isTmsOwner(userId));
   const [teamUnpaid, setTeamUnpaid] = useState(null);
+  // Their own part of Daniel's settlements, written by his email bot (bot/settlement-worker.js
+  // 'settlement_shared': { code, settlements, weeks }); for teammates with no Gmail (2026-11-29).
+  const [sharedSettlement, setSharedSettlement] = useState(null);
   useEffect(() => {
     if (!isTeammate) return undefined;
     let cancelled = false;
@@ -7762,6 +7765,20 @@ export default function App({ sharing = null, userId = null } = {}) {
       try {
         const { data } = await supabase.from('team_data').select('value').eq('key', 'settlementUnpaid').maybeSingle();
         if (!cancelled && data?.value) setTeamUnpaid(JSON.parse(data.value));
+      } catch { /* try again later */ }
+      try {
+        const { data } = await supabase.from('app_data').select('value').eq('user_id', userId).eq('key', 'settlement_shared').maybeSingle();
+        if (!cancelled && data?.value) {
+          const shared = JSON.parse(data.value);
+          setSharedSettlement(shared);
+          // No Gmail settlements of their own: mark their loads paid from these (oldest first).
+          const current = profileNowRef.current;
+          if (!(current.settlements || []).length && (shared.settlements || []).length) {
+            const rules = rulesFor(current.settlementRules, current.postingCode);
+            const oldestFirst = [...shared.settlements].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+            setCustomerOrdersMap(prev => oldestFirst.reduce((map, item) => applySettlement(map, checkSettlement(item, map, rules)), prev));
+          }
+        }
       } catch { /* try again later */ }
     };
     void load();
@@ -7794,10 +7811,13 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [mySettlementCheck, setMySettlementCheck] = useState({ busy: false, error: '', needsGmail: false });
   const myRules = rulesFor(profile.settlementRules, profile.postingCode);
   // A teammate's pay history (up to 60 weeks) with their own rules, like Daniel's weeks from the email bot.
+  // A teammate's settlements: from their own Gmail, else their part of Daniel's (sharedSettlement).
+  const mySettlements = (profile.settlements || []).length ? profile.settlements : (sharedSettlement?.settlements || []);
   const myPayWeeks = (() => {
     if (!isTeammate) return [];
-    const byDate = new Map((profile.settlementWeeks || []).map(week => [week.date, week]));
-    for (const item of profile.settlements || []) byDate.set(item.date, { date: item.date, totals: item.totals || {}, paidCount: (item.paid || []).length });
+    const byDate = new Map((sharedSettlement?.weeks || []).map(week => [week.date, week]));
+    for (const week of profile.settlementWeeks || []) byDate.set(week.date, week);
+    for (const item of mySettlements) byDate.set(item.date, { date: item.date, totals: item.totals || {}, paidCount: (item.paid || []).length });
     return [...byDate.values()].sort((a, b) => String(b.date).localeCompare(String(a.date)))
       .map(week => ({ ...week, ...settlementPay(week, myRules) }));
   })();
@@ -9507,16 +9527,16 @@ export default function App({ sharing = null, userId = null } = {}) {
         )}
         {view === 'settlement' && isTeammate ? (
           <>
-            {mySettlementCheck.needsGmail && (
+            {mySettlementCheck.needsGmail && !sharedSettlement && (
               <div className="m-3 rounded-lg border border-violet-500 bg-violet-950/30 px-3 py-2 text-sm text-gray-100">
                 <div className="font-semibold">💵 See your own settlements here</div>
                 <p className="text-gray-300 mt-1">Connect your Gmail once and your TMS reads the “Settlement” emails Jorge sends you: your pay, loads not paid yet and pay history. It only reads; it sends nothing.</p>
                 <button type="button" onClick={() => { void connectMyGmail(); }} className="mt-2 rounded-lg bg-violet-700 hover:bg-violet-600 px-4 text-white font-semibold" style={{ minHeight: 44 }}>Connect my Gmail</button>
               </div>
             )}
-            {(profile.settlements || []).length ? (
+            {mySettlements.length ? (
               <SettlementPage
-                settlements={profile.settlements || []}
+                settlements={mySettlements}
                 customerOrdersMap={customerOrdersMap}
                 onOpen={(customer, load) => { setView('loads'); handleSelectSearchResult(customer, load); }}
                 onCheckNow={() => { void checkMySettlements(); }}

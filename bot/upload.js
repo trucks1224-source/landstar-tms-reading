@@ -20,6 +20,7 @@ const path = require('path');
 const os = require('os');
 const { getWorkPage, openBoard, showLoggedIn, checkFiles } = require('./rate-check');
 const { setStatus, setProgress } = require('./status-server');
+const { hotFirst } = require('./export-order');
 // Files uploaded since the bot started, and files still waiting in Downloads.
 const uploadProgress = { uploaded: 0, waiting: 0 };
 const { raiseWindow } = require('./raise-window');
@@ -743,10 +744,11 @@ async function watchSession(context, isStopping) {
     // Files left to post, for the TMS progress line; uploaded counts this run's uploads.
     uploadProgress.waiting = waiting;
     setProgress(waiting || uploadProgress.uploaded ? uploadProgress : null);
-    files = files
+    // Hazmat first, then the shortest exports; each export's files in order, 3of108 before 10of108
+    // (bot/export-order.js; Daniel 2026-11-29: hot lists no longer wait behind a 34-file batch).
+    files = hotFirst(files
       .filter(file => !isLockedByHelper(file)) // the helper is rate-checking these right now
-      .filter(file => !dedicatedRates || isPrechecked(file))
-      .sort((a, b) => path.basename(a).localeCompare(path.basename(b), undefined, { numeric: true })) // 3of108 before 10of108
+      .filter(file => !dedicatedRates || isPrechecked(file)))
       .slice(0, WATCH_BATCH_FILES);
 
     const helperOn = helperActive();

@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { claim, release, isPrechecked, markPrechecked } = require('./prechecked');
+const { hotFirst } = require('./export-order');
 
 function dedicatedRatesReady(status) {
   if (status?.coordination?.dedicatedRates !== true) return false;
@@ -24,7 +25,8 @@ async function withExportOwnership(files, work) {
 function pendingRateFiles(folder, now = Date.now()) {
   // Exports saved to the Desktop are moved into this folder first (desktop-exports.js).
   try { require('./desktop-exports').collectDesktopExports(folder, { now }); } catch { /* next check */ }
-  return fs.readdirSync(folder)
+  // Hazmat first, then the shortest exports (bot/export-order.js; Daniel 2026-11-29).
+  return hotFirst(fs.readdirSync(folder)
     .filter(name => /^Landstar_Bulk_.*\.(xlsx|xls)$/i.test(name))
     .map(name => path.join(folder, name))
     .filter(file => {
@@ -35,8 +37,7 @@ function pendingRateFiles(folder, now = Date.now()) {
         if (error.code === 'ENOENT') return false;
         throw error;
       }
-    })
-    .sort((a, b) => path.basename(a).localeCompare(path.basename(b), undefined, { numeric: true }));
+    }));
 }
 
 async function prepareRateFile(file, { check, skippedFolder }) {

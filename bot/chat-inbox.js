@@ -142,7 +142,14 @@ function markInboxDone(name) {
   fs.mkdirSync(DONE_DIR, { recursive: true });
   fs.renameSync(file, path.join(DONE_DIR, name));
   const meta = `${file}.json`;
-  if (fs.existsSync(meta)) fs.renameSync(meta, path.join(DONE_DIR, `${name}.json`));
+  if (fs.existsSync(meta)) {
+    // When the TMS took it (Daniel 2026-11-29: timing imports and exports; see bot/import-timing.js).
+    try {
+      const info = JSON.parse(fs.readFileSync(meta, 'utf8'));
+      fs.writeFileSync(meta, JSON.stringify({ ...info, takenAt: Date.now() }, null, 2));
+    } catch { /* keep the file as it is */ }
+    fs.renameSync(meta, path.join(DONE_DIR, `${name}.json`));
+  }
   return true;
 }
 

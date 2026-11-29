@@ -100,7 +100,8 @@ title Landstar Bot (watching Downloads for TMS exports)
 cd /d "%~dp0"
 echo Starting the Landstar bot...
 echo It watches your Downloads folder for TMS exports and posts them to Landstar.
-echo Sign in to Landstar in the bot's browser window the first time.
+echo Sign in to Landstar in the bot's browser windows the first time (the posting bot, and the rate bot that raises your live postings when outbid).
+echo If the bot crashes or freezes, it starts again by itself.
 echo Google Chat lists: turn them on in the TMS (My Settings - Google Chat lists); the chat bot then opens here too.
 echo Leave this window open while you work. Close THIS window to turn the bot off (closing its browser window just reopens it).
 echo.

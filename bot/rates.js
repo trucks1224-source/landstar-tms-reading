@@ -19,6 +19,9 @@ const HAZMAT_INTERVAL_MS = 15 * 60 * 1000; // PARA/RXO board-rate sweep every 15
 // rate worker stays free; --pause-refresh runs it here instead (once a minute, between exports).
 const { runPauseRefresh } = require('./pause-refresh');
 const pauseRefreshEnabled = process.argv.includes('--pause-refresh');
+// Teammates (bot/team-rates.js): only the 15-minute live-posting sweep. Their posting bot does its
+// own upload-time rate check, so this never prepares exports or waits for a helper bot.
+const sweepOnly = process.argv.includes('--sweep-only');
 const PAUSE_REFRESH_CHECK_MS = 60 * 1000;
 
 async function main() {
@@ -54,13 +57,15 @@ async function main() {
           await sleep(5000);
           continue;
         }
-        const response = await fetch('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(10000) });
-        if (!response.ok || !dedicatedRatesReady(await response.json())) {
-          setStatus('blocked', 'Waiting for posting and helper workers to restart in dedicated-rate mode');
-          await sleep(5000);
-          continue;
+        if (!sweepOnly) {
+          const response = await fetch('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(10000) });
+          if (!response.ok || !dedicatedRatesReady(await response.json())) {
+            setStatus('blocked', 'Waiting for posting and helper workers to restart in dedicated-rate mode');
+            await sleep(5000);
+            continue;
+          }
         }
-        const files = pendingRateFiles(sourceFolder);
+        const files = sweepOnly ? [] : pendingRateFiles(sourceFolder);
         // New exports go first: the board-rate sweep can take 15+ minutes. It still runs if it
         // has been put off a whole extra interval, so a stuck export cannot hold it off forever.
         const task = nextRateTask({ files: files.length, hazmatEnabled, hazmatDueAt, intervalMs: HAZMAT_INTERVAL_MS });
@@ -70,7 +75,7 @@ async function main() {
           try {
             const raises = await checkHazmatRates(context, {
               apply: true,
-              shouldYield: hazmatOverdue ? undefined : () => pendingRateFiles(sourceFolder).length > 0
+              shouldYield: hazmatOverdue || sweepOnly ? undefined : () => pendingRateFiles(sourceFolder).length > 0
             });
             // Interrupted for new exports: it stays due (same due time, so the overdue limit still
             // counts) and runs again as soon as they are prepared.

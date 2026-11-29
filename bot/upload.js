@@ -1,4 +1,7 @@
-require('./file-log')('upload'); // also writes this bot's output to bot/logs
+// Teammates: their launcher's upload.js becomes the watchdog (bot/team-watchdog.js) and runs the real
+// posting bot as a child that it restarts after a crash or freeze (Daniel 2026-11-28).
+const teamSupervisor = require('./team-watchdog').shouldSupervise();
+if (!teamSupervisor) require('./file-log')('upload'); // also writes this bot's output to bot/logs
 // Landstar bulk-upload bot.
 // Uploads every exported Landstar Excel file from your Downloads folder,
 // one at a time, then moves uploaded files into a "uploaded" subfolder so
@@ -704,6 +707,8 @@ async function watchSession(context, isStopping) {
   while (!closed) {
     // Teammates: their Google Chat bot runs next to this one while it is turned on in the TMS.
     if (autoUpdate) require('./team-chat').keepTeamChatBot();
+    // Teammates: the live-posting rate sweep runs next to this bot (bot/team-rates.js).
+    if (autoUpdate) require('./team-rates').keepTeamRateWorker();
     if (autoUpdate && !updateWaiting && Date.now() >= updateCheckAt) {
       updateCheckAt = Date.now() + 30 * 60 * 1000;
       updateWaiting = await require('./update').updateAvailable().catch(() => false);
@@ -876,7 +881,9 @@ async function watchSession(context, isStopping) {
   }
 }
 
-Promise.resolve().then(() => {
+if (teamSupervisor) {
+  require('./team-watchdog').supervise();
+} else Promise.resolve().then(() => {
   assertPostingEnabled();
   return watchMode ? runWatch() : runOnce();
 }).catch(err => {

@@ -23,7 +23,8 @@ function trace(entry) {
   return [...seen].map(file => path.relative(botDir, file));
 }
 
-// The upload bot, plus the Google Chat bot it starts for teammates (bot/team-chat.js).
-if (require.main === module) console.log([...new Set([...trace('upload.js'), ...trace('chat-bot.js')])].join('\n'));
+// The upload bot, plus the Google Chat bot (bot/team-chat.js) and the live-posting rate worker
+// (bot/team-rates.js -> rates.js --sweep-only) it starts for teammates.
+if (require.main === module) console.log([...new Set([...trace('upload.js'), ...trace('chat-bot.js'), ...trace('rates.js')])].join('\n'));
 
 module.exports = { trace };

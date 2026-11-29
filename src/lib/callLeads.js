@@ -1,7 +1,7 @@
 // 📞 Calls the AI phone helper took (api/voice.js): match the lanes drivers asked for to open
 // loads, and find the loads they offered on. Tested in callLeads.test.js.
 
-const STATE_NAMES = {
+export const STATE_NAMES = {
   alabama: 'AL', arizona: 'AZ', arkansas: 'AR', california: 'CA', colorado: 'CO', connecticut: 'CT', delaware: 'DE',
   florida: 'FL', georgia: 'GA', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA', kansas: 'KS', kentucky: 'KY',
   louisiana: 'LA', maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN', mississippi: 'MS',
@@ -27,14 +27,16 @@ export function parsePlace(text) {
 
 // Open loads that fit a lane: same pickup state (and city when given), and the destination state
 // when the driver named one. Best fits first, at most `limit`.
-export function matchLaneToLoads(lane, customerOrdersMap, limit = 5) {
+// isOpen: which loads count (default: OPEN only). The phone line passes onBoard: any load live on the
+// Landstar board that is not booked or on hold (Daniel 2026-11-29: a load marked OFFER was not found).
+export function matchLaneToLoads(lane, customerOrdersMap, limit = 5, isOpen = load => String(load?.status || '').toUpperCase() === 'OPEN') {
   const origin = parsePlace(lane?.origin);
   const destination = parsePlace(lane?.destination);
   if (!origin.state && !origin.city) return [];
   const matches = [];
   for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
     for (const load of loads || []) {
-      if (String(load?.status || '').toUpperCase() !== 'OPEN') continue;
+      if (!isOpen(load)) continue;
       const origState = String(load.origSt || '').toUpperCase();
       const origCity = String(load.origCity || '').toLowerCase();
       if (origin.state && origState !== origin.state) continue;
@@ -73,4 +75,11 @@ export function findOfferedLoad(loadId, customerOrdersMap) {
     if (load) return { customer, load };
   }
   return null;
+}
+
+// A load drivers can still take on the Landstar board: it has a Landstar #, is not off the board,
+// and is not booked or on hold (OPEN, ENT and OFFER all count).
+export function isOnBoard(load) {
+  const status = String(load?.status || '').toUpperCase();
+  return Boolean(load?.landstarLoadId) && !load?.landstarOffBoardAt && !['BOOKED', 'ON HOLD', 'HOLD'].includes(status) && load?.tag !== 'HOLD';
 }

@@ -241,7 +241,12 @@ test('a driver with no load number searches by pickup and delivery city: the AI 
     assert.deepEqual(calls[0].map(item => item.landstarLoadId), ['191163714'], 'the cities just said are looked up before the AI answers');
     assert.match(result.xml, /191163714/);
     const { lanesFromSpeech } = await import('./_lib/driverText.js');
-    assert.deepEqual(lanesFromSpeech('Ohio to Salem, Virginia.'), [{ origin: 'ohio', destination: 'salem, virginia' }]);
+    assert.deepEqual(lanesFromSpeech('Ohio to Salem, Virginia.'), [{ origin: 'ohio', destination: 'salem virginia' }]);
+    // Daniel 2026-11-29: the phone heard "Ashtabula, Ohio to Salem, Virginia" as this; a load marked OFFER still counts.
+    const { laneMatchesForCall } = await import('./_lib/driverText.js');
+    const board = { X: [{ id: '2287730', landstarLoadId: '191162544', status: 'OFFER', origCity: 'ASHTABULA', origSt: 'OH', destCity: 'SALEM', destSt: 'VA', pickupTime: '11/30/2026 0800' },
+      { id: '9', landstarLoadId: '191000001', status: 'BOOKED', origCity: 'TOLEDO', origSt: 'OH', destCity: 'SALEM', destSt: 'VA' }] };
+    assert.deepEqual(laneMatchesForCall(lanesFromSpeech('As the Bulow Ohio, the Salem Virginia.'), board).map(item => item.landstarLoadId), ['191162544']);
   } finally {
     for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;

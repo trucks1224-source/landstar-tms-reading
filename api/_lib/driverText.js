@@ -2,7 +2,7 @@
 // three open loads that fit the lane they asked for (Daniel 2026-11-28). Load number, lane and
 // pickup day only, never a rate (the AI never quotes rates). Sent from the Twilio number they
 // called; needs TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in Vercel.
-import { matchLaneToLoads } from '../../src/lib/callLeads.js';
+import { matchLaneToLoads, isOnBoard, STATE_NAMES } from '../../src/lib/callLeads.js';
 import { TMS_OWNER_ID } from '../../src/lib/teamAdmin.js';
 
 const MAX_LOADS = 3;
@@ -29,7 +29,7 @@ export function laneMatchesForCall(lanes, customerOrdersMap, limit = 3) {
   const seen = new Set();
   const out = [];
   for (const lane of lanes || []) {
-    for (const { load } of matchLaneToLoads(lane, customerOrdersMap, 6)) {
+    for (const { load } of matchLaneToLoads(lane, customerOrdersMap, 6, isOnBoard)) {
       if (!load.landstarLoadId || load.landstarOffBoardAt || seen.has(load.landstarLoadId) || out.length >= limit) continue;
       seen.add(load.landstarLoadId);
       out.push({
@@ -98,7 +98,25 @@ export function loadNumbersIn(text) {
 // "Ohio to Salem, Virginia" / "the one from Laredo to Edison" -> [{ origin, destination }], read
 // straight from what the caller just said so the loads are found before the AI answers (Twilio
 // hangs up on a webhook slower than 15 seconds, so there is no time for a second AI call).
+// The phone often mishears "to" ("As the Bulow Ohio, the Salem Virginia" was "Ashtabula, Ohio to
+// Salem, Virginia"), so two state names in a row are a lane too: pickup state first, then delivery.
+const FILLER = /^(the|one|a|an|load|it'?s|that'?s|and|in|out|of|from|to|picking|up|i'?m|looking|for|going|headed|heading|as|is|at|delivering|delivery|pickup|pick)$/;
+const STATE_PATTERN = new RegExp(`\\b(${Object.keys(STATE_NAMES).sort((a, b) => b.length - a.length).join('|')})\\b`, 'g');
+function lanesFromStates(text) {
+  const spoken = String(text || '').toLowerCase().replace(/'/g, '').replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const states = [...spoken.matchAll(STATE_PATTERN)];
+  if (states.length < 2) return [];
+  const placeBefore = (state, from) => {
+    const words = spoken.slice(from, state.index).trim().split(' ').filter(word => word && !FILLER.test(word)).slice(-2);
+    return [...words, state[1]].join(' ');
+  };
+  const [first, second] = states;
+  return [{ origin: placeBefore(first, 0), destination: placeBefore(second, first.index + first[1].length) }];
+}
+
 export function lanesFromSpeech(text) {
+  const byStates = lanesFromStates(text);
+  if (byStates.length) return byStates;
   const lanes = [];
   for (const sentence of String(text || '').toLowerCase().split(/[.!?]+/)) {
     const found = sentence.match(/^(.*?)\s+(?:to|going to|into|headed to|heading to)\s+(.+)$/);

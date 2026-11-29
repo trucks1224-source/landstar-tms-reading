@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { getServiceClient } from './_lib/server.js';
 import { greeting, nextCallTurn } from './_lib/callAgent.js';
-import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall, loadNumbersIn, findLoadByNumber } from './_lib/driverText.js';
+import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall, loadNumbersIn, findLoadByNumber, lanesFromSpeech } from './_lib/driverText.js';
 import { dueCheckins, checkinText, isUrgentText, loadKey } from './_lib/checkins.js';
 import { laneTextsDue, laneText, sentKey } from '../src/lib/laneTexts.js';
 import { isTmsOwner } from '../src/lib/teamAdmin.js';
@@ -14,6 +14,8 @@ import { isTmsOwner } from '../src/lib/teamAdmin.js';
 // Daniel 2026-11-29: "I don't like that voice ... wanted to sound more real": Google's Chirp3-HD
 // voice (Twilio beta). TWILIO_VOICE in Vercel can swap it, e.g. Google.en-US-Chirp3-HD-Charon (male).
 const VOICE = String(process.env.TWILIO_VOICE || '').trim() || 'Google.en-US-Chirp3-HD-Aoede';
+
+const AI_LIMIT_MS = 11000;
 
 const escapeXml = text => String(text || '').replace(/[<>&'"]/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[char]));
 
@@ -91,7 +93,9 @@ export async function processVoice({ params, url, signature }, { getClient = get
     let asked = [];
     let orders = null;
     const numbers = loadNumbersIn(withCaller.filter(line => line.who === 'caller').map(line => line.text).join(' '));
-    const lanes = Array.isArray(lead?.lanes) ? lead.lanes : [];
+    // Daniel 2026-11-29: drivers can search by pickup and delivery city instead of a load number.
+    // Cities just said come first, so the AI can read the load back in this same reply.
+    const lanes = [...lanesFromSpeech(speech), ...(Array.isArray(lead?.lanes) ? lead.lanes : [])];
     const findMatches = (laneList, skip) => laneMatchesForCall(laneList, orders, 5).filter(item => !skip.has(item.landstarLoadId)).slice(0, 3);
     let skip = new Set();
     if (numbers.length || lanes.length) {
@@ -106,17 +110,12 @@ export async function processVoice({ params, url, signature }, { getClient = get
       } catch { matches = []; }
     }
     const turns = withCaller.filter(line => line.who === 'caller').length;
-    ({ turn } = await agent(withCaller, { from, known, matches, asked, turns }));
-    // Daniel 2026-11-29: drivers can search by pickup and delivery city instead of a load number.
-    // The cities were just said, so look them up now and let the AI answer with the loads in this reply.
-    const newLanes = (turn?.lanes || []).filter(lane => lane?.origin && !lanes.some(old => old.origin === lane.origin && old.destination === lane.destination));
-    if (!turn?.done && newLanes.length) {
-      try {
-        orders = orders || await loadOrders(db);
-        const fresh = findMatches(newLanes, skip);
-        if (fresh.length) ({ turn } = await agent(withCaller, { from, known, matches: fresh, asked, turns }));
-      } catch { /* keep the first answer */ }
-    }
+    // Twilio says "application error" and hangs up after 15 seconds: give up on the AI at 11.
+    let timer;
+    const tooSlow = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('AI took too long')), AI_LIMIT_MS); });
+    try {
+      ({ turn } = await Promise.race([agent(withCaller, { from, known, matches, asked, turns }), tooSlow]));
+    } finally { clearTimeout(timer); }
   } catch (error) {
     console.error('Call helper failed:', error?.message || error);
     turn = { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true, summary: speech ? `Said: ${speech}` : 'Call ended early' };

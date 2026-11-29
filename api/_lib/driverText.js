@@ -95,6 +95,22 @@ export function loadNumbersIn(text) {
   return [...new Set(joined.match(/\d{6,}/g) || [])];
 }
 
+// "Ohio to Salem, Virginia" / "the one from Laredo to Edison" -> [{ origin, destination }], read
+// straight from what the caller just said so the loads are found before the AI answers (Twilio
+// hangs up on a webhook slower than 15 seconds, so there is no time for a second AI call).
+export function lanesFromSpeech(text) {
+  const lanes = [];
+  for (const sentence of String(text || '').toLowerCase().split(/[.!?]+/)) {
+    const found = sentence.match(/^(.*?)\s+(?:to|going to|into|headed to|heading to)\s+(.+)$/);
+    if (!found) continue;
+    const before = found[1].includes(' from ') ? found[1].slice(found[1].lastIndexOf(' from ') + 6) : found[1].replace(/^from\s+/, '');
+    const origin = before.split(/\s+/).filter(word => !/^(the|one|a|load|it'?s|that'?s|and|in|out|of|picking|up|i'?m|looking|for)$/.test(word)).slice(-3).join(' ').replace(/[,\s]+$/, '').trim();
+    const destination = found[2].split(/\s+/).slice(0, 3).join(' ').replace(/[,\s]+$/, '').trim();
+    if (origin && destination) lanes.push({ origin, destination });
+  }
+  return lanes;
+}
+
 // A load number (Landstar # or customer order #) -> the load and whether it is still open.
 // Covered = booked in the TMS or off the Landstar board (Daniel 2026-11-29: "if that load is covered,
 // ask if there's any other loads I can offer").

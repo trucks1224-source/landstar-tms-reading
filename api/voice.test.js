@@ -233,14 +233,14 @@ test('a driver with no load number searches by pickup and delivery city: the AI 
     const calls = [];
     const agent = async (transcript, given) => {
       calls.push(given.matches);
-      return given.matches.length
-        ? { turn: { reply: 'I have Laredo to Edison picking up 12/01, Landstar 191163714. That one?', done: false, lanes: [{ origin: 'Laredo, TX', destination: 'Edison, NJ' }] } }
-        : { turn: { reply: 'Let me look.', done: false, lanes: [{ origin: 'Laredo, TX', destination: 'Edison, NJ' }] } };
+      return { turn: { reply: given.matches.length ? 'I have Laredo to Edison picking up 12/01, Landstar 191163714. That one?' : 'Let me look.', done: false } };
     };
-    const result = await processVoice(signed({ CallSid: 'CA40', From: '+15551234567', SpeechResult: 'The one from Laredo to Edison' }), { getClient: () => db, loadOrders, agent });
-    assert.equal(calls.length, 2, 'asked again once the cities were looked up');
-    assert.deepEqual(calls[1].map(item => item.landstarLoadId), ['191163714']);
+    const result = await processVoice(signed({ CallSid: 'CA40', From: '+15551234567', SpeechResult: 'The one from Laredo to Edison.' }), { getClient: () => db, loadOrders, agent });
+    assert.equal(calls.length, 1, 'one AI call only (Twilio hangs up after 15 seconds)');
+    assert.deepEqual(calls[0].map(item => item.landstarLoadId), ['191163714'], 'the cities just said are looked up before the AI answers');
     assert.match(result.xml, /191163714/);
+    const { lanesFromSpeech } = await import('./_lib/driverText.js');
+    assert.deepEqual(lanesFromSpeech('Ohio to Salem, Virginia.'), [{ origin: 'ohio', destination: 'salem, virginia' }]);
   } finally {
     for (const [name, value] of [['TWILIO_AUTH_TOKEN', saved.token], ['ANTHROPIC_API_KEY', saved.key], ['FORWARD_TO_NUMBER', saved.forward]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;

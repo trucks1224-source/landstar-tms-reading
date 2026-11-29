@@ -45,7 +45,7 @@ export function dueCheckins(customerOrdersMap, sent = {}, now = new Date()) {
 export function checkinText(load) {
   const lane = load?.origCity && load?.destCity ? ` (${title(load.origCity)} -> ${title(load.destCity)})` : '';
   const number = load?.landstarLoadId ? `Landstar #${load.landstarLoadId}` : `load ${load?.id}`;
-  return `Good morning${load?.driver ? ` ${String(load.driver).trim()}` : ''}, Daniel with Landstar here. Please reply with your location and ETA for ${number}${lane}. Thank you!`;
+  return `Good morning${load?.driver ? ` ${String(load.driver).trim()}` : ''}, Daniel with Landstar here. Please reply with your location and ETA for ${number}${lane}. Thank you! Reply STOP to stop texts.`;
 }
 
 // A driver's text that needs Daniel right away.

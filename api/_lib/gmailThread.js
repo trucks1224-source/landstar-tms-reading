@@ -5,6 +5,7 @@ import { getAccessToken, getMessageText, getServiceClient } from './server.js';
 import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/prospects.js';
 import JSZip from 'jszip';
 import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVAN_SETTLEMENT_EMAIL } from '../../src/lib/settlement.js';
+import { buildAlertHtml } from './alertEmailHtml.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const oneLine = value => String(value || '').replace(/[\r\n]+/g, ' ').trim();
@@ -1085,16 +1086,12 @@ export async function handleProspectEmail(request, { connectGmail = connect } = 
 async function sendAlertToSelf({ subject, text }) {
   const { accessToken, myEmail } = await connect();
   if (!myEmail) return { status: 409, body: { error: 'The connected Gmail address is unknown.' } };
-  const body = String(text || '').trim().slice(0, 8000);
+  // An offer with no rate said "$0 on load" (an older bot still running may send that wording).
+  const noRate = value => String(value || '').replace(/\$0 on load/g, 'no rate yet on load');
+  const body = noRate(text).trim().slice(0, 8000);
   if (!body) return { status: 400, body: { error: 'The alert is empty.' } };
-  const encodedSubject = `=?UTF-8?B?${Buffer.from(oneLine(subject || 'TMS alert').slice(0, 200), 'utf8').toString('base64')}?=`;
-  const raw = [
-    `To: ${myEmail}`,
-    `Subject: ${encodedSubject}`,
-    'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64'
-  ].join('\r\n') + `\r\n\r\n${Buffer.from(body, 'utf8').toString('base64')}`;
+  // A styled HTML copy with the plain text (Daniel 2026-11-29: "make the emails look nicer").
+  const raw = buildSettlementMime({ to: myEmail, subject: noRate(subject) || 'TMS alert', text: body, html: buildAlertHtml(body) });
   const sent = await gmailJson(accessToken, `${GMAIL}/messages/send`, {
     method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url') })
   });

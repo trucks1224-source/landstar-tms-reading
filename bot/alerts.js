@@ -59,7 +59,7 @@ function callOfferProblems(report, now = Date.now()) {
     };
   });
   return [...issues, ...calls.filter(call => (call.offers || []).length).map(call => {
-    const offers = call.offers.map(offer => `$${Number(offer.rate || 0).toLocaleString('en-US')} on load #${offer.loadId}`).join(', ');
+    const offers = call.offers.map(offer => `${Number(offer.rate) > 0 ? `$${Number(offer.rate).toLocaleString('en-US')}` : 'no rate yet'} on load #${offer.loadId}`).join(', ');
     const who = [call.driverName, call.truck ? `truck ${call.truck}` : '', call.from].filter(Boolean).join(', ');
     return {
       key: `call-offer-${call.callSid}`, level: 'bad', immediate: true,

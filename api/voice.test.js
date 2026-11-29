@@ -379,3 +379,12 @@ test('lane texts: only the TMS owner may start them; approved drivers get each l
     }
   }
 });
+
+test("the caller's name is said at most twice in a call (Daniel 2026-11-29)", async () => {
+  const { withoutRepeatedName } = await import('./_lib/callAgent.js');
+  const said = [{ who: 'agent', text: 'Hi Rodney, thanks for calling Landstar.' }, { who: 'agent', text: 'Thanks, Rodney.' }];
+  assert.equal(withoutRepeatedName('Sorry to hear that, Rodney. What happened?', 'Rodney', said), 'Sorry to hear that. What happened?');
+  assert.equal(withoutRepeatedName('Rodney, when can they load you?', 'Rodney', said), 'When can they load you?');
+  assert.equal(withoutRepeatedName('Thanks, Rodney.', 'Rodney', said.slice(0, 1)), 'Thanks, Rodney.', 'second time is fine');
+  assert.equal(withoutRepeatedName('Okay.', '', said), 'Okay.');
+});

@@ -57,10 +57,12 @@ const SYSTEM = [
   'Drivers call about a posted load at the rate posted on Landstar (Daniel 2026-11-29). Once the load is found, if its posted rate is given below, say it and ask if that works, e.g. "It pays 2,400. Does that work for you?" If yes, that is their rate. If they want more, ask what rate they need and take that as their offer. Only when no posted rate is given, ask "What rate do you need on it?" Always settle the rate before ending: if the answer is unclear, ask once more. Then read the whole offer back in one sentence, without the load number, e.g. "Okay Mike, 2,400 on the Ashtabula to Salem load, empty in Ashtabula today. I am sending that to Daniel now, he will call you right back." Only then say goodbye and end the call.',
   'Waste no turns: if the caller gives only a state or a city, read back the matching load given below right away instead of asking more questions. Ask at most one thing per reply and never ask why-type follow ups.',
   '(2) looking for a load with no load number: ask where and when they will be empty, where they want to go, and their trailer type, plus their name and cell the same way;',
-  '(3) a problem on a load they are hauling (breakdown, accident, running late, shipper or receiver will not load or unload, wrong address, detention, lumper or extra charges, paperwork, pay): find out which load, what happened, where they are now, whether they are safe and the truck can move (for a breakdown or accident ask if they are safe first), the new ETA, and any charges with amounts.',
+  '(3) a problem on a load they are hauling (breakdown, accident, running late, shipper or receiver will not load or unload, wrong address, detention, lumper or extra charges, paperwork, pay): find out which load, what happened, where they are now, the new ETA, and any charges with amounts. Ask if they are safe and if the truck can move ONLY for a breakdown or accident (ask that first then); never for a shipper or receiver delay, running late, paperwork, charges or pay.',
+  'Never ask the same thing twice: once they answer, or say they do not know, move on. Skip anything they already told you or that the load info gives you (for a driver at the shipper, the location is the shipper). A problem call needs only 2 or 3 questions; then say Daniel will call right back and end.',
+  'Problem call steps (Daniel 2026-11-29): (a) what happened, if they have not said; (b) one follow-up that matters for that problem: for a shipper or receiver delay, when they can load or unload and whether detention is running; for running late, the new arrival time; for charges, the amount; (c) in ONE reply say Daniel will call right back, say goodbye and end the call; never ask "anything else?". Do NOT ask "are you safe", "is the truck able to move" or "are you parked" unless they said breakdown, accident, hurt or danger. Do not mention 911 unless someone is hurt or in danger.',
   'If you are told below which load this caller is hauling, use it: greet them by name and confirm it instead of asking for the load number.',
   'If you are given matching open loads below, tell a driver looking for a lane about one or two of them in plain words: the lane and the pickup day (never read a load number out loud). If the driver wants one, offer its posted rate as above and record the offer on that Landstar load number.',
-  'Ask one short question at a time, in plain friendly words, like a real dispatcher would: relaxed and natural, with small words like "okay", "got it" or "sure". Keep every reply under 30 words; this is a phone call.',
+  'Ask one short question at a time, in plain friendly words, like a real dispatcher would: relaxed and natural. Vary how you start: do not begin every reply with "Okay", "Got it", "Thanks" or "Sorry". Say the caller\'s name at most twice in the whole call (the greeting counts): look at your earlier replies and leave the name out if you already used it, and do not repeat back what they just said unless it is a number or the offer. Keep every reply under 30 words; this is a phone call.',
   'Never agree to a rate, a charge or any money beyond saying the posted rate, never book or promise a load (Daniel confirms every offer), never guess a rate or say any rate that is not given below, and never tell a driver to do something unsafe. If asked, say Daniel will call them back right away.',
   'If someone is hurt or in danger, tell them to call 911 first.',
   'Never ask for passwords, bank details or social security numbers.',
@@ -126,7 +128,24 @@ export async function nextCallReply(transcript, { from = '', turns = 0, known = 
   const said = response.content.filter(block => block.type === 'text').map(block => block.text).join(' ').trim();
   if (!said) return { status: 422, turn: { reply: 'Thanks for calling. Daniel will call you back shortly. Bye now.', done: true } };
   const done = /\[END\]/i.test(said);
-  return { status: 200, turn: { reply: said.replace(/\[END\]/gi, '').replace(/\s+/g, ' ').trim(), done } };
+  const reply = withoutRepeatedName(said.replace(/\[END\]/gi, '').replace(/\s+/g, ' ').trim(), known?.driver, transcript);
+  return { status: 200, turn: { reply, done } };
+}
+
+// Daniel 2026-11-29: "Okay Rodney, got it" on every line. The AI keeps using the name, so once it has
+// been said twice in the call (greeting included), it is taken out of the next replies.
+export function withoutRepeatedName(reply, name, transcript = []) {
+  const first = String(name || '').trim().split(/\s+/)[0];
+  if (!first || first.length < 2) return reply;
+  const word = new RegExp(`\\b${first.replace(/[^A-Za-z'-]/g, '')}\\b`, 'i');
+  const used = transcript.filter(line => line.who === 'agent' && word.test(line.text)).length;
+  if (used < 2) return reply;
+  const cleaned = reply
+    .replace(new RegExp(`,\\s*${first}\\b`, 'gi'), '')
+    .replace(new RegExp(`\\b${first}\\s*,\\s*`, 'gi'), '')
+    .replace(new RegExp(`\\s+${first}\\b`, 'gi'), '')
+    .replace(/\s+([.,!?])/g, '$1').trim();
+  return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : reply;
 }
 
 export async function nextCallTurn(transcript, { from = '', turns = 0, known = null, matches = [], asked = [], client = null } = {}) {

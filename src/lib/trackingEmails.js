@@ -306,8 +306,10 @@ export function getDueParamountEmails(load, info, now = Date.now()) {
   if (info.leftShipperAt && !sent.departed) return ['departed'];
   if (info.arrivedReceiverAt && !sent.arrivedDelivery) return ['arrivedDelivery'];
   if (isDailyCustomerUpdateDue(load, info, now)) return ['location'];
-  // Morning of pickup: confirm the driver's ETA to the shipper before the truck is there.
-  if (!sent.pickupEta && !info.arrivedShipperAt && !info.leftShipperAt) {
+  // Morning of pickup: confirm the driver's ETA to the shipper before the truck is there, only once
+  // the driver confirmed (his ETA is in the load's Pickup ETA box, from his reply or typed by Daniel).
+  // Daniel 2026-11-29: it asked to send while the driver never confirmed he was on his way.
+  if (!sent.pickupEta && !info.arrivedShipperAt && !info.leftShipperAt && String(load.pickupEta || '').trim()) {
     const pickupAt = parseScheduleStart(load.pickupTime);
     if (Number.isFinite(pickupAt) && sameLocalDay(pickupAt, now) && now >= atHourOf(now, PICKUP_ETA_EMAIL_HOUR)) due.push('pickupEta');
   }

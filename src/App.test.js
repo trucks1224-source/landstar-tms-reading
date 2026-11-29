@@ -4722,6 +4722,8 @@ test('morning pickup ETA email on pickup day; a late loaded email does not block
   const due = (l, i, now) => [...policy.getDueParamountEmails(l, { ...i, checkedAt: new Date(now).toISOString() }, now)];
   assert.deepEqual(due(withEmails({ initial: { at: 'x' } }), info, at(7, 6, 59)), [], 'before 7 AM');
   assert.deepEqual(due(withEmails({ initial: { at: 'x' } }), info, at(7, 7)), ['pickupEta']);
+  // Daniel 2026-11-29: not until the driver confirmed (no pickup ETA on the load yet).
+  assert.deepEqual(due({ ...withEmails({ initial: { at: 'x' } }), pickupEta: '' }, info, at(7, 9)), [], 'driver has not confirmed');
   assert.deepEqual(due(withEmails({ initial: { at: 'x' } }), { ...info, arrivedShipperAt: 'x' }, at(7, 7)), ['arrived'], 'already at the shipper: no morning ETA');
   assert.deepEqual(due(withEmails({ initial: { at: 'x' }, pickupEta: { at: 'x' } }), info, at(7, 8)), [], 'once only');
   assert.deepEqual(due(withEmails({ initial: { at: 'x' } }), info, at(6, 9)), [], 'not before pickup day');

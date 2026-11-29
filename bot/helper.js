@@ -24,6 +24,7 @@ const { runNextMercuryGateJob, hasDueMercuryGateJob } = require('./mercurygate-j
 const { openMercuryGate, findRoutes } = require('./mercurygate');
 const { checkFiles } = require('./rate-check');
 const { isPrechecked, markPrechecked, isLockedByHelper, claim, release } = require('./prechecked');
+const { hotFirst } = require('./export-order');
 const os = require('os');
 
 // ---------- Helping with big exports ----------
@@ -42,10 +43,12 @@ function filesToHelpWith() {
       const stat = fs.statSync(file);
       return stat.isFile() && stat.size > 0 && Date.now() - stat.mtimeMs > 5000;
     } catch { return false; }
-  }).sort((a, b) => path.basename(a).localeCompare(path.basename(b), undefined, { numeric: true }));
-  if (files.length < HELP_MIN_WAITING) return [];
+  });
+  // Same order as the rate bot (hazmat, then shortest exports first; bot/export-order.js): it takes the front, the helper the back.
+  const ordered = hotFirst(files);
+  if (ordered.length < HELP_MIN_WAITING) return [];
   // Leave the front of the list to the main bot.
-  return files.slice(HELP_BATCH * 2).filter(file => !isPrechecked(file) && !isLockedByHelper(file)).slice(-HELP_BATCH);
+  return ordered.slice(HELP_BATCH * 2).filter(file => !isPrechecked(file) && !isLockedByHelper(file)).slice(-HELP_BATCH);
 }
 
 async function helpWithExports(context, log) {
@@ -74,6 +77,7 @@ async function helpWithExports(context, log) {
 
 const PROFILE_DIR = path.join(__dirname, 'browser-profile-helper');
 const LOOP_MS = 5000;
+const HELPER_FAILING_ALERT_MS = 15 * 60 * 1000; // tasks failing this long = blocked (alert)
 const TRACKING_CHECK_MS = 5 * 60 * 1000;
 const DUPLICATE_CHECK_MS = 30 * 60 * 1000;
 const KEEP_ALIVE_MS = 15 * 60 * 1000;
@@ -167,7 +171,9 @@ const off = () => {
   let trackingDueAt = Date.now() + 30 * 1000;
   let duplicatesDueAt = Date.now() + 2 * 60 * 1000;
   let lastActivity = Date.now();
+  let failingSince = 0;
   while (!closed) {
+    const activityBefore = lastActivity;
     try {
       if (!readBotControl()) {
         setStatus('logged-in', 'Local bots paused');
@@ -207,12 +213,21 @@ const off = () => {
         await openBoard(context, () => {}); // keeps the Landstar sign-in alive
         lastActivity = Date.now();
       }
+      // A task ran and worked (quiet loops in between don't count).
+      if (lastActivity !== activityBefore) failingSince = 0;
     } catch (error) {
       if (closed) break;
       console.error(`[${timeNow()}] Helper task failed: ${error.message}. It will try again.`);
+      failingSince = failingSince || Date.now();
     }
     if (closed) break;
-    setStatus('logged-in', `Ready · last check ${timeNow()}`);
+    // Daniel 2026-11-29: Clarity was signed out 6 AM-1 PM and nobody knew (every failure reset the
+    // light to "Ready"). Failing for 15 minutes = blocked: red in the TMS and an alert email.
+    if (failingSince && Date.now() - failingSince >= HELPER_FAILING_ALERT_MS) {
+      setStatus('blocked', `Clarity tracking is down since ${new Date(failingSince).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}: sign in to Landstar in the helper bot window`);
+    } else {
+      setStatus('logged-in', `Ready · last check ${timeNow()}`);
+    }
     await sleep(LOOP_MS);
   }
   off();

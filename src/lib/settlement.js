@@ -79,13 +79,24 @@ export function mergeUnbilledText(settlement, text) {
 }
 
 // Daniel's pay from one settlement: { parts: [{ code, label, amount }], total } (codes with money only).
-export function settlementPay(settlement) {
+// Pay rules (Daniel 2026-11-28: teammates with sub codes set their own percentages):
+// { own: [codes whose commission is all theirs], shares: { code: percent of commission revenue } }.
+// Daniel's are the constants above; a teammate's come from their My Settings (settlementRules).
+export const DANIEL_RULES = { own: OWN_CODES, shares: Object.fromEntries(Object.entries(SHARE_OF_REVENUE).map(([code, share]) => [code, share * 100])) };
+export function rulesFor(saved, postingCode) {
+  if (saved && typeof saved === 'object' && (Array.isArray(saved.own) || saved.shares)) {
+    return { own: (saved.own || []).map(code => String(code).toUpperCase()), shares: saved.shares || {} };
+  }
+  return { own: postingCode ? [String(postingCode).toUpperCase()] : [], shares: {} };
+}
+
+export function settlementPay(settlement, rules = DANIEL_RULES) {
   const totals = settlement?.totals || {};
   const round = value => Math.round(value * 100) / 100;
   const parts = [
-    ...OWN_CODES.map(code => ({ code, label: code, amount: round(totals[code]?.commission || 0) })),
-    ...Object.entries(SHARE_OF_REVENUE).map(([code, share]) => ({
-      code, label: `${Math.round(share * 100)}% of ${code}`, amount: round((totals[code]?.commissionRevenue || 0) * share)
+    ...(rules.own || []).map(code => ({ code, label: code, amount: round(totals[code]?.commission || 0) })),
+    ...Object.entries(rules.shares || {}).map(([code, percent]) => ({
+      code, label: `${Number(percent)}% of ${code}`, amount: round((totals[code]?.commissionRevenue || 0) * (Number(percent) || 0) / 100)
     }))
   ].filter(part => part.amount > 0);
   return { parts, total: round(parts.reduce((sum, part) => sum + part.amount, 0)) };
@@ -117,7 +128,7 @@ function loadIndex(customerOrdersMap) {
 
 // One settlement against the TMS: paid and waiting lines with their load (when found), and
 // Daniel's booked loads that are on neither list though delivered a week before the settlement.
-export function checkSettlement(settlement, customerOrdersMap) {
+export function checkSettlement(settlement, customerOrdersMap, rules = DANIEL_RULES) {
   const { byBill, byOrder } = loadIndex(customerOrdersMap);
   const date = settlement?.date || '';
   const paid = (settlement?.paid || []).map(line => ({ ...line, ...(byBill.get(line.freightBill) || {}) }));
@@ -143,7 +154,7 @@ export function checkSettlement(settlement, customerOrdersMap) {
       missing.push({ customer, load, freightBill: bill, deliveryDate: delivered });
     }
   }
-  return { date, paid, waiting, missing, pay: settlementPay(settlement) };
+  return { date, paid, waiting, missing, pay: settlementPay(settlement, rules) };
 }
 
 // Saved on the loads: paid ones get settlementPaid; a waiting trip found by its order # gets its

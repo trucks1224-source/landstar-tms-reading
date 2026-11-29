@@ -24,6 +24,9 @@
     },
     "api/assistant.js": {
       "maxDuration": 30
+    },
+    "api/prospect-email.js": {
+      "maxDuration": 60
     }
   }
 }

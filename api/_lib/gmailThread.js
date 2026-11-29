@@ -912,11 +912,12 @@ async function listBcoBills() {
 // ---------- Jorge's weekly settlement (Daniel 2026-11-28) ----------
 // "Settlement" emails from Jorge Farinhas with a "... Settlement MM.DD.YYYY.odt" file: the newest
 // few, each read with src/lib/settlement.js. [{ messageId, date, paid, totals, unbilled }]
-export const SETTLEMENT_QUERY = 'from:trucks0221@live.com subject:Settlement has:attachment';
+// Jorge's two addresses (teammates may get theirs from his Landstar one).
+export const SETTLEMENT_QUERY = 'from:(trucks0221@live.com OR jorge.farinhas@landstarmail.com) subject:Settlement has:attachment';
 // days/max: how far back and how many (the weekly check reads the newest 4; the paid history
 // looks back further so loads paid on older settlements are marked paid too).
-async function listSettlements({ days = 60, max = 4 } = {}) {
-  const { accessToken } = await connect();
+async function listSettlements({ days = 60, max = 4 } = {}, { connectGmail = connect } = {}) {
+  const { accessToken } = await connectGmail();
   const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(`${SETTLEMENT_QUERY} newer_than:${Math.min(Math.max(Number(days) || 60, 7), 400)}d`)}&maxResults=${Math.min(Math.max(Number(max) || 4, 1), 30)}`);
   const settlements = [];
   for (const { id } of list.messages || []) {
@@ -937,7 +938,7 @@ async function listSettlements({ days = 60, max = 4 } = {}) {
     try {
       const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(message.threadId)}?format=full`);
       for (const reply of (thread.messages || []).filter(item => item.id !== id && Number(item.internalDate) > Number(message.internalDate))) {
-        if (!/trucks0221@live\.com/i.test(header(reply, 'From'))) continue;
+        if (!/trucks0221@live\.com|jorge\.farinhas@landstarmail\.com/i.test(header(reply, 'From'))) continue;
         const replyText = getMessageText(reply.payload).split(/\n_{8,}|\nFrom: /)[0];
         if (/Unbilled Trips Report/i.test(replyText)) settlement = mergeUnbilledText(settlement, replyText);
       }
@@ -945,6 +946,12 @@ async function listSettlements({ days = 60, max = 4 } = {}) {
     if (settlement.paid.length || settlement.unbilled.length) settlements.push({ messageId: id, filename: file.filename, ...settlement });
   }
   return { status: 200, body: { settlements } };
+}
+
+// Teammates (Daniel 2026-11-28): the settlements Jorge emails THEM, read from their own Gmail on
+// the website (api/prospect-email.js, action 'settlements'). Fewer at once so it fits the website's time.
+export function handleSettlementEmail(request = {}, { connectGmail = connect } = {}) {
+  return listSettlements({ days: request.days || 60, max: Math.min(Number(request.max) || 4, 8) }, { connectGmail });
 }
 
 // ---------- Trucker Tools "Load Track has been started" (Paramount) ----------

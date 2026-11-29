@@ -4,9 +4,10 @@
 //   { action: 'connectUrl' }             -> { url }  (Google page to approve Gmail)
 //   { action: 'disconnect' }             -> { ok }
 //   { action: 'prospectSend' | 'prospectReplies' | 'prospectThreadReply', ... }  (same as the local TMS)
+//   { action: 'settlements', days, max } -> { settlements } (the settlements Jorge emailed this user)
 // Nobody can send from someone else's Gmail: the user comes from their own sign-in token.
 import { getServiceClient } from './_lib/server.js';
-import { handleProspectEmail } from './_lib/gmailThread.js';
+import { handleProspectEmail, handleSettlementEmail } from './_lib/gmailThread.js';
 import {
   connectUserGmail, createUserState, googleConnectUrl, readUserGmail, removeUserGmail, userFromRequest
 } from './_lib/userGmail.js';
@@ -21,7 +22,7 @@ function readBody(req) {
 // Dependencies are injectable so tests can run without a real database or Gmail.
 export function createProspectEmailHandler({
   getClient = getServiceClient, getUser = userFromRequest, readGmail = readUserGmail, removeGmail = removeUserGmail,
-  connectGmail = connectUserGmail, sendProspect = handleProspectEmail, env = process.env
+  connectGmail = connectUserGmail, sendProspect = handleProspectEmail, readSettlements = handleSettlementEmail, env = process.env
 } = {}) {
   return async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store');
@@ -44,6 +45,10 @@ export function createProspectEmailHandler({
       if (body.action === 'disconnect') {
         await removeGmail(user.id, supabase);
         return res.status(200).json({ ok: true });
+      }
+      if (body.action === 'settlements') {
+        const result = await readSettlements(body, { connectGmail: () => connectGmail(user.id, supabase) });
+        return res.status(result.status).json(result.body);
       }
       if (!EMAIL_ACTIONS.has(body.action)) return res.status(400).json({ error: 'Unknown action.' });
       const result = await sendProspect(body, { connectGmail: () => connectGmail(user.id, supabase) });

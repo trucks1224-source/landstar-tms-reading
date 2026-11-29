@@ -18,7 +18,7 @@ import { describeSaveResult, extractProspects, isBlockedProspect } from './src/l
 let prospectOwnerId = null
 const { readRatesStatus, readHelperStatus, readRemovalStatus } = createRequire(import.meta.url)('./bot/status-server.js')
 const { buildHealthReport, readWatchdogStatus, readEmailBotStatus, postingBotFromStatus } = createRequire(import.meta.url)('./bot/health.js')
-// Fresh copy on every TMS server restart, so new send-once email kinds apply (2026-11-28; settlement replies, paid history, totals with spaces).
+// Fresh copy on every TMS server restart, so new send-once email kinds apply (2026-11-28; settlement replies, paid history, totals with spaces, both Jorge addresses).
 try { const fresh = createRequire(import.meta.url); delete fresh.cache[fresh.resolve('./bot/email-record.js')] } catch { /* first load */ }
 const { sendOnce, SEND_ACTIONS, markEmailSkipped, settleUnknownEmail, listUnknownEmails } = createRequire(import.meta.url)('./bot/email-record.js')
 const { readBotControl, writeBotControl } = createRequire(import.meta.url)('./bot/local-bot-control.js')

@@ -48,6 +48,19 @@ test('a teammate sends from their own Gmail, never anyone else\'s', async () => 
   assert.equal(calls.sent[0].to, 'broker@example.com');
 });
 
+test("a teammate's settlements are read from their own Gmail", async () => {
+  const read = [];
+  const { handler, calls } = handlerWith({
+    readSettlements: async (body, { connectGmail }) => { await connectGmail(); read.push(body); return { status: 200, body: { settlements: [{ date: '2026-11-28' }] } }; }
+  });
+  const res = await call(handler, { headers: { authorization: 'Bearer good' }, body: { action: 'settlements', max: 6 } });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.settlements, [{ date: '2026-11-28' }]);
+  assert.deepEqual(calls.connected, [USER.id], 'their own Gmail');
+  assert.equal(read[0].max, 6);
+  assert.equal((await call(handler, { body: { action: 'settlements' } })).statusCode, 401);
+});
+
 test('status and connect link for the signed-in user', async () => {
   const { handler } = handlerWith();
   const status = await call(handler, { headers: { authorization: 'Bearer good' }, body: { action: 'status' } });

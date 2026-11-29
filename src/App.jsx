@@ -208,7 +208,7 @@ import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
-import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex } from './lib/settlement.js';
+import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex, rulesFor } from './lib/settlement.js';
 import { applyAssistantAction } from './lib/assistantActions.js';
 import CallsPanel from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
@@ -1502,6 +1502,8 @@ function getUserProfile() {
       // Ivan's settlement emails by settlement date: approved by Daniel's tap, then sent by this computer.
       settlementEmails: saved.settlementEmails && typeof saved.settlementEmails === 'object' && !Array.isArray(saved.settlementEmails) ? saved.settlementEmails : {},
       settlementHistoryAt: String(saved.settlementHistoryAt || ''),
+      // A teammate's own pay rules for their settlements: { own: [codes], shares: { code: percent } }.
+      ...(saved.settlementRules && typeof saved.settlementRules === 'object' ? { settlementRules: saved.settlementRules } : {}),
       // Stop / Resume RXO was forgotten on every reload before (2026-11-28).
       ...(typeof saved.rxoPostingStopped === 'boolean' ? { rxoPostingStopped: saved.rxoPostingStopped } : {})
     };
@@ -7783,6 +7785,61 @@ export default function App({ sharing = null, userId = null } = {}) {
   useEffect(() => {
     if (settlementState?.paid) setCustomerOrdersMap(prev => applyPaidIndex(prev, settlementState.paid));
   }, [settlementState]);
+  // 💵 Teammates' own settlements (Daniel 2026-11-28): the "Settlement" emails Jorge sends THEM, read
+  // from their own Gmail by the website (api/prospect-email.js 'settlements') every 3 hours while
+  // their TMS is open. Kept in their own My Settings (private), with their own pay rules
+  // (settlementRules, set on the Settlement tab). Nothing is sent to anyone.
+  const [mySettlementCheck, setMySettlementCheck] = useState({ busy: false, error: '', needsGmail: false });
+  const myRules = rulesFor(profile.settlementRules, profile.postingCode);
+  const saveMyRules = rules => {
+    const nextProfile = { ...profileNowRef.current, settlementRules: rules };
+    try {
+      if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+    } catch (error) {
+      console.error('Could not save your pay rules:', error);
+    }
+  };
+  const callMyGmail = async body => {
+    const token = (await supabase?.auth?.getSession?.())?.data?.session?.access_token;
+    if (!token) throw new Error('Sign in to the TMS first.');
+    const response = await fetch(`${publicSiteUrl}/api/prospect-email`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `The website answered HTTP ${response.status}.`);
+    return result;
+  };
+  const checkMySettlements = async () => {
+    setMySettlementCheck(current => ({ ...current, busy: true, error: '' }));
+    try {
+      const found = (await callMyGmail({ action: 'settlements', max: 6 })).settlements || [];
+      const current = profileNowRef.current;
+      const merged = [...found, ...(current.settlements || []).filter(item => !found.some(next => next.date === item.date))]
+        .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 12);
+      const nextProfile = { ...current, settlements: merged };
+      if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+      const rules = rulesFor(current.settlementRules, current.postingCode);
+      setCustomerOrdersMap(prev => merged.reduce((map, item) => applySettlement(map, checkSettlement(item, map, rules)), prev));
+      setMySettlementCheck({ busy: false, error: found.length ? '' : 'No “Settlement” emails from Jorge in your Gmail in the last 60 days.', needsGmail: false });
+    } catch (error) {
+      const needsGmail = /connect your gmail/i.test(error.message || '');
+      setMySettlementCheck({ busy: false, error: needsGmail ? '' : error.message, needsGmail });
+    }
+  };
+  const connectMyGmail = async () => {
+    try {
+      const { url } = await callMyGmail({ action: 'connectUrl' });
+      window.location.assign(url);
+    } catch (error) {
+      setMySettlementCheck(current => ({ ...current, error: `Could not start the Gmail connection: ${error.message}` }));
+    }
+  };
+  useEffect(() => {
+    if (!isTeammate) return undefined;
+    const first = setTimeout(() => { void checkMySettlements(); }, 20000);
+    const timer = setInterval(() => { void checkMySettlements(); }, 3 * 60 * 60 * 1000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [isTeammate]);
   const saveLaneTextDriver = (phone, name, on) => {
     const drivers = { ...(profile.laneTextDrivers || {}) };
     if (on) drivers[phone] = name || ''; else delete drivers[phone];
@@ -9415,18 +9472,49 @@ export default function App({ sharing = null, userId = null } = {}) {
             </button>
             {(canSeeCalls || isTeammate) && (
               <button type="button" role="tab" aria-selected={view === 'settlement'} aria-pressed={view === 'settlement'} onClick={() => setView('settlement')} className="tms-slim-btn" data-tone="emerald">
-                {isTeammate ? '📋 Not paid yet' : '💵 Settlement'}
+                💵 Settlement
               </button>
             )}
           </div>
         )}
         {view === 'settlement' && isTeammate ? (
-          <AgentUnpaidPage
-            report={teamUnpaid}
-            code={profile.postingCode}
-            customerOrdersMap={customerOrdersMap}
-            onOpen={(customer, load) => { setView('loads'); handleSelectSearchResult(customer, load); }}
-          />
+          <>
+            {mySettlementCheck.needsGmail && (
+              <div className="m-3 rounded-lg border border-violet-500 bg-violet-950/30 px-3 py-2 text-sm text-gray-100">
+                <div className="font-semibold">💵 See your own settlements here</div>
+                <p className="text-gray-300 mt-1">Connect your Gmail once and your TMS reads the “Settlement” emails Jorge sends you: your pay, loads not paid yet and pay history. It only reads; it sends nothing.</p>
+                <button type="button" onClick={() => { void connectMyGmail(); }} className="mt-2 rounded-lg bg-violet-700 hover:bg-violet-600 px-4 text-white font-semibold" style={{ minHeight: 44 }}>Connect my Gmail</button>
+              </div>
+            )}
+            {(profile.settlements || []).length ? (
+              <SettlementPage
+                settlements={profile.settlements || []}
+                customerOrdersMap={customerOrdersMap}
+                onOpen={(customer, load) => { setView('loads'); handleSelectSearchResult(customer, load); }}
+                onCheckNow={() => { void checkMySettlements(); }}
+                checking={mySettlementCheck.busy}
+                checkError={mySettlementCheck.error}
+                rules={myRules}
+                isOwner={false}
+                onRulesChange={saveMyRules}
+              />
+            ) : (
+              <>
+                {!mySettlementCheck.needsGmail && (
+                  <div className="mx-3 mt-3 flex flex-wrap items-center gap-2 text-sm text-gray-300">
+                    <span className="flex-1">{mySettlementCheck.busy ? 'Looking for your settlements in Gmail…' : mySettlementCheck.error || 'Your settlements from Jorge show here once your TMS finds them in your Gmail.'}</span>
+                    <button type="button" onClick={() => { void checkMySettlements(); }} disabled={mySettlementCheck.busy} className="rounded-lg bg-sky-700 hover:bg-sky-600 disabled:opacity-50 px-3 text-white" style={{ minHeight: 38 }}>🔄 Check Gmail now</button>
+                  </div>
+                )}
+                <AgentUnpaidPage
+                  report={teamUnpaid}
+                  code={profile.postingCode}
+                  customerOrdersMap={customerOrdersMap}
+                  onOpen={(customer, load) => { setView('loads'); handleSelectSearchResult(customer, load); }}
+                />
+              </>
+            )}
+          </>
         ) : view === 'settlement' ? (
           <SettlementPage
             settlements={settlementState?.settlements?.length ? settlementState.settlements : (profile.settlements || [])}

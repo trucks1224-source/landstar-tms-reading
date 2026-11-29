@@ -20,6 +20,17 @@ test("SNB pay history: Ivan's 5% (minus DAT on the month's last week) and Daniel
   assert.equal(october[0].dat, 0, 'DAT started in November 2026');
 });
 
+test("a teammate's own pay rules: their code is all theirs, sub codes at the percent they set", async () => {
+  const { rulesFor } = await import('./settlement.js');
+  const settlement = { totals: { ATK: { gross: 5000, commissionRevenue: 4000, commission: 200 }, XYZ: { gross: 3000, commissionRevenue: 2000, commission: 120 } } };
+  assert.deepEqual(rulesFor(null, 'atk'), { own: ['ATK'], shares: {} }, 'nothing set yet: their posting code');
+  assert.deepEqual(settlementPay(settlement, rulesFor(null, 'ATK')), { parts: [{ code: 'ATK', label: 'ATK', amount: 200 }], total: 200 });
+  const rules = rulesFor({ own: ['atk'], shares: { XYZ: 2 } }, 'ATK');
+  assert.deepEqual(settlementPay(settlement, rules).parts[1], { code: 'XYZ', label: '2% of XYZ', amount: 40 });
+  assert.equal(settlementPay(settlement, rules).total, 240);
+  assert.equal(settlementPay({ totals: { ANQ: { commission: 10 }, SNB: { commissionRevenue: 100 } } }).total, 11, "Daniel's rules by default");
+});
+
 test('totals with spaces after the $ are read (most weeks were missed before)', () => {
   const totals = parseSettlementText([
     'ANQ $32,371.00 $23,041.60 = $1,152.08',

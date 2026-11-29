@@ -3,7 +3,7 @@
 // neither list, and what got paid. Settlements are read from Gmail by the TMS on this computer and
 // kept in My Settings, so the phone shows them too.
 import React, { useMemo, useState } from 'react';
-import { checkSettlement, buildIvanSettlement, agentUnpaid, unpaidReport, agentWeeks } from '../lib/settlement.js';
+import { checkSettlement, buildIvanSettlement, agentUnpaid, unpaidReport, agentWeeks, settlementPay, DANIEL_RULES } from '../lib/settlement.js';
 
 const dollars = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = iso => { const [y, m, d] = String(iso || '').split('-'); return y ? `${Number(m)}/${Number(d)}` : ''; };
@@ -99,13 +99,13 @@ export function AgentUnpaidPage({ report, code, customerOrdersMap, onOpen }) {
 
 // 📈 Pay history (Daniel 2026-11-28): your pay per settlement week (ANQ + QNX + 1% of SNB), from the
 // email bot's read of the last ~4 months. Bars scaled to the best week.
-function PayHistory({ weeks, settlements }) {
+function PayHistory({ weeks, settlements, showSnb = true }) {
   const [showAll, setShowAll] = useState(false);
   const [view, setView] = useState('me');
   // SNB (Daniel 2026-11-28: "a pay history for SNB"): Ivan's weekly pay and Daniel's 1% of it.
   const snbWeeks = useMemo(() => agentWeeks(weeks, settlements, 'SNB'), [weeks, settlements]);
   if (!weeks.length && !snbWeeks.length) return null;
-  const isSnb = view === 'SNB' && snbWeeks.length > 0;
+  const isSnb = showSnb && view === 'SNB' && snbWeeks.length > 0;
   const rows = isSnb
     ? snbWeeks.map(week => ({
       date: week.date, value: week.net, cut: week.danielCut,
@@ -128,7 +128,7 @@ function PayHistory({ weeks, settlements }) {
     <section>
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <h3 className="font-semibold flex-1">📈 Pay history</h3>
-        {snbWeeks.length > 0 && (
+        {showSnb && snbWeeks.length > 0 && (
           <div className="flex gap-2" role="group" aria-label="Whose pay">
             <button type="button" aria-pressed={!isSnb} onClick={() => setView('me')} className={tab(!isSnb)} style={{ minHeight: 38 }}>You</button>
             <button type="button" aria-pressed={isSnb} onClick={() => setView('SNB')} className={tab(isSnb)} style={{ minHeight: 38 }}>SNB (Ivan)</button>
@@ -167,11 +167,64 @@ function PayHistory({ weeks, settlements }) {
   );
 }
 
-export default function SettlementPage({ settlements = [], customerOrdersMap, onOpen, onCheckNow = null, checking = false, checkError = '', ivanEmails = {}, onSendIvan = null, weeks = [], botCheckedAt = '' }) {
+// ⚙ A teammate's own pay rules (Daniel 2026-11-28: "if they have any sub codes like I do, they can
+// make their own percentage"): for each code on their settlements, all of it is theirs, a percent
+// of its commission revenue, or not theirs. Saved to their My Settings (settlementRules).
+function PayRulesEditor({ settlements, rules, onChange }) {
+  const [open, setOpen] = useState(false);
+  const codes = [...new Set(settlements.flatMap(item => Object.keys(item.totals || {})))].sort();
+  if (!codes.length) return null;
+  const kindOf = code => (rules.own.includes(code) ? 'all' : rules.shares[code] != null ? 'percent' : 'none');
+  const save = (code, kind, percent) => {
+    const own = rules.own.filter(item => item !== code);
+    const shares = { ...rules.shares };
+    delete shares[code];
+    if (kind === 'all') own.push(code);
+    if (kind === 'percent') shares[code] = Math.max(0, Number(percent) || 0);
+    onChange({ own, shares });
+  };
+  return (
+    <section className="rounded-lg border border-[#1c2541] bg-[#0b132b] px-3 py-2">
+      <div className="flex items-center gap-2">
+        <span className="font-semibold flex-1">⚙ Your pay rules</span>
+        <button type="button" onClick={() => setOpen(value => !value)} className="rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white text-sm" style={{ minHeight: 38 }}>{open ? 'Hide' : 'Edit'}</button>
+      </div>
+      {!open && <p className="text-xs text-gray-400 mt-1">{[...rules.own.map(code => `${code}: all`), ...Object.entries(rules.shares).map(([code, percent]) => `${code}: ${percent}%`)].join(' · ') || 'No codes counted yet'}</p>}
+      {open && (
+        <div className="space-y-2 mt-2">
+          <p className="text-xs text-gray-400">For each code on your settlements: all of its commission is yours, you get a percent of its commission revenue (a sub code), or it is not yours.</p>
+          {codes.map(code => (
+            <div key={code} className="flex flex-wrap items-center gap-2 text-sm">
+              <b className="w-12">{code}</b>
+              <select value={kindOf(code)} onChange={event => save(code, event.target.value, rules.shares[code] ?? 1)} aria-label={`${code} pay rule`}
+                className="bg-[#0b132b] border border-[#1c2541] rounded-lg px-2 text-white" style={{ minHeight: 38 }}>
+                <option value="all">All mine</option>
+                <option value="percent">Percent of commission revenue</option>
+                <option value="none">Not mine</option>
+              </select>
+              {kindOf(code) === 'percent' && (
+                <label className="flex items-center gap-1">
+                  <input type="number" min="0" step="0.5" value={rules.shares[code]} onChange={event => save(code, 'percent', event.target.value)}
+                    aria-label={`${code} percent`} className="w-20 bg-[#0b132b] border border-[#1c2541] rounded-lg px-2 text-white" style={{ minHeight: 38 }} />%
+                </label>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// rules: whose pay this page counts (Daniel's by default); isOwner: Daniel (SNB view, bot note).
+// A teammate passes their own rules and onRulesChange; needsGmail + onConnectGmail when their Gmail is not connected.
+export default function SettlementPage({ settlements = [], customerOrdersMap, onOpen, onCheckNow = null, checking = false, checkError = '', ivanEmails = {}, onSendIvan = null, weeks = [], botCheckedAt = '', rules = DANIEL_RULES, isOwner = true, onRulesChange = null }) {
   const [picked, setPicked] = useState('');
   const [agent, setAgent] = useState('');
   const settlement = settlements.find(item => item.date === picked) || settlements[0];
-  const check = useMemo(() => (settlement ? checkSettlement(settlement, customerOrdersMap) : null), [settlement, customerOrdersMap]);
+  const check = useMemo(() => (settlement ? checkSettlement(settlement, customerOrdersMap, rules) : null), [settlement, customerOrdersMap, rules]);
+  // A teammate's weekly pay comes straight from their own settlements (Daniel's from the email bot).
+  const payWeeks = useMemo(() => (weeks.length ? weeks : settlements.map(item => ({ date: item.date, ...settlementPay(item, rules) }))), [weeks, settlements, rules]);
   const row = 'flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg bg-[#0b132b] border border-[#1c2541] px-3 py-2 text-sm text-gray-100';
   const openButton = line => line.load && (
     <button type="button" onClick={() => onOpen(line.customer, line.load)} className="ml-auto rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white text-sm" style={{ minHeight: 38 }}>Open</button>
@@ -189,7 +242,7 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
       </div>
       {checkError && <p className="text-amber-300 text-sm">⚠️ {checkError}</p>}
       {botCheckedAt && <p className="text-xs text-gray-400">The email bot checked Gmail {new Date(botCheckedAt).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}; it checks every 3 hours, even with the TMS closed.</p>}
-      {!settlement && <p className="text-gray-400">No settlement yet. The email bot reads Jorge&apos;s “Settlement” emails from Gmail every 3 hours.</p>}
+      {!settlement && <p className="text-gray-400">{isOwner ? 'No settlement yet. The email bot reads Jorge’s “Settlement” emails from Gmail every 3 hours.' : 'No settlement yet. Your TMS reads the “Settlement” emails Jorge sends you, every 3 hours while it is open.'}</p>}
       {settlements.length > 1 && (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Settlement week">
           {settlements.map(item => (
@@ -209,7 +262,9 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
             </div>
           </div>
 
-          <PayHistory weeks={weeks} settlements={settlements} />
+          {onRulesChange && <PayRulesEditor settlements={settlements} rules={rules} onChange={onRulesChange} />}
+
+          <PayHistory weeks={payWeeks} settlements={settlements} showSnb={isOwner} />
 
           {onSendIvan && (settlement.totals?.SNB || settlement.paid.some(line => line.code === 'SNB') || settlement.unbilled.some(line => line.code === 'SNB')) && (
             <IvanSettlementCard key={settlement.date} settlement={settlement} settlements={settlements} saved={ivanEmails[settlement.date]} onSendIvan={onSendIvan} />

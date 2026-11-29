@@ -20,28 +20,30 @@ export const AssistantTurn = z.object({
   })
 });
 
-const SYSTEM = [
-  'You are the assistant inside Daniel\'s TMS. Daniel is a Landstar agent at Broski Transportation who books freight for owner-operator truck drivers.',
-  'You get his current loads, one per line (customer, order id, Landstar # when it is on the board, status, lane, pickup and delivery times, equipment, rate, driver, truck, tracking).',
-  'Answer his question from those loads only. Never make up a load, rate or driver. If you cannot find it, say so.',
-  'Drivers know loads by the Landstar #; Daniel may use either number.',
-  'When he asks you to do something, pick the one matching action and fill its fields; say in reply what will happen once he taps Do it. Never claim it is already done.',
-  'Rates in the list are what Daniel pays the driver. Do not suggest sending anything he did not ask for.',
+// name: who is asking (Daniel, or a teammate since 2026-11-29: each sees only their own loads).
+const systemFor = name => [
+  `You are the assistant inside ${name}'s TMS. ${name} is a Landstar agent who books freight for owner-operator truck drivers.`,
+  'You get their current loads, one per line (customer, order id, Landstar # when it is on the board, status, lane, pickup and delivery times, equipment, rate, driver, truck, tracking).',
+  'Answer the question from those loads only. Never make up a load, rate or driver. If you cannot find it, say so.',
+  `Drivers know loads by the Landstar #; ${name} may use either number.`,
+  'When asked to do something, pick the one matching action and fill its fields; say in reply what will happen once they tap Do it. Never claim it is already done.',
+  `Rates in the list are what ${name} pays the driver. Do not suggest sending anything they did not ask for.`,
   'Today is given below; read dates as month/day/year.'
 ].join('\n');
 
-export async function askTmsAssistant({ question, history = [], loads = [], now = new Date(), client = null }) {
+export async function askTmsAssistant({ question, history = [], loads = [], now = new Date(), client = null, name = 'Daniel' }) {
   const anthropic = client || new Anthropic();
-  const past = history.slice(-6).map(item => `${item.who === 'me' ? 'Daniel' : 'You'}: ${String(item.text || '').slice(0, 500)}`).join('\n');
+  const who = String(name || '').trim() || 'the agent';
+  const past = history.slice(-6).map(item => `${item.who === 'me' ? who : 'You'}: ${String(item.text || '').slice(0, 500)}`).join('\n');
   const response = await anthropic.beta.messages.parse({
     model: 'claude-haiku-5-5',
     max_tokens: 1500,
     thinking: { type: 'disabled' }, // Haiku 5.5 thinks by default: slower, and it can use up the answer's room
-    system: SYSTEM,
+    system: systemFor(who),
     output_config: { format: betaZodOutputFormat(AssistantTurn) },
     messages: [{
       role: 'user',
-      content: `Today: ${now.toLocaleString('en-US', { timeZone: 'America/New_York' })}\n\nLoads (${loads.length}):\n${loads.join('\n') || '(none)'}\n\n${past ? `Earlier:\n${past}\n\n` : ''}Daniel: ${question}`
+      content: `Today: ${now.toLocaleString('en-US', { timeZone: 'America/New_York' })}\n\nLoads (${loads.length}):\n${loads.join('\n') || '(none)'}\n\n${past ? `Earlier:\n${past}\n\n` : ''}${who}: ${question}`
     }]
   });
   if (response.stop_reason === 'refusal' || !response.parsed_output) {

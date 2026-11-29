@@ -1,5 +1,5 @@
 // 🎤 Talk to the TMS (POST /api/assistant, Daniel 2026-11-28): Daniel's question + his sign-in ->
-// the answer and at most one suggested action (api/_lib/tmsAssistant.js). Owner only. Nothing is
+// the answer and at most one suggested action (api/_lib/tmsAssistant.js). Daniel and teammates (each their own loads). Nothing is
 // changed here: the TMS does the action after Daniel taps Do it. Needs ANTHROPIC_API_KEY in Vercel.
 import { getServiceClient } from './_lib/server.js';
 import { loadOwnerOrders } from './_lib/driverText.js';
@@ -9,19 +9,29 @@ import { isTmsOwner } from '../src/lib/teamAdmin.js';
 
 const ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173', 'https://landstar-tms-reading-cffe.vercel.app'];
 
-export async function processAssistant({ method, authorization, body }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, ask = askTmsAssistant, now = new Date() } = {}) {
+export async function processAssistant({ method, authorization, body }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, loadUser = loadUserOrders, ask = askTmsAssistant, now = new Date() } = {}) {
   if (method !== 'POST') return { status: 405, body: { error: 'Use POST.' } };
   const db = getClient();
   if (!db) return { status: 503, body: { error: 'The website cannot check sign-ins right now.' } };
   const token = String(authorization || '').replace(/^Bearer\s+/i, '').trim();
   const { data: caller } = token ? await db.auth.getUser(token) : { data: null };
-  if (!caller?.user || !isTmsOwner(caller.user.id)) return { status: 401, body: { error: 'Only the TMS owner can use the assistant.' } };
+  if (!caller?.user) return { status: 401, body: { error: 'Sign in to the TMS first.' } };
   if (!process.env.ANTHROPIC_API_KEY) return { status: 503, body: { error: 'The assistant is not set up yet (the AI key goes in Vercel).' } };
   const question = String(body?.question || '').trim().slice(0, 1000);
   if (!question) return { status: 400, body: { error: 'Ask something first.' } };
   const history = Array.isArray(body?.history) ? body.history : [];
-  const answer = await ask({ question, history, loads: compactLoads(await loadOrders(db), now), now });
+  // Daniel 2026-11-29: teammates get the assistant too, each with only their own loads.
+  const owner = isTmsOwner(caller.user.id);
+  const orders = owner ? await loadOrders(db) : await loadUser(db, caller.user.id);
+  const name = owner ? 'Daniel' : String(body?.name || '').trim().slice(0, 40) || 'the agent';
+  const answer = await ask({ question, history, loads: compactLoads(orders, now), now, name });
   return { status: 200, body: answer };
+}
+
+// A teammate's own loads (their private app_data row; the service client reads it for that user only).
+export async function loadUserOrders(db, userId) {
+  const { data } = await db.from('app_data').select('value').eq('key', 'landstar_customerOrdersMap').eq('user_id', userId).maybeSingle();
+  try { return JSON.parse(data?.value || '{}') || {}; } catch { return {}; }
 }
 
 function readBody(req) {

@@ -9,7 +9,7 @@ import { smsLink } from './LoadQuickActions.jsx';
 
 const Recognition = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 
-function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onOpenLoad, onApply }) {
+function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onOpenLoad, onApply, name = '' }) {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -41,7 +41,7 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
       if (!token) throw new Error('Sign in to the TMS first.');
       const response = await fetch(`${siteUrl}/api/assistant`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ question: text, history })
+        body: JSON.stringify({ question: text, history, name })
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || `The assistant answered HTTP ${response.status}.`);

@@ -7975,7 +7975,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       {/* 📱 Phone menu bar (src/app/PhoneNav.jsx; hidden on computers). */}
       <PhoneNav view={view} hasOpenLoad={Boolean(selectedOrder)} onLoads={() => setView('loads')} onBilling={() => setView('booked')} onSettings={openProfileSettings}
         onCalls={canSeeCalls ? () => setShowCalls(true) : null} callCount={newCallCount}
-        onTalk={canSeeCalls ? () => setShowAssistant(true) : null} />
+        onTalk={canSeeCalls || isTeammate ? () => setShowAssistant(true) : null} />
       {/* Left Sidebar - Order List */}
       <div className="tms-sidebar w-full md:w-96 border-b md:border-b-0 md:border-r border-[#1c2541] flex flex-col">
         <div className="tms-sidebar-header p-3 border-b border-[#1c2541]">
@@ -8908,7 +8908,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                 📞 Calls{newCallCount ? ` (${newCallCount} new)` : ''}
               </button>
             )}
-            {canSeeCalls && (
+            {(canSeeCalls || isTeammate) && (
               <button
                 type="button"
                 onClick={() => setShowAssistant(true)}
@@ -8922,6 +8922,7 @@ export default function App({ sharing = null, userId = null } = {}) {
               <AssistantPanel
                 supabase={supabase}
                 siteUrl={publicSiteUrl}
+                name={isTeammate && profile.postingCode ? `agent ${profile.postingCode}` : ''}
                 customerOrdersMap={customerOrdersMap}
                 onClose={() => setShowAssistant(false)}
                 onOpenLoad={(customer, load) => { setShowAssistant(false); handleSelectSearchResult(customer, load); }}

@@ -77,5 +77,5 @@ export function laneText(name, loads) {
     return `Landstar #${load.landstarLoadId} ${title(load.origCity)}, ${up(load.origSt)} -> ${title(load.destCity)}, ${up(load.destSt)}${day ? ` (picks up ${day})` : ''}`;
   });
   const first = String(name || '').trim().split(/\s+/)[0];
-  return `Hi${first ? ` ${first}` : ''}, Broski Transportation here. New loads on your lanes:\n${lines.join('\n')}\nCall or text to book. Reply STOP to stop these texts.`;
+  return `Hi${first ? ` ${first}` : ''}, Daniel with Landstar here. New loads on your lanes:\n${lines.join('\n')}\nCall or text to book. Reply STOP to stop these texts.`;
 }

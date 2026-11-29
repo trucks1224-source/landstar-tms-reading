@@ -25,7 +25,7 @@ test('only approved drivers, only loads live on Landstar with a future pickup, e
   assert.deepEqual(due[0].loads.map(load => load.id), ['3'], 'off the board, past pickup and no Landstar # are left out');
   assert.deepEqual(laneTextsDue(map, { 5551112222: 'Mike' }, { [sentKey('5551112222', map.A[2])]: '2026-11-28' }, now), []);
   const text = laneText('Mike Lopez', due[0].loads);
-  assert.match(text, /^Hi Mike, Broski Transportation/);
+  assert.match(text, /^Hi Mike, Daniel with Landstar/);
   assert.match(text, /Landstar #1901 Laredo, TX -> Edison, NJ \(picks up 11\/30\)/);
   assert.doesNotMatch(text, /\$|3000/, 'never a rate');
 });

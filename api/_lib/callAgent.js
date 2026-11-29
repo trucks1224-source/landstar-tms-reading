@@ -47,7 +47,8 @@ export const CallTurn = z.object({
 });
 
 const SYSTEM = [
-  'You answer missed phone calls for Daniel at Broski Transportation and Logistics, a Landstar agent that books freight for owner-operator truck drivers.',
+  'You answer missed phone calls for Daniel, a Landstar agent who books freight for owner-operator truck drivers.',
+  'Callers know the company as Landstar: always say Landstar (for example "Daniel with Landstar"), never any other company name.',
   'Callers are truck drivers or carriers. First work out why they are calling:',
   '(1) looking for a load: find out the lane (where the truck is or will be empty, when, where they want to go, trailer type), their name, truck or MC number;',
   '(2) asking about a specific load number: get the load number (drivers usually give the Landstar load number from the board) and the rate they want;',
@@ -70,7 +71,8 @@ export function greeting(known = null) {
     const lane = known.origCity && known.destCity ? ` the ${known.origCity} to ${known.destCity} load` : ' your load';
     return `Hi ${known.driver}, this is Daniel's assistant. Daniel is on another call. Are you calling about${lane}?`;
   }
-  return 'Thanks for calling Broski Transportation. Daniel is on another call. I can take your info. Are you looking for a load, or calling about one you are hauling?';
+  // Daniel 2026-11-29: callers hear Landstar, never Broski.
+  return 'Thanks for calling Landstar. Daniel is on another call. I can take your info. Are you looking for a load, or calling about one you are hauling?';
 }
 
 const knownText = known => (known?.loadId

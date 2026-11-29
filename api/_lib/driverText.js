@@ -62,7 +62,7 @@ export function buildDriverText(lanes, customerOrdersMap) {
     const number = load.landstarLoadId && !load.landstarOffBoardAt ? `Landstar #${load.landstarLoadId} ` : '';
     return `${number}${title(load.origCity)}, ${load.origSt} -> ${title(load.destCity)}, ${load.destSt}${day ? ` (picks up ${day})` : ''}`;
   });
-  return `Broski Transportation: thanks for calling. Loads that fit your lane:\n${lines.join('\n')}\nCall or text this number to book.`;
+  return `Daniel with Landstar: thanks for calling. Loads that fit your lane:\n${lines.join('\n')}\nCall or text this number to book.`;
 }
 
 // The booked load a caller is hauling, found by their phone number on Daniel's booked loads

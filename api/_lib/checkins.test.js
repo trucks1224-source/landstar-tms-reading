@@ -20,7 +20,7 @@ test('drivers on the road today get one check-in text', () => {
 });
 
 test('the check-in text and urgent replies', () => {
-  assert.equal(checkinText(booked('24763776', { landstarLoadId: '191000777' })), 'Good morning Rodney, Broski Transportation here. Please reply with your location and ETA for Landstar #191000777 (Luckey -> Warren). Thank you!');
+  assert.equal(checkinText(booked('24763776', { landstarLoadId: '191000777' })), 'Good morning Rodney, Daniel with Landstar here. Please reply with your location and ETA for Landstar #191000777 (Luckey -> Warren). Thank you!');
   assert.equal(isUrgentText('broke down on I-40, waiting on tow'), true);
   assert.equal(isUrgentText('In Memphis, ETA 3pm'), false);
 });

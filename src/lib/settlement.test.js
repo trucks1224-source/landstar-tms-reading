@@ -145,7 +145,8 @@ test('matched to the TMS: paid, waiting with flags, booked loads on neither list
   assert.equal(demarcus.load.driver, 'Demarcus', 'found by the order # (bill of lading) and customer #');
   assert.equal(demarcus.flag, '', 'delivered yesterday: nothing to flag yet');
   assert.equal(check.waiting[0].flag, 'Paperwork in 10-07, still not paid');
-  assert.equal(check.waiting.find(line => line.code === 'HJK').flag, 'No paperwork, 36 days after delivery');
+  assert.equal(check.waiting.find(line => line.code === 'HJK'), undefined, 'HJK is on hold: left alone');
+  assert.equal(unpaidReport(settlement).byCode.HJK, undefined, 'and not shared');
   assert.deepEqual(check.missing.map(item => item.load.driver), ['Fred'], 'delivered 2 days before: not missing yet');
   const saved = applySettlement(map, check)['R X O 2429200 - VAN'];
   assert.deepEqual(saved[0].settlementPaid, { date: '2026-11-21', gross: 950, commissionRevenue: 611.34, code: 'ANQ' });

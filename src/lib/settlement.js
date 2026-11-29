@@ -11,6 +11,10 @@
 export const OWN_CODES = ['ANQ', 'QNX'];
 // Agents Daniel gets a share of: code -> share of that code's commission revenue.
 export const SHARE_OF_REVENUE = { SNB: 0.01 };
+// Agents on hold (Daniel 2026-11-28: "just leave them alone"): their trips are not shown or shared.
+// The settlements still keep them, so taking a code off this list brings them back.
+export const ON_HOLD_CODES = ['AHP', 'HJK', 'ANP'];
+const isOnHold = code => ON_HOLD_CODES.includes(String(code || '').toUpperCase());
 
 const num = text => Number(String(text || '').replace(/[$,]/g, '')) || 0;
 const fullYear = year => (String(year).length === 2 ? 2000 + Number(year) : Number(year));
@@ -132,7 +136,7 @@ export function checkSettlement(settlement, customerOrdersMap, rules = DANIEL_RU
   const { byBill, byOrder } = loadIndex(customerOrdersMap);
   const date = settlement?.date || '';
   const paid = (settlement?.paid || []).map(line => ({ ...line, ...(byBill.get(line.freightBill) || {}) }));
-  const waiting = (settlement?.unbilled || []).map(line => {
+  const waiting = (settlement?.unbilled || []).filter(line => !isOnHold(line.code)).map(line => {
     let found = byBill.get(line.freightBill);
     if (!found && line.billOfLading) {
       found = (byOrder.get(digits(line.billOfLading)) || []).find(item => item.customer.includes(line.billTo)) || null;
@@ -212,7 +216,7 @@ export function unpaidReport(settlements) {
   const dates = {};
   list.forEach((settlement, index) => {
     const paidLater = new Set(list.slice(0, index).flatMap(newer => (newer.paid || []).map(line => line.freightBill)));
-    for (const code of new Set((settlement.unbilled || []).map(line => line.code))) {
+    for (const code of new Set((settlement.unbilled || []).map(line => line.code).filter(code => !isOnHold(code)))) {
       if (byCode[code]) continue;
       byCode[code] = settlement.unbilled.filter(line => line.code === code && !paidLater.has(line.freightBill));
       dates[code] = settlement.date || '';

@@ -18,7 +18,7 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { getWorkPage, openBoard, showLoggedIn, checkFiles } = require('./rate-check');
+const { getWorkPage, openBoard, showLoggedIn, checkFiles, OWN_POSTING_CODES } = require('./rate-check');
 const { setStatus, setProgress } = require('./status-server');
 const { hotFirst } = require('./export-order');
 // Files uploaded since the bot started, and files still waiting in Downloads.
@@ -652,7 +652,9 @@ async function runOnce() {
 }
 
 async function runWatch() {
-  console.log('Landstar bot: ON (watch mode)');
+  // Which bot this is (Daniel 2026-11-30: an old copy kept skipping agent ATZ's own loads after he
+  // installed the new one). The version changes with every update; the codes are this bot's own.
+  console.log(`Landstar bot: ON (watch mode) - version 2026-11-30 - posting code ${OWN_POSTING_CODES.join(', ')} (never skips its own loads)`);
   console.log(`Watching for new exports in:\n  ${sourceFolder}`);
   console.log(dedicatedRates
     ? 'Posting only: waiting for the dedicated rate worker to prepare each export.'

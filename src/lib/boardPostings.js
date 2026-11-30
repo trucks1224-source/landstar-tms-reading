@@ -8,9 +8,30 @@
 // The snapshot is trusted only while fresh (the bot reads the board every 5 minutes).
 export const SNAPSHOT_FRESH_MS = 15 * 60 * 1000;
 
-// customerOrdersMap + snapshot { at, postings: { key: { loadId } } } -> { orders, onBoard, changed }.
+// The rate the load is posted at on Landstar (Daniel 2026-11-30: "make the TMS show the rate
+// that's posted on Landstar"): a bot raise at upload or by the rate watcher changes the posting,
+// so the TMS takes the board's rate. It counts as a set rate ('user-entered', like a bot raise in
+// botResults.js applyRateRaise): a re-export posts exactly this rate. A higher board rate shows
+// the ⬆ raised note with the TMS rate it replaced.
+function withPostedRate(load, revenue, loadId, at) {
+  const posted = Math.round(Number(revenue) * 100) / 100;
+  const current = Number(String(load.rateInput ?? '').replace(/[$,]/g, ''));
+  if (!(posted > 0) || Math.abs(posted - (current || 0)) < 0.01) return load;
+  return {
+    ...load,
+    rateInput: String(posted),
+    rateSource: 'user-entered',
+    ...(current > 0 && posted > current
+      ? { rateRaise: { from: current, to: posted, competitor: '', competitorRate: 0, landstarLoadId: loadId, at } }
+      : {})
+  };
+}
+
+// customerOrdersMap + snapshot { at, postings: { key: { loadId, revenue } } } -> { orders, onBoard, changed }.
 // keyOf(load) gives the posting key of a load's export ('' when it was never exported).
-export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Date.now()) {
+// skip(customer): accounts this board copy does not cover (Daniel's board copy has only his own
+// codes, so it leaves Ivan's shared SNB account alone).
+export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Date.now(), { skip = () => false } = {}) {
   const at = Number(snapshot?.at) || 0;
   const postings = snapshot?.postings && typeof snapshot.postings === 'object' ? snapshot.postings : null;
   if (!postings || !at || now - at > SNAPSHOT_FRESH_MS) return { orders: customerOrdersMap, onBoard: 0, changed: 0 };
@@ -18,6 +39,7 @@ export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Dat
   let changed = 0;
   const orders = {};
   for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+    if (skip(customer)) { orders[customer] = loads; continue; }
     let customerChanged = false;
     const next = (loads || []).map(load => {
       const key = load?.landstarPosting ? keyOf(load) : '';
@@ -26,10 +48,11 @@ export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Dat
       if (live) {
         onBoard += 1;
         const loadId = String(live.loadId || '');
-        if (load.landstarLoadId === loadId && !load.landstarOffBoardAt) return load;
+        const priced = withPostedRate(load, live.revenue, loadId, at);
+        if (load.landstarLoadId === loadId && !load.landstarOffBoardAt && priced === load) return load;
         customerChanged = true;
         changed += 1;
-        const { landstarOffBoardAt, ...rest } = load;
+        const { landstarOffBoardAt, ...rest } = priced;
         return { ...rest, landstarLoadId: loadId, landstarConfirmedAt: load.landstarConfirmedAt || new Date(at).toISOString() };
       }
       // Exported before this board read and not on the board now: not posted any more.

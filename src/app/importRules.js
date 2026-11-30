@@ -421,7 +421,32 @@ function assignImportedLoadIdentity(importedLoad, existingLoads, stagedLoads) {
 
 const isDatRateSource = source => /^dat/i.test(String(source || ''));
 
+// An import takes a minute or two (DAT rates, Google miles) and merges with the loads as they were
+// when it started. Anything typed on a load meanwhile (Daniel 2026-11-30: "when I put an offer
+// it's deleting the driver's information") is put back: driver details and the offer, and an
+// OFFER or BOOKED status the import would turn back to OPEN.
+const WORKED_FIELDS = ['driver', 'driverPhone', 'truck', 'trailer', 'pickupEta', 'emptyLocation', 'offer', 'carrierName', 'carrierMc', 'capacityType'];
+function keepNewerDriverInfo(finalLoads, currentLoads) {
+  const current = new Map((currentLoads || []).map(load => [String(load?.id), load]));
+  return (finalLoads || []).map(load => {
+    const now = current.get(String(load?.id));
+    if (!now || now === load) return load;
+    let next = load;
+    for (const field of WORKED_FIELDS) {
+      const value = now[field];
+      const filled = value && (typeof value === 'object' || String(value).trim());
+      if (filled && JSON.stringify(value) !== JSON.stringify(load[field])) next = { ...next, [field]: value };
+    }
+    const status = String(now.status || '').toUpperCase();
+    if (['OFFER', 'BOOKED'].includes(status) && String(next.status || '').toUpperCase() !== status) {
+      next = { ...next, status: now.status, tag: now.tag || now.status, ...(now.bookedAt ? { bookedAt: now.bookedAt } : {}) };
+    }
+    return next;
+  });
+}
+
 export {
+  keepNewerDriverInfo,
   exportedLoadRetentionMs,
   isLoadBeingWorked,
   findDroppedPostings,

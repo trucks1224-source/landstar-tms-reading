@@ -33,3 +33,21 @@ test('a load back on the board loses its off-board mark; a stale snapshot is ign
   assert.equal(back.orders.A[0].landstarLoadId, '9');
   assert.equal(applyBoardSnapshot(map, { at: now - 20 * 60000, postings: {} }, keyOf, now).orders, map, 'older than 15 minutes: not trusted');
 });
+
+test('the TMS takes the rate the load is posted at on Landstar', () => {
+  const now = Date.parse('2026-11-30T18:30:00Z');
+  const keyOf = load => `${load.landstarPosting.originZip}|${load.landstarPosting.destZip}`;
+  const load = { id: '24721788', status: 'OPEN', rateInput: '1762', rateSource: 'dat-api', landstarPosting: { originZip: '57301', destZip: '60134' }, landstarExportedAt: '2026-11-30T12:21:25Z' };
+  const map = { 'R X O 2429200 - ATZ': [load], 'R X O 2429200 - SNB': [{ ...load, id: 'snb' }] };
+  const snapshot = { at: now - 60000, postings: { '57301|60134': { loadId: '191000001', revenue: 1900 } } };
+  const { orders } = applyBoardSnapshot(map, snapshot, keyOf, now, { skip: customer => /SNB$/.test(customer) });
+  const updated = orders['R X O 2429200 - ATZ'][0];
+  assert.equal(updated.rateInput, '1900');
+  assert.equal(updated.rateSource, 'user-entered', 'a re-export posts exactly this rate');
+  assert.deepEqual([updated.rateRaise.from, updated.rateRaise.to], [1762, 1900], 'the raise note shows what it replaced');
+  assert.equal(updated.landstarLoadId, '191000001');
+  assert.equal(orders['R X O 2429200 - SNB'], map['R X O 2429200 - SNB'], 'a skipped account is left alone');
+  assert.equal(applyBoardSnapshot(orders, snapshot, keyOf, now).changed, 1, 'only the SNB copy (not skipped now) changes the second time');
+  const same = applyBoardSnapshot({ a: [{ ...updated }] }, snapshot, keyOf, now);
+  assert.equal(same.changed, 0, 'nothing changes when the rates already match');
+});

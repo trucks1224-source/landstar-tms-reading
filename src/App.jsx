@@ -124,6 +124,7 @@ import {
   createLaneDayKey,
   getImportedLoadKey,
   replaceImportedCustomerLoads,
+  keepNewerDriverInfo,
   isNewDayForExistingLoad,
   toAlphabeticalSuffix,
   getBaseLoadId,
@@ -3181,9 +3182,12 @@ export default function App({ sharing = null, userId = null } = {}) {
       const existingOrders = customerOrdersMap[selectedBroker] || [];
       const replacement = replaceImportedCustomerLoads(selectedBroker, loads, existingOrders);
       queueDroppedPostings(replacement, existingOrders);
-      const nextOrders = { ...customerOrdersMap, [selectedBroker]: replacement.loads };
+      // From the current accounts, not the copy from when this import started (2026-11-30: lists
+      // imported side by side erased each other).
+      const keptLoads = keepNewerDriverInfo(replacement.loads, (paramountLatest.map || {})[selectedBroker]);
+      const nextOrders = { ...(paramountLatest.map || customerOrdersMap), [selectedBroker]: keptLoads };
       const saved = persistAppData(brokers, nextOrders);
-      setCustomerOrdersMap(nextOrders);
+      setCustomerOrdersMap(prev => ({ ...prev, [selectedBroker]: keepNewerDriverInfo(replacement.loads, prev[selectedBroker]) }));
       setSelectedIds(getImportedLoadSelection(selectedBroker, replacement.processedLoads));
       showImportedList();
       setFilter('OPEN');
@@ -3703,9 +3707,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       const replacement = replaceImportedCustomerLoads(selectedBroker, payerLoads, existingOrders);
       queueDroppedPostings(replacement, existingOrders);
       const finalLoads = replacement ? replacement.loads : mergedFinalLoads;
-      const nextOrders = { ...customerOrdersMap, [selectedBroker]: finalLoads };
+      const nextOrders = { ...(paramountLatest.map || customerOrdersMap), [selectedBroker]: keepNewerDriverInfo(finalLoads, (paramountLatest.map || {})[selectedBroker]) };
       const saved = persistAppData(brokers, nextOrders);
-      setCustomerOrdersMap(nextOrders);
+      setCustomerOrdersMap(prev => ({ ...prev, [selectedBroker]: keepNewerDriverInfo(finalLoads, prev[selectedBroker]) }));
       setSelectedOrder(finalLoads.find(load => load.id === resolvedLoads[0].id) || finalLoads[0]);
       setSelectedIds(getImportedLoadSelection(selectedBroker, replacement?.processedLoads || resolvedLoads));
       showImportedList();
@@ -4010,9 +4014,9 @@ export default function App({ sharing = null, userId = null } = {}) {
           }
         }
         if (!importedRows.length && snbOrders) {
-          const nextOrders = { ...customerOrdersMap, [snbAccount]: snbOrders };
+          const nextOrders = { ...(paramountLatest.map || customerOrdersMap), [snbAccount]: snbOrders };
           persistAppData(brokers, nextOrders);
-          setCustomerOrdersMap(nextOrders);
+          setCustomerOrdersMap(prev => ({ ...prev, [snbAccount]: snbOrders }));
           notify(`📂 Big list: every load was for ${snbAccount} (outside Texas, ${BIG_LIST_MILES} miles or less). Added there: ${sentToSnb}.`);
           return true;
         }
@@ -4079,9 +4083,14 @@ export default function App({ sharing = null, userId = null } = {}) {
         let finalLoads = replacement ? replacement.loads : mergedFinalLoads;
         // Ivan's "lowes" and "$$" lists replace only their own loads in SNB (src/lib/snbLists.js).
         if (options.snbList && accountKey(selectedBroker) === SNB_ACCOUNT_KEY) finalLoads = applySnbList(finalLoads, importedRows, options.snbList);
-        const nextOrders = { ...customerOrdersMap, [selectedBroker]: finalLoads, ...(snbOrders ? { [snbAccount]: snbOrders } : {}) };
+        // From the current accounts, not the copy from when this import started (Daniel
+        // 2026-11-30: chat lists come 6-7 at a time and import side by side; each one that
+        // finished put the other accounts back to their older lists).
+        const imported = { [selectedBroker]: finalLoads, ...(snbOrders ? { [snbAccount]: snbOrders } : {}) };
+        const keepWorked = map => Object.fromEntries(Object.entries(imported).map(([account, loads]) => [account, keepNewerDriverInfo(loads, map?.[account])]));
+        const nextOrders = { ...(paramountLatest.map || customerOrdersMap), ...keepWorked(paramountLatest.map) };
         const saved = persistAppData(brokers, nextOrders);
-        setCustomerOrdersMap(nextOrders);
+        setCustomerOrdersMap(prev => ({ ...prev, ...keepWorked(prev) }));
         setSelectedOrder(finalLoads.find(load => load.id === resolvedImportedLoads[0].id) || finalLoads[0]);
         setSelectedIds(getImportedLoadSelection(selectedBroker, replacement?.processedLoads || resolvedImportedLoads));
         showImportedList();
@@ -5746,15 +5755,18 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     // What is live on Landstar (bot/board-snapshot.js): posted = on the board now, with its Landstar #.
     let boardSnapshotAt = 0;
+    // Also on the website (Daniel 2026-11-30): teammates use the website, and the board copy from
+    // their own bot is how their TMS learns the Landstar # and posted rate of each load.
     const syncBoardPostings = async () => {
-      if (!canStartBotHere()) return;
       try {
         const response = await fetch('http://127.0.0.1:47615/board-postings', { signal: AbortSignal.timeout(15000) });
         if (!response.ok) return;
         const snapshot = await response.json();
         if (!snapshot?.at || snapshot.at === boardSnapshotAt) return;
         boardSnapshotAt = snapshot.at;
-        setCustomerOrdersMap(prev => applyBoardSnapshot(prev, snapshot, load => landstarPostingKey(load.landstarPosting)).orders);
+        // Daniel's own board copy has only his codes: it never touches Ivan's shared SNB account.
+        const skip = customer => isTmsOwner(userId) && accountKey(customer) === SNB_ACCOUNT_KEY;
+        setCustomerOrdersMap(prev => applyBoardSnapshot(prev, snapshot, load => landstarPostingKey(load.landstarPosting), Date.now(), { skip }).orders);
       } catch {
         // The bot is not answering: try again next time.
       }
@@ -7061,9 +7073,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       say(`No loads could be exported.\n\n${problems.join('\n\n')}`);
       if (exportErrorsById.size) {
-        const withErrors = { ...customerOrdersMap, [selectedBroker]: withExportErrors(orders) };
+        const withErrors = { ...(paramountLatest.map || customerOrdersMap), [selectedBroker]: withExportErrors(orders) };
         persistAppData(brokers, withErrors);
-        setCustomerOrdersMap(withErrors);
+        setCustomerOrdersMap(prev => ({ ...prev, [selectedBroker]: withExportErrors(orders) }));
       }
       return;
     }

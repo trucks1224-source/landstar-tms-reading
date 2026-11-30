@@ -716,6 +716,9 @@ async function watchSession(context, isStopping) {
   const failures = new Map();
   let lastActivity = Date.now();
   let dedupeDueAt = 0; // set after an upload; checked once no exports are waiting
+  // Board copy for the TMS (posted count, Landstar #, posted rate) when no removal bot makes it:
+  // teammates run only this bot (Daniel 2026-11-30: "make the TMS show the rate that's posted").
+  let boardSnapshotDueAt = Date.now() + 60 * 1000;
   let hazmatDueAt = Date.now() + 2 * 60 * 1000; // first hazmat rate check shortly after start
   let trackingDueAt = Date.now() + 60 * 1000; // first Clarity check a minute after start
   let cleanupDueAt = Date.now() + 5 * 60 * 1000; // old uploaded exports deleted every 6 hours
@@ -871,6 +874,22 @@ async function watchSession(context, isStopping) {
       hazmatDueAt = Date.now() + HAZMAT_CHECK_MS;
       console.log(`\n[${timeNow()}] Checking hazmat rates against the board...`);
       await hazmatSafely(context, line => console.log(line));
+      if (closed) break;
+      try {
+        await openBulkPostings(context, page, { waitForever: true });
+        setStatus('logged-in', 'Watching for exports');
+      } catch (err) {
+        if (!closed) console.error(`[${timeNow()}] Could not return to Bulk Postings: ${err.message}`);
+      }
+      lastActivity = Date.now();
+    } else if (!removalActive() && Date.now() >= boardSnapshotDueAt) {
+      const { BOARD_SNAPSHOT_MS, takeBoardSnapshot } = require('./board-snapshot');
+      boardSnapshotDueAt = Date.now() + BOARD_SNAPSHOT_MS;
+      try {
+        await takeBoardSnapshot(context, line => console.log(line));
+      } catch (err) {
+        console.error(`[${timeNow()}] Board snapshot failed: ${err.message}`);
+      }
       if (closed) break;
       try {
         await openBulkPostings(context, page, { waitForever: true });

@@ -237,6 +237,13 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
       value !== undefined && value !== null && String(value).trim() !== ''
     ));
     const merged = { ...existing, ...populatedFields, status: 'OPEN', tag: 'OPEN' };
+    // Back on the customer's list after it was taken off Landstar only because it dropped off an
+    // earlier list (Daniel 2026-11-30: 142 RXO loads stayed off the board while still on the
+    // lists): it is a live load again, so it posts again. A load marked Covered stays removed.
+    if (existing?.landstarRemoval && !existing.landstarRemoval.reason) {
+      ['landstarRemoval', 'landstarExportedAt', 'landstarPosting', 'landstarConfirmedAt', 'landstarLoadId', 'landstarOffBoardAt', 'landstarError']
+        .forEach(field => { delete merged[field]; });
+    }
     if (existing) {
       ['rateInput', 'rateSource', 'carrier', 'driver', 'driverPhone', 'truck', 'trailer', 'pickupEta', 'emptyLocation', 'notes', 'landstarComment', 'needsCapacity', 'commodity'].forEach(field => {
         if (String(existing[field] || '').trim()) merged[field] = existing[field];

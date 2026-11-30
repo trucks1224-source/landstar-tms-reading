@@ -36,6 +36,10 @@ const chatImportOnlyAccounts = new Set(['R X O 2429200 - ATZ V'].map(name => nam
 
 // Daniel's own RXO chat accounts (exported by him, by hand or automatically): a teammate's TMS
 // never exports them, even when shared.
+// RXO VAN (R X O 2429200 - VAN = ATZ V): the one list with Mass unpost / Resume (Daniel 2026-11-30).
+function isRxoVanAccount(customer) {
+  return chatImportOnlyAccounts.has(accountKey(normalizeCustomerName(customer)));
+}
 function isDanielsChatAccount(customer) {
   return chatAutoExportAccounts.has(accountKey(normalizeCustomerName(customer)));
 }
@@ -122,6 +126,7 @@ export {
   chatAutoExportAccounts,
   isChatAutoExportAccount,
   isDanielsChatAccount,
+  isRxoVanAccount,
   RXO_AUTO_EXPORT_STOPPED,
   SNB_CHAT_ACCOUNT,
   getSnbChatSheetAccount,

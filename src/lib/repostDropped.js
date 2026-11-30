@@ -34,13 +34,17 @@ export function repostCandidates(customerOrdersMap, { mayRepost = () => true, no
 
 // What Landstar said -> the loads to export again (per account), the ones booked on Landstar, and
 // every asked-about load stamped repostCheckedAt. results: { landstarLoadId: { verdict, status } }.
-export function applyRepostResults(customerOrdersMap, results, now = Date.now()) {
+// mayRepost(customer): accounts whose loads may be acted on (Daniel 2026-11-30: one Landstar # can
+// sit on the same RXO load in Daniel's list and in Ivan's shared SNB list; the answer about Daniel's
+// posting re-exported Ivan's SNB copies under ANQ). Other accounts are left exactly as they are.
+export function applyRepostResults(customerOrdersMap, results, now = Date.now(), { mayRepost = () => true } = {}) {
   const toExport = {};
   const booked = [];
   let changed = false;
   const stamp = new Date(now).toISOString();
   const orders = {};
   for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+    if (!mayRepost(customer)) { orders[customer] = loads; continue; }
     let customerChanged = false;
     orders[customer] = (loads || []).map(load => {
       const result = load?.landstarOffBoardAt && results?.[String(load.landstarLoadId || '')];

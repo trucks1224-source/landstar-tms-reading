@@ -11,7 +11,8 @@ const clean = value => String(value ?? '').trim();
 // Which watched chat gets offers for this customer ('' = none: no chat for that customer).
 export function offerChatKind(customer) {
   const name = clean(customer).toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (/^RXO/.test(name) && !/SNB$/.test(name)) return 'rxo';
+  // SNB (Ivan's account) too since 2026-11-30: his offers go out from Daniel's chat (relayed).
+  if (/^RXO/.test(name)) return 'rxo';
   if (/^PARA/.test(name)) return 'para';
   return '';
 }

@@ -28,3 +28,16 @@ test('canceled or expired: exported again; booked on Landstar: flagged, never re
   assert.ok(orders['Para 1522166 - HAZ'][2].repostCheckedAt, 'unclear: only stamped as asked');
   assert.deepEqual(applyRepostResults(orders, results, now).toExport, {}, 'the same answer is not used twice');
 });
+
+test('an answer about a shared Landstar # never touches an account that may not repost (SNB)', () => {
+  const now = Date.parse('2026-11-30T16:00:00Z');
+  const load = id => ({ id, status: 'OPEN', landstarLoadId: '191000001', landstarOffBoardAt: '2026-11-30T15:00:00Z', landstarExportedAt: '2026-11-30T12:00:00Z' });
+  const map = { 'R X O 2429200 - REEFER': [load('A')], 'R X O 2429200 - SNB': [load('B')] };
+  const results = { 191000001: { verdict: 'repost', at: now - 1000 } };
+  const mayRepost = customer => !/SNB$/.test(customer);
+  const { orders, toExport } = applyRepostResults(map, results, now, { mayRepost });
+  assert.deepEqual(toExport, { 'R X O 2429200 - REEFER': ['A'] });
+  assert.equal(orders['R X O 2429200 - SNB'], map['R X O 2429200 - SNB'], 'SNB left exactly as it was');
+  const bookedAnswer = applyRepostResults(map, { 191000001: { verdict: 'booked', at: now - 1000 } }, now, { mayRepost });
+  assert.equal(bookedAnswer.orders['R X O 2429200 - SNB'][0].status, 'OPEN', 'not marked booked');
+});

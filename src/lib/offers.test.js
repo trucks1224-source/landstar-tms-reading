@@ -5,7 +5,7 @@ import { offerChatKind, offerRate, buildOfferMessage, postedRate, driverFromCall
 test('offers go to the customer\'s chat', () => {
   assert.equal(offerChatKind('R X O 2429200 - REEFER'), 'rxo');
   assert.equal(offerChatKind('R X O 2429200 - VAN'), 'rxo');
-  assert.equal(offerChatKind('R X O 2429200 - SNB'), '', "Ivan's account: not from Daniel's chat");
+  assert.equal(offerChatKind('R X O 2429200 - SNB'), 'rxo', "Ivan's offers go to LANDJA18 through Daniel's computer");
   assert.equal(offerChatKind('Para 1522166 - HAZ'), 'para');
   assert.equal(offerChatKind('CH 593772- ATZ H'), '', 'no chat for CH');
 });

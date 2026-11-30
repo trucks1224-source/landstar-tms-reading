@@ -9,7 +9,7 @@ import React, { useState } from 'react';
 import { DEFAULT_OFFER_MARGIN, offerChatKind, offerRate, buildOfferMessage, postedRate } from '../lib/offers.js';
 
 const chatNames = { rxo: 'LANDJA18 (RXO)', para: 'the Para group' };
-const stateText = { queued: 'waiting for the chat bot', sent: 'sent', check: 'sent, check the chat', failed: 'not sent' };
+const stateText = { relay: "waiting for Daniel's computer", queued: 'waiting for the chat bot', sent: 'sent', check: 'sent, check the chat', failed: 'not sent' };
 
 // prefillRate: from 📞 Calls -> Change before sending (the driver's rate from the call); the offer
 // opens with it filled in, and nothing is sent until Daniel taps Send.

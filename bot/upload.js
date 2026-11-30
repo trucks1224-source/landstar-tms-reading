@@ -401,6 +401,7 @@ const timeNow = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', 
 
 // Opens Bulk Postings and makes sure we're signed in. In watch mode it waits as
 // long as it takes for you to log in; otherwise it gives up after 5 minutes.
+const PORTAL_PAGE_WAIT_MS = 5 * 60 * 1000;
 async function openBulkPostings(context, page, { waitForever = false } = {}) {
   await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
   const uploadBtn = uploadSpreadsheetButton(page);
@@ -415,6 +416,7 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
     let asked = false;
     let unauthorizedTries = 0;
     let callbackSince = 0;
+    let portalSince = 0;
     for (;;) {
       if (context.pages().length === 0) throw new Error('The bot window was closed.');
       // "Logging you in... should disappear in a few seconds" (signin-callback) that never finishes.
@@ -433,6 +435,7 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
         continue;
       }
       if (onPortal()) {
+        portalSince = portalSince || Date.now();
         setStatus('logged-in', 'Opening Bulk Postings');
         if (!/bulk-postings/i.test(page.url())) {
           await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
@@ -450,6 +453,10 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
         break;
       } catch (err) {
         if (!waitForever && Date.now() > giveUpAt) throw err;
+        // Signed in but Landstar's page never shows the upload button (2026-11-30: Landstar's
+        // servers timed out all morning and Ivan's bot waited here for hours, so his booked loads
+        // were never assigned). Waiting forever is only for a login; give up and try next round.
+        if (portalSince && Date.now() - portalSince > PORTAL_PAGE_WAIT_MS) throw new Error('Landstar\'s Bulk Postings page did not load in 5 minutes (Landstar may be down); trying again shortly.');
       }
     }
   }
@@ -696,8 +703,14 @@ async function watchSession(context, isStopping) {
   const page = await getWorkPage(context);
   // Sign in up front so the TMS light is green before the first export.
   if (runRateCheck && !dedicatedRates) await openBoard(context);
-  await openBulkPostings(context, page, { waitForever: true });
-  setStatus('logged-in', 'Watching for exports');
+  try {
+    await openBulkPostings(context, page, { waitForever: true });
+    setStatus('logged-in', 'Watching for exports');
+  } catch (error) {
+    if (context.pages().length === 0) throw error;
+    // Landstar's page did not load: start watching anyway (assignments, removals) and retry it later.
+    console.error(`  ! ${error.message}`);
+  }
   console.log(`[${timeNow()}] Logged in. Waiting for exports...`);
 
   const failures = new Map();

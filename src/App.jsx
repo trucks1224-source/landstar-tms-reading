@@ -314,6 +314,7 @@ import {
   chatAutoExportAccounts,
   isChatAutoExportAccount,
   isDanielsChatAccount,
+  isRxoVanAccount,
   RXO_AUTO_EXPORT_STOPPED,
   SNB_CHAT_ACCOUNT,
   getSnbChatSheetAccount,
@@ -1507,7 +1508,10 @@ function getUserProfile() {
       // A teammate's own pay rules for their settlements: { own: [codes], shares: { code: percent } }.
       ...(saved.settlementRules && typeof saved.settlementRules === 'object' ? { settlementRules: saved.settlementRules } : {}),
       // Stop / Resume RXO was forgotten on every reload before (2026-11-28).
-      ...(typeof saved.rxoPostingStopped === 'boolean' ? { rxoPostingStopped: saved.rxoPostingStopped } : {})
+      ...(typeof saved.rxoPostingStopped === 'boolean' ? { rxoPostingStopped: saved.rxoPostingStopped } : {}),
+      // Accounts whose posting is paused (Daniel 2026-11-30: "remove all my RXO van loads off
+      // Landstar for right now"): they never export or repost by themselves until resumed.
+      pausedPostingAccounts: Array.isArray(saved.pausedPostingAccounts) ? saved.pausedPostingAccounts.map(String) : []
     };
   } catch (error) {
     console.error('Could not load My Settings:', error);
@@ -2058,7 +2062,10 @@ async function checkBeforePodRequest(load, tracking, readPaperwork = callParamou
 
 // ---------- Notices (instead of alert() pop-ups) ----------
 const NOTICE_INFO_MS = 45 * 1000;
-const UNDO_OFFER_MS = 10 * 60 * 1000;
+// Daniel 2026-11-30: "I don't always want to be clicking out all these alerts": problem notices
+// and Undo offers clear themselves too (the red ACT NOW / CHECK banners stay until fixed).
+const NOTICE_WARN_MS = 3 * 60 * 1000;
+const UNDO_OFFER_MS = 2 * 60 * 1000;
 // A message about something that went wrong or needs input stays until closed (warn); news
 // and confirmations clear themselves (info).
 function noticeLevel(message) {
@@ -4924,7 +4931,9 @@ export default function App({ sharing = null, userId = null } = {}) {
   // until closed (✕). action = { label, run } draws a button (↩ Undo).
   const pushNotice = (text, level = 'warn', action = null) => {
     // Plain news is not shown (Daniel 2026-11-27: no corner notices); problems and Undo are.
-    if (level === 'info') return;
+    // What the bots did by themselves ('auto') is not shown either (Daniel 2026-11-30: "Only show
+    // me alerts if there's any issues").
+    if (level === 'info' || level === 'auto') return;
     const id = `${Date.now()}-${Math.random()}`;
     // 'auto': what the bots did by themselves (chat list imported, auto-export), shown so you
     // can tell it happened (Daniel 2026-11-27: "I can't tell"); clears itself.
@@ -4932,7 +4941,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       ...current.filter(item => item.text !== text),
       { id, text, level, action, at: new Date().toISOString() }
     ].slice(-6));
-    const clearAfter = level === 'info' || level === 'auto' ? NOTICE_INFO_MS : level === 'undo' ? UNDO_OFFER_MS : 0;
+    const clearAfter = level === 'info' || level === 'auto' ? NOTICE_INFO_MS : level === 'undo' ? UNDO_OFFER_MS : NOTICE_WARN_MS;
     if (clearAfter) setTimeout(() => setNotices(current => current.filter(item => item.id !== id)), clearAfter);
   };
   // Every message that used to be an notify() pop-up (Daniel 2026-11-27: "fewer pop-ups"): a
@@ -4958,6 +4967,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       return;
     }
     for (const change of findBigListChanges(previous, customerOrdersMap)) {
+      // Lists the chat bot replaces (RXO accounts, Ivan's SNB): a big change there is the normal new
+      // list, not a mistake to undo, so no notice (Daniel 2026-11-30: only alerts for issues).
+      if (isDanielsChatAccount(change.customer) || accountKey(change.customer) === SNB_ACCOUNT_KEY) continue;
       pushNotice(`↩ ${describeListChange(change)}`, 'undo', { label: 'Undo', run: () => undoListChange(change) });
     }
   }, [customerOrdersMap]);
@@ -5091,6 +5103,27 @@ export default function App({ sharing = null, userId = null } = {}) {
   // src/lib/rxoPosting.js). Until it is saved once, the code default applies.
   const rxoPostingStopped = profile.rxoPostingStopped ?? RXO_AUTO_EXPORT_STOPPED;
   rxoPostingLatest.stopped = rxoPostingStopped;
+  const pausedPostingAccounts = profile.pausedPostingAccounts || [];
+  rxoPostingLatest.paused = pausedPostingAccounts;
+  const savePausedPostingAccounts = list => {
+    const nextProfile = { ...profile, pausedPostingAccounts: [...new Set(list)] };
+    try {
+      if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+    } catch (error) {
+      console.error('Could not save paused posting:', error);
+    }
+  };
+  // ▶ Resume (Daniel 2026-11-30: mass unpost and resume are for RXO VAN only): the account posts
+  // again; its open loads export now if he says so (otherwise he exports them himself).
+  const resumePostingAccount = account => {
+    const open = (customerOrdersMap[account] || []).filter(load => String(load?.status || '').toUpperCase() === 'OPEN').length;
+    savePausedPostingAccounts(pausedPostingAccounts.filter(name => name !== account));
+    if (open && window.confirm(`${account} can post again.\n\nExport its ${open} open load(s) to Landstar now?\n(Cancel: nothing exports now; export them yourself later.)`)) {
+      setCustomerOrdersMap(prev => clearPostedMarks(prev, name => name === account).orders);
+      setFilter('OPEN');
+      queueAutoExport(account, { force: true });
+    }
+  };
   const saveRxoPostingStopped = stopped => {
     const nextProfile = { ...profile, rxoPostingStopped: stopped };
     try {
@@ -5104,6 +5137,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (ids?.length) autoExportIds.set(account, [...new Set([...(autoExportIds.get(account) || []), ...ids.map(String)])]);
     // RXO posting stopped by Daniel: lists import, nothing exports (force: Resume RXO).
     if (!force && rxoPostingStopped && isDanielsChatAccount(account)) return;
+    // Posting paused for this account: nothing exports by itself (reposts included).
+    if (!force && pausedPostingAccounts.includes(account)) return;
     if (!autoExportQueue.includes(account)) autoExportQueue.push(account);
     setAutoExportFor(current => current || autoExportQueue[0]);
   };
@@ -5278,12 +5313,20 @@ export default function App({ sharing = null, userId = null } = {}) {
     // From the phone (TMS website, Daniel): the message waits in team_data 'chatOutbox' and his
     // computer hands it to the chat bot within 30 seconds (bot/phone-control.js).
     const viaPhone = !local && Boolean(supabase) && isTmsOwner(userId);
-    const sendState = offer.kind && (local || viaPhone) ? 'queued' : 'saved';
+    // A teammate (Ivan, SNB; Daniel 2026-11-30: "when he sends an offer it is not sending to the
+    // chat"): the chat bot runs on Daniel's computer, so the offer waits on the shared load as
+    // 'relay' and Daniel's TMS hands it to his chat bot (relayOffers below).
+    const teammate = Boolean(userId) && !isTmsOwner(userId);
+    const sendState = !offer.kind ? 'saved' : teammate ? 'relay' : (local || viaPhone) ? 'queued' : 'saved';
     patchParamountLoad(customer, load.id, current => ({
       ...current, status: 'OFFER', tag: 'OFFER',
-      offer: { driverRate: offer.driverRate, margin: offer.margin, rate: offer.rate, eta: offer.eta, notes: offer.notes, at, key, sendState }
+      offer: { driverRate: offer.driverRate, margin: offer.margin, rate: offer.rate, eta: offer.eta, notes: offer.notes, at, key, sendState, ...(teammate ? { kind: offer.kind, text: offer.text } : {}) }
     }));
     if (!offer.kind) { pushNotice(`💬 Offer saved on load ${load.id} ($${offer.rate}); ${customer} has no watched chat.`, 'info'); return; }
+    if (teammate) {
+      pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) saved; Daniel's computer posts it in the chat within a minute.`, 'auto');
+      return;
+    }
     if (viaPhone) {
       try {
         const { data } = await supabase.from('team_data').select('value').eq('key', 'chatOutbox').maybeSingle();
@@ -5652,9 +5695,13 @@ export default function App({ sharing = null, userId = null } = {}) {
       try {
         const status = await fetch(BOT_STATUS_URL, { cache: 'no-store', signal: AbortSignal.timeout(10000) }).then(r => r.json());
         const results = status?.repostResults || {};
-        const applied = applyRepostResults(paramountLatest.map || {}, results);
+        // Only accounts that may repost: never Ivan's SNB, a paused account or stopped RXO, even when
+        // one of their loads shares a Landstar # with a load that may (2026-11-30).
+        const mayRepost = customer => accountKey(customer) !== SNB_ACCOUNT_KEY && !(rxoPostingLatest.stopped && isDanielsChatAccount(customer))
+          && !(rxoPostingLatest.paused || []).includes(customer);
+        const applied = applyRepostResults(paramountLatest.map || {}, results, Date.now(), { mayRepost });
         if (applied.orders !== paramountLatest.map) {
-          setCustomerOrdersMap(prev => applyRepostResults(prev, results).orders);
+          setCustomerOrdersMap(prev => applyRepostResults(prev, results, Date.now(), { mayRepost }).orders);
           for (const item of applied.booked) {
             pushNotice(`✅ Load ${item.id} (${item.customer}) was booked on Landstar (Landstar #${item.landstarLoadId}${item.freightBill ? `, FB ${item.freightBill}` : ''}): marked BOOKED. Add the truck and driver.`, 'auto');
           }
@@ -5665,7 +5712,6 @@ export default function App({ sharing = null, userId = null } = {}) {
         }
         if (Date.now() - repostAskedAt < 2 * 60 * 1000) return;
         repostAskedAt = Date.now();
-        const mayRepost = customer => accountKey(customer) !== SNB_ACCOUNT_KEY && !(rxoPostingLatest.stopped && isDanielsChatAccount(customer));
         const loads = repostCandidates(paramountLatest.map || {}, { mayRepost }).filter(item => !results[item.landstarLoadId]);
         if (loads.length) {
           await fetch('http://127.0.0.1:47615/repost-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ loads }), signal: AbortSignal.timeout(10000) });
@@ -6485,6 +6531,20 @@ export default function App({ sharing = null, userId = null } = {}) {
   // the Landstar board, hand-posted too (protected loads stay); waiting RXO exports are set aside.
   // The removal bot does it (bot/mass-unpost.js) and the result shows as a notice.
   const [massUnpostBusy, setMassUnpostBusy] = useState(false);
+  // 🧹 Mass unpost VAN (Daniel 2026-11-30: "that is the only list I'm gonna be able to mass unpost
+  // and resume, only for the RXO van loads"): every posted load of the VAN account goes to the
+  // removal queue (the bot matches each by its posting details and takes it down), VAN is paused so
+  // nothing exports or reposts by itself, and the loads lose their posted marks.
+  const handleMassUnpostAccount = account => {
+    const posted = (customerOrdersMap[account] || []).filter(load => load?.landstarPosting?.originZip && String(load.status || '').toUpperCase() !== 'BOOKED');
+    if (!window.confirm(`Take all ${posted.length} posted ${account} load(s) off the Landstar board?\n\n${account} is paused: its loads do not export or repost by themselves until you press Resume. Other RXO lists keep posting. This cannot be undone.`)) return;
+    savePausedPostingAccounts([...pausedPostingAccounts, account]);
+    addToUnpostQueue(posted.map(load => ({ customer: account, loadId: String(load.id), posting: load.landstarPosting })));
+    void sendUnpostQueueToBot();
+    setCustomerOrdersMap(prev => clearPostedMarks(prev, name => name === account).orders);
+    pushNotice(`🧹 ${posted.length} ${account} load(s) are being taken off Landstar; posting is paused until you press Resume.`, 'auto');
+  };
+
   const handleMassUnpostRxo = async () => {
     if (massUnpostBusy) return;
     if (!window.confirm('Take ALL your RXO loads off the Landstar board?\n\nHand-posted RXO loads come off too; protected loads stay. Waiting RXO export files are set aside so nothing reposts. This cannot be undone.')) return;
@@ -7512,10 +7572,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     userId, ownerId: TMS_OWNER_ID, sharedCustomers, brokers, ownerExports: isDanielsChatAccount
   }).map(({ account, own }) => ({
     account,
+    // SNB: every load exports, whatever list it came from (Daniel 2026-11-30: "all SNB loads
+    // imported and exported automatically, any load coming from RXO no matter what it is").
     loads: getLoadsToAutoExport(customerOrdersMap[account] || [], triedIn(account), { skipHandAdded: own })
-      // SNB: only loads on one of the three lists (tagged by src/lib/snbLists.js); old untagged
-      // loads may be gone from RXO's lists and wait for the one-time clean-up (Daniel 2026-11-28).
-      .filter(load => accountKey(account) !== SNB_ACCOUNT_KEY || load.snbList)
   }))
     .find(entry => entry.loads.length);
   const teamExportKey = teamExport ? `${teamExport.account}\n${teamExport.loads.map(load => load.id).join(',')}` : '';
@@ -7588,6 +7647,35 @@ export default function App({ sharing = null, userId = null } = {}) {
     const timer = setInterval(report, TEAM_STATUS_EVERY_MS);
     return () => { cancelled = true; clearInterval(timer); };
   }, [userId, profile.postingCode]);
+
+  // 💬 Teammates' offers (sendState 'relay' on a shared load, from sendDriverOffer): Daniel's TMS on
+  // his computer hands each to his chat bot (the outbox ignores a key it already has), then marks it
+  // 'queued' so the check below follows it to 'sent'. The shared load carries the state back to the
+  // teammate's TMS.
+  const relayOffers = canStartBotHere() && isTmsOwner(userId)
+    ? Object.entries(customerOrdersMap || {}).flatMap(([customer, loads]) => (loads || [])
+      .filter(load => load?.offer?.sendState === 'relay' && load.offer.kind && load.offer.text && load.offer.key)
+      .map(load => ({ customer, id: String(load.id), kind: load.offer.kind, text: load.offer.text, key: load.offer.key })))
+    : [];
+  const relayKey = relayOffers.map(item => item.key).join('|');
+  useEffect(() => {
+    if (!relayOffers.length) return undefined;
+    let cancelled = false;
+    (async () => {
+      for (const item of relayOffers) {
+        try {
+          const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: item.kind, text: item.text, key: item.key }) });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          if (cancelled) return;
+          patchParamountLoad(item.customer, item.id, current => (current.offer?.key === item.key ? { ...current, offer: { ...current.offer, sendState: 'queued' } } : current));
+          pushNotice(`💬 A teammate's offer on load ${item.id} goes to the chat: ${item.text}`, 'auto');
+        } catch (error) {
+          console.error(`Teammate offer on ${item.id} not handed to the chat bot yet:`, error);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [relayKey]);
 
   // 💬 Driver offers waiting for the chat bot: every 20 seconds the load shows whether the message
   // went out (sent / check the chat / not sent). This computer's TMS only.
@@ -9030,25 +9118,26 @@ export default function App({ sharing = null, userId = null } = {}) {
             >
               🚀 Export to Landstar
             </button>
-            {canStartBotHere() && rxoPostingStopped && isDanielsChatAccount(selectedBroker) && (
+            {pausedPostingAccounts.includes(selectedBroker) && (
               <button
                 type="button"
-                onClick={handleResumeRxo}
-                title="RXO posting is stopped. Start it again: today's open RXO loads export, one list at a time. Asks first."
+                onClick={() => resumePostingAccount(selectedBroker)}
+                title="Posting is paused for this account: its loads do not export or repost by themselves. Resume it; then export to post them again."
                 className="bg-emerald-700 hover:bg-emerald-600 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
+                style={{ minHeight: 38 }}
               >
-                ▶ Resume RXO
+                ⏸ Paused · ▶ Resume posting
               </button>
             )}
-            {canStartBotHere() && /^\s*R\s*X\s*O\b/i.test(normalizeCustomerName(selectedBroker || '')) && (
+            {canStartBotHere() && isRxoVanAccount(selectedBroker) && !pausedPostingAccounts.includes(selectedBroker) && (
               <button
                 type="button"
-                onClick={handleMassUnpostRxo}
-                disabled={massUnpostBusy}
-                title="Take ALL your RXO postings off the Landstar board (hand-posted too; protected loads stay). Asks first."
-                className="bg-red-800 hover:bg-red-700 disabled:opacity-50 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
+                onClick={() => handleMassUnpostAccount(selectedBroker)}
+                title="Take all your RXO VAN postings off the Landstar board and pause VAN until you press Resume. Other RXO lists keep posting. Asks first."
+                className="bg-red-800 hover:bg-red-700 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
+                style={{ minHeight: 38 }}
               >
-                🧹 {massUnpostBusy ? 'Unposting RXO…' : 'Mass unpost RXO'}
+                🧹 Mass unpost VAN
               </button>
             )}
             {datAvailable && (

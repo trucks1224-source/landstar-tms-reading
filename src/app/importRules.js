@@ -138,6 +138,13 @@ const importStatusPreservationCustomers = new Set([
   'PARA1522166ATZH',
   'RXO2429200ATZ',
   'RXO2429200ATZP',
+  // The RXO lists by equipment (VAN, REEFER, Flat, Haz; Daniel 2026-11-30: "why isn't it removing
+  // my old loads and just leaving the new loads that came in the new list"): each new list replaces
+  // the old one, for the equipment in that file only. Ivan's SNB stays merged (several lists).
+  'RXO2429200ATZV',
+  'RXO2429200ATZR',
+  'RXO2429200ATZF',
+  'RXO2429200ATZH',
   'NOLAN965974ATZ',
   'NOLAN965974ATZH'
 ]);

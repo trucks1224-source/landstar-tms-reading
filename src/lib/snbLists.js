@@ -29,13 +29,25 @@ export function replaceSnbList(existing, incoming, list, now = Date.now()) {
   let removed = 0;
   let covered = 0;
   const loads = [];
+  // A load can be on several of Ivan's lists at once (Daniel 2026-11-30: "make sure no lists are
+  // overlapping and it's not taking any other list out"): snbLists holds every list it is on, and
+  // it only goes when none of them has it any more. snbList (one name) is kept for older code.
+  const listsOf = load => [...new Set([...(Array.isArray(load.snbLists) ? load.snbLists : []), ...(load.snbList ? [load.snbList] : [])])];
   for (const load of existing || []) {
+    const lists = listsOf(load);
     if (incomingKeys.has(keyOf(load))) {
-      loads.push(load.snbList === list ? load : { ...load, snbList: list });
+      const next = lists.includes(list) ? lists : [...lists, list];
+      loads.push(next.length === lists.length && load.snbList ? load : { ...load, snbList: load.snbList || list, snbLists: next });
       continue;
     }
-    if (load.snbList !== list || isWorked(load)) {
+    if (!lists.includes(list) || isWorked(load)) {
       loads.push(load);
+      continue;
+    }
+    const others = lists.filter(name => name !== list);
+    if (others.length) {
+      // Still on another of Ivan's lists: it stays, no longer counted for this one.
+      loads.push({ ...load, snbList: others[0], snbLists: others });
       continue;
     }
     if (load.landstarExportedAt) {

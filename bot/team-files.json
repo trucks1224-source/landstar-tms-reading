@@ -10,6 +10,7 @@
                   "chat-inbox.js",
                   "chat-outbox.js",
                   "clarity.js",
+                  "clarity-freight.js",
                   "dedupe.js",
                   "desktop-exports.js",
                   "export-order.js",

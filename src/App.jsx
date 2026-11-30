@@ -217,6 +217,7 @@ import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetai
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
+import { fillFromClarity } from './lib/clarityFill.js';
 import { TEAM_STATUS_EVERY_MS, lastExportTime, buildTeamStatusRow } from './lib/teamStatus.js';
 import {
   InquiriesPanel,
@@ -1948,6 +1949,9 @@ const PARAMOUNT_EMAIL_URL = '/api/paramount-email';
 const paramountMaySendItself = kind => !paramountAlwaysAskKinds.has(kind) && readParamountApprovedCount() >= PARAMOUNT_AUTO_SEND_AFTER;
 // The App's latest loads/profile for the email timers, and drafts already being handled.
 const paramountLatest = {};
+// A chat list is importing (Daniel 2026-11-30): the next list waits until it is saved. Lists for the
+// same account (lowes and $$ both go to SNB) imported side by side replaced each other's loads.
+const chatImportGuard = { running: false };
 const paramountBusy = new Set();
 // Clarity results already handed to the App (the bot repeats them on every status check).
 const paramountResultSeen = new Map();
@@ -4004,19 +4008,27 @@ export default function App({ sharing = null, userId = null } = {}) {
         const snbAccount = accountKey(selectedBroker) === 'RXO2429200ATZV' ? findListedAccount('R X O 2429200 - SNB', brokers) : '';
         let sentToSnb = 0;
         let snbOrders = null;
+        // Ivan's share is added to SNB as it is when saved, not as it was when this import started
+        // (2026-11-30: a lowes or $$ list importing at the same time would otherwise be lost).
+        let snbShare = null;
+        const snbFrom = map => {
+          const { list, added } = addToSnbList((map || {})[snbAccount] || [], snbShare);
+          sentToSnb = added;
+          return applySnbList(list, snbShare, 'big');
+        };
         if (snbAccount) {
           const split = splitBigList(importedRows);
           if (split.snb.length) {
-            const { list, added } = addToSnbList(customerOrdersMap[snbAccount] || [], split.snb);
-            snbOrders = applySnbList(list, split.snb, 'big');
-            sentToSnb = added;
+            snbShare = split.snb;
+            snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
             importedRows = split.mine;
           }
         }
         if (!importedRows.length && snbOrders) {
+          snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
           const nextOrders = { ...(paramountLatest.map || customerOrdersMap), [snbAccount]: snbOrders };
           persistAppData(brokers, nextOrders);
-          setCustomerOrdersMap(prev => ({ ...prev, [snbAccount]: snbOrders }));
+          setCustomerOrdersMap(prev => ({ ...prev, [snbAccount]: snbFrom(prev) }));
           notify(`📂 Big list: every load was for ${snbAccount} (outside Texas, ${BIG_LIST_MILES} miles or less). Added there: ${sentToSnb}.`);
           return true;
         }
@@ -4086,6 +4098,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         // From the current accounts, not the copy from when this import started (Daniel
         // 2026-11-30: chat lists come 6-7 at a time and import side by side; each one that
         // finished put the other accounts back to their older lists).
+        if (snbShare) snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
         const imported = { [selectedBroker]: finalLoads, ...(snbOrders ? { [snbAccount]: snbOrders } : {}) };
         const keepWorked = map => Object.fromEntries(Object.entries(imported).map(([account, loads]) => [account, keepNewerDriverInfo(loads, map?.[account])]));
         const nextOrders = { ...(paramountLatest.map || customerOrdersMap), ...keepWorked(paramountLatest.map) };
@@ -4716,16 +4729,22 @@ export default function App({ sharing = null, userId = null } = {}) {
             : { keepManualEnt: true });
       queueDroppedPostings(replacement, existingOrders);
       const finalLoads = replacement ? replacement.loads : Array.from(mergedOrders.values());
+      // From the current accounts, not the copy from when this import started (2026-11-30).
       const nextOrders = {
-        ...customerOrdersMap,
-        [brokerName]: finalLoads
+        ...(paramountLatest.map || customerOrdersMap),
+        [brokerName]: keepNewerDriverInfo(finalLoads, (paramountLatest.map || {})[brokerName])
       };
       const saved = persistAppData(brokers, nextOrders);
-      setCustomerOrdersMap(nextOrders);
+      setCustomerOrdersMap(prev => ({ ...prev, [brokerName]: keepNewerDriverInfo(finalLoads, prev[brokerName]) }));
       setSelectedOrder(replacement.processedLoads[0]);
       setSelectedIds(getImportedLoadSelection(brokerName, replacement.processedLoads));
       showImportedList();
       setFilter(replacement.usesScreenshotStatus ? 'ALL' : 'OPEN');
+      // A picture with rows the TMS could not read only adds loads (a missing load and an unreadable
+      // row look the same): say so, so old loads left in the list are not a surprise (2026-11-30).
+      if (!isDatImport && gridSkippedRows.length) {
+        pushNotice(`⚠ ${brokerName}: ${gridSkippedRows.length} row(s) of the picture could not be read, so loads missing from it were NOT removed. Check: ${gridSkippedRows.slice(0, 3).join(' · ')}${gridSkippedRows.length > 3 ? ' …' : ''}`, 'warn');
+      }
 
       const unreadableIds = isChImport ? 0 : importedLoads.filter(order => order.notes).length;
       const unreadableWeights = importedLoads.filter(order => !order.weight).length;
@@ -5258,9 +5277,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     const { file, customer, snbList } = pendingChatSheet;
     const autoExport = isChatAutoExportAccount(customer);
     setPendingChatSheet(null);
+    chatImportGuard.running = true;
     Promise.resolve(handleExcelImport({ target: { files: [file], value: '' } }, { quiet: autoExport || isDanielsChatAccount(customer), snbList }))
       .then(imported => { if (autoExport && imported) queueAutoExport(customer); })
-      .catch(error => console.error('Chat list import failed:', error));
+      .catch(error => console.error('Chat list import failed:', error))
+      .finally(() => { chatImportGuard.running = false; });
   }, [pendingChatSheet, selectedBroker]);
   // Starts once the imported list is on screen (Daniel 2026-11-27: it waited for checked loads,
   // but a list import checks none, so RXO lists never exported by themselves). With nothing
@@ -5304,6 +5325,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     const check = async () => {
       try {
         if (!chatInboxBase) return;
+        // One list at a time: the next one is taken after this one is saved.
+        if (chatImportGuard.running || pendingChatSheet) return;
         const response = await fetch(chatInboxBase);
         if (!response.ok) return;
         const { items = [] } = await response.json();
@@ -5778,6 +5801,14 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (!canStartBotHere()) return;
       try {
         const status = await fetch(BOT_STATUS_URL, { cache: 'no-store', signal: AbortSignal.timeout(10000) }).then(r => r.json());
+        // Truck and driver from Landstar Clarity for loads booked on the Landstar website (2026-11-30).
+        if (status?.clarityFreight) {
+          const clarityFilled = fillFromClarity(paramountLatest.map || {}, status.clarityFreight);
+          if (clarityFilled.filled.length) {
+            setCustomerOrdersMap(prev => fillFromClarity(prev, status.clarityFreight).orders);
+            for (const item of clarityFilled.filled) pushNotice(`🚚 Load ${item.id} (${item.customer}): truck ${item.truck || '-'}${item.driver ? `, ${item.driver}` : ''} filled from Landstar Clarity (FB ${item.freightBill}).`, 'auto');
+          }
+        }
         const results = status?.repostResults || {};
         // Only accounts that may repost: never Ivan's SNB, a paused account or stopped RXO, even when
         // one of their loads shares a Landstar # with a load that may (2026-11-30).
@@ -8744,6 +8775,17 @@ export default function App({ sharing = null, userId = null } = {}) {
               Filters{activeFilterTags.length ? ` · ${activeFilterTags.length}` : ''}
               <span className="tms-caret" aria-hidden="true">▾</span>
             </button>
+            {/* Outside the Filters panel (Daniel 2026-11-30: "move that clear all filter button out of the filter button"). */}
+            <button
+              type="button"
+              onClick={handleClearAllFilters}
+              disabled={!searchQuery.trim() && !loadFilters.rate && !loadFilters.minMiles && !loadFilters.maxMiles && !loadFilters.pickupState && !loadFilters.deliveryState && !loadFilters.pickupDate && !loadFilters.posting && !laneSort}
+              title="Clear the search box and all lane filters and sorting"
+              className="tms-slim-btn"
+              data-tone="amber"
+            >
+              Clear All Filters
+            </button>
           </div>
 
           {/* Landstar posting (Daniel 2026-11-27): posted, not posted yet, and errors. */}
@@ -8847,18 +8889,6 @@ export default function App({ sharing = null, userId = null } = {}) {
               >
                 {LANE_SORT_CHOICES.map(([value, label]) => <option key={value || 'default'} value={value}>{label}</option>)}
               </select>
-            </div>
-            <div className="tms-filter-line tms-filter-actions">
-              <button
-                type="button"
-                onClick={handleClearAllFilters}
-                disabled={!searchQuery.trim() && !loadFilters.rate && !loadFilters.minMiles && !loadFilters.maxMiles && !loadFilters.pickupState && !loadFilters.deliveryState && !loadFilters.pickupDate && !loadFilters.posting && !laneSort}
-                title="Clear the search box and all lane filters and sorting"
-                className="tms-slim-btn"
-                data-tone="amber"
-              >
-                Clear All Filters
-              </button>
             </div>
           </div>
 

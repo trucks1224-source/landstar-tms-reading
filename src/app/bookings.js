@@ -51,9 +51,13 @@ function addBookingEntry(log, customer, load) {
 }
 
 // Straight trucks (D-ST / D-LG / D-RF) pay 11%; every other load pays 5%.
+// QNX pays Daniel 11% (Daniel 2026-11-30: "remember I get paid 11% on QNX"): a booking under
+// agent code QNX (its code from Landstar's settlement, or "- QNX" in its name) counts at 11%.
+const isQnxBooking = entry => String(entry?.code || '').toUpperCase() === 'QNX'
+  || /-\s*QNX\s*$/i.test(String(entry?.customer || ''));
 function getBookingPotential(entry) {
   const straight = /^D-(ST|LG|RF)/.test(String(entry?.eCode || '').trim().toUpperCase());
-  return (Number(entry?.lineHaul) || 0) * (straight ? 0.11 : 0.05);
+  return (Number(entry?.lineHaul) || 0) * (straight || isQnxBooking(entry) ? 0.11 : 0.05);
 }
 
 // One report row per customer: the sub-accounts (R X O 2429200 - VAN / Haz / Panels / ATZ V...,

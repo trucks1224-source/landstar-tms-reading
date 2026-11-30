@@ -31,3 +31,16 @@ test('a load back on the list after being removed for dropping off posts again; 
   assert.equal(back.landstarExportedAt, undefined, 'it exports again');
   assert.ok(covered.landstarRemoval, 'a covered load stays removed');
 });
+
+test('a new RXO REEFER list replaces the old one: loads not on it go, booked ones stay', () => {
+  const base = { origCity: 'A', origSt: 'TX', destCity: 'B', destSt: 'OK', eCode: 'R', rateInput: '1500', rateSource: 'dat-api' };
+  const existing = [
+    { ...base, id: '100', status: 'OPEN', pickupTime: '12/08/2026 0900' },
+    { ...base, id: '200', destCity: 'C', status: 'OPEN', pickupTime: '12/08/2026 0900' },
+    { ...base, id: '300', destCity: 'D', status: 'BOOKED', pickupTime: '12/08/2026 0900' }
+  ];
+  const result = replaceImportedCustomerLoads('R X O 2429200 - REEFER', [{ ...base, id: '100', pickupTime: '12/08/2026 0900' }], existing);
+  const ids = result.loads.map(load => String(load.id)).sort();
+  assert.equal(result.additive, false, 'a full list, not merged');
+  assert.deepEqual(ids, ['100', '300'], 'the old load not on the list is gone; booked stays');
+});

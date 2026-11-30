@@ -177,6 +177,8 @@ async function checkTracking(context, watchList, { log = console.log, candidateB
     if (!list) throw new Error('Clarity did not load the freight list (signed out?)');
     const rows = Array.isArray(list.data) ? list.data : [];
     log(`  Clarity: ${rows.length} freight bill(s) listed.`);
+    // Truck and driver per freight bill, for loads booked on the Landstar website (clarity-freight.js).
+    try { require('./clarity-freight').saveClarityFreight(rows); } catch (error) { log(`  ! Could not save Clarity trucks: ${error.message}`); }
     const listed = new Set(rows.map(row => String(row.orderId)));
     for (const watched of watchList) {
       const match = matchClarityLoad(rows, watched);

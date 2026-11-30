@@ -50,3 +50,18 @@ test('the one-time clean-up removes only untagged open loads nobody posted or wo
   assert.deepEqual(loads.map(load => load.id), ['2', '3', '4', '5', '6']);
   assert.equal(removed, 1);
 });
+
+test("Ivan's three lists add up and never take each other's loads out, even when a load is on two lists", () => {
+  const load = id => ({ id, status: 'OPEN', origCity: 'A', destCity: 'B' });
+  let snb = [];
+  // Three spreadsheets: lowes, $$ and Ivan's part of the big van list. Load 5 is on lowes and $$.
+  snb = replaceSnbList([...snb, load('1'), load('5')], [load('1'), load('5')], 'lowes').loads;
+  snb = replaceSnbList([...snb, load('2')], [load('2'), load('5')], 'money').loads;
+  snb = replaceSnbList([...snb, load('3')], [load('3')], 'big').loads;
+  assert.deepEqual(snb.map(l => l.id).sort(), ['1', '2', '3', '5'], 'all three lists are in SNB');
+  // A new lowes list without 1 and 5: 1 goes; 5 stays because $$ still has it; 2 and 3 are untouched.
+  snb = replaceSnbList(snb, [load('7')], 'lowes').loads;
+  const ids = snb.map(l => l.id).sort();
+  assert.deepEqual(ids, ['2', '3', '5'], 'only the lowes-only load left');
+  assert.deepEqual(snb.find(l => l.id === '5').snbLists, ['money']);
+});

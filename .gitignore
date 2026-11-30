@@ -98,3 +98,4 @@ bot/board-postings.json.*.tmp
 bot/repost-check-job.json
 bot/repost-check-results.json
 bot/repost-check-*.tmp
+bot/backups/

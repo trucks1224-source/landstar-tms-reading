@@ -31,6 +31,7 @@ import * as offers from './lib/offers.js';
 import * as callLeads from './lib/callLeads.js';
 import * as boardPostings from './lib/boardPostings.js';
 import * as repostDropped from './lib/repostDropped.js';
+import * as clarityFill from './lib/clarityFill.js';
 import * as laneHistory from './lib/laneHistory.js';
 import * as laneTexts from './lib/laneTexts.js';
 import * as assistantActions from './lib/assistantActions.js';
@@ -165,6 +166,7 @@ const context = {
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
       if (name === './lib/repostDropped.js') return repostDropped;
+      if (name === './lib/clarityFill.js') return clarityFill;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
@@ -1697,6 +1699,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
       if (name === './lib/repostDropped.js') return repostDropped;
+      if (name === './lib/clarityFill.js') return clarityFill;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
@@ -1935,6 +1938,7 @@ function createSyncContext(storage) {
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
       if (name === './lib/repostDropped.js') return repostDropped;
+      if (name === './lib/clarityFill.js') return clarityFill;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;

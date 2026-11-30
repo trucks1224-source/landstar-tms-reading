@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { offerChatKind, offerRate, buildOfferMessage } from './offers.js';
+import { offerChatKind, offerRate, buildOfferMessage, postedRate, driverFromCall } from './offers.js';
 
 test('offers go to the customer\'s chat', () => {
   assert.equal(offerChatKind('R X O 2429200 - REEFER'), 'rxo');
@@ -22,4 +22,23 @@ test('the message has the load, lane, rate and pickup time; never the driver rat
   assert.equal(text, 'Offer on load #24808328 LAREDO, TX → MONMOUTH JUNCTION, NJ: $3,200. Can pick up 11/30 8 AM.');
   assert.doesNotMatch(text, /3,000/);
   assert.equal(buildOfferMessage({ id: '1' }, { rate: 900 }), 'Offer on load #1: $900.');
+});
+
+test('the driver\'s rate starts at the rate posted on Landstar', () => {
+  assert.equal(postedRate({ rateSource: 'user-entered', rateInput: '$5,152' }), 5152);
+  assert.equal(postedRate({ rateSource: 'dat-api', rateInput: '2800.40' }), 2800);
+  assert.equal(postedRate({ rateSource: 'excel', rateInput: '3000' }), 0, 'not a posted rate');
+  assert.equal(postedRate({}), 0);
+});
+
+test('an offer from a call fills only the empty driver boxes', () => {
+  const call = { driver_name: 'Terry', callback_number: '+14846508300', truck: '427767' };
+  const filled = driverFromCall({ id: 'L1', driver: '' }, call, { emptyLocation: 'Green Bay, WI' });
+  assert.equal(filled.driver, 'Terry');
+  assert.equal(filled.driverPhone, '484-650-8300');
+  assert.equal(filled.truck, '427767');
+  assert.equal(filled.emptyLocation, 'Green Bay, WI');
+  const kept = driverFromCall({ driver: 'Rodney', driverPhone: '586-926-3292' }, call);
+  assert.equal(kept.driver, 'Rodney');
+  assert.equal(kept.driverPhone, '586-926-3292');
 });

@@ -212,7 +212,7 @@ import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPai
 import { applyAssistantAction } from './lib/assistantActions.js';
 import CallsPanel from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
-import { offerChatKind, offerRate, buildOfferMessage } from './lib/offers.js';
+import { offerChatKind, offerRate, buildOfferMessage, driverFromCall } from './lib/offers.js';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
@@ -5311,6 +5311,19 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
   };
 
+  // 📞 Calls -> offer (Daniel 2026-11-30): the caller's name, cell, truck and empty spot go in the
+  // load's empty Driver and equipment boxes, so they are not typed twice.
+  const fillDriverFromCall = (customer, load, call, offer) => {
+    if (!call) return load;
+    const filled = driverFromCall(load, call, offer);
+    if (['driver', 'driverPhone', 'truck', 'emptyLocation'].every(field => filled[field] === load[field])) return load;
+    patchParamountLoad(customer, load.id, current => {
+      const next = driverFromCall(current, call, offer);
+      return next.driverPhone !== current.driverPhone ? moveToOfferWithDriverPhone(next) : next;
+    });
+    return filled.driverPhone !== load.driverPhone ? moveToOfferWithDriverPhone(filled) : filled;
+  };
+
   const findParamountLoad = (customer, id) => (paramountLatest.map?.[customer] || []).find(load => String(load.id) === String(id));
 
   const recordDriverPaperwork = (customer, load, files) => {
@@ -8988,18 +9001,22 @@ export default function App({ sharing = null, userId = null } = {}) {
                 onCount={setNewCallCount}
                 onClose={() => setShowCalls(false)}
                 onOpenLoad={(customer, load) => { setShowCalls(false); handleSelectSearchResult(customer, load); }}
-                onPrepareOffer={(customer, load, rate) => {
+                onPrepareOffer={(customer, load, rate, call, offer) => {
+                  // The caller's name, cell, truck and empty spot fill the load's empty driver boxes.
+                  const filled = fillDriverFromCall(customer, load, call, offer);
                   setShowCalls(false);
                   setOfferPrefill({ customer, id: String(load.id), rate: String(rate || ''), at: Date.now() });
-                  handleSelectSearchResult(customer, load);
+                  handleSelectSearchResult(customer, filled);
                 }}
                 margin={profile.offerMargin ?? 200}
-                onApproveOffer={async (customer, load, driverRate) => {
+                onApproveOffer={async (customer, load, driverRate, call, offer) => {
                   // One tap in 📞 Calls: the same as Send in the load's offer box (driver's rate + margin).
+                  const filled = fillDriverFromCall(customer, load, call, offer);
                   const margin = Number(profile.offerMargin ?? 200) || 0;
                   const rate = offerRate(driverRate, margin);
-                  await sendDriverOffer(customer, load, {
-                    driverRate: Number(String(driverRate).replace(/[$,]/g, '')), margin, rate, eta: '', notes: 'Offer from a call (📞 Calls)',
+                  await sendDriverOffer(customer, filled, {
+                    driverRate: Number(String(driverRate).replace(/[$,]/g, '')), margin, rate, eta: '',
+                    notes: [filled.driver, filled.driverPhone, filled.truck && `Truck ${filled.truck}`].filter(Boolean).join(' · ') || 'Offer from a call (📞 Calls)',
                     text: buildOfferMessage(load, { rate }), kind: offerChatKind(customer)
                   });
                 }}
@@ -10130,16 +10147,6 @@ export default function App({ sharing = null, userId = null } = {}) {
                 </div>
               </div>
 
-              {/* 💬 Driver offer from a call or text -> the customer's chat (src/app/OfferBox.jsx). */}
-              <OfferBox
-                key={`${selectedBroker}|${selectedOrder.id}|${offerPrefill?.at || ''}`}
-                prefillRate={offerPrefill && offerPrefill.customer === selectedBroker && offerPrefill.id === String(selectedOrder.id) ? offerPrefill.rate : ''}
-                startOpen={Boolean(offerPrefill?.open && offerPrefill.customer === selectedBroker && offerPrefill.id === String(selectedOrder.id))}
-                load={selectedOrder}
-                customer={selectedBroker}
-                defaultMargin={profile.offerMargin ?? 200}
-                onSend={offer => sendDriverOffer(selectedBroker, selectedOrder, offer)}
-              />
               {/* Driver and equipment (Daniel 2026-11-27): the truck # comes first and brings back the
                   saved driver; loads hauled by an outside carrier get its name and MC #. */}
               {(() => {
@@ -10261,6 +10268,17 @@ export default function App({ sharing = null, userId = null } = {}) {
                     <input id="assignment-empty-location" type="text" autoComplete="off" value={selectedOrder.emptyLocation || ''} onChange={(e) => handleFieldChange('emptyLocation', e.target.value)} placeholder="City, ST it empties before this load" className="tms-slim-input w-full" />
                   </div>
                 </div>
+                {/* 💬 Driver offer from a call or text -> the customer's chat (src/app/OfferBox.jsx),
+                    inside this card since Daniel 2026-11-30: one place for the driver and the offer. */}
+                <OfferBox
+                  key={`${selectedBroker}|${selectedOrder.id}|${offerPrefill?.at || ''}`}
+                  prefillRate={offerPrefill && offerPrefill.customer === selectedBroker && offerPrefill.id === String(selectedOrder.id) ? offerPrefill.rate : ''}
+                  startOpen={Boolean(offerPrefill && offerPrefill.customer === selectedBroker && offerPrefill.id === String(selectedOrder.id))}
+                  load={selectedOrder}
+                  customer={selectedBroker}
+                  defaultMargin={profile.offerMargin ?? 200}
+                  onSend={offer => sendDriverOffer(selectedBroker, selectedOrder, offer)}
+                />
               </div>
                 );
               })()}

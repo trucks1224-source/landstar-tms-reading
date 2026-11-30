@@ -5,7 +5,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { matchLaneToLoads, findOfferedLoad } from '../lib/callLeads.js';
-import { offerChatKind, offerRate, buildOfferMessage, DEFAULT_OFFER_MARGIN } from '../lib/offers.js';
+import { offerChatKind, offerRate, buildOfferMessage, DEFAULT_OFFER_MARGIN, postedRate } from '../lib/offers.js';
 
 const issueLabel = { breakdown: 'Breakdown', accident: 'Accident', late: 'Running late', shipper: 'Shipper problem', receiver: 'Receiver problem', charges: 'Charges', paperwork: 'Paperwork', pay: 'Pay question', other: 'Issue' };
 const chatNames = { rxo: 'LANDJA18', para: 'the Para group' };
@@ -28,6 +28,18 @@ export function callOrder(call) {
   return 3;
 }
 
+// Daniel 2026-11-30: calls he already handled come off the list with "Done, remove". The removed
+// call ids are kept in team_data 'dismissedCalls' so the phone and the computer agree.
+const DISMISSED_KEY = 'dismissedCalls';
+export function readDismissed(value) {
+  try {
+    const list = JSON.parse(value || '[]');
+    return Array.isArray(list) ? list.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
 const big = 'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-white font-semibold';
 
 function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MARGIN, onOpenLoad, onPrepareOffer, onApproveOffer, onClose, onCount }) {
@@ -35,13 +47,19 @@ function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MA
   const [error, setError] = useState('');
   const [openTranscript, setOpenTranscript] = useState('');
   const [busy, setBusy] = useState('');
+  const [dismissed, setDismissed] = useState(() => new Set());
+  const [showRemoved, setShowRemoved] = useState(false);
 
   useEffect(() => {
     if (!supabase) return undefined;
     let cancelled = false;
     const load = async () => {
-      const { data, error: loadError } = await supabase.from('call_leads').select('*').order('created_at', { ascending: false }).limit(50);
+      const [{ data, error: loadError }, removed] = await Promise.all([
+        supabase.from('call_leads').select('*').order('created_at', { ascending: false }).limit(100),
+        supabase.from('team_data').select('value').eq('key', DISMISSED_KEY).maybeSingle()
+      ]);
       if (cancelled) return;
+      if (!removed?.error) setDismissed(new Set(readDismissed(removed?.data?.value)));
       if (loadError) { setError(/does not exist|schema cache/i.test(loadError.message) ? 'The calls table is not set up yet.' : loadError.message); return; }
       setError('');
       setCalls((data || []).slice().sort((a, b) => callOrder(a) - callOrder(b)));
@@ -58,6 +76,20 @@ function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MA
     setCalls(current => (current || []).map(item => (item.call_sid === call.call_sid ? { ...item, seen: true } : item)));
   };
 
+  // Done, remove (or Put back): saved for the phone and the computer; a removed call is also seen.
+  const setRemoved = async (call, remove) => {
+    const next = new Set(dismissed);
+    if (remove) next.add(call.call_sid); else next.delete(call.call_sid);
+    setDismissed(next);
+    if (remove) await markSeen(call);
+    const { data } = await supabase.from('team_data').select('value').eq('key', DISMISSED_KEY).maybeSingle();
+    const saved = new Set(readDismissed(data?.value));
+    if (remove) saved.add(call.call_sid); else saved.delete(call.call_sid);
+    const value = JSON.stringify([...saved].slice(-300));
+    const { error: saveError } = await supabase.from('team_data').upsert({ key: DISMISSED_KEY, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+    if (saveError) setError(`Could not save the removed call: ${saveError.message}`);
+  };
+
   // One tap: the offer goes to the customer's chat (the same path as the offer box), and the call
   // remembers it was sent so it is not approved twice.
   const approve = async (call, offer, found) => {
@@ -65,7 +97,7 @@ function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MA
     if (busy) return;
     setBusy(key);
     try {
-      await onApproveOffer(found.customer, found.load, offer.rate);
+      await onApproveOffer(found.customer, found.load, offer.rate || postedRate(found.load), call, offer);
       const offers = (call.offers || []).map(item => (item.loadId === offer.loadId ? { ...item, sentAt: new Date().toISOString() } : item));
       await supabase.from('call_leads').update({ offers, seen: true }).eq('call_sid', call.call_sid);
       setCalls(current => (current || []).map(item => (item.call_sid === call.call_sid ? { ...item, offers, seen: true } : item)));
@@ -84,8 +116,23 @@ function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MA
         {error && <p className="text-amber-300">{error}</p>}
         {!error && calls === null && <p className="text-gray-400">Loading…</p>}
         {!error && calls?.length === 0 && <p className="text-gray-400">No calls yet. Calls you miss show here after the AI talks to the driver.</p>}
+        {(() => {
+          const removedCount = (calls || []).filter(call => dismissed.has(call.call_sid)).length;
+          const leftCount = (calls || []).length - removedCount;
+          return (
+            <>
+              {!error && calls?.length > 0 && leftCount === 0 && !showRemoved && <p className="text-gray-400">All calls are done.</p>}
+              {removedCount > 0 && (
+                <button type="button" onClick={() => setShowRemoved(value => !value)} className="mb-2 text-sm text-gray-400 hover:text-white underline" style={{ minHeight: 36 }}>
+                  {showRemoved ? 'Hide removed calls' : `Show removed calls (${removedCount})`}
+                </button>
+              )}
+            </>
+          );
+        })()}
         <ul className="space-y-3">
-          {(calls || []).map(call => {
+          {(calls || []).filter(call => showRemoved || !dismissed.has(call.call_sid)).map(call => {
+            const isRemoved = dismissed.has(call.call_sid);
             const callBack = digitsOf(call.callback_number || call.from_number);
             return (
               <li key={call.call_sid} className={`border rounded-lg p-3 ${call.issue?.kind ? 'border-red-500 bg-red-950/30' : call.seen ? 'border-[#1c2541]' : 'border-cyan-500'}`} onMouseEnter={() => markSeen(call)} onFocus={() => markSeen(call)}>
@@ -109,6 +156,11 @@ function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MA
                   );
                 })()}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <button type="button" onClick={() => setRemoved(call, !isRemoved)}
+                    className={`order-last sm:order-none px-3 rounded text-sm font-semibold ${isRemoved ? 'bg-slate-600 hover:bg-slate-500 text-white' : 'bg-slate-700 hover:bg-slate-600 text-gray-100'}`} style={{ minHeight: 38 }}
+                    title={isRemoved ? 'Put this call back on the list' : 'Take this call off the list (you handled it)'}>
+                    {isRemoved ? '↩ Put back' : '✓ Done, remove'}
+                  </button>
                   <span className="font-bold text-white">{call.driver_name || 'Caller'}{call.company ? ` · ${call.company}` : ''}</span>
                   {call.truck && <span>Truck {call.truck}</span>}
                   {call.mc && <span>MC {call.mc}</span>}
@@ -124,7 +176,9 @@ function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MA
                 {(call.offers || []).filter(offer => offer.loadId).map(offer => {
                   const found = findOfferedLoad(offer.loadId, customerOrdersMap);
                   const kind = found ? offerChatKind(found.customer) : '';
-                  const rate = offerRate(offer.rate, margin);
+                  // No rate from the driver: the rate posted on Landstar (Daniel 2026-11-30).
+                  const driverRate = offer.rate || (found ? postedRate(found.load) : 0);
+                  const rate = offerRate(driverRate, margin);
                   const key = `${call.call_sid}|${offer.loadId}`;
                   return (
                     <div key={offer.loadId} className="mt-3 rounded-lg border border-violet-500/60 p-3 bg-violet-950/20">
@@ -135,15 +189,15 @@ function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MA
                       {found && !offer.sentAt && (
                         <>
                           {rate > 0 && kind ? (
-                            <p className="mt-1 text-sm text-gray-300">{found.customer} sees in {chatNames[kind]}: <span className="text-white">{buildOfferMessage(found.load, { rate })}</span> <span className="text-gray-400">({money(offer.rate)} + {money(margin)} margin)</span></p>
-                          ) : <p className="mt-1 text-sm text-gray-400">{kind ? 'No rate from the driver: open the offer box to type one.' : `${found.customer} has no chat the bot posts in.`}</p>}
+                            <p className="mt-1 text-sm text-gray-300">{found.customer} sees in {chatNames[kind]}: <span className="text-white">{buildOfferMessage(found.load, { rate })}</span> <span className="text-gray-400">({money(driverRate)}{offer.rate ? '' : ' posted on Landstar'} + {money(margin)} margin)</span></p>
+                          ) : <p className="mt-1 text-sm text-gray-400">{kind ? 'No rate from the driver and none posted: tap Change before sending to type one.' : `${found.customer} has no chat the bot posts in.`}</p>}
                           <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {rate > 0 && kind && (
                               <button type="button" disabled={Boolean(busy)} onClick={() => approve(call, offer, found)} className={`${big} bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50`} style={{ minHeight: 52 }}>
                                 {busy === key ? 'Sending…' : `✅ Approve and send ${money(rate)}`}
                               </button>
                             )}
-                            <button type="button" onClick={() => { markSeen(call); onPrepareOffer(found.customer, found.load, offer.rate); }} className={`${big} bg-violet-700 hover:bg-violet-600`} style={{ minHeight: 48 }}
+                            <button type="button" onClick={() => { markSeen(call); onPrepareOffer(found.customer, found.load, offer.rate, call, offer); }} className={`${big} bg-violet-700 hover:bg-violet-600`} style={{ minHeight: 48 }}
                               title="Opens the load with the driver's rate in the offer box, to change the margin or add a pickup time first">
                               ✏️ Change before sending
                             </button>

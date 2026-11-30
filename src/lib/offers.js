@@ -16,6 +16,28 @@ export function offerChatKind(customer) {
   return '';
 }
 
+// The rate posted on Landstar for this load (the rate box on the load; a bot raise updates it).
+// Daniel 2026-11-30: the driver's rate starts at this unless he types another one.
+export function postedRate(load) {
+  if (!['user-entered', 'dat-screenshot', 'dat-api'].includes(load?.rateSource)) return 0;
+  const rate = Number(String(load?.rateInput ?? '').replace(/[$,]/g, ''));
+  return rate > 0 ? Math.round(rate) : 0;
+}
+
+// Daniel 2026-11-30: an offer from a call fills the load's empty driver boxes (name, cell, truck,
+// previous empty) so he does not type them again. Boxes he already filled are kept.
+export function driverFromCall(load, call = {}, offer = {}) {
+  const digits = String(call.callback_number || call.from_number || '').replace(/\D/g, '');
+  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  const phone = ten.length === 10 ? ten.replace(/^(\d{3})(\d{3})(\d{4})$/, '$1-$2-$3') : '';
+  const fill = { driver: clean(call.driver_name), driverPhone: phone, truck: clean(call.truck), emptyLocation: clean(offer.emptyLocation) };
+  const next = { ...load };
+  Object.entries(fill).forEach(([field, value]) => {
+    if (value && !clean(load?.[field])) next[field] = value;
+  });
+  return next;
+}
+
 export function offerRate(driverRate, margin = DEFAULT_OFFER_MARGIN) {
   const rate = Number(String(driverRate ?? '').replace(/[$,]/g, ''));
   const extra = Number(String(margin ?? '').replace(/[$,]/g, ''));

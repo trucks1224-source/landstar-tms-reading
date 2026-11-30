@@ -192,6 +192,7 @@ function getFuelSurchargeRate(rates, state) {
 }
 
 export {
+  isSnbBooking,
   parseLineHaul,
   addBookingEntry,
   getBookingPotential,

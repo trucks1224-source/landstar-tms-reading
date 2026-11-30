@@ -1,7 +1,7 @@
 // Moved out of App.jsx (Daniel 2026-11-27: splitting the TMS's main file). App.jsx imports
 // everything here, so it is used exactly as before.
 import { useState, useEffect } from 'react';
-import { summarizeBookings } from './bookings.js';
+import { summarizeBookings, isSnbBooking } from './bookings.js';
 
 // ---------- Bookings report ----------
 // Every booked load is logged here (customer, line haul, when), so weekly and monthly
@@ -29,7 +29,13 @@ function BookingsReportPage({ onBack, fuelRates = null }) {
       clearInterval(timer);
     };
   }, []);
-  const { weeks, months } = summarizeBookings(log, fuelRates);
+  // Two reports (Daniel 2026-11-30: "make Ivan's report separately; I want to see what he books
+  // and what I book on my side"): his bookings (R X O 2429200 - SNB) are not in Mine.
+  const [view, setView] = useState('mine');
+  const ivanLog = log.filter(entry => isSnbBooking(entry?.customer));
+  const shownLog = view === 'ivan' ? ivanLog : log.filter(entry => !isSnbBooking(entry?.customer));
+  const { weeks, months } = summarizeBookings(shownLog, fuelRates);
+  const tab = active => `rounded-lg px-4 text-sm font-semibold cursor-pointer ${active ? 'bg-sky-700 text-white' : 'bg-slate-700 hover:bg-slate-600 text-gray-100'}`;
   const money = value => `$${(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const dayLabel = time => {
     const date = new Date(time);
@@ -43,10 +49,14 @@ function BookingsReportPage({ onBack, fuelRates = null }) {
   return (
     <div>
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-xl font-bold tracking-wide">📊 Bookings Report</h2>
+        <h2 className="text-xl font-bold tracking-wide">📊 Bookings Report{view === 'ivan' ? ' · Ivan (SNB)' : ''}</h2>
         <button type="button" onClick={onBack} className="bg-slate-700 hover:bg-slate-600 text-white px-3 py-1 rounded text-xs font-semibold cursor-pointer">Back to loads</button>
       </div>
-      {!weeks.length && <p className="text-gray-400 text-sm">No bookings recorded yet. Book a load and it shows up here.</p>}
+      <div className="flex gap-2 mb-4" role="group" aria-label="Whose bookings">
+        <button type="button" aria-pressed={view === 'mine'} onClick={() => setView('mine')} className={tab(view === 'mine')} style={{ minHeight: 38 }}>My bookings</button>
+        <button type="button" aria-pressed={view === 'ivan'} onClick={() => setView('ivan')} className={tab(view === 'ivan')} style={{ minHeight: 38 }}>Ivan (SNB) · {ivanLog.length}</button>
+      </div>
+      {!weeks.length && <p className="text-gray-400 text-sm">{view === 'ivan' ? 'Ivan has no bookings recorded yet.' : 'No bookings recorded yet. Book a load and it shows up here.'}</p>}
       <div className="space-y-4">
         {weeks.map(week => (
           <div key={week.start} className="bg-[#161f36]/40 border border-[#1c2541] rounded-xl p-4">
@@ -75,15 +85,6 @@ function BookingsReportPage({ onBack, fuelRates = null }) {
                   <td className="py-1 text-right">{money(week.total)}</td>
                   <td className="py-1 text-right">{money(week.potential)}</td>
                 </tr>
-                {week.snb.loads > 0 && (
-                  <tr className="text-[11px] text-gray-400">
-                    <td className="py-1">Yours without Ivan</td>
-                    <td className="py-1 text-right">{week.loads - week.snb.loads}</td>
-                    <td className="py-1 text-right">{money(week.lineHaul - week.snb.lineHaul)}</td>
-                    <td className="py-1 text-right">{money(week.total - week.snb.total)}</td>
-                    <td className="py-1 text-right">{money(week.potential - week.snb.potential)}</td>
-                  </tr>
-                )}
               </tbody>
             </table>
           </div>
@@ -99,7 +100,7 @@ function BookingsReportPage({ onBack, fuelRates = null }) {
             <tbody>
               {months.map(month => (
                 <tr key={month.month} className="border-t border-[#1c2541]">
-                  <td className="py-1">{monthLabel(month.month)}{month.snb.loads > 0 && <span className="block text-[10px] text-amber-200">Ivan (SNB): {month.snb.loads} load{month.snb.loads === 1 ? '' : 's'} · {money(month.snb.lineHaul)}</span>}</td>
+                  <td className="py-1">{monthLabel(month.month)}</td>
                   <td className="py-1 text-right">{month.loads}</td>
                   <td className="py-1 text-right">{money(month.lineHaul)}</td>
                   <td className="py-1 text-right">{money(month.total)}</td>

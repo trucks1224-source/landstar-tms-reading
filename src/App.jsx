@@ -5377,9 +5377,22 @@ export default function App({ sharing = null, userId = null } = {}) {
     // 'relay' and Daniel's TMS hands it to his chat bot (relayOffers below).
     const teammate = Boolean(userId) && !isTmsOwner(userId);
     const sendState = !offer.kind ? 'saved' : teammate ? 'relay' : (local || viaPhone) ? 'queued' : 'saved';
+    // A teammate's offer goes out from Daniel's chat account, so it says who sent it (Daniel
+    // 2026-11-30: "it is sent to the chat like it was me, not him"): "SNB (Ivan Lopez): Offer on ...".
+    let teammateText = offer.text;
+    if (teammate && offer.kind) {
+      let person = '';
+      try {
+        const email = (await supabase?.auth?.getSession?.())?.data?.session?.user?.email || '';
+        person = email.split('@')[0].split(/[._-]+/).filter(Boolean).map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
+      } catch { /* the code alone is enough */ }
+      const code = String(profile.postingCode || '').trim().toUpperCase();
+      const label = [code, person && (code ? `(${person})` : person)].filter(Boolean).join(' ');
+      if (label) teammateText = `${label}: ${offer.text}`;
+    }
     patchParamountLoad(customer, load.id, current => ({
       ...current, status: 'OFFER', tag: 'OFFER',
-      offer: { driverRate: offer.driverRate, margin: offer.margin, rate: offer.rate, eta: offer.eta, notes: offer.notes, at, key, sendState, ...(teammate ? { kind: offer.kind, text: offer.text } : {}) }
+      offer: { driverRate: offer.driverRate, margin: offer.margin, rate: offer.rate, eta: offer.eta, notes: offer.notes, at, key, sendState, ...(teammate ? { kind: offer.kind, text: teammateText } : {}) }
     }));
     if (!offer.kind) { pushNotice(`💬 Offer saved on load ${load.id} ($${offer.rate}); ${customer} has no watched chat.`, 'info'); return; }
     if (teammate) {

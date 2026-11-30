@@ -4,7 +4,7 @@
 import { getServiceClient } from './_lib/server.js';
 import { loadOwnerOrders } from './_lib/driverText.js';
 import { askTmsAssistant } from './_lib/tmsAssistant.js';
-import { compactLoads } from '../src/lib/assistantActions.js';
+import { relevantLoads } from '../src/lib/assistantActions.js';
 import { isTmsOwner } from '../src/lib/teamAdmin.js';
 
 const ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173', 'https://landstar-tms-reading-cffe.vercel.app'];
@@ -24,7 +24,11 @@ export async function processAssistant({ method, authorization, body }, { getCli
   const owner = isTmsOwner(caller.user.id);
   const orders = owner ? await loadOrders(db) : await loadUser(db, caller.user.id);
   const name = owner ? 'Daniel' : String(body?.name || '').trim().slice(0, 40) || 'the agent';
-  const answer = await ask({ question, history, loads: compactLoads(orders, now), now, name });
+  // The loads matching this question and the last few messages go first (thousands of loads
+  // do not fit; Daniel 2026-11-30: "this is my main search").
+  const recent = history.slice(-4).map(item => String(item?.text || '')).join(' ');
+  const { lines, totals } = relevantLoads(orders, `${question} ${recent}`, now);
+  const answer = await ask({ question, history, loads: lines, totals, now, name });
   return { status: 200, body: answer };
 }
 

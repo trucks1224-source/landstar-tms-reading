@@ -3062,6 +3062,65 @@ export default function App({ sharing = null, userId = null } = {}) {
     saveLoad(markRemovalQueued(selectedOrder, 'covered'));
   };
 
+  // 🎤 Assistant actions (Daniel 2026-11-30: "I want the assistant to be able to do everything I
+  // tell her to do: unpost, post, book load, remove loads"), after his ✅ tap. Each runs the same
+  // code as the button: Export, 🚫 Covered, Delete Load, Book Load. Returns '' or what went wrong.
+  const runAssistantAction = async (action, { customer, load }) => {
+    const id = String(load.id);
+    const current = (customerOrdersMap[customer] || []).find(item => String(item.id) === id) || load;
+    const where = `load ${id} (${current.origCity || ''} → ${current.destCity || ''})`;
+    if (action.type === 'post_load') {
+      if (String(current.status || '').toUpperCase() === 'BOOKED') return `${where} is booked; booked loads are not posted.`;
+      setShowAssistant(false);
+      queueAutoExport(customer, { force: true, ids: [id] });
+      return '';
+    }
+    if (action.type === 'unpost_load') {
+      if (!current.landstarPosting) return `${where} has no saved Landstar posting. If it was posted by hand, remove it on LandstarOnline.`;
+      addToUnpostQueue([{ customer, loadId: id, posting: current.landstarPosting }]);
+      void sendUnpostQueueToBot();
+      patchParamountLoad(customer, id, item => markRemovalQueued(item, 'covered'));
+      return '';
+    }
+    if (action.type === 'delete_load') {
+      // Off Landstar first (the removal request carries the posting, so the load can go now).
+      if (current.landstarPosting && !current.landstarRemoval) {
+        addToUnpostQueue([{ customer, loadId: id, posting: current.landstarPosting }]);
+        void sendUnpostQueueToBot();
+      }
+      if (String(current.status || '').toUpperCase() === 'BOOKED') dropBookingLogEntry(customer, id);
+      setCustomerOrdersMap(prev => ({ ...prev, [customer]: (prev[customer] || []).filter(item => String(item.id) !== id) }));
+      setSelectedOrder(selected => (selected && String(selected.id) === id ? null : selected));
+      return '';
+    }
+    if (action.type === 'mark_booked') {
+      let next = { ...current };
+      const rate = String(action.rate || '').replace(/[^\d.]/g, '');
+      if (Number(rate) > 0) Object.assign(next, { rateInput: rate, rateSource: 'user-entered' });
+      if (action.driver) next.driver = String(action.driver).trim();
+      if (action.truck) {
+        next.truck = String(action.truck).trim();
+        const saved = lookupTruck(profile.truckBook, next.truck)
+          || driverDirectory.drivers.find(entry => entry.truck && truckKey(entry.truck) === truckKey(next.truck)) || null;
+        next = fillFromTruck(next, saved).load;
+      }
+      let booked;
+      try { booked = bookLoad(next); } catch (error) { return error.message; }
+      rememberCapacity(booked);
+      const request = buildAssignRequest(customer, booked);
+      if (request.item) {
+        patchParamountLoad(customer, id, () => booked);
+        addToAssignQueue(request.item);
+        void sendAssignQueueToBot();
+        return '';
+      }
+      const line = `Landstar: not assigned automatically - ${request.reason} Assign it by hand.`;
+      patchParamountLoad(customer, id, () => ({ ...booked, notes: booked.notes ? `${booked.notes}\n${line}` : line }));
+      return `Booked in the TMS only. ${line}`;
+    }
+    return 'Nothing to do.';
+  };
+
   const selectionKey = (customer, id) => filter === 'OFFER' ? JSON.stringify([customer, String(id)]) : id;
 
   const handleToggleSelect = (id, e, customer = selectedBroker) => {
@@ -9090,6 +9149,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                 customerOrdersMap={customerOrdersMap}
                 onClose={() => setShowAssistant(false)}
                 onOpenLoad={(customer, load) => { setShowAssistant(false); handleSelectSearchResult(customer, load); }}
+                onAction={runAssistantAction}
                 onApply={action => {
                   const result = applyAssistantAction(customerOrdersMap, action);
                   if (result.error) return result.error;

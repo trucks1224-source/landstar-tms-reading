@@ -4,13 +4,22 @@
 // app with the words filled in (Daniel presses Send). Opening a load needs no tap.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { describeAction, findActionLoad, needsConfirm } from '../lib/assistantActions.js';
+import { describeAction, findActionLoad, needsConfirm, APP_ACTIONS } from '../lib/assistantActions.js';
 import { smsLink } from './LoadQuickActions.jsx';
 
 const Recognition = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 
-function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onOpenLoad, onApply, name = '' }) {
-  const [messages, setMessages] = useState([]);
+// The conversation stays while the TMS is open (Daniel 2026-11-30: the assistant is his main
+// search; opening a result closes the panel, and coming back shows where he was).
+let savedMessages = [];
+
+function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onOpenLoad, onApply, onAction, name = '' }) {
+  const [messages, setMessagesState] = useState(() => savedMessages);
+  const setMessages = update => setMessagesState(current => {
+    const next = typeof update === 'function' ? update(current) : update;
+    savedMessages = next.slice(-40);
+    return savedMessages;
+  });
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
@@ -48,7 +57,12 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
       setMessages(current => [...current, { who: 'tms', text: result.reply }]);
       say(result.reply);
       const action = result.action || { type: 'none' };
-      if (action.type && action.type !== 'none') {
+      if (action.type === 'show_loads') {
+        // Search results: every load the assistant named that is in the TMS, as buttons.
+        const found = (action.loadIds || []).map(loadId => findActionLoad(customerOrdersMap, { loadId, customer: action.customer }))
+          .filter(Boolean).filter((item, index, list) => list.findIndex(other => other.customer === item.customer && other.load.id === item.load.id) === index);
+        if (found.length) setMessages(current => [...current, { who: 'tms', text: '', loads: found }]);
+      } else if (action.type && action.type !== 'none') {
         const found = findActionLoad(customerOrdersMap, action);
         if (!found) {
           setMessages(current => [...current, { who: 'tms', text: `I could not find load ${action.loadId || ''} in the TMS.` }]);
@@ -115,10 +129,19 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
     }
   };
 
-  const doIt = () => {
+  const doIt = async () => {
     if (!pending) return;
     const { action, found } = pending;
     setPending(null);
+    // Post, unpost, cancel and book run through the TMS's own buttons' code (App.jsx).
+    if (APP_ACTIONS.has(action.type)) {
+      setBusy(true);
+      let error = '';
+      try { error = await onAction(action, found); } catch (caught) { error = caught?.message || 'It did not work.'; }
+      setBusy(false);
+      setMessages(current => [...current, { who: 'tms', text: error ? `⚠️ ${error}` : `✅ Done: ${pending.label}.` }]);
+      return;
+    }
     if (action.type === 'text_driver') {
       const link = smsLink(found.load.driverPhone, action.note);
       if (!link) { setMessages(current => [...current, { who: 'tms', text: 'That load has no driver phone.' }]); return; }
@@ -148,11 +171,22 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
         </div>
         <div className="flex-1 overflow-y-auto px-3 py-2 space-y-2 text-sm">
           {!messages.length && (
-            <p className="text-gray-400">Ask things like “What’s open going to Texas?”, “Who has load 2274611?”, or “Mark 2274611 booked with Mike, truck 42, at 2900.” Changes wait for your tap.</p>
+            <p className="text-gray-400">Search or tell it what to do: “What’s open going to Texas?”, “Post 2274611”, “Take 2274611 off Landstar”, “2274611 was booked by another company, cancel it”, “Book 2274611 with Mike, truck 42, at 2900.” Changes wait for your ✅ tap.</p>
           )}
-          {messages.map((item, index) => (
+          {messages.map((item, index) => (item.loads ? (
+            <div key={index} className="flex flex-col gap-1.5 mr-8">
+              {item.loads.map(({ customer, load }) => (
+                <button key={`${customer}|${load.id}`} type="button" onClick={() => onOpenLoad(customer, load)} title={customer}
+                  className="text-left rounded-lg px-3 bg-slate-700 hover:bg-slate-600 text-white text-sm" style={{ minHeight: 40 }}>
+                  <span className="font-semibold">{load.landstarLoadId ? `LS #${load.landstarLoadId}` : `#${load.id}`}</span>{' '}
+                  {load.origCity}, {load.origSt} → {load.destCity}, {load.destSt}
+                  <span className="text-gray-300"> · {String(load.status || 'OPEN').toUpperCase()}{load.rateInput ? ` · $${load.rateInput}` : ''}{load.driver ? ` · ${load.driver}` : ''}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
             <div key={index} className={`rounded-lg px-3 py-2 whitespace-pre-wrap ${item.who === 'me' ? 'bg-sky-900 text-white ml-8' : 'bg-[#1c2541] text-gray-100 mr-8'}`}>{item.text}</div>
-          ))}
+          )))}
           {busy && <div className="text-gray-400">Thinking…</div>}
           {pending && (
             <div className="rounded-lg border border-amber-500 bg-amber-950/40 px-3 py-2 text-amber-100">

@@ -193,11 +193,14 @@ function cleanOldExports(log = console.log) {
     }
   }
   if (removed) log(`[${timeNow()}] Deleted ${removed} uploaded export file(s) older than a day.`);
+  const oldRemoved = cleanOldExportsFolder(sourceFolder);
+  if (oldRemoved) log(`[${timeNow()}] Deleted ${oldRemoved} set-aside old export file(s) older than a week.`);
 }
 
 // Only pick up the app's Landstar bulk export spreadsheets:
 //   Landstar_Bulk_<broker>.xlsx   or   Landstar_Bulk_<broker>_1of2.xlsx
 const FILE_PATTERN = /^Landstar_Bulk_.*\.(xlsx|xls)$/i;
+const { setAsideStaleExports, cleanOldExportsFolder, OLD_FOLDER } = require('./stale-exports');
 // Big exports are shared with the helper bot: it rate-checks files from the back of the list.
 const { isPrechecked, isLockedByHelper } = require('./prechecked');
 
@@ -213,6 +216,13 @@ function findPendingFiles() {
     console.error(`Could not check the Desktop for exports: ${error.message}`);
   }
   if (!fs.existsSync(sourceFolder)) return [];
+  // Exports saved before today are set aside, never posted late (stale-exports.js).
+  try {
+    const stale = setAsideStaleExports(sourceFolder);
+    if (stale.length) console.log(`  Set aside ${stale.length} export file(s) from before today (not posted) in ${path.join(sourceFolder, OLD_FOLDER)}: ${stale.slice(0, 5).join(', ')}${stale.length > 5 ? ', ...' : ''}`);
+  } catch (error) {
+    console.error(`Could not set aside old exports: ${error.message}`);
+  }
   return fs.readdirSync(sourceFolder)
     .filter(name => FILE_PATTERN.test(name))
     .map(name => path.join(sourceFolder, name))

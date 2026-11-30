@@ -40,6 +40,29 @@ export function readDismissed(value) {
   }
 }
 
+// Daniel 2026-11-30: "when a driver calls and I put an offer on a load, remove it from the call
+// list; I usually put the offer by using the phone number". Calls from this number made before
+// `before` are removed (a later call from the same driver still shows). Returns how many.
+export async function dismissCallsFromPhone(supabase, phone, before = Date.now()) {
+  const digits = digitsOf(phone);
+  if (!supabase || digits.length !== 10) return 0;
+  const { data: calls, error } = await supabase.from('call_leads').select('call_sid, from_number, callback_number, created_at')
+    .order('created_at', { ascending: false }).limit(100);
+  if (error) throw error;
+  const matching = (calls || []).filter(call => Date.parse(call.created_at) <= before
+    && [call.from_number, call.callback_number].some(number => digitsOf(number) === digits));
+  if (!matching.length) return 0;
+  const { data } = await supabase.from('team_data').select('value').eq('key', DISMISSED_KEY).maybeSingle();
+  const saved = new Set(readDismissed(data?.value));
+  const fresh = matching.filter(call => !saved.has(call.call_sid));
+  if (!fresh.length) return 0;
+  fresh.forEach(call => saved.add(call.call_sid));
+  const { error: saveError } = await supabase.from('team_data').upsert({ key: DISMISSED_KEY, value: JSON.stringify([...saved].slice(-300)), updated_at: new Date().toISOString() }, { onConflict: 'key' });
+  if (saveError) throw saveError;
+  await supabase.from('call_leads').update({ seen: true }).in('call_sid', fresh.map(call => call.call_sid));
+  return fresh.length;
+}
+
 const big = 'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-white font-semibold';
 
 function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MARGIN, onOpenLoad, onPrepareOffer, onApproveOffer, onClose, onCount }) {

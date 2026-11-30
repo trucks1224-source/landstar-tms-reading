@@ -210,7 +210,7 @@ import AssistantPanel from './app/AssistantPanel.jsx';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
 import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex, rulesFor } from './lib/settlement.js';
 import { applyAssistantAction } from './lib/assistantActions.js';
-import CallsPanel from './app/CallsPanel.jsx';
+import CallsPanel, { dismissCallsFromPhone } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { offerChatKind, offerRate, buildOfferMessage, driverFromCall } from './lib/offers.js';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
@@ -7725,6 +7725,22 @@ export default function App({ sharing = null, userId = null } = {}) {
   // 📞 Calls -> Prepare offer: this load's offer box opens with the driver's rate filled in.
   const [offerPrefill, setOfferPrefill] = useState(null);
   const canSeeCalls = Boolean(supabase && userId && isTmsOwner(userId));
+  // A load with the driver's cell that is now an offer (typing the phone moves it to OFFER): that
+  // driver's calls come off 📞 Calls (Daniel 2026-11-30). Each load and number is handled once.
+  const offerPhoneDone = useRef(new Set());
+  const offerPhone = selectedOrder && String(selectedOrder.status || '').toUpperCase() === 'OFFER'
+    ? String(selectedOrder.driverPhone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '') : '';
+  const offerPhoneKey = offerPhone.length === 10 ? `${selectedBroker}|${selectedOrder?.id}|${offerPhone}` : '';
+  useEffect(() => {
+    if (!canSeeCalls || !offerPhoneKey || offerPhoneDone.current.has(offerPhoneKey)) return undefined;
+    const timer = setTimeout(() => {
+      offerPhoneDone.current.add(offerPhoneKey);
+      dismissCallsFromPhone(supabase, offerPhone)
+        .then(removed => { if (removed) setNewCallCount(count => Math.max(0, count - removed)); })
+        .catch(error => console.error('Could not take the call off the list:', error));
+    }, 2000); // the number is finished being typed
+    return () => clearTimeout(timer);
+  }, [offerPhoneKey, canSeeCalls]);
   useEffect(() => {
     if (!canSeeCalls) return undefined;
     let cancelled = false;

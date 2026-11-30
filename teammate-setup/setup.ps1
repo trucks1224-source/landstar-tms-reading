@@ -117,12 +117,18 @@ pause
 
 if (-not $NoShortcuts) {
   $shell = New-Object -ComObject WScript.Shell
-  $desktop = [Environment]::GetFolderPath('Desktop')
-  $link = $shell.CreateShortcut((Join-Path $desktop 'Start Landstar Bot.lnk'))
-  $link.TargetPath = $launcher
-  $link.WorkingDirectory = $InstallDir
-  $link.Save()
-  Say 'Added "Start Landstar Bot" to the desktop.' 'Green'
+  # A shortcut that cannot be made (OneDrive desktop, permissions) never stops the setup (2026-11-30:
+  # agent ATZ was not offered a way to start the bot).
+  try {
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $link = $shell.CreateShortcut((Join-Path $desktop 'Start Landstar Bot.lnk'))
+    $link.TargetPath = $launcher
+    $link.WorkingDirectory = $InstallDir
+    $link.Save()
+    Say 'Added "Start Landstar Bot" to the desktop.' 'Green'
+  } catch {
+    Say "Could not add the desktop shortcut ($($_.Exception.Message)). Start the bot with: $launcher" 'Yellow'
+  }
   $atLogin = Ask 'Start the bot automatically when you log in to Windows? (Y/N)'
   if ($atLogin -match '^[Yy]') {
     $startup = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'Start Landstar Bot.lnk'))
@@ -136,5 +142,12 @@ if (-not $NoShortcuts) {
 
 Say ''
 Say '=== Done ===' 'Cyan'
-Say 'Next: double-click "Start Landstar Bot" on the desktop and sign in to Landstar in the bot window.'
+Say "The bot is installed. To start it any time: double-click ""Start Landstar Bot"" on the desktop (or run $launcher)."
+# Start it right away (Daniel 2026-11-30: setup did not offer to start the bot).
+$startNow = Ask 'Start the Landstar bot now? (Y/N, Enter = Yes)'
+if (-not $startNow -or $startNow -match '^[Yy]') {
+  Start-Process -FilePath $launcher -WorkingDirectory $InstallDir
+  Say 'The bot is starting in its own black window: sign in to Landstar in its browser windows the first time.' 'Green'
+}
+Say 'Next: sign in to Landstar in the bot window if asked, and leave the black bot window open.'
 Say 'Then export loads from the TMS as usual; the bot posts them within a minute or two.'

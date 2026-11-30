@@ -19,6 +19,10 @@ Install (about 5 minutes, once):
    Use the same code as in the TMS website (My Settings), so the loads you
    export are posted under it.
 4. Answer Y if you want the bot to start every time you log in.
+5. At the end it asks "Start the Landstar bot now?" - press Enter (Yes) and
+   the bot starts in its own black window.
+   No "Start Landstar Bot" on your desktop? Press Windows+R, paste
+   %LOCALAPPDATA%\LandstarBot\Start Landstar Bot.bat and press Enter.
 
 Use it:
 1. Double-click "Start Landstar Bot" on your desktop.

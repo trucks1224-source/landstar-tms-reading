@@ -5,7 +5,7 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { matchLaneToLoads, findOfferedLoad } from '../lib/callLeads.js';
-import { offerChatKind, offerRate, buildOfferMessage, DEFAULT_OFFER_MARGIN, postedRate } from '../lib/offers.js';
+import { offerChatKind, offerRate, buildOfferMessage, DEFAULT_OFFER_MARGIN, postedRate, offerDetails } from '../lib/offers.js';
 
 const issueLabel = { breakdown: 'Breakdown', accident: 'Accident', late: 'Running late', shipper: 'Shipper problem', receiver: 'Receiver problem', charges: 'Charges', paperwork: 'Paperwork', pay: 'Pay question', other: 'Issue' };
 const chatNames = { rxo: 'LANDJA18', para: 'the Para group' };
@@ -212,7 +212,7 @@ function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MA
                       {found && !offer.sentAt && (
                         <>
                           {rate > 0 && kind ? (
-                            <p className="mt-1 text-sm text-gray-300">{found.customer} sees in {chatNames[kind]}: <span className="text-white">{buildOfferMessage(found.load, { rate })}</span> <span className="text-gray-400">({money(driverRate)}{offer.rate ? '' : ' posted on Landstar'} + {money(margin)} margin)</span></p>
+                            <p className="mt-1 text-sm text-gray-300">{found.customer} sees in {chatNames[kind]}: <span className="text-white">{buildOfferMessage(found.load, { rate, eta: offerDetails(found.load).eta, empty: offerDetails(found.load).empty || offer.emptyLocation || '' })}</span> <span className="text-gray-400">({money(driverRate)}{offer.rate ? '' : ' posted on Landstar'} + {money(margin)} margin)</span></p>
                           ) : <p className="mt-1 text-sm text-gray-400">{kind ? 'No rate from the driver and none posted: tap Change before sending to type one.' : `${found.customer} has no chat the bot posts in.`}</p>}
                           <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {rate > 0 && kind && (

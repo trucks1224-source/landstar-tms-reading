@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { offerChatKind, offerRate, buildOfferMessage, postedRate, driverFromCall } from './offers.js';
+import { offerChatKind, offerRate, buildOfferMessage, postedRate, driverFromCall, offerDetails } from './offers.js';
 
 test('offers go to the customer\'s chat', () => {
   assert.equal(offerChatKind('R X O 2429200 - REEFER'), 'rxo');
@@ -41,4 +41,12 @@ test('an offer from a call fills only the empty driver boxes', () => {
   const kept = driverFromCall({ driver: 'Rodney', driverPhone: '586-926-3292' }, call);
   assert.equal(kept.driver, 'Rodney');
   assert.equal(kept.driverPhone, '586-926-3292');
+});
+
+test('the offer carries the previous empty location and pickup ETA when the load has them', () => {
+  const load = { id: '24785031', origCity: 'ONTARIO', origSt: 'CA', destCity: 'PHOENIX', destSt: 'AZ', pickupEta: '11/30/2026 18:30', emptyLocation: 'Fontana, CA' };
+  assert.deepEqual(offerDetails(load), { eta: '11/30 18:30', empty: 'Fontana, CA' });
+  assert.equal(buildOfferMessage(load, { rate: 1900, ...offerDetails(load) }),
+    'Offer on load #24785031 ONTARIO, CA → PHOENIX, AZ: $1,900. Driver empty in Fontana, CA. Can pick up 11/30 18:30.');
+  assert.deepEqual(offerDetails({ id: '1' }), { eta: '', empty: '' }, 'nothing added when the boxes are empty');
 });

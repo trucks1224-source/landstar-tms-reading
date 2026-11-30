@@ -47,10 +47,18 @@ export function offerRate(driverRate, margin = DEFAULT_OFFER_MARGIN) {
 }
 
 // The chat message: load number, lane, the rate the customer sees, and the pickup time if given.
-export function buildOfferMessage(load, { rate, eta = '' } = {}) {
+// Daniel 2026-11-30: the offer carries the driver's previous empty location and pickup ETA when the
+// load has them (Driver and equipment boxes). "11/30/2026 08:00" -> "11/30 08:00".
+export function offerDetails(load) {
+  const eta = clean(load?.pickupEta).replace(/^(\d{1,2}\/\d{1,2})\/\d{2,4}\b/, '$1');
+  return { eta, empty: clean(load?.emptyLocation) };
+}
+
+export function buildOfferMessage(load, { rate, eta = '', empty = '' } = {}) {
   const origin = [clean(load?.origCity), clean(load?.origSt)].filter(Boolean).join(', ');
   const destination = [clean(load?.destCity), clean(load?.destSt)].filter(Boolean).join(', ');
   const lane = origin && destination ? ` ${origin} → ${destination}` : '';
+  const emptyText = clean(empty) ? ` Driver empty in ${clean(empty)}.` : '';
   const pickup = clean(eta) ? ` Can pick up ${clean(eta)}.` : '';
-  return `Offer on load #${clean(load?.id).replace(/-ALT[A-Z]+$/i, '')}${lane}: ${money(rate)}.${pickup}`;
+  return `Offer on load #${clean(load?.id).replace(/-ALT[A-Z]+$/i, '')}${lane}: ${money(rate)}.${emptyText}${pickup}`;
 }

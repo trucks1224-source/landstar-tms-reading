@@ -6,7 +6,7 @@
 // the driver's rate starts at the rate posted on Landstar, and the driver's name, cell and truck
 // come from the boxes above instead of a separate notes box.
 import React, { useState } from 'react';
-import { DEFAULT_OFFER_MARGIN, offerChatKind, offerRate, buildOfferMessage, postedRate } from '../lib/offers.js';
+import { DEFAULT_OFFER_MARGIN, offerChatKind, offerRate, buildOfferMessage, postedRate, offerDetails } from '../lib/offers.js';
 
 const chatNames = { rxo: 'LANDJA18 (RXO)', para: 'the Para group' };
 const stateText = { relay: "waiting for Daniel's computer", queued: 'waiting for the chat bot', sent: 'sent', check: 'sent, check the chat', failed: 'not sent' };
@@ -19,11 +19,13 @@ export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER
   const [open, setOpen] = useState(Boolean(prefillRate) || startOpen);
   const [driverRate, setDriverRate] = useState(startRate);
   const [margin, setMargin] = useState(String(defaultMargin));
-  const [eta, setEta] = useState('');
+  // Pickup ETA and previous empty come from the boxes above when they are filled (Daniel 2026-11-30).
+  const [eta, setEta] = useState(() => offerDetails(load).eta);
+  const [empty, setEmpty] = useState(() => offerDetails(load).empty);
   const [busy, setBusy] = useState(false);
   const kind = offerChatKind(customer);
   const rate = offerRate(driverRate, margin);
-  const preview = rate ? buildOfferMessage(load, { rate, eta }) : '';
+  const preview = rate ? buildOfferMessage(load, { rate, eta, empty }) : '';
   const last = load?.offer;
   const field = 'mt-1 w-full tms-slim-input';
   const driverNote = [load?.driver, load?.driverPhone, load?.truck && `Truck ${load.truck}`].filter(Boolean).join(' · ');
@@ -35,7 +37,6 @@ export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER
       await onSend({ driverRate: Number(String(driverRate).replace(/[$,]/g, '')), margin: Number(String(margin).replace(/[$,]/g, '')) || 0, rate, eta, notes: driverNote, text: preview, kind });
       setOpen(false);
       setDriverRate(String(posted || ''));
-      setEta('');
     } finally {
       setBusy(false);
     }
@@ -50,22 +51,28 @@ export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER
             Last: driver ${last.driverRate} → sent ${last.rate} · {stateText[last.sendState] || last.sendState || ''}
           </span>
         )}
-        <button type="button" onClick={() => { if (!open) setDriverRate(startRate()); setOpen(value => !value); }} className="ml-auto px-3 rounded bg-violet-700 hover:bg-violet-600 text-white text-sm font-semibold" style={{ minHeight: 38 }}>
+        <button type="button" onClick={() => {
+          if (!open) { setDriverRate(startRate()); setEta(offerDetails(load).eta); setEmpty(offerDetails(load).empty); }
+          setOpen(value => !value);
+        }} className="ml-auto px-3 rounded bg-violet-700 hover:bg-violet-600 text-white text-sm font-semibold" style={{ minHeight: 38 }}>
           {open ? 'Close offer' : '💬 New offer'}
         </button>
       </div>
       {open && (
-        <div className="mt-2 grid gap-2 sm:grid-cols-3 text-xs text-gray-400">
+        <div className="mt-2 grid gap-2 sm:grid-cols-4 text-xs text-gray-400">
           <label>Driver's rate ($){posted ? ` · posted $${posted.toLocaleString('en-US')}` : ''}
             <input type="text" inputMode="decimal" value={driverRate} onChange={e => setDriverRate(e.target.value)} onFocus={e => e.target.select()} placeholder="3000" className={field} autoFocus />
           </label>
           <label>Your margin ($)
             <input type="text" inputMode="decimal" value={margin} onChange={e => setMargin(e.target.value)} className={field} />
           </label>
-          <label>Pickup time (optional)
+          <label>Pickup ETA (optional)
             <input type="text" value={eta} onChange={e => setEta(e.target.value)} placeholder="11/30 8 AM" className={field} />
           </label>
-          <div className="sm:col-span-3">
+          <label>Empty in (optional)
+            <input type="text" value={empty} onChange={e => setEmpty(e.target.value)} placeholder="City, ST" className={field} />
+          </label>
+          <div className="sm:col-span-4">
             <p>Driver: <span className={driverNote ? 'text-white' : 'text-amber-300'}>{driverNote || 'type the name and cell above'}</span></p>
             {preview ? (
               <p className="text-sm text-gray-200">To {chatNames[kind] || 'no chat'}: <span className="text-white">{preview}</span></p>

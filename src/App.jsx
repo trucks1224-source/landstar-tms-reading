@@ -212,7 +212,7 @@ import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPai
 import { applyAssistantAction } from './lib/assistantActions.js';
 import CallsPanel, { dismissCallsFromPhone } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
-import { offerChatKind, offerRate, buildOfferMessage, driverFromCall } from './lib/offers.js';
+import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails } from './lib/offers.js';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
@@ -9181,7 +9181,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                   await sendDriverOffer(customer, filled, {
                     driverRate: Number(String(driverRate).replace(/[$,]/g, '')), margin, rate, eta: '',
                     notes: [filled.driver, filled.driverPhone, filled.truck && `Truck ${filled.truck}`].filter(Boolean).join(' · ') || 'Offer from a call (📞 Calls)',
-                    text: buildOfferMessage(load, { rate }), kind: offerChatKind(customer)
+                    text: buildOfferMessage(filled, { rate, ...offerDetails(filled) }), kind: offerChatKind(customer)
                   });
                 }}
               />

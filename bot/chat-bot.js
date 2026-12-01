@@ -382,19 +382,36 @@ async function readPageImages(page) {
   return found;
 }
 
-// Gets a picture's bytes: the full-size file with the bot's Google sign-in, or (if Google
-// refuses) a screenshot of the picture as shown.
+// Gets a picture's bytes: the full-size file with the bot's Google sign-in; then the same file
+// fetched from inside the chat page (Gmail's own session; Daniel 2026-12-01: the first way was
+// refused and only the small preview was saved); last, a screenshot of the picture as shown,
+// marked preview: true so the TMS asks for the full picture instead of a partial import.
 async function downloadImage(context, image) {
-  for (const url of [fullSizeUrl(image.src), image.src]) {
+  const urls = [fullSizeUrl(image.src), image.src];
+  for (const url of urls) {
     try {
       const response = await context.request.get(url, { timeout: 30000 });
       const type = response.headers()['content-type'] || '';
       if (response.ok() && type.startsWith('image/')) return { bytes: await response.body(), type };
     } catch { /* try the next way */ }
   }
+  for (const url of urls) {
+    try {
+      const got = await image.frame.evaluate(async address => {
+        const response = await fetch(address, { credentials: 'include' });
+        const type = response.headers.get('content-type') || '';
+        if (!response.ok || !type.startsWith('image/')) return null;
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        let text = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        return { data: btoa(text), type };
+      }, url);
+      if (got?.data) return { bytes: Buffer.from(got.data, 'base64'), type: got.type };
+    } catch { /* try the next way */ }
+  }
   const element = await image.frame.$(`img[data-chat-bot-index="${image.index}"]`);
   if (!element) throw new Error('the picture left the page before it could be saved');
-  return { bytes: await element.screenshot({ type: 'png' }), type: 'image/png' };
+  return { bytes: await element.screenshot({ type: 'png' }), type: 'image/png', preview: true };
 }
 
 // Signed in = Google left the page on Gmail / Chat (not the sign-in or "about Gmail" pages).
@@ -737,10 +754,10 @@ async function checkChat(context, tab, seen) {
   }
   for (const image of newImages) {
     try {
-      const { bytes, type } = await downloadImage(context, image);
+      const { bytes, type, preview } = await downloadImage(context, image);
       seen.keys.add(image.contentKey);
-      const name = addToInbox(bytes, type, { ...image, chat: chat.name, kind: chat.kind });
-      log(`${chat.name}: new picture${image.sender ? ` from ${image.sender}` : ''}, saved for the TMS (${name}).`);
+      const name = addToInbox(bytes, type, { ...image, chat: chat.name, kind: chat.kind, preview });
+      log(`${chat.name}: new picture${image.sender ? ` from ${image.sender}` : ''}, saved for the TMS (${name})${preview ? ' - only the small preview could be saved' : ''}.`);
     } catch (error) {
       log(`${chat.name}: could not save a new picture: ${error.message}. It is skipped.`);
     }

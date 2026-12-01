@@ -9349,6 +9349,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                 <div className="bg-[#121829] border border-purple-500 rounded-lg shadow-2xl p-4 w-[24rem] max-w-full">
                   <h2 className="text-sm font-bold text-purple-200 mb-1">{chatItem ? '💬 New list picture from Google Chat' : '📋 Which list did you paste?'}</h2>
                   {chatItem?.from && <p className="text-xs text-purple-200 mb-1">From {chatItem.from}</p>}
+                  {/* Only the chat's small preview could be saved (Daniel 2026-12-01): rows are missed, so no old loads are removed. */}
+                  {chatItem?.preview && <p role="alert" className="text-sm text-amber-200 bg-amber-900/40 border border-amber-600 rounded p-2 mb-2">⚠ This picture is only the small preview from the chat, too small to read every load, so old loads will NOT be removed. Better: open the picture in Google Chat, copy it (right-click → Copy image), close this and paste it here with Ctrl+V.</p>}
                   {chatItem && chatWaitingCount > 0 && <p className="text-xs text-amber-200 mb-1">{chatWaitingCount} more waiting for you after this one. Lists with a known name keep importing meanwhile.</p>}
                   <p className="text-xs text-gray-300 mb-3">The picture is imported into the account you pick.</p>
                   <div className="flex flex-col gap-2">

@@ -118,7 +118,10 @@ function addToInbox(bytes, contentType, meta = {}, now = Date.now()) {
   writeJson(path.join(INBOX_DIR, `${name}.json`), {
     chat: String(meta.chat || ''), kind: CHAT_KINDS.has(meta.kind) ? meta.kind : 'para',
     type: isLoadText ? 'load' : SHEET_TYPES[ext] ? 'spreadsheet' : 'picture', fileName: String(meta.fileName || ''), label: String(meta.label || ''),
-    sender: String(meta.sender || ''), postedAt: String(meta.postedAt || ''), key: String(meta.key || ''), savedAt: now
+    sender: String(meta.sender || ''), postedAt: String(meta.postedAt || ''), key: String(meta.key || ''), savedAt: now,
+    // Only the small preview the chat shows could be saved (Daniel 2026-12-01: a 508x202 Para
+    // list was read partly, so its old loads were never removed): the TMS asks for the full picture.
+    ...(meta.preview ? { preview: true } : {})
   });
   return name;
 }

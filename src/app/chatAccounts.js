@@ -116,7 +116,7 @@ function getChatInboxChoices(item, brokers = []) {
 function getPasteImportChoices(brokers = []) {
   return pasteImportChoices.map(choice => {
     const customer = choice.customer ? findListedAccount(choice.customer, brokers) || choice.customer : '';
-    return customer === choice.customer ? choice : { ...choice, customer, label: `${customer} Â· ${choice.label.split(' Â· ').pop()}` };
+    return customer === choice.customer ? choice : { ...choice, customer, label: `${customer} · ${choice.label.split(' · ').pop()}` };
   });
 }
 

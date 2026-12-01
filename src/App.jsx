@@ -5800,7 +5800,21 @@ export default function App({ sharing = null, userId = null } = {}) {
         boardSnapshotAt = snapshot.at;
         // Daniel's own board copy has only his codes: it never touches Ivan's shared SNB account.
         const skip = customer => isTmsOwner(userId) && accountKey(customer) === SNB_ACCOUNT_KEY;
-        setCustomerOrdersMap(prev => applyBoardSnapshot(prev, snapshot, load => landstarPostingKey(load.landstarPosting), Date.now(), { skip }).orders);
+        const keyOf = load => landstarPostingKey(load.landstarPosting);
+        // Covered (ENT) loads still live on Landstar go to the removal bot (audit 2026-11-30: ~55
+        // covered loads had stayed posted). The bot itself never removes a hand-posted load.
+        const { strays } = applyBoardSnapshot(paramountLatest.map || {}, snapshot, keyOf, Date.now(), { skip });
+        if (strays.length) {
+          addToUnpostQueue(strays);
+          void sendUnpostQueueToBot();
+        }
+        const strayKeys = new Set(strays.map(item => `${item.customer}|${item.loadId}`));
+        setCustomerOrdersMap(prev => {
+          const { orders } = applyBoardSnapshot(prev, snapshot, keyOf, Date.now(), { skip });
+          if (!strayKeys.size) return orders;
+          return Object.fromEntries(Object.entries(orders).map(([customer, loads]) => [customer,
+            (loads || []).map(load => (strayKeys.has(`${customer}|${load?.id}`) ? markRemovalQueued(load, 'covered') : load))]));
+        });
       } catch {
         // The bot is not answering: try again next time.
       }

@@ -51,3 +51,47 @@ test('the TMS takes the rate the load is posted at on Landstar', () => {
   const same = applyBoardSnapshot({ a: [{ ...updated }] }, snapshot, keyOf, now);
   assert.equal(same.changed, 0, 'nothing changes when the rates already match');
 });
+
+test('a posted load that lost its posting link is linked again by lane and pickup day; covered ones go to removal', () => {
+  const realKey = load => (load.landstarPosting ? `${load.landstarPosting.originZip}|${load.landstarPosting.destZip}|${load.landstarPosting.pickupThru}|${load.landstarPosting.weight}` : '');
+  const map = {
+    Panels: [
+      { id: 'open', status: 'OPEN', origZip: '35673', destZip: '93608', pickupTime: '12/01/2026 0000', weight: '44000', rateInput: '5525' },
+      { id: 'covered', status: 'ENT', origZip: '35673', destZip: '93608', pickupTime: '12/04/2026 0000', weight: '44000', coveredAt: '2026-11-28T19:00:00Z' },
+      { id: 'other-day', status: 'ENT', origZip: '35673', destZip: '93608', pickupTime: '12/09/2026 0000' },
+      { id: 'booked', status: 'BOOKED', origZip: '43443', destZip: '71671', pickupTime: '12/05/2026 0100' }
+    ]
+  };
+  const snapshot = { at, postings: {
+    '35673|93608|12/01/26 01:00|44000': { loadId: '191451459', revenue: 5525, postedAt: at - 3600000 },
+    '35673|93608|12/04/26 01:00|44000': { loadId: '191451472', revenue: 5525, postedAt: at - 3600000 },
+    '43443|71671|12/05/26 01:00|44000': { loadId: '191451473', revenue: 3425, postedAt: at - 3600000 }
+  } };
+  const { orders, strays } = applyBoardSnapshot(map, snapshot, realKey, now);
+  assert.equal(orders.Panels[0].landstarLoadId, '191451459', 'the open load shows posted again');
+  assert.equal(orders.Panels[0].landstarPosting.originZip, '35673');
+  assert.equal(orders.Panels[1].landstarLoadId, '191451472');
+  assert.equal(orders.Panels[1].rateInput, undefined, 'a covered load is not re-priced');
+  assert.equal(orders.Panels[2], map.Panels[2], 'no posting for that day: untouched');
+  assert.equal(orders.Panels[3], map.Panels[3], 'booked loads are never relinked');
+  assert.deepEqual(strays.map(item => item.loadId), ['covered'], 'only the covered load comes off');
+  // Already sent to removal 10 minutes ago: not sent again.
+  const sent = { Panels: [{ ...orders.Panels[1], landstarRemoval: { state: 'queued', at: new Date(now - 600000).toISOString() } }] };
+  assert.equal(applyBoardSnapshot(sent, snapshot, realKey, now).strays.length, 0);
+  // Marked gone before this board read but still live: sent again.
+  const gone = { Panels: [{ ...orders.Panels[1], landstarRemoval: { state: 'gone', at: new Date(at - 3600000).toISOString() } }] };
+  assert.equal(applyBoardSnapshot(gone, snapshot, realKey, now).strays.length, 1);
+});
+
+test('an open load gets the posting first when an open and a covered load share a lane and day', () => {
+  const realKey = load => (load.landstarPosting ? `${load.landstarPosting.originZip}|${load.landstarPosting.destZip}|${load.landstarPosting.pickupThru}|${load.landstarPosting.weight}` : '');
+  const map = { A: [
+    { id: 'old', status: 'ENT', origZip: '1', destZip: '2', pickupTime: '12/01/2026 0800' },
+    { id: 'new', status: 'OPEN', origZip: '00001', destZip: '00002', pickupTime: '12/01/2026 0800' }
+  ] };
+  const snapshot = { at, postings: { '00001|00002|12/01/26 08:00|40000': { loadId: '9', revenue: 1000 } } };
+  const { orders, strays } = applyBoardSnapshot(map, snapshot, realKey, now);
+  assert.equal(orders.A[1].landstarLoadId, '9');
+  assert.equal(orders.A[0], map.A[0]);
+  assert.equal(strays.length, 0);
+});

@@ -27,29 +27,111 @@ function withPostedRate(load, revenue, loadId, at) {
   };
 }
 
-// customerOrdersMap + snapshot { at, postings: { key: { loadId, revenue } } } -> { orders, onBoard, changed }.
+// A posting key's lane and pickup day: "35673|93608|12/01/26 01:00|44000" -> "35673|93608|12/01/26".
+const laneDayOfKey = key => {
+  const [origin, dest, thru] = String(key || '').split('|');
+  return origin && dest && thru ? `${origin}|${dest}|${thru.slice(0, 8)}` : '';
+};
+// The same for a TMS load (its zips and the last date of its pickup window).
+const zip5 = zip => String(zip || '').replace(/\D/g, '').padStart(5, '0');
+function laneDayOfLoad(load) {
+  const dates = [...String(load?.pickupTime || '').matchAll(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g)];
+  const last = dates[dates.length - 1];
+  if (!last || !load?.origZip || !load?.destZip) return '';
+  const day = `${last[1].padStart(2, '0')}/${last[2].padStart(2, '0')}/${last[3].slice(-2)}`;
+  return `${zip5(load.origZip)}|${zip5(load.destZip)}|${day}`;
+}
+const postingFromKey = key => {
+  const [originZip, destZip, pickupThru, weight] = String(key).split('|');
+  return { originZip, destZip, pickupThru, weight: Number(weight) || 0 };
+};
+// Covered and finished loads (ENT) must not stay on the board.
+const isOffBoardStatus = load => String(load?.status || '').toUpperCase() === 'ENT';
+const REMOVAL_RETRY_MS = 30 * 60 * 1000;
+
+// customerOrdersMap + snapshot { at, postings: { key: { loadId, revenue } } } -> { orders, onBoard, changed, strays }.
 // keyOf(load) gives the posting key of a load's export ('' when it was never exported).
 // skip(customer): accounts this board copy does not cover (Daniel's board copy has only his own
 // codes, so it leaves Ivan's shared SNB account alone).
+// Audit 2026-11-30: ~100 live postings had lost their link to the TMS load (a later save wrote
+// over the load before the link was kept), so covered loads were never taken off Landstar and
+// posted loads showed as not posted. A load with no live posting is linked again to the one live
+// posting with its lane (origin ZIP, destination ZIP) and pickup day; open loads choose first.
+// strays: [{ customer, loadId, posting }] = ENT loads still live on the board, for the removal bot
+// (not one already sent there in the last 30 minutes, nor one removed after this board read).
 export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Date.now(), { skip = () => false } = {}) {
   const at = Number(snapshot?.at) || 0;
   const postings = snapshot?.postings && typeof snapshot.postings === 'object' ? snapshot.postings : null;
-  if (!postings || !at || now - at > SNAPSHOT_FRESH_MS) return { orders: customerOrdersMap, onBoard: 0, changed: 0 };
+  if (!postings || !at || now - at > SNAPSHOT_FRESH_MS) return { orders: customerOrdersMap, onBoard: 0, changed: 0, strays: [] };
+  // Postings already linked to a load are taken; the rest can be linked again by lane and day.
+  const claimed = new Set();
+  for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+    if (skip(customer)) continue;
+    for (const load of loads || []) {
+      const key = load?.landstarPosting ? keyOf(load) : '';
+      if (key && postings[key]) claimed.add(key);
+    }
+  }
+  const freeByLaneDay = new Map();
+  for (const key of Object.keys(postings)) {
+    if (claimed.has(key)) continue;
+    const laneDay = laneDayOfKey(key);
+    if (!laneDay) continue;
+    if (!freeByLaneDay.has(laneDay)) freeByLaneDay.set(laneDay, []);
+    freeByLaneDay.get(laneDay).push(key);
+  }
+  const relinked = new Map(); // load object -> posting key
+  const unlinked = [];
+  for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+    if (skip(customer)) continue;
+    for (const load of loads || []) {
+      if (!load || String(load.status || '').toUpperCase() === 'BOOKED') continue;
+      const key = load.landstarPosting ? keyOf(load) : '';
+      if (key && postings[key]) continue;
+      if (laneDayOfLoad(load)) unlinked.push(load);
+    }
+  }
+  unlinked.sort((a, b) => Number(isOffBoardStatus(a)) - Number(isOffBoardStatus(b)));
+  for (const load of unlinked) {
+    const free = freeByLaneDay.get(laneDayOfLoad(load)) || [];
+    if (!free.length) continue;
+    const weight = Number(load.weight) || 0;
+    const index = Math.max(0, free.findIndex(key => postingFromKey(key).weight === weight));
+    relinked.set(load, free.splice(index, 1)[0]);
+  }
   let onBoard = 0;
   let changed = 0;
+  const strays = [];
   const orders = {};
   for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
     if (skip(customer)) { orders[customer] = loads; continue; }
     let customerChanged = false;
-    const next = (loads || []).map(load => {
-      const key = load?.landstarPosting ? keyOf(load) : '';
+    const next = (loads || []).map(original => {
+      let load = original;
+      const relinkKey = load ? relinked.get(load) : '';
+      if (relinkKey) {
+        const live = postings[relinkKey];
+        const posting = { ...postingFromKey(relinkKey), ...(load.landstarPosting?.refreshDetails ? { refreshDetails: load.landstarPosting.refreshDetails } : {}) };
+        load = {
+          ...load,
+          landstarPosting: posting,
+          landstarExportedAt: load.landstarExportedAt || new Date(Number(live.postedAt) || at).toISOString()
+        };
+      }
+      const key = load?.landstarPosting ? (relinkKey || keyOf(load)) : '';
       if (!key) return load;
       const live = postings[key];
+      if (live && isOffBoardStatus(load)) {
+        const removalAt = Date.parse(load.landstarRemoval?.at || '') || 0;
+        const recentlySent = load.landstarRemoval?.state === 'queued' && now - removalAt < REMOVAL_RETRY_MS;
+        if (!recentlySent && removalAt < at - 5 * 60 * 1000) strays.push({ customer, loadId: String(load.id), posting: load.landstarPosting });
+      }
       if (live) {
         onBoard += 1;
         const loadId = String(live.loadId || '');
-        const priced = withPostedRate(load, live.revenue, loadId, at);
-        if (load.landstarLoadId === loadId && !load.landstarOffBoardAt && priced === load) return load;
+        // A covered load keeps its own rate (it is coming off the board, not being priced).
+        const priced = isOffBoardStatus(load) ? load : withPostedRate(load, live.revenue, loadId, at);
+        if (load === original && load.landstarLoadId === loadId && !load.landstarOffBoardAt && priced === load) return load;
         customerChanged = true;
         changed += 1;
         const { landstarOffBoardAt, ...rest } = priced;
@@ -65,5 +147,5 @@ export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Dat
     });
     orders[customer] = customerChanged ? next : loads;
   }
-  return { orders: changed ? orders : customerOrdersMap, onBoard, changed };
+  return { orders: changed ? orders : customerOrdersMap, onBoard, changed, strays };
 }

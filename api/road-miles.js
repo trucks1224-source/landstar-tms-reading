@@ -1,3 +1,4 @@
+import { userFromRequest } from './_lib/userGmail.js';
 const metersPerMile = 1609.344;
 
 function normalizeLocation(location) {
@@ -76,7 +77,9 @@ export async function processRoadMilesRequest(request, apiKey, fetchImpl = fetch
   }
 }
 
+// The TMS sign-in is required (security review 2026-11-30: Google Routes is billed to Daniel).
 export default async function handler(req, res) {
+  if (!(await userFromRequest(req))) return res.status(401).json({ error: 'Sign in to the TMS first.' });
   const result = await processRoadMilesRequest(req, process.env.GOOGLE_MAPS_API_KEY);
   return res.status(result.status).json(result.body);
 }

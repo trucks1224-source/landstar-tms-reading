@@ -38,6 +38,9 @@ async function checkPhoneControl({ supabaseUrl, serviceKey, readBotControl, writ
   if (phoneMessages.length) {
     const outbox = require('./chat-outbox');
     for (const message of phoneMessages) {
+      // Only offers from the last day (review 2026-11-30): the outbox forgets sent offers after 3
+      // days, and the phone keeps its last 30, so an old offer was posted in the chat again.
+      if (!(Number(message?.at) > now - 24 * 60 * 60 * 1000)) continue;
       try {
         const { queued } = outbox.addToOutbox(message, now);
         if (queued) log(`Phone offer queued for the chat: ${message.text}`);

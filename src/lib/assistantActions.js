@@ -121,16 +121,92 @@ export function relevantLoads(customerOrdersMap, text, now = new Date(), limit =
   };
 }
 
+// Exact search (audit 2026-11-30: reading a few hundred load lines, the AI miscounted: "38" open
+// loads to Texas tomorrow when there were 72, and called non-hazmat loads hazmat). The AI now only
+// turns the question into these filters; the TMS applies them to every current load, so the count
+// and the list are always right. Empty filter = no limit.
+export const SEARCH_STATUSES = ['OPEN', 'BOOKED', 'OFFER', 'ENT', 'ON HOLD'];
+export const SEARCH_EQUIPMENT = ['', 'van', 'reefer', 'flatbed', 'hazmat', 'power only'];
+const equipmentTokens = load => String(load?.eCode || '').toUpperCase().split(/[,:\s]+/).filter(Boolean);
+export function isHazmatLoadForSearch(load) {
+  return ['VZ', 'RZ', 'FV'].some(code => equipmentTokens(load).includes(code)) || String(load?.hazmat ?? '').toLowerCase() === 'true';
+}
+function hasEquipment(load, kind) {
+  const tokens = equipmentTokens(load);
+  const text = tokens.join(' ');
+  if (kind === 'hazmat') return isHazmatLoadForSearch(load);
+  if (kind === 'reefer') return tokens.some(code => ['R', 'RZ', 'VR'].includes(code));
+  if (kind === 'flatbed') return tokens.some(code => ['F', 'SD', 'FLCS', 'FV', 'FH'].includes(code));
+  if (kind === 'van') return tokens.some(code => ['V', 'VZ', 'VE', 'VR', 'VAN', 'VT'].includes(code));
+  if (kind === 'power only') return /POWER/.test(text);
+  return true;
+}
+const dayNumber = (month, day, year) => Date.UTC(year.length === 2 ? 2000 + Number(year) : Number(year), Number(month) - 1, Number(day)) / 86400000;
+// The pickup window as day numbers [first, last].
+function pickupDays(load) {
+  const dates = [...String(load?.pickupTime || '').matchAll(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g)];
+  if (!dates.length) return null;
+  const first = dayNumber(dates[0][1], dates[0][2], dates[0][3]);
+  const last = dayNumber(dates[dates.length - 1][1], dates[dates.length - 1][2], dates[dates.length - 1][3]);
+  return [Math.min(first, last), Math.max(first, last)];
+}
+const rateOf = load => Number(String(load?.rateInput || '').replace(/[$,]/g, '').match(/^\s*(\d+(?:\.\d+)?)/)?.[1]) || 0;
+const cityMatch = (city, wanted) => !wanted.length || wanted.some(name => String(city || '').toLowerCase().includes(String(name).toLowerCase().trim()));
+const stateMatch = (state, wanted) => !wanted.length || wanted.map(code => String(code).toUpperCase().trim()).includes(String(state || '').toUpperCase().trim());
+
+// search: { statuses, originStates, destStates, originCities, destCities, pickupDates ("12/01/2026"),
+// equipment, customer (part of the account name), posted ("posted" / "not posted"), minRate,
+// maxRate, driver, sort ("rate_high" / "rate_low" / "pickup_soon") } -> { results: [{customer, load}], count }
+export function searchLoads(customerOrdersMap, search = {}, now = new Date()) {
+  const list = value => (Array.isArray(value) ? value.filter(item => String(item ?? '').trim()) : []);
+  const statuses = list(search.statuses).map(status => String(status).toUpperCase());
+  const days = list(search.pickupDates).map(text => String(text).match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/)).filter(Boolean)
+    .map(match => dayNumber(match[1], match[2], match[3]));
+  const customer = String(search.customer || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const minRate = Number(String(search.minRate || '').replace(/[^\d.]/g, '')) || 0;
+  const maxRate = Number(String(search.maxRate || '').replace(/[^\d.]/g, '')) || 0;
+  const driver = String(search.driver || '').toLowerCase().trim();
+  const results = currentLoads(customerOrdersMap, now).filter(({ customer: account, load }) => {
+    const status = String(load.status || 'OPEN').toUpperCase();
+    if (statuses.length && !statuses.includes(status)) return false;
+    if (!stateMatch(load.origSt, list(search.originStates)) || !stateMatch(load.destSt, list(search.destStates))) return false;
+    if (!cityMatch(load.origCity, list(search.originCities)) || !cityMatch(load.destCity, list(search.destCities))) return false;
+    if (days.length) {
+      const window = pickupDays(load);
+      if (!window || !days.some(day => day >= window[0] && day <= window[1])) return false;
+    }
+    if (search.equipment && !hasEquipment(load, search.equipment)) return false;
+    if (customer && !` ${account.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${customer} `)) return false;
+    if (search.posted === 'posted' && !(load.landstarLoadId && !load.landstarOffBoardAt && !load.landstarRemoval)) return false;
+    if (search.posted === 'not posted' && load.landstarLoadId && !load.landstarOffBoardAt && !load.landstarRemoval) return false;
+    const rate = rateOf(load);
+    if (minRate && rate < minRate) return false;
+    if (maxRate && (!rate || rate > maxRate)) return false;
+    if (driver && !String(load.driver || '').toLowerCase().includes(driver) && String(load.truck || '') !== driver) return false;
+    return true;
+  });
+  if (search.sort === 'rate_high') results.sort((a, b) => rateOf(b.load) - rateOf(a.load));
+  else if (search.sort === 'rate_low') results.sort((a, b) => rateOf(a.load) - rateOf(b.load));
+  else if (search.sort === 'pickup_soon') results.sort((a, b) => (pickupDays(a.load)?.[0] ?? Infinity) - (pickupDays(b.load)?.[0] ?? Infinity));
+  return { results, count: results.length };
+}
+
 // The load an action points at: customer + id, or a Landstar # / order # anywhere.
+// Review 2026-11-30: the exact id wins ("12345-ALTA" is another pickup day of 12345, a different
+// load); digits-only matching is used only when it finds exactly one load; a named customer is
+// searched alone (another account can have the same RXO order number).
 export function findActionLoad(customerOrdersMap, action) {
-  const id = String(action?.loadId || '').replace(/\D/g, '');
+  const raw = String(action?.loadId || '').trim();
+  const id = raw.replace(/\D/g, '');
   if (!id) return null;
-  const preferred = action?.customer && customerOrdersMap?.[action.customer] ? [[action.customer, customerOrdersMap[action.customer]]] : [];
-  for (const [customer, loads] of [...preferred, ...Object.entries(customerOrdersMap || {})]) {
-    const load = (loads || []).find(item => String(item?.id || '').replace(/\D/g, '') === id || String(item?.landstarLoadId || '') === id);
-    if (load) return { customer, load };
-  }
-  return null;
+  const named = action?.customer && customerOrdersMap?.[action.customer];
+  const accounts = named ? [[action.customer, customerOrdersMap[action.customer]]] : Object.entries(customerOrdersMap || {});
+  const all = accounts.flatMap(([customer, loads]) => (loads || []).filter(Boolean).map(load => ({ customer, load })));
+  const exact = all.find(({ load }) => String(load.id) === raw) || all.find(({ load }) => String(load.landstarLoadId || '') === id);
+  if (exact) return exact;
+  const loose = all.filter(({ load }) => String(load.id || '').replace(/\D/g, '') === id);
+  // Several copies (other pickup days): the plain load number itself.
+  return loose.length === 1 ? loose[0] : loose.find(({ load }) => String(load.id) === id) || null;
 }
 
 const money = value => String(value ?? '').replace(/[^\d.]/g, '');

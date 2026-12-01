@@ -12,6 +12,10 @@ export default async function handler(req, res) {
   const {
     GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, CRON_SECRET
   } = process.env;
+  // Every answer here is plain text (security review 2026-11-30: Google's ?error= was echoed as
+  // HTML, so a crafted link could run a script on the TMS site and read the sign-in).
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   const supabase = getServiceClient();
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET || !GOOGLE_REDIRECT_URI || !CRON_SECRET || !supabase) {
     return res.status(503).send('Gmail automation is not configured. Set the server environment variables first.');

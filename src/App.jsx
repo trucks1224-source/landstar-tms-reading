@@ -773,13 +773,21 @@ function saveRoadMiles(laneKey, miles) {
   }
 }
 
+// The website's DAT and road-miles lookups need the TMS sign-in (security review 2026-11-30: they
+// were open to anyone and run on Daniel's DAT and Google accounts).
+async function signedInJsonHeaders() {
+  let token = '';
+  try { token = (await supabase?.auth?.getSession?.())?.data?.session?.access_token || ''; } catch { token = ''; }
+  return { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+}
+
 async function getGoogleRoadMiles(order) {
   const laneKey = getRoadMilesLaneKey(order);
   const savedMiles = laneKey ? readRoadMilesCache()[laneKey] : undefined;
   if (Number(savedMiles) > 0) return String(savedMiles);
   const response = await fetch('/api/road-miles', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await signedInJsonHeaders(),
     body: JSON.stringify({
       origin: { city: order.origCity, state: order.origSt, zip: order.origZip },
       destination: { city: order.destCity, state: order.destSt, zip: order.destZip }
@@ -858,7 +866,7 @@ async function fetchDatRateForImport(order, selectedBroker, laneRates) {
   try {
     const response = await fetch('/api/dat-rate', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await signedInJsonHeaders(),
       body: JSON.stringify({
         origin: { city: order.origCity, state: order.origSt, zip: order.origZip },
         destination: { city: order.destCity, state: order.destSt, zip: order.destZip },
@@ -3248,13 +3256,27 @@ export default function App({ sharing = null, userId = null } = {}) {
   const handleMoveSelected = (newStatus) => {
     if (selectedIds.length === 0) return;
     const tag = getStatusTag(newStatus);
+    // Moved out of BOOKED: off the bookings report too, like a single load (review 2026-11-30).
+    const moved = load => {
+      const next = { ...load, status: newStatus, tag };
+      if (newStatus !== 'BOOKED') delete next.bookedAt;
+      return next;
+    };
+    if (newStatus !== 'BOOKED') {
+      for (const [customer, loads] of Object.entries(paramountLatest.map || customerOrdersMap)) {
+        if (!(filter === 'OFFER' || customer === selectedBroker)) continue;
+        for (const load of loads || []) {
+          if (load?.bookedAt && selectedIds.includes(selectionKey(customer, load.id))) dropBookingLogEntry(customer, load.id);
+        }
+      }
+    }
     setCustomerOrdersMap(prev => Object.fromEntries(Object.entries(prev).map(([customer, loads]) => [
       customer, filter === 'OFFER' || customer === selectedBroker
-        ? loads.map(o => selectedIds.includes(selectionKey(customer, o.id)) ? { ...o, status: newStatus, tag } : o)
+        ? loads.map(o => selectedIds.includes(selectionKey(customer, o.id)) ? moved(o) : o)
         : loads
     ])));
     setSelectedOrder(current => (
-      current && selectedIds.includes(selectionKey(selectedBroker, current.id)) ? { ...current, status: newStatus, tag } : current
+      current && selectedIds.includes(selectionKey(selectedBroker, current.id)) ? moved(current) : current
     ));
   };
 
@@ -3377,6 +3399,9 @@ export default function App({ sharing = null, userId = null } = {}) {
   const handleSaveProfile = (e) => {
     e.preventDefault();
     const nextProfile = {
+      // Everything else in the profile stays as it is (review 2026-11-30: saving My Settings used to
+      // drop paused accounts, Stop/Resume RXO, settlements and lane-text drivers).
+      ...profile,
       // Kept as they are: ⚙ customer rules and Google Chat list-name answers (set elsewhere).
       customerRules: profile.customerRules || {},
       chatSheetAccounts: profile.chatSheetAccounts || {},
@@ -5269,7 +5294,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     try {
       const response = await fetch('/api/dat-rate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await signedInJsonHeaders(),
         body: JSON.stringify({
           origin: { city: load.origin.city, state: load.origin.state, zip: load.origin.zip },
           destination: { city: load.destination.city, state: load.destination.state, zip: load.destination.zip },
@@ -7135,9 +7160,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       say(`No loads could be exported.\n\n${problems.join('\n\n')}`);
       if (exportErrorsById.size) {
-        const withErrors = { ...(paramountLatest.map || customerOrdersMap), [selectedBroker]: withExportErrors(orders) };
+        const latestOrders = paramountLatest.map || customerOrdersMap;
+        const withErrors = { ...latestOrders, [selectedBroker]: withExportErrors(latestOrders[selectedBroker] || orders) };
         persistAppData(brokers, withErrors);
-        setCustomerOrdersMap(prev => ({ ...prev, [selectedBroker]: withExportErrors(orders) }));
+        setCustomerOrdersMap(prev => ({ ...prev, [selectedBroker]: withExportErrors(prev[selectedBroker] || []) }));
       }
       return;
     }
@@ -7424,20 +7450,22 @@ export default function App({ sharing = null, userId = null } = {}) {
     // Remember exactly what was posted, so the bot can find and remove the posting
     // later if the load drops off the customer's list.
     const postingsById = new Map(readyEntries.map(({ ord, record }) => [String(ord.id), buildLandstarPosting(record)]));
-    const nextOrders = {
-      ...customerOrdersMap,
-      [selectedBroker]: withExportErrors(markLoadsExported(orders, exportedIds, exportedAt)).map(load => {
-        const posting = postingsById.get(String(load.id));
-        const withPosting = posting ? {
-          ...load, landstarPosting: { ...posting, refreshDetails: getPostingRefreshDetails(load) }
-        } : load;
-        return inquiryTokens.has(String(load.id)) ? { ...withPosting, inquiryToken: inquiryTokens.get(String(load.id)) } : withPosting;
-      })
-    };
+    const markExported = list => withExportErrors(markLoadsExported(list, exportedIds, exportedAt)).map(load => {
+      const posting = postingsById.get(String(load.id));
+      const withPosting = posting ? {
+        ...load, landstarPosting: { ...posting, refreshDetails: getPostingRefreshDetails(load) }
+      } : load;
+      return inquiryTokens.has(String(load.id)) ? { ...withPosting, inquiryToken: inquiryTokens.get(String(load.id)) } : withPosting;
+    });
+    // From the current accounts, not the copy from when this export started (review 2026-11-30: an
+    // export takes seconds; a chat list, board sync or driver typed meanwhile was saved over with the
+    // older copy, and the posting links of other loads were lost).
+    const latestOrders = paramountLatest.map || customerOrdersMap;
+    const nextOrders = { ...latestOrders, [selectedBroker]: markExported(latestOrders[selectedBroker] || orders) };
     const saved = persistAppData(brokers, nextOrders);
     setRateHistory(recordExportedRates(selectedBroker, readyEntries.map(({ ord }) => ord)));
     setExportErrorIds(failedIds);
-    setCustomerOrdersMap(nextOrders);
+    setCustomerOrdersMap(prev => ({ ...prev, [selectedBroker]: markExported(prev[selectedBroker] || []) }));
     setSelectedIds(prev => prev.filter(id => !exportedIds.has(String(id))));
     setSelectedOrder(
       selectedOrder && exportedIds.has(String(selectedOrder.id))

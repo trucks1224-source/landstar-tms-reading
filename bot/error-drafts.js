@@ -254,7 +254,9 @@ async function boardChecks(board, stuck, log) {
     // AMERI 18347 posts even when ATZ has the load (see CONTRACT_RATE_FILE in rate-check.js).
     if (lane.originState && lane.destState && pickupDate && !POSTS_OVER_ATZ_CUSTOMER_NUMBERS.includes(d.customerNumber)) {
       const key = `${lane.originState}|${lane.destState}|${pickupDate}`;
-      if (!searches.has(key)) searches.set(key, await searchBoard(board, lane.originState, lane.destState, pickupDate).catch(() => []));
+      // A failed search is not "ATZ doesn't have it" (review 2026-11-30): that draft waits for the next pass.
+      if (!searches.has(key)) searches.set(key, await searchBoard(board, lane.originState, lane.destState, pickupDate).catch(() => null));
+      if (!searches.get(key)) continue;
       atz = searches.get(key).find(b => isSkipAgencyPosting(b, lane)) || null;
     }
     const ownMatches = findMatchingPostings(own, d.posting);

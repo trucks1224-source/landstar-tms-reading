@@ -169,6 +169,7 @@ const off = () => {
   console.log(`[${timeNow()}] Helper signed in. Waiting for tasks...`);
 
   let trackingDueAt = Date.now() + 30 * 1000;
+  let assignRetryAt = 0;
   let duplicatesDueAt = Date.now() + 2 * 60 * 1000;
   let lastActivity = Date.now();
   let failingSince = 0;
@@ -180,10 +181,19 @@ const off = () => {
         await sleep(LOOP_MS);
         continue;
       }
-      if (readAssignQueue().length) {
+      if (readAssignQueue().length && Date.now() >= assignRetryAt) {
         setStatus('working', 'Assigning capacity');
         console.log(`\n[${timeNow()}] Assigning capacity on booked loads...`);
-        await processAssignQueue(context, { log: line => console.log(line) });
+        // A round that assigned nothing (the assign lock is held or stuck) or failed lets Clarity
+        // tracking and MercuryGate run for a minute before the next try (review 2026-11-30: a stuck
+        // lock blocked them for good and tracking emails stopped).
+        let assigned = 0;
+        try {
+          assigned = await processAssignQueue(context, { log: line => console.log(line) });
+        } catch (error) {
+          console.log(`  ! Assign Capacity: ${error.message}`);
+        }
+        if (!assigned) assignRetryAt = Date.now() + 60 * 1000;
         lastActivity = Date.now();
       } else if (hasDueMercuryGateJob()) {
         setStatus('working', 'Filling in MercuryGate');

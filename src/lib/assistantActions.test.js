@@ -60,3 +60,44 @@ test('search: the loads matching what was said go first, out of thousands', () =
   assert.match(relevantLoads(many, 'what does Calvin have', now).lines[0], /driver=Calvin/, 'by driver');
   assert.deepEqual(relevantLoads(many, 'how many', now).totals, ['R X O 2429200 - VAN: 3002 OPEN'], 'totals count every load');
 });
+
+test('the assistant search runs in the TMS on every load: exact matches and counts', async () => {
+  const { searchLoads } = await import('./assistantActions.js');
+  const day = new Date(2026, 10, 30, 10, 0);
+  const orders = {
+    'R X O 2429200 - REEFER': [
+      { id: '1', status: 'OPEN', eCode: 'R', origCity: 'ATLANTA', origSt: 'GA', destCity: 'DALLAS', destSt: 'TX', pickupTime: '12/01/2026 0800 - 1400', rateInput: '2500' },
+      { id: '2', status: 'OPEN', eCode: 'R', origCity: 'MACON', origSt: 'GA', destCity: 'MIAMI', destSt: 'FL', pickupTime: '12/02/2026 0800', rateInput: '1800' }
+    ],
+    'R X O 2429200 - VAN': [
+      { id: '3', status: 'OPEN', eCode: 'V', origCity: 'TULSA', origSt: 'OK', destCity: 'HOUSTON', destSt: 'TX', pickupTime: '11/30/2026 0800 - 12/01/2026 1600', rateInput: '1500' },
+      { id: '4', status: 'BOOKED', eCode: 'V', hazmat: 'true', origCity: 'TULSA', origSt: 'OK', destCity: 'AUSTIN', destSt: 'TX', pickupTime: '12/01/2026 0800', rateInput: '3100', driver: 'Mike Lee', truck: '427767' }
+    ],
+    'Para 1522166 - N HAZ': [{ id: '5', status: 'OPEN', eCode: 'VE', origCity: 'X', origSt: 'WI', destCity: 'FRESNO', destSt: 'CA', pickupTime: '12/01/2026 0700' }]
+  };
+  const ids = search => searchLoads(orders, search, day).results.map(({ load }) => load.id);
+  assert.deepEqual(ids({ statuses: ['OPEN'], destStates: ['TX'], pickupDates: ['12/01/2026'] }), ['1', '3'], 'a pickup window that spans the day counts');
+  assert.deepEqual(ids({ originStates: ['GA'] }), ['1', '2']);
+  assert.deepEqual(ids({ equipment: 'reefer', destStates: ['fl'] }), ['2'], 'state codes in any case');
+  assert.deepEqual(ids({ equipment: 'hazmat' }), ['4'], 'hazmat by equipment, not by the account name (VE is not hazmat)');
+  assert.deepEqual(ids({ customer: 'REEFER' }), ['1', '2']);
+  assert.deepEqual(ids({ customer: 'VAN' }), ['3', '4']);
+  assert.deepEqual(ids({ driver: 'mike' }), ['4']);
+  assert.deepEqual(ids({ driver: '427767' }), ['4'], 'a truck number');
+  assert.deepEqual(ids({ minRate: '2000', sort: 'rate_high' }), ['4', '1']);
+  assert.deepEqual(ids({ destCities: ['dal'] }), ['1']);
+  assert.equal(searchLoads(orders, {}, day).count, 5, 'no filters: every current load');
+});
+
+test('review 2026-11-30: an action hits exactly the load named', () => {
+  const orders = {
+    'R X O 2429200 - VAN': [{ id: '12345', status: 'OPEN' }, { id: '12345-ALTA', status: 'OPEN' }],
+    'R X O 2429200 - SNB': [{ id: '777', status: 'OPEN' }],
+    'Para 1522166 - HAZ': [{ id: '777', status: 'OPEN', landstarLoadId: '191000999' }]
+  };
+  assert.equal(findActionLoad(orders, { loadId: '12345-ALTA' }).load.id, '12345-ALTA');
+  assert.equal(findActionLoad(orders, { loadId: '12345' }).load.id, '12345');
+  assert.equal(findActionLoad(orders, { loadId: '777', customer: 'Para 1522166 - HAZ' }).customer, 'Para 1522166 - HAZ');
+  assert.equal(findActionLoad(orders, { loadId: '191000999' }).customer, 'Para 1522166 - HAZ', 'a Landstar #');
+  assert.equal(findActionLoad(orders, { loadId: '999', customer: 'Para 1522166 - HAZ' }), null, 'a named customer is searched alone');
+});

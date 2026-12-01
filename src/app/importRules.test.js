@@ -44,3 +44,27 @@ test('a new RXO REEFER list replaces the old one: loads not on it go, booked one
   assert.equal(result.additive, false, 'a full list, not merged');
   assert.deepEqual(ids, ['100', '300'], 'the old load not on the list is gone; booked stays');
 });
+
+test('review 2026-11-30: a covered load back on the list starts fresh; a new pickup day is a new load', () => {
+  const base = { origCity: 'A', origSt: 'TX', destCity: 'B', destSt: 'OK', eCode: 'V', rateInput: '1500', rateSource: 'dat-api' };
+  const customer = 'Para 1522166 - HAZ';
+  // Covered (dropped off a list) and back on it: no coveredAt, posted again.
+  const covered = [{ ...base, id: '111', status: 'ENT', pickupTime: '12/08/2026 0900', coveredAt: '2026-11-30T15:00:00Z', landstarExportedAt: '2026-11-29T15:00:00Z' }];
+  const back = replaceImportedCustomerLoads(customer, [{ ...base, id: '111', pickupTime: '12/08/2026 0900' }], covered).loads.find(load => load.id === '111');
+  assert.equal(back.status, 'OPEN');
+  assert.equal(back.coveredAt, undefined, 'the next drop is caught again');
+  assert.equal(back.landstarExportedAt, undefined, 'it posts again (its old posting was taken down)');
+  // Booked 333 with a driver; the list now has 333 on another pickup day.
+  const booked = [{ ...base, id: '333', status: 'BOOKED', pickupTime: '12/01/2026 0900', driver: 'Joe', truck: '420', bookedAt: '2026-11-30T12:00:00Z',
+    landstarPosting: { originZip: '1' }, landstarLoadId: '191' }];
+  const result = replaceImportedCustomerLoads(customer, [{ ...base, id: '333', pickupTime: '12/09/2026 0900' }], booked).loads;
+  const ids = result.map(load => load.id);
+  assert.equal(new Set(ids).size, ids.length, 'no two loads share an id');
+  const fresh = result.find(load => load.status === 'OPEN');
+  assert.ok(fresh && fresh.id !== '333', 'the new day gets its own id');
+  assert.equal(fresh.driver, undefined);
+  assert.equal(fresh.truck, undefined);
+  assert.equal(fresh.landstarPosting, undefined);
+  assert.equal(fresh.landstarLoadId, undefined);
+  assert.equal(result.find(load => load.id === '333').driver, 'Joe', 'the booked load keeps its driver');
+});

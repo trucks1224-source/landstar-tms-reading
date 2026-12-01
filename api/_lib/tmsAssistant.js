@@ -5,10 +5,28 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
-import { ACTION_TYPES } from '../../src/lib/assistantActions.js';
+import { ACTION_TYPES, SEARCH_STATUSES, SEARCH_EQUIPMENT } from '../../src/lib/assistantActions.js';
+
+// show_loads searches run in the TMS on every load (searchLoads), so the AI only describes the search.
+const Search = z.object({
+  statuses: z.array(z.enum(SEARCH_STATUSES)).describe('Load statuses asked about; "open" = OPEN. Empty = any status'),
+  originStates: z.array(z.string()).describe('Pickup states as 2-letter codes ("out of Georgia" = GA); empty if none'),
+  destStates: z.array(z.string()).describe('Delivery states as 2-letter codes ("going to Texas" = TX); empty if none'),
+  originCities: z.array(z.string()).describe('Pickup city names; empty if none'),
+  destCities: z.array(z.string()).describe('Delivery city names; empty if none'),
+  pickupDates: z.array(z.string()).describe('Pickup dates as MM/DD/YYYY, worked out from Today ("tomorrow", "Friday"); empty if no date was said'),
+  equipment: z.enum(SEARCH_EQUIPMENT).describe('van, reefer, flatbed, hazmat or power only; empty if not said'),
+  customer: z.string().describe('Customer or account word as said ("reefer list" = REEFER, "Paramount" = Para, "RXO" = R X O); empty if none. Do not repeat the equipment here'),
+  posted: z.enum(['', 'posted', 'not posted']).describe('"on Landstar"/"posted" or "not posted"; empty if not said'),
+  minRate: z.string().describe('Lowest rate, digits only; empty if none'),
+  maxRate: z.string().describe('Highest rate, digits only; empty if none'),
+  driver: z.string().describe('Driver name or truck number searched for; empty if none'),
+  sort: z.enum(['', 'rate_high', 'rate_low', 'pickup_soon']).describe('"best paying"/"highest" = rate_high; empty otherwise')
+});
 
 export const AssistantTurn = z.object({
-  reply: z.string().describe('The answer to Daniel, short and plain, easy to read on a phone or hear out loud (under 60 words unless he asked for a list)'),
+  reply: z.string().describe('The answer to Daniel, short and plain, easy to read on a phone or hear out loud (under 60 words unless he asked for a list). For show_loads write {count} where the number of results goes; never write the number yourself'),
+  search: Search.describe('For show_loads: the search. For any other action: every field empty'),
   action: z.object({
     type: z.enum(ACTION_TYPES).describe([
       'none = only answering.',
@@ -23,7 +41,7 @@ export const AssistantTurn = z.object({
     ].join(' ')),
     customer: z.string().describe('The customer of the load, exactly as in the list; empty if none'),
     loadId: z.string().describe('The order id or Landstar # of the load, digits only; empty if none'),
-    loadIds: z.array(z.string()).describe('For show_loads: the order ids of the matching loads, best first, at most 25; empty otherwise'),
+    loadIds: z.array(z.string()).describe('Always empty: the TMS fills search results itself'),
     rate: z.string().describe('Dollar amount, digits only; empty if none'),
     driver: z.string().describe('Driver name; empty if none'),
     truck: z.string().describe('Truck number; empty if none'),
@@ -36,8 +54,9 @@ const systemFor = name => [
   `You are the assistant inside ${name}'s TMS. ${name} is a Landstar agent who books freight for owner-operator truck drivers.`,
   'You get their current loads, one per line (customer, order id, Landstar # when it is on the board, status, lane, pickup and delivery times, equipment, rate, driver, truck, tracking).',
   'Answer the question from those loads only. Never make up a load, rate or driver. If you cannot find it, say so.',
-  'The loads matching the question come first. "Totals" counts every current load per customer, so use it for "how many" questions.',
-  'You are their main search: for any question that is answered by a set of loads, use show_loads with those loads, and say in reply how many there are.',
+  'The loads matching the question come first.',
+  'You are their main search: for any question that is answered by a set of loads ("what\'s open to Texas", "how many reefer loads", "best paying load tomorrow"), use show_loads and fill search with exactly what was asked. The TMS runs the search on every load and puts the number where you write {count}, so never count loads yourself and never write a number of results.',
+  'The load lines you get are only a sample for questions about one load (its rate, driver, status, where it goes); they are not all the loads.',
   'When they refer to "it" or "that load", use the load from the earlier conversation.',
   'Replies: only the answer, in plain sentences. Never write your own doubts, checks or corrections. Search results show as buttons under your reply, so do not list them and never say to tap Do it for a search: say how many matched and what they have in common.',
   '"Going to" a place means the destination; "out of" or "from" means the origin. "Today" and "tomorrow" mean the pickup date unless they say delivery. Only include loads that match every part of the question.',
@@ -71,5 +90,5 @@ export async function askTmsAssistant({ question, history = [], loads = [], tota
     return { reply: 'Sorry, I could not answer that. Try asking another way.', action: { type: 'none' } };
   }
   const turn = response.parsed_output;
-  return { ...turn, action: { loadIds: [], ...turn.action } };
+  return { ...turn, action: { ...turn.action, loadIds: [] } };
 }

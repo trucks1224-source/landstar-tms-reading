@@ -31,3 +31,20 @@ test('the assistant: owner only, gets the current loads, returns the answer', as
     if (saved === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved;
   }
 });
+
+test('show_loads: the TMS fills the real count and the loads; other answers lose the {count} mark', async () => {
+  const { withSearchResults, MAX_RESULTS } = await import('./assistant.js');
+  const now = new Date(2026, 10, 30, 10, 0);
+  const many = Array.from({ length: MAX_RESULTS + 5 }, (_, i) => ({ id: String(1000 + i), status: 'OPEN', origSt: 'GA', destSt: 'TX', pickupTime: '12/01/2026 0800' }));
+  const orders = { 'R X O 2429200 - VAN': many, 'Para 1522166 - HAZ': [{ id: '9', status: 'OPEN', origSt: 'GA', destSt: 'OH', pickupTime: '12/01/2026 0800' }] };
+  const answer = withSearchResults({ reply: '{count} open loads to Texas.', search: { destStates: ['TX'] }, action: { type: 'show_loads', loadIds: [] } }, orders, now);
+  assert.equal(answer.reply, `${MAX_RESULTS + 5} open loads to Texas. Showing the first ${MAX_RESULTS}.`);
+  assert.equal(answer.action.count, MAX_RESULTS + 5);
+  assert.equal(answer.action.results.length, MAX_RESULTS);
+  assert.deepEqual(answer.action.results[0], { customer: 'R X O 2429200 - VAN', loadId: '1000' });
+  assert.equal(answer.search, undefined, 'the search itself is not sent to the page');
+  const none = withSearchResults({ reply: 'Load 9 goes to Ohio.{count}', search: {}, action: { type: 'open_load', loadId: '9' } }, orders, now);
+  assert.equal(none.reply, 'Load 9 goes to Ohio.');
+  const noMark = withSearchResults({ reply: 'Here they are.', search: { destStates: ['OH'] }, action: { type: 'show_loads' } }, orders, now);
+  assert.equal(noMark.reply, '1 load found. Here they are.');
+});

@@ -247,11 +247,28 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     // Back on the customer's list after it was taken off Landstar only because it dropped off an
     // earlier list (Daniel 2026-11-30: 142 RXO loads stayed off the board while still on the
     // lists): it is a live load again, so it posts again. A load marked Covered stays removed.
+    const postedFields = ['landstarRemoval', 'landstarExportedAt', 'landstarPosting', 'landstarConfirmedAt', 'landstarLoadId', 'landstarOffBoardAt', 'landstarError'];
     if (existing?.landstarRemoval && !existing.landstarRemoval.reason) {
-      ['landstarRemoval', 'landstarExportedAt', 'landstarPosting', 'landstarConfirmedAt', 'landstarLoadId', 'landstarOffBoardAt', 'landstarError']
-        .forEach(field => { delete merged[field]; });
+      postedFields.forEach(field => { delete merged[field]; });
     }
-    if (existing) {
+    // Covered earlier (dropped off a list) and back on it now (review 2026-11-30): it is a live load
+    // again. Keeping coveredAt hid it from the next covered check, so when it dropped off again it
+    // was deleted while its new posting stayed on Landstar. Its old posting was taken down: post again.
+    if (existing?.coveredAt) {
+      delete merged.coveredAt;
+      if (!existing.landstarRemoval?.reason) postedFields.forEach(field => { delete merged[field]; });
+    }
+    // The same load number on a new pickup day while the old load stays as its own load (booked or
+    // added by hand; review 2026-11-30): the new one must not take the old load's driver, truck,
+    // offer, tracking or Landstar posting. (An old load the new day replaces hands them on, as before.)
+    const oldLoadStays = existing && (existing.status === 'BOOKED' || existing.manualEntry);
+    if (oldLoadStays && isNewDayForExistingLoad(existing, load)) {
+      [...postedFields, 'driver', 'driverPhone', 'truck', 'trailer', 'carrier', 'carrierMc', 'pickupEta', 'emptyLocation', 'offer',
+        'landstarAssignment', 'landstarFreightBill', 'paramountTracking', 'driverEmails', 'trackingStage', 'trackingStartedAt', 'checkCalls',
+        'bookedAt', 'coveredAt', 'needsCapacity', 'landstarComment', 'paperworkReceivedAt', 'paperworkDone', 'paperworkFiles', 'paperworkSince', 'paperworkSentAt']
+        .forEach(field => { if (!(field in populatedFields)) delete merged[field]; });
+    }
+    if (existing && !isNewDayForExistingLoad(existing, load)) {
       ['rateInput', 'rateSource', 'carrier', 'driver', 'driverPhone', 'truck', 'trailer', 'pickupEta', 'emptyLocation', 'notes', 'landstarComment', 'needsCapacity', 'commodity'].forEach(field => {
         if (String(existing[field] || '').trim()) merged[field] = existing[field];
       });
@@ -265,11 +282,9 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
         merged.rateInput = load.rateInput;
         merged.rateSource = load.rateSource;
       }
-      if (!isNewDayForExistingLoad(existing, load)) {
-        merged.id = existing.id;
-        merged.sourceLoadId = existing.sourceLoadId || getBaseLoadId(existing);
-        matchedIds.add(String(existing.id));
-      }
+      merged.id = existing.id;
+      merged.sourceLoadId = existing.sourceLoadId || getBaseLoadId(existing);
+      matchedIds.add(String(existing.id));
     }
     const fixedLaneRate = getFixedLaneRate(customer, merged);
     if (fixedLaneRate && (!existing || existing.rateSource !== 'user-entered')) {
@@ -303,7 +318,11 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
       merged.tag = 'BOOKED';
       merged.bookedAt = existing.bookedAt;
     }
-    const reservedLoads = existingLoads.filter(order => additive || (order.status === 'ENT'
+    // Loads that stay whatever the list says (booked, being worked, hand-added) keep their id: a new
+    // pickup day of the same load number gets its own id (-ALTA) instead of a second load with the
+    // same id (review 2026-11-30).
+    const reservedLoads = existingLoads.filter(order => additive || order.status === 'BOOKED' || order.manualEntry
+      || (order.status === 'ENT'
       && Number.isFinite(Date.parse(order.landstarExportedAt))
       && now - Date.parse(order.landstarExportedAt) < exportedLoadRetentionMs));
     mergedLoads.push(assignImportedLoadIdentity(merged, reservedLoads, mergedLoads));
@@ -451,6 +470,13 @@ function keepNewerDriverInfo(finalLoads, currentLoads) {
       const filled = value && (typeof value === 'object' || String(value).trim());
       if (filled && JSON.stringify(value) !== JSON.stringify(load[field])) next = { ...next, [field]: value };
     }
+    // Written by the bots while the import ran (review 2026-11-30): tracking-email marks and the
+    // freight bill always; a removal mark when the load is covered (ENT), so it is not posted again.
+    // Posting links are relinked by the board check (boardPostings.js).
+    for (const field of ['paramountTracking', 'driverEmails', 'landstarFreightBill']) {
+      if (now[field] && !next[field]) next = { ...next, [field]: now[field] };
+    }
+    if (now.landstarRemoval && !next.landstarRemoval && String(next.status || '').toUpperCase() === 'ENT') next = { ...next, landstarRemoval: now.landstarRemoval };
     const status = String(now.status || '').toUpperCase();
     if (['OFFER', 'BOOKED'].includes(status) && String(next.status || '').toUpperCase() !== status) {
       next = { ...next, status: now.status, tag: now.tag || now.status, ...(now.bookedAt ? { bookedAt: now.bookedAt } : {}) };

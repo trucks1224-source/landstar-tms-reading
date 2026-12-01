@@ -35,11 +35,16 @@ export function otherListLoads(existing, incoming, list) {
 
 // After the import: loads on the new list get this list's name; loads that were on this list and
 // are not on it any more lose it (and keep the other list's name).
+// A load from before lists were remembered that this list does not have was kept for the other
+// list: it is tagged with the other list now, so that list's next import removes it if it is not
+// there either (review 2026-11-30: untagged loads otherwise stayed forever).
 export function tagPanelLists(loads, incoming, list) {
   const incomingKeys = new Set((incoming || []).map(keyOf).filter(Boolean));
+  const other = PANEL_LISTS.find(name => name !== list);
   return (loads || []).map(load => {
     const lists = listsOf(load);
     if (incomingKeys.has(keyOf(load))) return lists.includes(list) ? load : { ...load, panelLists: [...lists, list] };
+    if (!lists.length && ['OPEN', 'OFFER', 'ON HOLD'].includes(String(load?.status || '').toUpperCase())) return { ...load, panelLists: [other] };
     if (!lists.includes(list)) return load;
     return { ...load, panelLists: lists.filter(name => name !== list) };
   });

@@ -59,7 +59,8 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
       const action = result.action || { type: 'none' };
       if (action.type === 'show_loads') {
         // Search results: every load the assistant named that is in the TMS, as buttons.
-        const found = (action.loadIds || []).map(loadId => findActionLoad(customerOrdersMap, { loadId, customer: action.customer }))
+        const picks = Array.isArray(action.results) ? action.results : (action.loadIds || []).map(loadId => ({ loadId, customer: action.customer }));
+        const found = picks.map(pick => findActionLoad(customerOrdersMap, pick))
           .filter(Boolean).filter((item, index, list) => list.findIndex(other => other.customer === item.customer && other.load.id === item.load.id) === index);
         if (found.length) setMessages(current => [...current, { who: 'tms', text: '', loads: found }]);
       } else if (action.type && action.type !== 'none') {

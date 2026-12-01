@@ -17,8 +17,11 @@ export function snbListOf(label) {
 
 const keyOf = load => String(load?.id ?? '').trim().replace(/-ALT[A-Z]+$/i, '');
 // Loads someone is working on stay whatever the lists say.
-const isWorked = load => load?.status === 'BOOKED' || load?.manualEntry
-  || String(load?.truck || '').trim() || String(load?.carrier || '').trim();
+// (Review 2026-11-30: a driver typed in, an offer out or an assignment counts too, like the
+// "being worked" rule of every other import.)
+const isWorked = load => load?.status === 'BOOKED' || load?.status === 'OFFER' || load?.manualEntry || load?.offer
+  || load?.landstarAssignment || String(load?.needsCapacity || '').trim()
+  || ['truck', 'carrier', 'driver', 'driverPhone'].some(field => String(load?.[field] || '').trim());
 
 // existing: SNB's loads (with this list's new loads already added or updated).
 // incoming: the loads on the new list. Loads of this list missing from it: never posted ->

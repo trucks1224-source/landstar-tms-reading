@@ -26,9 +26,12 @@ async function main() {
   setStatus('starting', 'Opening removal bot');
   let context;
   let closed = false;
+  // A status file OneDrive holds locked must not end the removal bot (review 2026-11-30).
   const heartbeat = setInterval(() => {
-    const status = readRemovalStatus();
-    setStatus(status.state, status.message);
+    try {
+      const status = readRemovalStatus();
+      setStatus(status.state, status.message);
+    } catch { /* next beat */ }
   }, 10000);
   try {
     context = await chromium.launchPersistentContext(path.join(__dirname, 'browser-profile-removal'), {

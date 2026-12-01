@@ -597,7 +597,15 @@ export default defineConfig(({ mode }) => {
           // contacts (src/lib/prospects.js) and saves them as prospects in Supabase. The browser
           // sends a preflight for https://one.dat.com -> http://127.0.0.1, so CORS answers too.
           server.middlewares.use('/api/prospects-import', async (req, res) => {
-            res.setHeader('Access-Control-Allow-Origin', '*')
+            // Only DAT's page (the bookmarklet) or the TMS itself (security review 2026-11-30: any
+            // website could add prospects here and learn which emails are already saved).
+            const prospectsOrigin = String(req.headers.origin || '')
+            if (prospectsOrigin && !/^(https:\/\/one\.dat\.com|https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?)$/.test(prospectsOrigin)) {
+              res.statusCode = 403
+              res.end('Only DAT or the TMS can save prospects here.')
+              return
+            }
+            res.setHeader('Access-Control-Allow-Origin', prospectsOrigin || 'https://one.dat.com')
             res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
             res.setHeader('Access-Control-Allow-Headers', 'content-type')
             res.setHeader('Access-Control-Allow-Private-Network', 'true')

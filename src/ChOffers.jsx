@@ -9,6 +9,7 @@
 //   New lanes   CH 593772- ATZ H loads exported to Landstar today, newest first.
 // A search box filters whichever tab is open.
 import { useState } from 'react';
+import { supabase } from './lib/supabase';
 import {
   parseNavisphereLoads, chOfferAmount, chLaneKey, CH_OFFER_OVER_DAT, CH_COPY_BOOKMARKLET,
   CH_TMS_ACCOUNT, chLoadMatchesSearch
@@ -27,9 +28,12 @@ function readSaved() {
 }
 
 async function datRate(load) {
+  // The website's DAT lookup needs the TMS sign-in (security review 2026-11-30).
+  let token = '';
+  try { token = (await supabase?.auth?.getSession?.())?.data?.session?.access_token || ''; } catch { token = ''; }
   const response = await fetch('/api/dat-rate', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({
       origin: { city: load.origin.city, state: load.origin.state, zip: '' },
       destination: { city: load.destination.city, state: load.destination.state, zip: '' },

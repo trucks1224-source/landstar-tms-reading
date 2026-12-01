@@ -372,10 +372,20 @@ async function processClaimedAssignQueue(context, { log }) {
     }
   }
 
-  // Re-read: the TMS may have added more while this ran.
+  // Re-read: the TMS may have added more while this ran. A file that cannot be read cleanly (locked
+  // or half-written) is left as it is (review 2026-11-30: an empty read wrote the queue back empty and
+  // lost bookings the TMS had just queued); reserveAssignment still blocks a second click next time.
+  if (!assignQueueReadable()) return assignedCount;
   const remaining = reconcileAssignQueue(readAssignQueue(), done);
   writeAssignQueue(remaining);
   return assignedCount;
+}
+
+// The queue file is missing (nothing queued) or holds a whole JSON list.
+function assignQueueReadable(file = ASSIGN_QUEUE_FILE) {
+  const fs = require('fs');
+  if (!fs.existsSync(file)) return true;
+  try { return Array.isArray(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { return false; }
 }
 
 function reconcileAssignQueue(queue, done) {

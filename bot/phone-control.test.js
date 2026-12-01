@@ -40,10 +40,12 @@ test('offers sent from the phone go to the chat outbox once and report their sta
   process.env.CHAT_OUTBOX_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'phone-outbox-'));
   delete require.cache[require.resolve('./chat-outbox')];
   const now = 1795890000000;
-  const message = { kind: 'rxo', text: 'Offer on load #1: $3,200.', key: 'offer|RXO|1|5' };
+  const message = { kind: 'rxo', text: 'Offer on load #1: $3,200.', key: 'offer|RXO|1|5', at: now - 60000 };
+  // Review 2026-11-30: an offer older than a day (already sent, forgotten by the outbox) is not sent again.
+  const old = { kind: 'rxo', text: 'Old offer on load #2.', key: 'offer|RXO|2|5', at: now - 4 * 24 * 60 * 60 * 1000 };
   const saved = [];
   const fetchImpl = async (url, options = {}) => {
-    if (!options.method) return { ok: true, json: async () => [{ key: 'chatOutbox', value: JSON.stringify([message]) }] };
+    if (!options.method) return { ok: true, json: async () => [{ key: 'chatOutbox', value: JSON.stringify([old, message]) }] };
     saved.push(JSON.parse(options.body));
     return { ok: true, json: async () => ({}) };
   };

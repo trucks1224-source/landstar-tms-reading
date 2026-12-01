@@ -4,7 +4,7 @@
 import { getServiceClient } from './_lib/server.js';
 import { loadOwnerOrders } from './_lib/driverText.js';
 import { askTmsAssistant } from './_lib/tmsAssistant.js';
-import { relevantLoads } from '../src/lib/assistantActions.js';
+import { relevantLoads, searchLoads } from '../src/lib/assistantActions.js';
 import { isTmsOwner } from '../src/lib/teamAdmin.js';
 
 const ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173', 'https://landstar-tms-reading-cffe.vercel.app'];
@@ -26,10 +26,39 @@ export async function processAssistant({ method, authorization, body }, { getCli
   const name = owner ? 'Daniel' : String(body?.name || '').trim().slice(0, 40) || 'the agent';
   // The loads matching this question and the last few messages go first (thousands of loads
   // do not fit; Daniel 2026-11-30: "this is my main search").
+  // Searches no longer depend on these lines (searchLoads below), so a short sample is enough and
+  // the answer comes back faster.
   const recent = history.slice(-4).map(item => String(item?.text || '')).join(' ');
-  const { lines, totals } = relevantLoads(orders, `${question} ${recent}`, now);
+  const { lines, totals } = relevantLoads(orders, `${question} ${recent}`, now, 80);
   const answer = await ask({ question, history, loads: lines, totals, now, name });
-  return { status: 200, body: answer };
+  return { status: 200, body: withSearchResults(answer, orders, now) };
+}
+
+// show_loads: the TMS runs the AI's search on every current load (audit 2026-11-30: the AI's own
+// counts were wrong), puts the real number in the reply and returns the loads, best first.
+export const MAX_RESULTS = 100;
+export function withSearchResults(answer, orders, now = new Date()) {
+  if (answer?.action?.type !== 'show_loads') {
+    const { search, ...rest } = answer || {};
+    return { ...rest, reply: String(rest.reply || '').replace(/\{count\}/g, '').trim() };
+  }
+  const { results, count } = searchLoads(orders, answer.search || {}, now);
+  const shown = results.slice(0, MAX_RESULTS);
+  const number = String(count);
+  let reply = String(answer.reply || '');
+  reply = reply.includes('{count}') ? reply.replace(/\{count\}/g, number) : `${number} load${count === 1 ? '' : 's'} found. ${reply}`;
+  if (count > MAX_RESULTS) reply = `${reply.trim()} Showing the first ${MAX_RESULTS}.`;
+  const { search, ...rest } = answer;
+  return {
+    ...rest,
+    reply: reply.trim(),
+    action: {
+      ...answer.action,
+      loadIds: shown.map(({ load }) => String(load.id)),
+      results: shown.map(({ customer, load }) => ({ customer, loadId: String(load.id) })),
+      count
+    }
+  };
 }
 
 // A teammate's own loads (their private app_data row; the service client reads it for that user only).

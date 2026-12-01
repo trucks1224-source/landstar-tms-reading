@@ -38,3 +38,10 @@ test('the solar list no longer wipes the panels list (and the other way round)',
   assert.deepEqual(ids2, ['1', '3', '9']);
   assert.deepEqual(after2.find(load => load.id === '3').panelLists, ['solar']);
 });
+
+test('review 2026-11-30: loads from before list tags are tagged with the other list, so it can remove them', () => {
+  const loads = [{ id: 'old', status: 'OPEN' }, { id: 'on', status: 'OPEN' }];
+  const tagged = tagPanelLists(loads, [{ id: 'on' }], 'solar');
+  assert.deepEqual(tagged.find(load => load.id === 'old').panelLists, ['panels']);
+  assert.deepEqual(otherListLoads(tagged, [{ id: 'x' }], 'panels').map(load => load.id), ['on'], 'the panels list no longer keeps it');
+});

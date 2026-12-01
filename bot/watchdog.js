@@ -199,6 +199,7 @@ log('Close this window to turn the watchdog off.');
     log('The TMS dev server is not running - starting it now.');
     launchTms();
   }
-  void check();
+  void check().catch(error => log(`Check failed: ${error.message}`));
 })();
-setInterval(check, CHECK_MS);
+// A locked or half-written file must not end the watchdog (review 2026-11-30).
+setInterval(() => { check().catch(error => log(`Check failed: ${error.message}`)); }, CHECK_MS);

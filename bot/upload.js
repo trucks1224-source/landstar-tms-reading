@@ -832,8 +832,10 @@ async function watchSession(context, isStopping) {
         setStatus('logged-in', err.message);
       }
       lastActivity = Date.now();
-    } else if (readUnpostQueue().length) {
-      // The TMS sent loads that dropped off a customer's list: remove their postings.
+    } else if (readUnpostQueue().length && !removalActive()) {
+      // The TMS sent loads that dropped off a customer's list: remove their postings. (When the
+      // removal bot is running it takes them; review 2026-11-30: this branch reloaded Bulk Postings
+      // every few seconds while the removal bot was busy, and blocked the checks below.)
       console.log(`\n[${timeNow()}] Removing loads that are no longer on the customer list...`);
       await unpostSafely(context, line => console.log(line));
       if (closed) break;

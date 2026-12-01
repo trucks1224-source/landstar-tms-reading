@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { getServiceClient } from './_lib/server.js';
+import { getServiceClient, secretsMatch } from './_lib/server.js';
 import { waitUntil } from '@vercel/functions';
 import { greeting, nextCallTurn, nextCallReply } from './_lib/callAgent.js';
 import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall, loadNumbersIn, findLoadByNumber, lanesFromSpeech } from './_lib/driverText.js';
@@ -171,7 +171,7 @@ export async function processVoice({ params, url, signature }, { getClient = get
 // driver on the road gets one text asking for location and ETA (api/_lib/checkins.js).
 export async function processCheckins({ authorization }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, text = sendSms, now = new Date() } = {}) {
   const secret = process.env.CRON_SECRET;
-  if (!secret || authorization !== `Bearer ${secret}`) return { status: 401, body: { error: 'Not allowed.' } };
+  if (!secret || !secretsMatch(authorization, `Bearer ${secret}`)) return { status: 401, body: { error: 'Not allowed.' } };
   const from = process.env.TWILIO_FROM_NUMBER;
   if (!from || !process.env.TWILIO_ACCOUNT_SID) return { status: 200, body: { sent: 0, note: 'Texting is not set up (TWILIO_FROM_NUMBER, TWILIO_ACCOUNT_SID).' } };
   const db = getClient();

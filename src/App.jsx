@@ -5804,8 +5804,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       const loads = [];
       for (const [customer, list] of Object.entries(paramountLatest.map || {})) {
         for (const load of list || []) {
+          // Only loads that still need posting (Daniel 2026-12-01: the alert listed covered AMERI
+          // loads and a Square load picked up a week ago): open, pickup not past.
           if (getPostingState(load) === 'error' && load.landstarExportedAt && !load.landstarConfirmedAt
-            && !hasOpenLandstarError(load) && !load.exportError) {
+            && !hasOpenLandstarError(load) && !load.exportError
+            && String(load.status || '').toUpperCase() === 'OPEN' && !hasPastPickupDate(load)) {
             loads.push({ customer, id: String(load.id), exportedAt: load.landstarExportedAt, route: [`${load.origCity || ''}, ${load.origSt || ''}`, `${load.destCity || ''}, ${load.destSt || ''}`].join(' -> ') });
           }
         }

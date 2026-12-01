@@ -68,3 +68,18 @@ test('review 2026-11-30: a covered load back on the list starts fresh; a new pic
   assert.equal(fresh.landstarLoadId, undefined);
   assert.equal(result.find(load => load.id === '333').driver, 'Joe', 'the booked load keeps its driver');
 });
+
+test('Para: a covered load leaves the account at the next list once it is off Landstar (Daniel 2026-12-01)', () => {
+  const base = { origCity: 'A', origSt: 'TX', destCity: 'B', destSt: 'OK', eCode: 'VZ', rateInput: '1500', rateSource: 'user-entered', pickupTime: '12/08/2026 0900' };
+  const now = Date.parse('2026-12-01T16:00:00Z');
+  const existing = [
+    { ...base, id: '1', status: 'OPEN' },
+    { ...base, id: '2', destCity: 'C', status: 'ENT', coveredAt: '2026-12-01T12:00:00Z', landstarLoadId: '191', landstarRemoval: { state: 'gone' } },
+    { ...base, id: '3', destCity: 'D', status: 'ENT', coveredAt: '2026-12-01T12:00:00Z' },
+    { ...base, id: '4', destCity: 'E', status: 'ENT', coveredAt: '2026-12-01T12:00:00Z', landstarLoadId: '192', landstarRemoval: { state: 'queued' } }
+  ];
+  const keep = ids => replaceImportedCustomerLoads(ids.customer, [{ ...base, id: '1' }], existing, { now }).loads.map(load => load.id).sort();
+  assert.deepEqual(keep({ customer: 'Para 1522166 - HAZ' }), ['1', '4'], 'off Landstar: gone; removal still running: stays');
+  assert.deepEqual(keep({ customer: 'Para 1522166 - N HAZ' }), ['1', '4']);
+  assert.deepEqual(keep({ customer: 'R X O 2429200 - REEFER' }), ['1', '2', '3', '4'], 'other customers keep covered loads 30 days');
+});

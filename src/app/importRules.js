@@ -9,6 +9,11 @@ import { stateCodes } from './screenshotParsers.js';
 
 const exportedLoadRetentionMs = 30 * 24 * 60 * 60 * 1000;
 
+// Para 1522166 - HAZ / N HAZ (any spelling).
+const isParaAccount = customer => /^PARA1522166/.test(accountKey(normalizeCustomerName(customer)));
+// Not on Landstar: never got a Landstar #, or its removal went through.
+const isOffLandstar = load => !load.landstarLoadId || ['gone', 'removed'].includes(load.landstarRemoval?.state);
+
 // A load someone is actively working: a truck or driver on it, an offer out, a Landstar
 // truck assignment, or tracking under way. Imports never delete these and never take their
 // postings off Landstar, even when the customer's new list no longer shows them (safety
@@ -352,6 +357,9 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     // and screenshot imports keep loads you moved to ENT by hand (never exported).
     // Covered loads (posted, then missing from a list) stay on ENT for 30 days, then go.
     const coveredAt = Date.parse(load.coveredAt);
+    // Para (Daniel 2026-12-01: "take my old loads away from PARA"): a covered load leaves the
+    // account at the next list once it is off Landstar (never posted, or its removal went through).
+    if (load.status === 'ENT' && Number.isFinite(coveredAt) && isParaAccount(customer)) return !isOffLandstar(load);
     if (load.status === 'ENT' && Number.isFinite(coveredAt)) return now - coveredAt < exportedLoadRetentionMs;
     if (!additive) return load.status === 'ENT' && !Number.isFinite(exportedAt) && keepManualEnt;
     // Screenshot imports also keep loads moved to ENT by hand (no export date).

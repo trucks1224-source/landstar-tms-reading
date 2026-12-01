@@ -15,6 +15,25 @@ function TeamInvite({ sharing }) {
     sharing.listTeammates().then(list => setTeammates(Array.isArray(list) ? list : [])).catch(() => {});
   };
   useEffect(loadTeammates, [sharing]);
+  // Each teammate's bot update key (api/team-key.js): Daniel can turn one teammate's updates off.
+  const [botKeys, setBotKeys] = useState({});
+  const loadBotKeys = () => {
+    supabase.from('team_data').select('value').eq('key', 'teamBotKeys').maybeSingle()
+      .then(({ data }) => { try { setBotKeys(data?.value ? JSON.parse(data.value) || {} : {}); } catch { setBotKeys({}); } })
+      .catch(() => {});
+  };
+  useEffect(loadBotKeys, []);
+  const setBotUpdates = async (userId, on) => {
+    const { data } = await supabase.from('team_data').select('value').eq('key', 'teamBotKeys').maybeSingle();
+    let keys = {};
+    try { keys = data?.value ? JSON.parse(data.value) || {} : {}; } catch { keys = {}; }
+    if (!keys[userId]) return;
+    // Turning off also drops the teammate's keys, so a copy of an old key never works again.
+    keys[userId] = { ...keys[userId], revoked: !on, ...(on ? {} : { keys: [] }) };
+    const { error } = await supabase.from('team_data').update({ value: JSON.stringify(keys), updated_at: new Date().toISOString() }).eq('key', 'teamBotKeys');
+    if (error) setMessage({ ok: false, text: `Not saved: ${error.message}` });
+    loadBotKeys();
+  };
   const invite = async () => {
     const address = email.trim();
     if (!address) return;
@@ -83,6 +102,25 @@ function TeamInvite({ sharing }) {
       )}
       {teammates.length > 0 && (
         <p className="text-[11px] text-gray-400">On the TMS: {teammates.map(person => person.email).join(', ')}</p>
+      )}
+      {Object.keys(botKeys).length > 0 && (
+        <div className="space-y-1">
+          <p className="text-[11px] text-gray-400">Bot updates (each teammate's bot gets new code with its own key):</p>
+          {Object.entries(botKeys).map(([id, entry]) => (
+            <div key={id} className="flex items-center gap-2 text-sm text-gray-200">
+              <span className="flex-1 min-w-0 truncate">{entry.email || id}</span>
+              <span className={entry.revoked ? 'text-red-400 text-xs' : 'text-emerald-300 text-xs'}>{entry.revoked ? 'Off' : 'On'}</span>
+              <button
+                type="button"
+                onClick={() => void setBotUpdates(id, Boolean(entry.revoked))}
+                className="bg-slate-700 hover:bg-slate-600 text-white px-3 rounded text-xs whitespace-nowrap"
+                style={{ minHeight: 38 }}
+              >
+                {entry.revoked ? 'Turn updates on' : 'Turn updates off'}
+              </button>
+            </div>
+          ))}
+        </div>
       )}
     </fieldset>
   );

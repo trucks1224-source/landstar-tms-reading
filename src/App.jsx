@@ -218,6 +218,7 @@ import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
 import { fillFromClarity } from './lib/clarityFill.js';
+import { ensureTeamBotKey } from './lib/teamBotKey.js';
 import { TEAM_STATUS_EVERY_MS, lastExportTime, buildTeamStatusRow } from './lib/teamStatus.js';
 import {
   InquiriesPanel,
@@ -5116,6 +5117,16 @@ export default function App({ sharing = null, userId = null } = {}) {
   const chatInboxBase = typeof window !== 'undefined' && /^(127\.0\.0\.1|localhost)$/.test(window.location?.hostname || '')
     ? '/api/chat-inbox'
     : userId && !isTmsOwner(userId) ? 'http://127.0.0.1:47615/chat-inbox' : '';
+  // A teammate's TMS keeps their bot's update key in place (src/lib/teamBotKey.js): now and every
+  // 30 minutes, the same rhythm as the bot's own update check.
+  useEffect(() => {
+    if (!userId || isTmsOwner(userId)) return undefined;
+    const getToken = async () => (await supabase.auth.getSession())?.data?.session?.access_token || '';
+    const run = () => { ensureTeamBotKey({ getToken }).catch(() => {}); };
+    run();
+    const timer = setInterval(run, 30 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [userId]);
   const finishChatItem = name => {
     if (!name || !chatInboxBase) return;
     fetch(`${chatInboxBase}/done`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) })

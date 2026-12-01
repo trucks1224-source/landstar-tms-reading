@@ -14,12 +14,32 @@ const path = require('path');
 const vm = require('vm');
 
 const RAW_BASE = process.env.TEAM_UPDATE_BASE || 'https://raw.githubusercontent.com/trucks1224-source/landstar-tms-reading/main/bot/';
-const PRIVATE = /^(agent-config|protected-loads|auth|uploaded-ledger|.*queue.*|.*-state|.*-status|bot-results)\.json$|^\.env|browser-profile/i;
+// With a teammate key (Daniel 2026-11-30: the repo goes private), updates come from the TMS website,
+// which checks the key. The key is put in bot/team-key.json by the teammate's TMS (status-server
+// /team-key). Until the repo is private, public GitHub still works as a fallback.
+const SITE_BASE = process.env.TEAM_UPDATE_SITE || 'https://landstar-tms-reading-cffe.vercel.app/api/team-update?file=';
+const KEY_FILE = 'team-key.json';
+const PRIVATE = /^(agent-config|protected-loads|auth|uploaded-ledger|team-key|.*queue.*|.*-state|.*-status|bot-results)\.json$|^\.env|browser-profile/i;
 const SAFE_NAME = /^[\w.-]+\.(js|cjs|json)$/;
+const KEY_FORMAT = /^[\w-]{20,100}$/;
 
-async function fetchText(url, fetchImpl = fetch) {
-  const response = await fetchImpl(`${url}?t=${Date.now()}`, { signal: AbortSignal.timeout(20000), headers: { 'Cache-Control': 'no-cache' } });
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+function readTeamKey(dir = __dirname) {
+  try { return JSON.parse(fs.readFileSync(path.join(dir, KEY_FILE), 'utf8')) || {}; } catch { return {}; }
+}
+function saveTeamKey(key, dir = __dirname) {
+  if (!KEY_FORMAT.test(String(key || ''))) throw new Error('That is not a bot key.');
+  fs.writeFileSync(path.join(dir, KEY_FILE), JSON.stringify({ key, savedAt: new Date().toISOString() }));
+}
+// A key the website has not refused (a refused key = turned off or replaced; the TMS gets a new one).
+const hasWorkingKey = (dir = __dirname) => { const saved = readTeamKey(dir); return Boolean(saved.key && !saved.rejectedAt); };
+function markKeyRejected(dir = __dirname) {
+  const saved = readTeamKey(dir);
+  if (saved.key) fs.writeFileSync(path.join(dir, KEY_FILE), JSON.stringify({ ...saved, rejectedAt: new Date().toISOString() }));
+}
+
+async function fetchText(url, fetchImpl = fetch, headers = {}) {
+  const response = await fetchImpl(`${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`, { signal: AbortSignal.timeout(20000), headers: { 'Cache-Control': 'no-cache', ...headers } });
+  if (!response.ok) throw Object.assign(new Error(`${url.split('?')[0]}: HTTP ${response.status}`), { status: response.status });
   return response.text();
 }
 
@@ -31,17 +51,31 @@ function checkFile(name, text) {
 }
 
 // The remote file list and contents: [{ name, text }] (throws on anything wrong).
-async function downloadTeamFiles({ base = RAW_BASE, fetchImpl = fetch } = {}) {
-  const manifest = JSON.parse(await fetchText(`${base}team-files.json`, fetchImpl));
+async function downloadFrom(base, fetchImpl, headers) {
+  const manifest = JSON.parse(await fetchText(`${base}team-files.json`, fetchImpl, headers));
   const names = (manifest.files || []).filter(name => SAFE_NAME.test(name) && !PRIVATE.test(name));
   if (!names.includes('upload.js')) throw new Error('team-files.json has no upload.js');
   const files = [];
   for (const name of names) {
-    const text = await fetchText(`${base}${name}`, fetchImpl);
+    const text = await fetchText(`${base}${name}`, fetchImpl, headers);
     checkFile(name, text);
     files.push({ name, text });
   }
   return files;
+}
+
+// The website with this bot's key first; public GitHub when there is no key or the website is
+// unreachable (that stops working once the repo is private, which is fine: no key, no update).
+async function downloadTeamFiles({ base = RAW_BASE, site = SITE_BASE, dir = __dirname, fetchImpl = fetch } = {}) {
+  const { key, rejectedAt } = readTeamKey(dir);
+  if (key && !rejectedAt) {
+    try {
+      return await downloadFrom(site, fetchImpl, { 'X-Team-Key': key });
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) markKeyRejected(dir);
+    }
+  }
+  return downloadFrom(base, fetchImpl, {});
 }
 
 const changedFiles = (files, dir) => files.filter(({ name, text }) => {
@@ -50,7 +84,7 @@ const changedFiles = (files, dir) => files.filter(({ name, text }) => {
 
 // { changed: [names], packagesChanged }
 async function applyUpdate({ dir = __dirname, base = RAW_BASE, fetchImpl = fetch, log = console.log } = {}) {
-  const files = await downloadTeamFiles({ base, fetchImpl });
+  const files = await downloadTeamFiles({ base, dir, fetchImpl });
   const changed = changedFiles(files, dir);
   if (!changed.length) return { changed: [], packagesChanged: false };
   // Write every new file next to its old one first, then swap them all in.
@@ -68,13 +102,13 @@ async function applyUpdate({ dir = __dirname, base = RAW_BASE, fetchImpl = fetch
 // Is newer code waiting on GitHub? (The running bot asks every 30 minutes.)
 async function updateAvailable({ dir = __dirname, base = RAW_BASE, fetchImpl = fetch } = {}) {
   try {
-    return changedFiles(await downloadTeamFiles({ base, fetchImpl }), dir).length > 0;
+    return changedFiles(await downloadTeamFiles({ base, dir, fetchImpl }), dir).length > 0;
   } catch {
     return false;
   }
 }
 
-module.exports = { applyUpdate, updateAvailable, downloadTeamFiles, checkFile, PRIVATE };
+module.exports = { applyUpdate, updateAvailable, downloadTeamFiles, checkFile, PRIVATE, saveTeamKey, readTeamKey, hasWorkingKey };
 
 if (require.main === module) {
   (async () => {

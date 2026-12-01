@@ -406,7 +406,7 @@ function start() {
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
     // Google Chat inbox and chat settings (teammates' chat bot, bot/team-chat.js). Customer lists:
     // only the TMS itself (its website or the local TMS) may read them, never another web page.
-    if (route === '/chat-inbox' || route.startsWith('/chat-inbox/') || route === '/chat-config') {
+    if (route === '/chat-inbox' || route.startsWith('/chat-inbox/') || route === '/chat-config' || route === '/team-key') {
       const origin = String(req.headers.origin || '');
       if (!/^(https:\/\/landstar-tms-reading[\w-]*\.vercel\.app|https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?)$/.test(origin)) {
         res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -442,6 +442,14 @@ function start() {
             saveJsonFile(chatInbox.CONFIG_FILE, config);
             reply(200, { ok: true, ...config });
           });
+        }
+        // A teammate's bot update key (bot/update.js): the teammate's TMS asks whether the bot has a
+        // working one and, if not, gets one from the website and drops it here. The key is never sent back.
+        if (route === '/team-key') {
+          const update = require('./update');
+          if (process.env.TEAM_AUTO_UPDATE !== '1') return reply(200, { team: false, hasKey: false });
+          if (req.method === 'GET') return reply(200, { team: true, hasKey: update.hasWorkingKey() });
+          if (req.method === 'POST') return readBody(body => { update.saveTeamKey(body.key); reply(200, { ok: true }); });
         }
         return reply(405, { error: 'Unknown chat request' });
       } catch (error) {

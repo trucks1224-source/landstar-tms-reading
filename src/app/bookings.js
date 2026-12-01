@@ -33,17 +33,25 @@ function addBookingEntry(log, customer, load) {
   // Capacity was removed and the load is booked again (recovered): it counts in the week it
   // was first booked, not the week it was recovered.
   const recovered = existing?.removed && existing.removedAt && existing.at && load.bookedAt;
+  // Once Landstar has paid the freight bill, its paid gross is the booking's amount (Daniel
+  // 2026-11-30: the report matches Landstar), so a different rate in the TMS no longer changes it.
+  const paidGross = Number(existing?.paidGross) > 0 && !existing.removed ? Number(existing.paidGross) : 0;
   const refresh = !existing || existing.removed
-    || (lineHaul > 0 && existing.lineHaul !== lineHaul)
+    || (lineHaul > 0 && existing.lineHaul !== lineHaul && !paidGross)
     || (miles > 0 && !(Number(existing.miles) > 0))
     || (origSt && !existing.origSt);
   if (!refresh) return entries;
+  // Landstar's details (freight bill, agent code, paid amount) stay on a refreshed booking.
+  const landstar = existing && (!existing.removed || autoRemoved)
+    ? Object.fromEntries(['freightBill', 'code', 'paidGross', 'paidDate', 'source', 'unbilled'].filter(k => existing[k] !== undefined).map(k => [k, existing[k]]))
+    : {};
   return [...entries.filter(entry => entry !== existing), {
+    ...landstar,
     customer, loadId: String(load.id),
     at: recovered || (existing?.recoveredAt && !existing.removed) ? existing.at : load.bookedAt || (existing?.removed && !autoRemoved ? '' : existing?.at) || new Date().toISOString(),
     ...(recovered || existing?.bookedAt ? { bookedAt: load.bookedAt || existing.bookedAt } : {}),
     ...(recovered ? { recoveredAt: load.bookedAt } : existing?.recoveredAt ? { recoveredAt: existing.recoveredAt } : {}),
-    lineHaul: lineHaul || Number(existing?.lineHaul) || 0, miles, origSt,
+    lineHaul: paidGross || lineHaul || Number(existing?.lineHaul) || 0, miles, origSt,
     eCode: String(load.eCode || '').trim().toUpperCase(),
     origin: [load.origCity, load.origSt].filter(Boolean).join(', '),
     destination: [load.destCity, load.destSt].filter(Boolean).join(', ')

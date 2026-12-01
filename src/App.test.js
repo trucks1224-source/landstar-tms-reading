@@ -4908,6 +4908,16 @@ test('booking log: weekly totals per customer, monthly totals, and line haul sum
   const fixed = policy.addBookingEntry([{ ...chatty[0], lineHaul: 0 }], 'Para 1522166 - ATZ H', { id: '10', rateInput: '$5,500 killing it', bookedAt: '2026-11-11T10:00:00' });
   assert.equal(fixed[0].lineHaul, 5500, 'an entry saved as $0 is corrected');
   assert.equal(policy.addBookingEntry([], 'X', { id: '11', rateInput: 'call me', bookedAt: '2026-11-11T10:00:00' })[0].lineHaul, 0);
+  // Landstar's paid amount sticks and its freight bill stays when the TMS refreshes the booking.
+  const paid = [{ customer: 'R X O 2429200 - VAN', loadId: '12', at: '2026-11-10T10:00:00', lineHaul: 950, paidGross: 950, freightBill: '4532973', code: 'ANQ' }];
+  assert.equal(policy.addBookingEntry(paid, 'R X O 2429200 - VAN', { id: '12', rateInput: '1064', bookedAt: '2026-11-10T10:00:00' }), paid,
+    'a different TMS rate does not change a paid booking');
+  const filled = policy.addBookingEntry(paid, 'R X O 2429200 - VAN', { id: '12', rateInput: '1064', miles: '500', bookedAt: '2026-11-10T10:00:00' });
+  assert.equal(filled[0].lineHaul, 950);
+  assert.equal(filled[0].freightBill, '4532973');
+  const unpaid = [{ customer: 'X', loadId: '13', at: '2026-11-10T10:00:00', lineHaul: 1000, freightBill: '1' }];
+  assert.equal(policy.addBookingEntry(unpaid, 'X', { id: '13', rateInput: '1200', bookedAt: '2026-11-10T10:00:00' })[0].freightBill, '1',
+    'a rate change keeps the freight bill');
 });
 
 test('tracking emails go on Paramount\'s or RXO\'s rate confirmation; every RXO account counts', () => {

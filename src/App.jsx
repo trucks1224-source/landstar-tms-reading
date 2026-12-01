@@ -27,6 +27,7 @@ import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTruck, truckKey } from './lib/capacityBook.js';
 import { splitBigList, addToSnbList, BIG_LIST_MILES, isPriorityBigListLane } from './lib/bigListSplit.js';
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
+import { PANELS_ACCOUNT_KEY, panelListOf, otherListLoads, tagPanelLists } from './lib/panelLists.js';
 import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS } from './lib/teamAutoExport.js';
 import { isPastPickupLoad, removePastPickupLoads } from './lib/pastPickupCleanup.js';
 import { aiRowToLoad, imageForAi } from './lib/aiScreenshot.js';
@@ -4091,9 +4092,14 @@ export default function App({ sharing = null, userId = null } = {}) {
         const { loads: mergedFinalLoads, duplicateCount: duplicateExistingCount } = isRxoImport
           ? removeDuplicateLoadImports(mergedLoadList)
           : { loads: mergedLoadList, duplicateCount: 0 };
-        const replacement = replaceImportedCustomerLoads(selectedBroker, importedRows, existingLoads);
+        // Panels gets two lists ("panels", "solar"): the other list's loads count as still listed,
+        // so each list replaces only its own loads (src/lib/panelLists.js, Daniel 2026-11-30).
+        const panelList = options.panelList && accountKey(selectedBroker) === PANELS_ACCOUNT_KEY ? options.panelList : '';
+        const replaceRows = panelList ? [...importedRows, ...otherListLoads(existingLoads, importedRows, panelList)] : importedRows;
+        const replacement = replaceImportedCustomerLoads(selectedBroker, replaceRows, existingLoads);
         queueDroppedPostings(replacement, existingLoads);
         let finalLoads = replacement ? replacement.loads : mergedFinalLoads;
+        if (panelList) finalLoads = tagPanelLists(finalLoads, importedRows, panelList);
         // Ivan's "lowes" and "$$" lists replace only their own loads in SNB (src/lib/snbLists.js).
         if (options.snbList && accountKey(selectedBroker) === SNB_ACCOUNT_KEY) finalLoads = applySnbList(finalLoads, importedRows, options.snbList);
         // From the current accounts, not the copy from when this import started (Daniel
@@ -5171,7 +5177,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
     }
     if (customer !== selectedBroker) handleSelectBroker(customer);
-    setPendingChatSheet({ file: sheet.file, customer, snbList: snbListOf(sheet.item.label) });
+    setPendingChatSheet({ file: sheet.file, customer, snbList: snbListOf(sheet.item.label), panelList: panelListOf(sheet.item.label) });
   };
   // 🚨 / 📅 What the bots did today and what needs Daniel (GET /api/today, bot/today.js),
   // checked every 30 seconds on the bot PC only (the website has no bots to ask).
@@ -5285,11 +5291,11 @@ export default function App({ sharing = null, userId = null } = {}) {
   };
   useEffect(() => {
     if (!pendingChatSheet || pendingChatSheet.customer !== selectedBroker) return;
-    const { file, customer, snbList } = pendingChatSheet;
+    const { file, customer, snbList, panelList } = pendingChatSheet;
     const autoExport = isChatAutoExportAccount(customer);
     setPendingChatSheet(null);
     chatImportGuard.running = true;
-    Promise.resolve(handleExcelImport({ target: { files: [file], value: '' } }, { quiet: autoExport || isDanielsChatAccount(customer), snbList }))
+    Promise.resolve(handleExcelImport({ target: { files: [file], value: '' } }, { quiet: autoExport || isDanielsChatAccount(customer), snbList, panelList }))
       .then(imported => { if (autoExport && imported) queueAutoExport(customer); })
       .catch(error => console.error('Chat list import failed:', error))
       .finally(() => { chatImportGuard.running = false; });
@@ -5371,7 +5377,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             finishChatItem(item.name);
             pushNotice(`💬 "${item.label}" list from Google Chat${item.chat ? ` (${item.chat})` : ''} imported into ${known}.`, 'auto');
             if (known !== selectedBroker) handleSelectBroker(known);
-            setPendingChatSheet({ file, customer: known, snbList: snbListOf(item.label) });
+            setPendingChatSheet({ file, customer: known, snbList: snbListOf(item.label), panelList: panelListOf(item.label) });
             return;
           }
           // Needs you: ask, unless a question is already open (then it waits its turn).

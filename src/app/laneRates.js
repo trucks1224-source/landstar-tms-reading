@@ -1,6 +1,7 @@
 // Moved out of App.jsx (Daniel 2026-11-27: splitting the TMS's main file). App.jsx imports
 // everything here, so it is used exactly as before.
 import { normalizeCustomerName } from '../lib/trackingEmails.js';
+import { accountKey } from '../lib/accountAliases.js';
 
 // AMERI 18347- ATZ (exact account; Daniel 2026-11-25): every load ships from Colony, WY.
 // Contractor rates from "americo rates.xlsx": the Rate column, never the Notes column. A lane's
@@ -108,7 +109,22 @@ function normalizeFixedLaneCity(value) {
     .replace(/[^A-Z0-9]/g, '');
 }
 
+// Accounts that pay a fixed rate per loaded mile (Daniel 2026-12-01: "UPS ... those loads pay
+// 4.50 a mile"; the UPS list is an RXO list, R X O 2429200 - UPS): miles x the per-mile rate,
+// rounded to the dollar.
+const perMileAccountRates = { RXO2429200ATZU: 4.5 };
+
+function getPerMileRate(customer, order) {
+  const perMile = perMileAccountRates[accountKey(customer)];
+  const rule = perMile ? { perMile } : null;
+  if (!rule) return '';
+  const miles = Number(String(order?.miles ?? '').replace(/[^\d.]/g, ''));
+  return miles > 0 ? String(Math.round(miles * rule.perMile)) : '';
+}
+
 function getFixedLaneRate(customer, order) {
+  const perMile = getPerMileRate(customer, order);
+  if (perMile) return perMile;
   const text = value => String(value || '').trim().toUpperCase();
   const match = fixedLaneRates.find(lane =>
     (!lane.customer || normalizeCustomerName(lane.customer).toUpperCase().replace(/[^A-Z0-9]/g, '')

@@ -50,7 +50,10 @@ function writeJson(file, value) {
 }
 
 // "team": a teammate's own chats (bot/team-chat.js): pictures and spreadsheets, account asked once.
-const CHAT_KINDS = new Set(['para', 'rxo', 'team']);
+// "ch": Josh's Hangout (C.H. Robinson 593772, Daniel 2026-12-01): only driver offers are sent
+// there; nothing in it is read as a list.
+const CHAT_KINDS = new Set(['para', 'rxo', 'team', 'ch']);
+const SEND_ONLY_KINDS = new Set(['ch']);
 const isChatUrl = url => /^https:\/\/(chat|mail)\.google\.com\//.test(url);
 
 // { enabled, chats: [{ name, url, kind }], missing: [names without an address] }.
@@ -158,6 +161,6 @@ function markInboxDone(name) {
 }
 
 module.exports = {
-  INBOX_DIR, CONFIG_FILE, STATUS_FILE, readChatConfig, writeChatStatus, readChatStatus,
+  INBOX_DIR, CONFIG_FILE, STATUS_FILE, SEND_ONLY_KINDS, readChatConfig, writeChatStatus, readChatStatus,
   readSeen, writeSeen, addToInbox, listInbox, inboxFilePath, contentTypeOf, markInboxDone, spreadsheetExtension
 };

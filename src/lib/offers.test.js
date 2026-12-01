@@ -7,7 +7,9 @@ test('offers go to the customer\'s chat', () => {
   assert.equal(offerChatKind('R X O 2429200 - VAN'), 'rxo');
   assert.equal(offerChatKind('R X O 2429200 - SNB'), 'rxo', "Ivan's offers go to LANDJA18 through Daniel's computer");
   assert.equal(offerChatKind('Para 1522166 - HAZ'), 'para');
-  assert.equal(offerChatKind('CH 593772- ATZ H'), '', 'no chat for CH');
+  assert.equal(offerChatKind('CH 593772- ATZ H'), 'ch', "CH offers go to Josh's Hangout");
+  assert.equal(offerChatKind('CH 593772 - SNB'), 'ch', "Ivan's CH offers too");
+  assert.equal(offerChatKind('Square 2570577- ATZ'), '', 'no chat for other customers');
 });
 
 test("the customer sees the driver's rate plus the margin", () => {

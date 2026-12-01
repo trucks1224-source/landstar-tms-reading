@@ -23,6 +23,8 @@ function getEquipmentDescription(eCode) {
     case 'D-ST': return 'Straight truck';
     case 'D-RF': return 'Straight truck - reefer';
     case 'D-LG,D-ST': return 'D-LG, D-ST';
+    case 'POWR': return 'Power only';
+    case 'PWRD': return 'Power only (PWRD)';
     default: return eCode || 'VAN:VAN';
   }
 }
@@ -86,7 +88,11 @@ function getLandstarEquipmentCode(value) {
     FH: 'FH',
     FV: 'FLAT',
     FLCS: 'FLCS',
-    SD: 'STEP'
+    SD: 'STEP',
+    // Power only (Daniel 2026-12-01: UPS lists use POWR and PWRD, Landstar's own power-only codes).
+    POWR: 'POWR',
+    PWRD: 'PWRD',
+    'POWER ONLY': 'POWR'
   };
   if (equipmentCodes[code]) return equipmentCodes[code];
   if (['D-ST', 'D-ST,D-LG', 'D-LG,D-ST'].includes(code.replace(/\s/g, ''))) return 'D-ST';

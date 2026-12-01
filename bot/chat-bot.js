@@ -20,7 +20,7 @@ if (require.main === module) require('./file-log')('chatbot');
 //   node chat-bot.js        (or "Start Chat Bot.bat"; the watchdog keeps it running once enabled)
 const path = require('path');
 const {
-  readChatConfig, writeChatStatus, readSeen, writeSeen, addToInbox, spreadsheetExtension, INBOX_DIR
+  readChatConfig, writeChatStatus, readSeen, writeSeen, addToInbox, spreadsheetExtension, INBOX_DIR, SEND_ONLY_KINDS
 } = require('./chat-inbox');
 
 const PROFILE_DIR = path.join(__dirname, 'browser-profile-chat');
@@ -639,6 +639,8 @@ async function sendQueuedMessages(tabs) {
 // ones after that.
 async function checkChat(context, tab, seen) {
   const { chat, page } = tab;
+  // Josh's Hangout (kind "ch") only gets offers sent to it; its pictures and files are not lists.
+  if (SEND_ONLY_KINDS.has(chat.kind)) return;
   // RXO's chat sends spreadsheets: its pictures are only the files' previews, never lists.
   const images = chat.kind === 'rxo' ? [] : pickListImages(await readPageImages(page));
   const sheets = pickSpreadsheets(await readPageFiles(page));

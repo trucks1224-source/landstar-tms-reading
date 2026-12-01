@@ -145,6 +145,7 @@ const importStatusPreservationCustomers = new Set([
   'RXO2429200ATZR',
   'RXO2429200ATZF',
   'RXO2429200ATZH',
+  'RXO2429200ATZU',
   'NOLAN965974ATZ',
   'NOLAN965974ATZH'
 ]);

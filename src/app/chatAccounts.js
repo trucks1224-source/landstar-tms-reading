@@ -19,7 +19,9 @@ const defaultChatSheetAccounts = {
   haz: 'R X O 2429200 - ATZ H', hazmat: 'R X O 2429200 - ATZ H',
   // Solar panels: Tyler labels this list "panels" or "solar".
   panels: 'R X O 2429200 - ATZ P', panel: 'R X O 2429200 - ATZ P',
-  solar: 'R X O 2429200 - ATZ P', 'solar panels': 'R X O 2429200 - ATZ P', 'solar panel': 'R X O 2429200 - ATZ P'
+  solar: 'R X O 2429200 - ATZ P', 'solar panels': 'R X O 2429200 - ATZ P', 'solar panel': 'R X O 2429200 - ATZ P',
+  // UPS power-only loads (Daniel 2026-12-01): R X O 2429200 - UPS.
+  ups: 'R X O 2429200 - ATZ U'
 };
 
 // Accounts whose Google Chat lists export to Landstar by themselves right after the import
@@ -27,7 +29,7 @@ const defaultChatSheetAccounts = {
 // post under his own code, from his TMS (Ivan's TMS exports them by itself: lib/teamAutoExport.js).
 const chatAutoExportAccounts = new Set([
   'R X O 2429200 - ATZ V', 'R X O 2429200 - ATZ F', 'R X O 2429200 - ATZ R',
-  'R X O 2429200 - ATZ H', 'R X O 2429200 - ATZ P'
+  'R X O 2429200 - ATZ H', 'R X O 2429200 - ATZ P', 'R X O 2429200 - ATZ U'
 ].map(name => name.toUpperCase().replace(/[^A-Z0-9]/g, '')));
 
 // Lists that import by themselves but wait for Daniel to export (Daniel 2026-11-27: "RXO VAN,

@@ -14,6 +14,9 @@ export function offerChatKind(customer) {
   // SNB (Ivan's account) too since 2026-11-30: his offers go out from Daniel's chat (relayed).
   if (/^RXO/.test(name)) return 'rxo';
   if (/^PARA/.test(name)) return 'para';
+  // C.H. Robinson 593772 (Daniel 2026-12-01: Ivan's CH offers go to Josh's Hangout): Ivan's
+  // CH 593772 - SNB and Daniel's CH 593772- ATZ H alike.
+  if (/^CH593772/.test(name)) return 'ch';
   return '';
 }
 

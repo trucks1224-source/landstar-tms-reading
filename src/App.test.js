@@ -682,6 +682,14 @@ test('AMERI 18347- ATZ: Colony and York lanes are priced, brokerable, $0 Carrier
   assert.equal(policy.getFixedLaneRate(ameri, { ...york, destCity: 'La Grange', destSt: 'GA' }), '2200');
   assert.equal(policy.getFixedLaneRate('AMERI 18347- ATZ H', colony), '', 'exact account only');
   assert.equal(policy.getFixedLaneRate(customers[0], colony), '');
+  // UPS pays $4.50 a loaded mile (Daniel 2026-12-01), power only (POWR / PWRD).
+  assert.equal(policy.getFixedLaneRate('R X O 2429200 - UPS', { origCity: 'A', origSt: 'TX', destCity: 'B', destSt: 'OK', miles: '612.6 miles' }), '2757');
+  assert.equal(policy.getFixedLaneRate('R X O 2429200 - ATZ U', { origSt: 'TX', destSt: 'OK', miles: 100 }), '450');
+  assert.equal(policy.getFixedLaneRate('R X O 2429200 - UPS', { origSt: 'TX', destSt: 'OK' }), '', 'no miles yet: no rate');
+  assert.equal(policy.getFixedLaneRate('R X O 2429200 - VAN', { origSt: 'TX', destSt: 'OK', miles: 100 }), '', 'only the UPS list');
+  assert.equal(policy.getLandstarEquipmentCode('POWR'), 'POWR');
+  assert.equal(policy.getLandstarEquipmentCode('pwrd'), 'PWRD');
+  assert.equal(policy.getLandstarEquipmentCode('Power Only'), 'POWR');
 
   assert.equal(policy.isAmeriCustomer(ameri), true);
   assert.equal(policy.isAmeriCustomer('AMERI 18347 - ATZ'), true);

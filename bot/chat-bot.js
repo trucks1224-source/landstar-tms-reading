@@ -386,6 +386,9 @@ async function readPageImages(page) {
 // fetched from inside the chat page (Gmail's own session; Daniel 2026-12-01: the first way was
 // refused and only the small preview was saved); last, a screenshot of the picture as shown,
 // marked preview: true so the TMS asks for the full picture instead of a partial import.
+const PICTURE_TRIES = 3;
+const pictureTries = new Map();
+
 async function downloadImage(context, image) {
   const urls = [fullSizeUrl(image.src), image.src];
   for (const url of urls) {
@@ -409,8 +412,31 @@ async function downloadImage(context, image) {
       if (got?.data) return { bytes: Buffer.from(got.data, 'base64'), type: got.type };
     } catch { /* try the next way */ }
   }
+  // Opened as its own page with the bot's Google sign-in, like clicking the picture (Daniel
+  // 2026-12-02: from 10:33 both ways above were refused).
+  for (const url of urls) {
+    const tab = await context.newPage().catch(() => null);
+    if (!tab) break;
+    try {
+      const response = await tab.goto(url, { waitUntil: 'load', timeout: 30000 });
+      const type = response?.headers()['content-type'] || '';
+      if (response?.ok() && type.startsWith('image/')) return { bytes: await response.body(), type };
+    } catch { /* try the next way */ } finally { await tab.close().catch(() => {}); }
+  }
   const element = await image.frame.$(`img[data-chat-bot-index="${image.index}"]`);
   if (!element) throw new Error('the picture left the page before it could be saved');
+  await element.scrollIntoViewIfNeeded().catch(() => {});
+  // A screenshot only when the picture itself is on screen and big enough to read: the 3:12 and
+  // 3:17 PM "previews" were pictures of the chat's own buttons, which the TMS then imported.
+  const box = await element.boundingBox().catch(() => null);
+  const covered = await element.evaluate(img => {
+    const r = img.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !(top === img || img.contains(top));
+  }).catch(() => true);
+  if (!box || box.width < 250 || box.height < 120 || covered) {
+    throw new Error('the picture could not be downloaded and is not fully on screen; copy it from Google Chat instead');
+  }
   return { bytes: await element.screenshot({ type: 'png' }), type: 'image/png', preview: true };
 }
 
@@ -768,7 +794,14 @@ async function checkChat(context, tab, seen) {
       const name = addToInbox(bytes, type, { ...image, chat: chat.name, kind: chat.kind, preview });
       log(`${chat.name}: new picture${image.sender ? ` from ${image.sender}` : ''}, saved for the TMS (${name})${preview ? ' - only the small preview could be saved' : ''}.`);
     } catch (error) {
-      log(`${chat.name}: could not save a new picture: ${error.message}. It is skipped.`);
+      // Tried again on the next checks (it used to be skipped at once, so a list was lost).
+      const tries = (pictureTries.get(image.key) || 0) + 1;
+      pictureTries.set(image.key, tries);
+      if (tries < PICTURE_TRIES) {
+        log(`${chat.name}: could not save a new picture (try ${tries} of ${PICTURE_TRIES}): ${error.message}. Trying again on the next check.`);
+        continue;
+      }
+      log(`${chat.name}: could not save a new picture after ${PICTURE_TRIES} tries: ${error.message}. Copy it from Google Chat and paste it in the TMS.`);
     }
     seen.keys.add(image.key);
     writeSeen(seen);

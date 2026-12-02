@@ -104,7 +104,7 @@ test('an unconfirmed Assign is judged from the Landstar record, never guessed', 
   assert.equal(judgeAssignCheck({ httpStatus: 200, body: '<html>' }, '540514').state, 'unknown');
 });
 
-test('only a record naming the truck turns an unconfirmed Assign into assigned', async () => {
+test('a record naming the truck, or Promoted, turns an unconfirmed Assign into assigned', async () => {
   const pageWith = answer => ({ waitForTimeout: async () => {}, evaluate: async () => answer });
   const logs = [];
   const yes = await checkUnconfirmedAssign(pageWith({ httpStatus: 200, body: JSON.stringify({ status: 'Covered', bcoTractor: '540514 - LRGR' }) }),
@@ -116,6 +116,8 @@ test('only a record naming the truck turns an unconfirmed Assign into assigned',
   assert.equal(maybe.retry, false);
   assert.equal(maybe.unconfirmed, true);
   assert.match(maybe.message, /probably assigned/);
+  const promoted = await checkUnconfirmedAssign(pageWith({ httpStatus: 200, body: JSON.stringify({ status: 'Promoted', carrierLoadAlerts: false }) }), '190318597', '540514', '', () => {}, 'fallback', 0);
+  assert.equal(promoted.ok, true, 'Promoted right after our Assign means the truck took it (Daniel 2026-12-02)');
   const unknown = await checkUnconfirmedAssign(pageWith(null), '190318597', '540514', '', () => {}, 'fallback', 0);
   assert.equal(unknown.retry, false);
   assert.match(unknown.message, /^fallback/);

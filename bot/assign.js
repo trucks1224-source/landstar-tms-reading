@@ -119,6 +119,10 @@ function judgeAssignCheck(check, truck) {
     if (want && /tractor|bco|truck/i.test(key || '') && text.split(/[\s\-\/]+/)[0].replace(/^0+/, '') === want) tractorFound = true;
   })(record, '');
   if (tractorFound) return { state: 'assigned', detail: 'Landstar lists tractor ' + truck + ' on it' };
+  // Right after our own Assign click, "Promoted" is Landstar's status for a load that took the
+  // capacity (Daniel 2026-12-02: #191720927 and #191422104 showed "Promoted" and their freight
+  // bills came in, but the TMS told him NOT assigned). Its record no longer names the tractor.
+  if (statuses.some(s => /^promoted$/i.test(s))) return { state: 'assigned', detail: 'Landstar shows it "Promoted" (the truck took it)' };
   if (statuses.some(s => /^avail/i.test(s))) return { state: 'available', detail: 'Landstar still lists it as Available' };
   if (statuses.length) return { state: 'probably', detail: 'its Landstar status is now "' + statuses[0] + '"' };
   return { state: 'unknown', detail: 'no status in the Landstar record' };
@@ -151,7 +155,7 @@ async function checkUnconfirmedAssign(page, landstarLoadId, truck, choice, log, 
   const verdict = judgeAssignCheck(await readPostingRecord(page, landstarLoadId), truck);
   log('  Assign not confirmed by Landstar; checked load #' + landstarLoadId + ': ' + verdict.detail);
   if (verdict.state === 'assigned') {
-    return { ok: true, message: 'Assigned ' + (choice || 'truck ' + truck) + ' to Landstar load #' + landstarLoadId + ' (confirmed on the board)' };
+    return { ok: true, message: 'Assigned ' + (choice || 'truck ' + truck) + ' to Landstar load #' + landstarLoadId + ' (confirmed on the board: ' + verdict.detail + ')' };
   }
   if (verdict.state === 'probably') {
     return { ok: false, retry: false, unconfirmed: true, message: 'Truck ' + truck + ' was probably assigned to Landstar load #' + landstarLoadId + ': ' + verdict.detail + '. Check its freight bill; do not assign it again' };

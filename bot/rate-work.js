@@ -69,9 +69,12 @@ async function prepareRateFile(file, { check, skippedFolder }) {
 
 // What the rate worker does next. Waiting exports come before the board-rate sweep (which
 // can take 15+ minutes), unless the sweep has been put off a whole extra interval.
-function nextRateTask({ files, hazmatEnabled, hazmatDueAt, intervalMs, now = Date.now() }) {
+// lastTask: an overdue sweep takes turns with the exports (Daniel 2026-12-02: the sweep stopped
+// for the waiting exports, but being overdue it was picked again every time, so 7 exports waited
+// over an hour while it checked one posting a minute). The sweep resumes where it stopped.
+function nextRateTask({ files, hazmatEnabled, hazmatDueAt, intervalMs, now = Date.now(), lastTask = '' }) {
   const due = hazmatEnabled && now >= hazmatDueAt;
-  if (due && files && now >= hazmatDueAt + intervalMs) return 'sweep-overdue';
+  if (due && files && now >= hazmatDueAt + intervalMs && lastTask !== 'sweep-overdue') return 'sweep-overdue';
   if (files) return 'export';
   return due ? 'sweep' : 'idle';
 }

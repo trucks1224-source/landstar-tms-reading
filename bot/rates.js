@@ -46,6 +46,7 @@ async function main() {
     let hazmatDueAt = Date.now() + 2 * 60 * 1000;
     // Where the board-rate pass stopped when it made way for new exports (see checkHazmatRates).
     const sweepProgress = { done: new Set() };
+    let lastTask = '';
     let lastActivity = Date.now();
     let hazmatError = '';
     let pauseRefreshDueAt = Date.now() + 60 * 1000;
@@ -70,7 +71,8 @@ async function main() {
         const files = sweepOnly ? [] : pendingRateFiles(sourceFolder);
         // New exports go first: the board-rate sweep can take 15+ minutes. It still runs if it
         // has been put off a whole extra interval, so a stuck export cannot hold it off forever.
-        const task = nextRateTask({ files: files.length, hazmatEnabled, hazmatDueAt, intervalMs: HAZMAT_INTERVAL_MS });
+        const task = nextRateTask({ files: files.length, hazmatEnabled, hazmatDueAt, intervalMs: HAZMAT_INTERVAL_MS, lastTask });
+        lastTask = task;
         const hazmatOverdue = task === 'sweep-overdue';
         if (task === 'sweep' || hazmatOverdue) {
           setStatus('working', 'Checking PARA and RXO board rates (hazmat first)');

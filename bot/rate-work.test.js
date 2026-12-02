@@ -207,5 +207,6 @@ test('waiting exports are prepared before the board-rate sweep, which waits its 
   assert.equal(nextRateTask({ ...base, files: 0, now: 2000 }), 'sweep');
   assert.equal(nextRateTask({ ...base, files: 0, now: 500 }), 'idle');
   assert.equal(nextRateTask({ ...base, files: 1, now: 1000 + 30 * 60 * 1000 }), 'sweep-overdue', 'a stuck export cannot hold the sweep off forever');
+  assert.equal(nextRateTask({ ...base, files: 1, now: 1000 + 30 * 60 * 1000, lastTask: 'sweep-overdue' }), 'export', 'an overdue sweep takes turns with the exports');
   assert.equal(nextRateTask({ ...base, hazmatEnabled: false, files: 0, now: 2000 }), 'idle');
 });

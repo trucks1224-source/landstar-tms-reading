@@ -6814,9 +6814,12 @@ export default function App({ sharing = null, userId = null } = {}) {
     // Loads taken off Landstar (🚫 Covered) are never posted again.
     // Posted loads now stay OPEN (Daniel 2026-11-27), so with nothing checked only loads not
     // posted yet go out; checked loads export even when already posted (a deliberate repost).
+    // An automatic export (options.quiet) sends the whole account, whatever filter is on screen
+    // (Daniel 2026-12-02: the Today filter was on, so a UPS re-export sent 3 of 130 loads).
+    const exportScope = options.quiet ? orders : filteredOrders;
     const candidateLoads = (selectedIds.length > 0
       ? orders.filter(o => selectedIds.includes(selectionKey(selectedBroker, o.id)))
-      : filteredOrders.filter(o => !o.landstarExportedAt)).filter(o => !o.landstarRemoval);
+      : exportScope.filter(o => !o.landstarExportedAt)).filter(o => !o.landstarRemoval);
     // Booked loads already have a truck; never post them to the Landstar board.
     const unbookedLoads = candidateLoads.filter(o => o.status !== 'BOOKED');
     const skippedBookedCount = candidateLoads.length - unbookedLoads.length;
@@ -6833,7 +6836,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     const loadsToExport = notMexico.filter(o => !isSkippableEquipment(o.eCode));
     const skippedEquipmentExportCount = notMexico.length - loadsToExport.length;
 
-    if (loadsToExport.length === 0 && selectedIds.length === 0 && filteredOrders.some(o => o.landstarExportedAt)) {
+    if (loadsToExport.length === 0 && selectedIds.length === 0 && exportScope.some(o => o.landstarExportedAt)) {
       pushNotice('Nothing new to export: every open load on this list is already posted on Landstar. Check loads to post them again.', 'auto');
       return;
     }

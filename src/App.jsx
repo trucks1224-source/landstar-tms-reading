@@ -4139,7 +4139,9 @@ export default function App({ sharing = null, userId = null } = {}) {
         const nextOrders = { ...(paramountLatest.map || customerOrdersMap), ...keepWorked(paramountLatest.map) };
         const saved = persistAppData(brokers, nextOrders);
         setCustomerOrdersMap(prev => ({ ...prev, ...keepWorked(prev) }));
-        setSelectedOrder(finalLoads.find(load => load.id === resolvedImportedLoads[0].id) || finalLoads[0]);
+        // The saved load (driver and offer kept), not the bare imported copy (Daniel 2026-12-02).
+        const shownLoads = nextOrders[selectedBroker] || finalLoads;
+        setSelectedOrder(shownLoads.find(load => load.id === resolvedImportedLoads[0].id) || shownLoads[0]);
         setSelectedIds(getImportedLoadSelection(selectedBroker, replacement?.processedLoads || resolvedImportedLoads));
         showImportedList();
         setFilter('OPEN');
@@ -4765,13 +4767,18 @@ export default function App({ sharing = null, userId = null } = {}) {
       queueDroppedPostings(replacement, existingOrders);
       const finalLoads = replacement ? replacement.loads : Array.from(mergedOrders.values());
       // From the current accounts, not the copy from when this import started (2026-11-30).
+      const keptLoads = keepNewerDriverInfo(finalLoads, (paramountLatest.map || {})[brokerName]);
       const nextOrders = {
         ...(paramountLatest.map || customerOrdersMap),
-        [brokerName]: keepNewerDriverInfo(finalLoads, (paramountLatest.map || {})[brokerName])
+        [brokerName]: keptLoads
       };
       const saved = persistAppData(brokers, nextOrders);
       setCustomerOrdersMap(prev => ({ ...prev, [brokerName]: keepNewerDriverInfo(finalLoads, prev[brokerName]) }));
-      setSelectedOrder(replacement.processedLoads[0]);
+      // Open the saved load (driver, truck, offer kept), not the bare copy read off the picture
+      // (Daniel 2026-12-02: a Para picture at 10:33 left #2292682's driver boxes empty on screen,
+      // though LJ / truck 582212 stayed saved).
+      const firstImported = replacement.processedLoads[0];
+      setSelectedOrder(keptLoads.find(load => String(load.id) === String(firstImported?.id)) || firstImported);
       setSelectedIds(getImportedLoadSelection(brokerName, replacement.processedLoads));
       showImportedList();
       setFilter(replacement.usesScreenshotStatus ? 'ALL' : 'OPEN');

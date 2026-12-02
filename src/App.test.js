@@ -5307,7 +5307,8 @@ test('loads turn Posted only when the bot confirms the upload; unconfirmed after
 test('Google Chat: a question on screen does not hold up lists with a known name', async () => {
   const van = 'R X O 2429200 - VAN';
   const items = [
-    { name: 'chat-1-para.png', type: 'picture', chat: 'Para lists', label: '' },
+    // Only the chat's small preview: still asks (a full Para picture goes to Para HAZ by itself).
+    { name: 'chat-1-para.png', type: 'picture', chat: 'Para lists', label: '', preview: true },
     { name: 'chat-2-big.xlsx', type: 'spreadsheet', chat: 'LANDJA18 (RXO)', label: 'big list', fileName: 'allLoadsSearch_Export.xlsx' },
     { name: 'chat-3-new.xlsx', type: 'spreadsheet', chat: 'LANDJA18 (RXO)', label: 'brand new list', fileName: 'x.xlsx' }
   ];
@@ -5332,7 +5333,7 @@ test('Google Chat: a question on screen does not hold up lists with a known name
     app.render();
   };
   await runInboxCheck();
-  assert.ok(app.find(node => node.props?.role === 'dialog'), 'the Para picture asks which account');
+  assert.ok(app.find(node => node.props?.role === 'dialog'), 'the Para preview picture asks which account');
   await runInboxCheck();
   assert.ok(calls.some(call => call.includes('POST /api/chat-inbox/done') && call.includes('chat-2-big.xlsx')), 'the big list imported while the question was open');
   assert.equal(calls.some(call => call.includes('POST /api/chat-inbox/done') && call.includes('chat-3-new.xlsx')), false, 'a list with a new name waits for you');

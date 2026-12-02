@@ -39,3 +39,17 @@ test('UPS: 42,000 lbs, pickup 00:00-23:00, delivery 01:00-midnight (Daniel 2026-
   const late = upsDeliveryAfterPickup(t, day + 9 / 24);
   assert.ok(late.deliveryFrom > day + 9 / 24, 'delivery still starts after a pickup start moved to now');
 });
+
+import { isAmeriCustomer, getFixedLaneRate } from './laneRates.js';
+
+test('AMERI 18347 rules and rate sheet apply to any spelling (ATZ "americo 18347", Daniel 2026-12-02)', () => {
+  assert.equal(isAmeriCustomer('AMERI 18347- ATZ'), true);
+  assert.equal(isAmeriCustomer('americo 18347'), true);
+  assert.equal(isAmeriCustomer('AMERI 18347'), true);
+  assert.equal(isAmeriCustomer('R X O 2429200 - VAN'), false);
+  const load = { origCity: 'COLONY', origSt: 'WY', destCity: 'BENTONVILLE', destSt: 'AR' };
+  const mine = getFixedLaneRate('AMERI 18347- ATZ', load);
+  assert.equal(mine, '3000');
+  assert.equal(getFixedLaneRate('americo 18347', load), '3000');
+  assert.equal(getFixedLaneRate('AMERI 18347', load), '3000');
+});

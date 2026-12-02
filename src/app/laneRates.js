@@ -10,8 +10,16 @@ import { accountKey } from '../lib/accountAliases.js';
 // (Tacoma $2,800, Lovell $1,400) are left out: the list doesn't say the equipment.
 const ameriCustomerKey = 'AMERI18347ATZ';
 
+// Any AMERI 18347 account, whoever's TMS it is in (Daniel 2026-12-02: ATZ and AAQ get the same
+// customer, rules and rates; ATZ named it "americo 18347").
 function isAmeriCustomer(name) {
-  return normalizeCustomerName(name).toUpperCase().replace(/[^A-Z0-9]/g, '') === ameriCustomerKey;
+  const key = normalizeCustomerName(name).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return key === ameriCustomerKey || /^AMERI(?:CO)?18347(?:ATZ)?$/.test(key);
+}
+
+// A rate-sheet customer name, with every AMERI 18347 spelling counted as one customer.
+function fixedRateCustomerKey(name) {
+  return isAmeriCustomer(name) ? ameriCustomerKey : normalizeCustomerName(name).toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
 const ameriColonyRates = [
@@ -127,8 +135,7 @@ function getFixedLaneRate(customer, order) {
   if (perMile) return perMile;
   const text = value => String(value || '').trim().toUpperCase();
   const match = fixedLaneRates.find(lane =>
-    (!lane.customer || normalizeCustomerName(lane.customer).toUpperCase().replace(/[^A-Z0-9]/g, '')
-      === normalizeCustomerName(customer).toUpperCase().replace(/[^A-Z0-9]/g, ''))
+    (!lane.customer || fixedRateCustomerKey(lane.customer) === fixedRateCustomerKey(customer))
     && (!lane.origSt || text(order.origSt) === lane.origSt)
     && (!lane.destSt || text(order.destSt) === lane.destSt)
     && (!lane.origCity || normalizeFixedLaneCity(order.origCity) === normalizeFixedLaneCity(lane.origCity))

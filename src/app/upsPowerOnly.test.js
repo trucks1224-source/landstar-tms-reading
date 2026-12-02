@@ -23,3 +23,19 @@ test('a delivery at the very same time as the pickup moves after the drive', () 
   assert.ok(Math.abs(short.from - (pu + 2 / 24)) < 1e-9, 'at least an hour of drive');
   assert.equal(adjustSameTimeDelivery(pu, pu + 1 / 24, pu + 1, pu + 1.1, 500).moved, false, 'a real delivery time is kept');
 });
+
+import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './upsRules.js';
+
+test('UPS: 42,000 lbs, pickup 00:00-23:00, delivery 01:00-midnight (Daniel 2026-12-02)', () => {
+  assert.equal(UPS_WEIGHT, 42000);
+  assert.equal(isUpsAccount('R X O 2429200 - UPS'), true);
+  assert.equal(isUpsAccount('R X O 2429200 - VAN'), false);
+  const day = 46358; // 12/02/2026
+  const t = upsSchedule(day + 10.25 / 24, day + 10.25 / 24);
+  assert.deepEqual([t.pickupFrom, t.pickupThru], [day, day + 23 / 24]);
+  assert.deepEqual([t.deliveryFrom, t.deliveryThru], [day + 1 / 24, day + 1439 / 1440]);
+  const team = upsSchedule(day + 17 / 24, day + 1 + 21.6 / 24);
+  assert.equal(team.deliveryFrom, day + 1 + 1 / 24, 'a next-day delivery keeps its own day');
+  const late = upsDeliveryAfterPickup(t, day + 9 / 24);
+  assert.ok(late.deliveryFrom > day + 9 / 24, 'delivery still starts after a pickup start moved to now');
+});

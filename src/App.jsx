@@ -24,6 +24,7 @@ import { getCustomerRules, hasCustomerRules, filterByImportEquipment, ruleEquipm
 import CustomerRulesPanel from './app/CustomerRulesPanel.jsx';
 import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, accountTagKind } from './app/customerGroups.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
+import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTruck, truckKey } from './lib/capacityBook.js';
 import { splitBigList, addToSnbList, BIG_LIST_MILES, isPriorityBigListLane } from './lib/bigListSplit.js';
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
@@ -7029,8 +7030,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       const puParts = splitScheduleRange(ord.pickupTime);
       const delParts = splitScheduleRange(ord.deliveryTime);
-      let pickupThru = toExcelDateTime(puParts[1] || puParts[0], puParts[0]);
-      const pickupWindow = adjustPickupWindow(toExcelDateTime(puParts[0]), pickupThru, earliestPickupSerial);
+      // UPS: fixed windows, pickup 00:00-23:00 and delivery 01:00-23:59 (src/app/upsRules.js).
+      const upsAccount = isUpsAccount(normalizeCustomerName(selectedBroker));
+      let upsTimes = upsAccount ? upsSchedule(toExcelDateTime(puParts[0]), toExcelDateTime(delParts[0])) : null;
+      let pickupThru = upsTimes ? upsTimes.pickupThru : toExcelDateTime(puParts[1] || puParts[0], puParts[0]);
+      const pickupWindow = adjustPickupWindow(upsTimes ? upsTimes.pickupFrom : toExcelDateTime(puParts[0]), pickupThru, earliestPickupSerial);
       const pickupFrom = pickupWindow.from;
       // A single pickup time (no range) makes start == end, a zero-width window Landstar
       // rejects. Widen it to one hour so the posting is accepted.
@@ -7038,9 +7042,10 @@ export default function App({ sharing = null, userId = null } = {}) {
         pickupThru = pickupFrom + (1 / 24);
       }
       if (pickupWindow.moved) movedPickupStarts.push(ord.id);
-      let deliveryFrom = toExcelDateTime(delParts[0]);
-      let deliveryThru = toExcelDateTime(delParts[1] || delParts[0], delParts[0]);
-      const sameTimeDelivery = adjustSameTimeDelivery(toExcelDateTime(puParts[0]), pickupThru, deliveryFrom, deliveryThru, normalizeMilesValue(ord.miles));
+      upsTimes = upsDeliveryAfterPickup(upsTimes, pickupFrom);
+      let deliveryFrom = upsTimes ? upsTimes.deliveryFrom : toExcelDateTime(delParts[0]);
+      let deliveryThru = upsTimes ? upsTimes.deliveryThru : toExcelDateTime(delParts[1] || delParts[0], delParts[0]);
+      const sameTimeDelivery = upsTimes ? { moved: false } : adjustSameTimeDelivery(toExcelDateTime(puParts[0]), pickupThru, deliveryFrom, deliveryThru, normalizeMilesValue(ord.miles));
       if (sameTimeDelivery.moved) { deliveryFrom = sameTimeDelivery.from; deliveryThru = sameTimeDelivery.thru; movedDeliveryEnds.push(ord.id); }
       // Same zero-width guard on the delivery side.
       if (deliveryFrom !== null && deliveryThru !== null && deliveryThru <= deliveryFrom) {
@@ -7052,9 +7057,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       const equipment = getLandstarEquipmentCode(ord.eCode);
       const commodity = getLoadCommodity(ord);
       const miles = Number(normalizeMilesValue(ord.miles));
-      // UPS lists show 2-5 lbs on many power-only loads: those post at 35,000 lbs (Daniel 2026-12-02).
-      const listedWeight = parseWeightPounds(ord.weight);
-      const weight = accountKey(normalizeCustomerName(selectedBroker)) === 'RXO2429200ATZU' && listedWeight !== null && listedWeight < 100 ? 35000 : listedWeight;
+      // UPS loads all post at 42,000 lbs (Daniel 2026-12-02); the list shows 2 lbs on many.
+      const weight = upsAccount ? UPS_WEIGHT : parseWeightPounds(ord.weight);
       const quotedRate = Number(String(ord.rateInput || '').replace(/[$,]/g, ''));
       // RXO ATZ van loads priced from DAT post under the DAT rate (see getRxoAtzDatVanDiscount).
       const rate = quotedRate - getRxoAtzDatVanDiscount(selectedBroker, ord, quotedRate);

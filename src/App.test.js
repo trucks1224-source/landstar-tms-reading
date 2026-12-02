@@ -2350,7 +2350,8 @@ test('Circle 1514458 list: "City, ST ZIP" places and multi-line dates import (Da
     ['Load', 'Equipment', 'Origin', 'Destination', 'Pickup Date', 'Delivery Date', 'Miles', 'Weight', 'Target', 'Commodity'],
     ['', '', '', '', '', '', '', '', '', ''],
     [2671341, 'Straight Truck', 'Indianapolis, IN 46218', 'Boston, MA 02116', '12/04/2026\n09:00 - 13:00\nFlexible / FCFS', '12/06/2026 10:30\nFirm Appointment', 957, 9800, 2000, 'Equipment-Show/Concert/Event'],
-    [2674143, 'Stepdeck', 'GALVESTON, TX 77550', 'SAN ANTONIO, TX 78222', '12/02/2026 08:00 -\n12/04/2026 16:00\nFlexible / FCFS', '12/03/2026 07:00 -\n12/05/2026 17:00\nFlexible / FCFS', 249, 31900, 1500, 'Telehandlers']
+    [2674143, 'Stepdeck', 'GALVESTON, TX 77550', 'SAN ANTONIO, TX 78222', '12/02/2026 08:00 -\n12/04/2026 16:00\nFlexible / FCFS', '12/03/2026 07:00 -\n12/05/2026 17:00\nFlexible / FCFS', 249, 31900, 1500, 'Telehandlers'],
+    [2677339, 'Stepdeck', 'BALTIMORE, MD 21222', 'HORSEHEADS, NY 14845', '12/02/2026\n08:00 - 16:00\nFlexible / FCFS', '12/03/2026\n07:00 - 17:00\nFlexible / FCFS', 248, 31900, 0, 'Telehandlers']
   ]);
   const saved = JSON.parse(app.storage.get('landstar_customerOrdersMap'))[circle];
   const box = saved.find(order => order.id === '2671341');
@@ -2365,7 +2366,13 @@ test('Circle 1514458 list: "City, ST ZIP" places and multi-line dates import (Da
   const step = saved.find(order => order.id === '2674143');
   assert.equal(step.eCode, 'SD');
   assert.equal(step.pickupTime, '12/02/2026 0800 - 12/04/2026 1600');
-  assert.equal(saved.length, 2, 'the blank line under the header is not a load');
+  assert.equal(saved.length, 3, 'the blank line under the header is not a load');
+  // The list's own rate (Daniel 2026-12-02: "Use the list rate. If it shows a zero just leave it at zero").
+  assert.equal(box.rateInput, '2000');
+  assert.equal(box.rateSource, 'customer-list');
+  const zero = saved.find(order => order.id === '2677339');
+  assert.equal(zero.rateInput, '0');
+  assert.equal(zero.rateSource, 'customer-list');
 });
 
 test('Van or Reefer equipment imports as V,R and exports as VAN with REFR alternate', async () => {

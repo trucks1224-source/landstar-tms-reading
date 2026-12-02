@@ -721,6 +721,11 @@ function isRxoSameCityLoad(customer, load) {
   return origin !== '|' && !origin.startsWith('|') && origin === place(load?.destCity, load?.destSt);
 }
 
+// Circle 1514458 (ATZ and ATK's customer, Daniel 2026-12-02), any spelling ("circle 1514458").
+function isCircleCustomer(name) {
+  return /^CIRCLE\s*151-?4458/.test(String(normalizeCustomerName(name) || '').toUpperCase());
+}
+
 function isParaCustomer(name) {
   return accountKey(normalizeCustomerName(name)) === 'PARA1522166ATZ';
 }
@@ -895,6 +900,7 @@ async function fetchDatRateForImport(order, selectedBroker, laneRates) {
 async function applyDatRatesForImport(loads, selectedBroker, laneRates, setLaneRates, shouldFetch = () => true) {
   let rateError = '';
   const targets = loads.filter(load => !(isCh593772Customer(selectedBroker) && load.rateSource === 'customer-bin')
+    && load.rateSource !== 'customer-list'
     && !(Number(load.rateInput) > 0) && shouldFetch(load));
   for (let start = 0; start < targets.length; start += importLookupConcurrency) {
     const batch = targets.slice(start, start + importLookupConcurrency);
@@ -3860,8 +3866,9 @@ export default function App({ sharing = null, userId = null } = {}) {
             // A list with named city columns but no ZIP columns has no ZIPs: don't read whatever
             // sits in the usual ZIP position (Phalanx has pickup and commodity there).
             const hasNamedCities = Boolean(ruleColumns.origCity) || findColIndex(['Origin City', 'Orig City', 'Origin - City'], -1) >= 0;
+            // Circle 1514458 lists carry their own rate (Target / LBR, kept as "Rate" by circleList.js).
             const rateCol = ruleColumns.rate ? findColIndex([ruleColumns.rate], -1)
-              : findColIndex(['Early P/U dt'], -1) >= 0 ? findColIndex(['Rate'], -1) : -1;
+              : findColIndex(['Early P/U dt'], -1) >= 0 || isCircleCustomer(selectedBroker) ? findColIndex(['Rate'], -1) : -1;
             const columns = {
               colA: ruleCol('loadId', ['Order #', 'Load ID', 'Order Number', 'Load Posting Code'], 0),
               colB: ruleCol('equipment', ['Equipment', 'Equipment Type', 'Equipment 1', 'Equip', 'Equip type'], 1),
@@ -3972,9 +3979,13 @@ export default function App({ sharing = null, userId = null } = {}) {
           // lane rate, then the file's rate; DAT fills anything left blank below).
           const ruleRate = ruleLaneRate(importRules, tempOrder);
           const starting = startingRate(importRules, { fileRate: listRate, savedRate: getSavedLaneRate(laneRates, selectedBroker, tempOrder) });
-          const rateVal = ruleRate || starting.rate;
-          const rateSrc = rateVal ? 'user-entered' : undefined;
-          const waitForHigher = !ruleRate && starting.waitForDat;
+          // Circle 1514458: the list's rate as is, and a 0 stays 0 (no DAT) (Daniel 2026-12-02:
+          // "Use the list rate. If it shows a zero just leave it at zero").
+          const circleRate = isCircleCustomer(selectedBroker) && rateCol >= 0
+            ? String(Math.max(0, Math.round(Number.isFinite(listRate) ? listRate : 0))) : '';
+          const rateVal = circleRate || ruleRate || starting.rate;
+          const rateSrc = circleRate ? 'customer-list' : rateVal ? 'user-entered' : undefined;
+          const waitForHigher = !circleRate && !ruleRate && starting.waitForDat;
 
           const hazmatTanker = getImportedHazmatTanker(rawEquip, commodityCols.map(index => row[index]));
           importedRows.push({
@@ -7111,7 +7122,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (weight === null || weight > 999999) {
         rowErrors.push('weight (enter whole pounds from 1 to 999,999)');
       }
-      const isChBinRate = isChCustomer && ord.rateSource === 'customer-bin'
+      // CH's bin rate and a Circle list rate post as they are, $0 included.
+      const isChBinRate = ((isChCustomer && ord.rateSource === 'customer-bin') || ord.rateSource === 'customer-list')
         && String(ord.rateInput ?? '').trim() !== '' && Number.isFinite(rate) && rate >= 0;
       if (!isChBinRate && (!(rate > 0) || !['user-entered', 'dat-screenshot', 'dat-api'].includes(ord.rateSource))) {
         rowErrors.push('rate (enter a current DAT quote or import one via DAT API/screenshot)');

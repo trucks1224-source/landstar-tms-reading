@@ -176,7 +176,16 @@ async function assignOnLandstar(context, landstarLoadId, truck, log, loadId) {
   try {
     await page.goto(ASSIGN_URL(landstarLoadId), { waitUntil: 'domcontentloaded' });
     const search = page.locator('agent-tractor-typeahead input, input[placeholder*="Tractor Number"]').first();
-    await search.waitFor({ state: 'visible', timeout: 60000 });
+    const formShown = await search.waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false);
+    if (!formShown) {
+      // Daniel 2026-12-02: #191929275 and #191931903 opened a blank Assign page because Landstar's
+      // own server errors on those postings (HTTP 500); "locator.waitFor: Timeout" told him nothing.
+      const record = await readPostingRecord(page, landstarLoadId);
+      if (record?.httpStatus >= 500) {
+        return { ok: false, retry: false, message: `Landstar's system has an error on its load #${landstarLoadId} (HTTP ${record.httpStatus}), so its Assign Capacity page is blank. Assign truck ${truck} by hand if Landstar lets you, or call Landstar about that load` };
+      }
+      return { ok: false, retry: true, message: `Landstar's Assign Capacity page for load #${landstarLoadId} did not open (${record ? 'HTTP ' + record.httpStatus : 'sign-in not finished'})` };
+    }
     // BCO is the first capacity type (and the default).
     const bco = page.locator('input[formcontrolname="capacityType"]').first();
     if (!(await bco.isChecked().catch(() => false))) await bco.check();

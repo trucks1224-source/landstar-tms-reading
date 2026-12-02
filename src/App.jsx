@@ -25,6 +25,7 @@ import CustomerRulesPanel from './app/CustomerRulesPanel.jsx';
 import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, accountTagKind } from './app/customerGroups.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
+import { normalizeCircleWorkbook } from './app/circleList.js';
 import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTruck, truckKey } from './lib/capacityBook.js';
 import { splitBigList, addToSnbList, BIG_LIST_MILES, isPriorityBigListLane } from './lib/bigListSplit.js';
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
@@ -3831,6 +3832,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         let sheetCount = 0;
         for (const file of files) {
           const workbook = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellDates: false });
+          // Circle 1514458 tabs ("City, ST ZIP" places, dates over several lines): src/app/circleList.js.
+          normalizeCircleWorkbook(workbook, XLSX);
           for (const sheetName of getLoadSheetNames(workbook, XLSX)) {
             const worksheet = workbook.Sheets[sheetName];
             const rawRows = addMissingPhalanxHeader(XLSX.utils.sheet_to_json(worksheet, { header: 1 }));

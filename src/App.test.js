@@ -2343,6 +2343,31 @@ test('RXO Excel import maps reefer equipment to REFR instead of VAN', async () =
   assert.equal(app.errors.length, 0);
 });
 
+test('Circle 1514458 list: "City, ST ZIP" places and multi-line dates import (Daniel 2026-12-02)', async () => {
+  const circle = 'Circle 1514458';
+  const app = createAppHarness(circle, [], null, {}, { initialStorage: { landstar_brokers: JSON.stringify([circle]) } });
+  await app.importExcel([
+    ['Load', 'Equipment', 'Origin', 'Destination', 'Pickup Date', 'Delivery Date', 'Miles', 'Weight', 'Target', 'Commodity'],
+    ['', '', '', '', '', '', '', '', '', ''],
+    [2671341, 'Straight Truck', 'Indianapolis, IN 46218', 'Boston, MA 02116', '12/04/2026\n09:00 - 13:00\nFlexible / FCFS', '12/06/2026 10:30\nFirm Appointment', 957, 9800, 2000, 'Equipment-Show/Concert/Event'],
+    [2674143, 'Stepdeck', 'GALVESTON, TX 77550', 'SAN ANTONIO, TX 78222', '12/02/2026 08:00 -\n12/04/2026 16:00\nFlexible / FCFS', '12/03/2026 07:00 -\n12/05/2026 17:00\nFlexible / FCFS', 249, 31900, 1500, 'Telehandlers']
+  ]);
+  const saved = JSON.parse(app.storage.get('landstar_customerOrdersMap'))[circle];
+  const box = saved.find(order => order.id === '2671341');
+  assert.equal(box.origCity, 'INDIANAPOLIS');
+  assert.equal(box.origSt, 'IN');
+  assert.equal(box.origZip, '46218');
+  assert.equal(box.destSt, 'MA');
+  assert.equal(box.eCode, 'D-ST');
+  assert.equal(box.pickupTime, '12/04/2026 0900 - 1300');
+  assert.equal(box.deliveryTime, '12/06/2026 1030');
+  assert.equal(box.weight, '9800 lbs');
+  const step = saved.find(order => order.id === '2674143');
+  assert.equal(step.eCode, 'SD');
+  assert.equal(step.pickupTime, '12/02/2026 0800 - 12/04/2026 1600');
+  assert.equal(saved.length, 2, 'the blank line under the header is not a load');
+});
+
 test('Van or Reefer equipment imports as V,R and exports as VAN with REFR alternate', async () => {
   assert.equal(policy.normalizeEquipmentCode('Van or Reefer - 53'), 'V,R');
   assert.equal(policy.normalizeEquipmentCode('Van or Reefer'), 'V,R');

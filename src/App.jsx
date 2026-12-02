@@ -7052,7 +7052,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       const equipment = getLandstarEquipmentCode(ord.eCode);
       const commodity = getLoadCommodity(ord);
       const miles = Number(normalizeMilesValue(ord.miles));
-      const weight = parseWeightPounds(ord.weight);
+      // UPS lists show 2-5 lbs on many power-only loads: those post at 35,000 lbs (Daniel 2026-12-02).
+      const listedWeight = parseWeightPounds(ord.weight);
+      const weight = accountKey(normalizeCustomerName(selectedBroker)) === 'RXO2429200ATZU' && listedWeight !== null && listedWeight < 100 ? 35000 : listedWeight;
       const quotedRate = Number(String(ord.rateInput || '').replace(/[$,]/g, ''));
       // RXO ATZ van loads priced from DAT post under the DAT rate (see getRxoAtzDatVanDiscount).
       const rate = quotedRate - getRxoAtzDatVanDiscount(selectedBroker, ord, quotedRate);

@@ -179,7 +179,11 @@ async function raisePostingRate(context, loadId, rate, log) {
 // One full pass. Returns the raises made (or planned, without apply).
 // shouldYield: checked before each posting; when it returns true the pass stops early and the
 // result is marked yielded (raises already saved stay saved; the next pass picks up the rest).
-async function checkHazmatRates(context, { apply = true, log = console.log, shouldYield } = {}) {
+// progress: { done: Set of load IDs } kept by the caller across yields, so a pass that stops for
+// new exports carries on where it stopped instead of starting over (Daniel 2026-12-02: a pass of
+// ~1,100 postings took over an hour and held every new export the whole time). Cleared when a
+// pass finishes. Each call checks at least one posting before it can yield, so it always moves on.
+async function checkHazmatRates(context, { apply = true, log = console.log, shouldYield, progress } = {}) {
   setStatus('logged-in', 'Checking board rates: every hazmat load, plus PARA and RXO');
   const board = await openBoard(context, log);
   const eligible = uploadedSignatures(undefined, undefined, { test: eligibleExport });
@@ -194,12 +198,18 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
   const trailerGroup = await getTrailerGroups(board);
   const searches = new Map();
   const raises = [];
-  for (const posting of mine) {
-    if (shouldYield && shouldYield()) {
-      log(`  PARA/RXO rate check paused for new exports after ${raises.length} raise(s); it starts again once they are prepared.`);
+  const done = progress?.done instanceof Set ? progress.done : null;
+  const todo = done ? mine.filter(posting => !done.has(String(posting.LoadId ?? posting.loadId ?? ''))) : mine;
+  if (done && todo.length < mine.length) log(`  Rate check continues: ${mine.length - todo.length} of ${mine.length} posting(s) already checked this pass.`);
+  let checkedThisCall = 0;
+  for (const posting of todo) {
+    if (checkedThisCall > 0 && shouldYield && shouldYield()) {
+      log(`  PARA/RXO rate check paused for new exports after ${raises.length} raise(s); it continues where it stopped once they are prepared.`);
       raises.yielded = true;
       return raises;
     }
+    checkedThisCall += 1;
+    if (done) done.add(String(posting.LoadId ?? posting.loadId ?? ''));
     const date = boardPickupDate(posting);
     const key = `${posting.OriginState}|${posting.DestinationState}|${date}`;
     if (!searches.has(key)) searches.set(key, await searchBoard(board, posting.OriginState, posting.DestinationState, date));
@@ -220,6 +230,7 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
     }
     raises.push(raise);
   }
+  if (done) done.clear();
   const saved = raises.filter(r => r.saved).length;
   const failed = raises.filter(r => r.error).length;
   log(`  Rate check (every hazmat load, plus PARA/RXO): ${mine.length} posting(s) (${mine.filter(isHazmatPosting).length} hazmat), ${raises.length} outbid${apply ? `, ${saved} raised${failed ? `, ${failed} could not be saved` : ''}` : ' (report only)'}.`);

@@ -44,6 +44,8 @@ async function main() {
   try {
     await openBoard(context);
     let hazmatDueAt = Date.now() + 2 * 60 * 1000;
+    // Where the board-rate pass stopped when it made way for new exports (see checkHazmatRates).
+    const sweepProgress = { done: new Set() };
     let lastActivity = Date.now();
     let hazmatError = '';
     let pauseRefreshDueAt = Date.now() + 60 * 1000;
@@ -73,9 +75,12 @@ async function main() {
         if (task === 'sweep' || hazmatOverdue) {
           setStatus('working', 'Checking PARA and RXO board rates (hazmat first)');
           try {
+            // Always makes way for new exports (overdue or not): the pass keeps its place in
+            // sweepProgress and carries on after them (Daniel 2026-12-02: exports were stuck an hour).
             const raises = await checkHazmatRates(context, {
               apply: true,
-              shouldYield: hazmatOverdue || sweepOnly ? undefined : () => pendingRateFiles(sourceFolder).length > 0
+              progress: sweepProgress,
+              shouldYield: sweepOnly ? undefined : () => pendingRateFiles(sourceFolder).length > 0
             });
             // Interrupted for new exports: it stays due (same due time, so the overdue limit still
             // counts) and runs again as soon as they are prepared.

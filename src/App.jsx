@@ -326,6 +326,7 @@ import {
   getChatSheetAccount,
   rememberChatSheetAccount,
   getChatInboxChoices,
+  getParaChatAccount,
   getPasteImportChoices
 } from './app/chatAccounts.js';
 import {
@@ -5374,12 +5375,13 @@ export default function App({ sharing = null, userId = null } = {}) {
         const { items = [] } = await response.json();
         if (cancelled) return;
         // Files that need an answer from you, besides the one on screen.
-        setChatWaitingCount(items.filter(item => item.name !== openName
+        setChatWaitingCount(items.filter(item => item.name !== openName && !getParaChatAccount(item, brokers)
           && (item.type === 'picture' || item.type === 'image' || (item.type === 'spreadsheet' && !knownAccount(item)))
           && item.type !== 'load').length);
         for (const item of items) {
           if (cancelled || item.name === openName) continue;
-          const needsYou = item.type !== 'load' && item.type !== 'spreadsheet';
+          const paraAccount = getParaChatAccount(item, brokers);
+          const needsYou = item.type !== 'load' && item.type !== 'spreadsheet' && !paraAccount;
           if (asking && needsYou) continue;
           const known = item.type === 'spreadsheet' ? knownAccount(item) : '';
           const fileResponse = await fetch(`${chatInboxBase}/file?name=${encodeURIComponent(item.name)}`);
@@ -5390,6 +5392,15 @@ export default function App({ sharing = null, userId = null } = {}) {
           if (item.type === 'load') {
             finishChatItem(item.name);
             await addChatSingleLoad(await blob.text(), item);
+            return;
+          }
+          if (paraAccount) {
+            // Para chat list: straight into Para HAZ, no question (Daniel 2026-12-02).
+            finishChatItem(item.name);
+            pushNotice(`💬 Para list from Google Chat${item.sender ? ` (${item.sender})` : ''} imported into ${paraAccount}.`, 'auto');
+            if (paraAccount !== selectedBroker) handleSelectBroker(paraAccount);
+            if (item.type === 'spreadsheet') setPendingChatSheet({ file, customer: paraAccount, snbList: snbListOf(''), panelList: panelListOf('') });
+            else await importScreenshotFile(file, 'ai', paraAccount);
             return;
           }
           if (item.type === 'spreadsheet' && !known && await readOrderExportRows(file).catch(() => null)) {

@@ -95,6 +95,18 @@ function rememberChatSheetAccount(rules, label, customer) {
   return { ...(rules || {}), [key]: customer };
 }
 
+// Every list from the Para chat goes into Para HAZ by itself (Daniel 2026-12-02: "any list
+// that goes in the chat that comes from PARA goes to haz automatically"). A picture that is only
+// the chat's small preview still asks, so its warning is seen (it would remove nothing).
+const PARA_CHAT_ACCOUNT = 'Para 1522166 - ATZ H';
+
+function getParaChatAccount(item, brokers = []) {
+  if (!item || (item.kind || 'para') !== 'para' || item.preview) return '';
+  if (!['picture', 'image', 'spreadsheet'].includes(item.type)) return '';
+  const account = findListedAccount(PARA_CHAT_ACCOUNT, brokers);
+  return account && brokers.includes(account) ? account : '';
+}
+
 // The accounts offered for a chat item: RXO's chat offers the RXO accounts, Para's chat
 // the Para accounts and NTG cards (pictures only: NTG cards are never spreadsheets).
 function getChatInboxChoices(item, brokers = []) {
@@ -136,5 +148,7 @@ export {
   getChatSheetAccount,
   rememberChatSheetAccount,
   getChatInboxChoices,
-  getPasteImportChoices
+  getPasteImportChoices,
+  PARA_CHAT_ACCOUNT,
+  getParaChatAccount
 };

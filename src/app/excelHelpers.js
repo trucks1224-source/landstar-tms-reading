@@ -117,8 +117,20 @@ function adjustDeliveryEnd(pickupThru, deliveryThru) {
   return { thru: pickupThru + DELIVERY_AFTER_PICKUP_DAYS, moved: true };
 }
 
+// A list that gives the delivery the very same time as the pickup has no real delivery time
+// (UPS power-only round trips, Daniel 2026-12-02: pickup 12/02 1015, delivery 12/02 1015), and
+// Landstar needs the delivery to start after the pickup. Such a delivery starts after the
+// pickup window plus the drive (50 mph, at least 1 hour) and is open for 1 hour.
+function adjustSameTimeDelivery(pickupFrom, pickupThru, deliveryFrom, deliveryThru, miles) {
+  if (pickupFrom === null || deliveryFrom === null || deliveryFrom !== pickupFrom) return { from: deliveryFrom, thru: deliveryThru, moved: false };
+  const driveDays = Math.max(1, (Number(miles) > 0 ? Number(miles) : 0) / 50) / 24;
+  const from = (pickupThru ?? pickupFrom) + driveDays;
+  return { from, thru: Math.max(deliveryThru ?? from, from + 1 / 24), moved: true };
+}
+
 export {
   adjustDeliveryEnd,
+  adjustSameTimeDelivery,
   parseDatRateText,
   formatExcelDateTime,
   formatRxoBusinessHours,

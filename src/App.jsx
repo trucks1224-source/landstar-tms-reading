@@ -355,7 +355,8 @@ import {
   addMissingPhalanxHeader,
   getLoadSheetNames,
   adjustPickupWindow,
-  adjustDeliveryEnd
+  adjustDeliveryEnd,
+  adjustSameTimeDelivery
 } from './app/excelHelpers.js';
 import {
   addToUnpostQueue,
@@ -7037,8 +7038,10 @@ export default function App({ sharing = null, userId = null } = {}) {
         pickupThru = pickupFrom + (1 / 24);
       }
       if (pickupWindow.moved) movedPickupStarts.push(ord.id);
-      const deliveryFrom = toExcelDateTime(delParts[0]);
+      let deliveryFrom = toExcelDateTime(delParts[0]);
       let deliveryThru = toExcelDateTime(delParts[1] || delParts[0], delParts[0]);
+      const sameTimeDelivery = adjustSameTimeDelivery(toExcelDateTime(puParts[0]), pickupThru, deliveryFrom, deliveryThru, normalizeMilesValue(ord.miles));
+      if (sameTimeDelivery.moved) { deliveryFrom = sameTimeDelivery.from; deliveryThru = sameTimeDelivery.thru; movedDeliveryEnds.push(ord.id); }
       // Same zero-width guard on the delivery side.
       if (deliveryFrom !== null && deliveryThru !== null && deliveryThru <= deliveryFrom) {
         deliveryThru = deliveryFrom + (1 / 24);

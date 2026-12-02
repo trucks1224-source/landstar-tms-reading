@@ -29,8 +29,13 @@ function getEquipmentDescription(eCode) {
   }
 }
 
+// Power only with a team (UPS lists, Daniel 2026-12-02: "POWER ONLY W/ TEAM").
+function isTeamPowerOnly(value) {
+  return /POWER\s*ONLY\s*(W\/?|WITH)\s*TEAM/.test(String(value || '').toUpperCase());
+}
+
 function isTeamEquipment(value) {
-  return ['VM', 'VT'].includes(String(value || '').trim().toUpperCase());
+  return ['VM', 'VT'].includes(String(value || '').trim().toUpperCase()) || isTeamPowerOnly(value);
 }
 
 // Team comes from the Team switch when set; otherwise team equipment (VM/VT) means team.
@@ -62,6 +67,8 @@ function normalizeEquipmentCode(value) {
 // Liftgate-required freight cannot accept a straight truck without a liftgate.
 function getLandstarEquipment2(ord) {
   if (ord?.equipment2 !== undefined) return ord.equipment2;
+  // Power only brings no trailer: never a van alternate, team or not.
+  if (['POWR', 'PWRD'].includes(getLandstarEquipmentCode(ord?.eCode))) return '';
   if (isTeamLoad(ord)) return '53VN';
   if (isFlatbedEquipment(ord?.eCode)) return 'STEP';
   const code = String(ord?.eCode || '').trim().toUpperCase();
@@ -94,6 +101,7 @@ function getLandstarEquipmentCode(value) {
     PWRD: 'PWRD',
     'POWER ONLY': 'POWR'
   };
+  if (/^POWER\s*ONLY\b/.test(code)) return 'POWR';
   if (equipmentCodes[code]) return equipmentCodes[code];
   if (['D-ST', 'D-ST,D-LG', 'D-LG,D-ST'].includes(code.replace(/\s/g, ''))) return 'D-ST';
   if (code === 'D-LG' || code === 'D-RF') return code;

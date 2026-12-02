@@ -97,11 +97,13 @@ function rememberChatSheetAccount(rules, label, customer) {
 
 // Every list from the Para chat goes into Para HAZ by itself (Daniel 2026-12-02: "any list
 // that goes in the chat that comes from PARA goes to haz automatically"). A picture that is only
-// the chat's small preview still asks, so its warning is seen (it would remove nothing).
+// the chat's small preview goes there too, adding loads only.
 const PARA_CHAT_ACCOUNT = 'Para 1522166 - ATZ H';
 
 function getParaChatAccount(item, brokers = []) {
-  if (!item || (item.kind || 'para') !== 'para' || item.preview) return '';
+  // A small preview goes to HAZ too, without asking (Daniel 2026-12-02: "don't ask me again");
+  // it only adds loads (see App.jsx), so a partly read preview removes nothing.
+  if (!item || (item.kind || 'para') !== 'para') return '';
   if (!['picture', 'image', 'spreadsheet'].includes(item.type)) return '';
   const account = findListedAccount(PARA_CHAT_ACCOUNT, brokers);
   return account && brokers.includes(account) ? account : '';

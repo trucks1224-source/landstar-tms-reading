@@ -10,9 +10,9 @@ test('every Para chat list goes to Para HAZ (Daniel 2026-12-02)', () => {
   assert.equal(getParaChatAccount({ type: 'image' }, brokers), 'Para 1522166 - HAZ');
 });
 
-test('RXO lists, previews and single loads are not sent to Para HAZ', () => {
+test('RXO lists and single loads are not sent to Para HAZ; previews are', () => {
   assert.equal(getParaChatAccount({ kind: 'rxo', type: 'spreadsheet' }, brokers), '');
-  assert.equal(getParaChatAccount({ kind: 'para', type: 'picture', preview: true }, brokers), '');
+  assert.equal(getParaChatAccount({ kind: 'para', type: 'picture', preview: true }, brokers), 'Para 1522166 - HAZ', 'a preview goes there too (no question)');
   assert.equal(getParaChatAccount({ kind: 'para', type: 'load' }, brokers), '');
   assert.equal(getParaChatAccount({ kind: 'para', type: 'picture' }, ['R X O 2429200 - ATZ V']), '');
 });

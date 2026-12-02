@@ -4206,7 +4206,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     await importScreenshotFile(importMode === 'ai' ? files : files[0], importMode);
   };
 
-  const importScreenshotFile = async (fileInput, importMode, customerOverride = '') => {
+  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false } = {}) => {
     const files = (Array.isArray(fileInput) ? fileInput : [fileInput]).filter(Boolean);
     if (!files.length) return;
     const brokerName = customerOverride || selectedBroker;
@@ -4775,7 +4775,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       mergedImportedLoads.forEach(order => mergedOrders.set(order.id, order));
       const replacement = replaceImportedCustomerLoads(brokerName, isDatImport ? importedLoads : recognizedLoads, existingOrders,
         isDatImport ? { additive: true, allowGeneratedIds: true, reportDroppedPostings: false }
-          : gridSkippedRows.length
+          : gridSkippedRows.length || addOnly
             ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false }
             : { keepManualEnt: true });
       queueDroppedPostings(replacement, existingOrders);
@@ -5423,7 +5423,8 @@ export default function App({ sharing = null, userId = null } = {}) {
             pushNotice(`💬 Para list from Google Chat${item.sender ? ` (${item.sender})` : ''} imported into ${paraAccount}.`, 'auto');
             if (paraAccount !== selectedBroker) handleSelectBroker(paraAccount);
             if (item.type === 'spreadsheet') setPendingChatSheet({ file, customer: paraAccount, snbList: snbListOf(''), panelList: panelListOf('') });
-            else await importScreenshotFile(file, 'ai', paraAccount);
+            // Only the chat's small preview: it adds loads but removes none (rows may be unread).
+            else await importScreenshotFile(file, 'ai', paraAccount, { addOnly: Boolean(item.preview) });
             return;
           }
           if (item.type === 'spreadsheet' && !known && await readOrderExportRows(file).catch(() => null)) {

@@ -577,7 +577,8 @@ function findKnownDriver(directory, name) {
 function markLoadsExported(loads, exportedIds, exportedAt) {
   return loads.map(load => {
     if (!exportedIds.has(String(load.id))) return load;
-    const { exportError, landstarConfirmedAt, ...rest } = load;
+    // A fresh export is on its way to the board: no longer "off the board".
+    const { exportError, landstarConfirmedAt, landstarOffBoardAt, ...rest } = load;
     return { ...rest, landstarExportedAt: exportedAt };
   });
 }
@@ -6848,7 +6849,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     const exportScope = options.quiet ? orders : filteredOrders;
     const candidateLoads = (selectedIds.length > 0
       ? orders.filter(o => selectedIds.includes(selectionKey(selectedBroker, o.id)))
-      : exportScope.filter(o => !o.landstarExportedAt)).filter(o => !o.landstarRemoval);
+      // Exported loads that are off the board again (taken down by a mass unpost, Daniel 2026-12-02:
+      // "Why is it just not exporting all my loads when I removed all my RXO loads") count as not posted.
+      : exportScope.filter(o => !o.landstarExportedAt || o.landstarOffBoardAt)).filter(o => !o.landstarRemoval);
     // Booked loads already have a truck; never post them to the Landstar board.
     const unbookedLoads = candidateLoads.filter(o => o.status !== 'BOOKED');
     const skippedBookedCount = candidateLoads.length - unbookedLoads.length;
@@ -6865,7 +6868,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     const loadsToExport = notMexico.filter(o => !isSkippableEquipment(o.eCode));
     const skippedEquipmentExportCount = notMexico.length - loadsToExport.length;
 
-    if (loadsToExport.length === 0 && selectedIds.length === 0 && exportScope.some(o => o.landstarExportedAt)) {
+    if (loadsToExport.length === 0 && selectedIds.length === 0 && exportScope.some(o => o.landstarExportedAt && !o.landstarOffBoardAt)) {
       pushNotice('Nothing new to export: every open load on this list is already posted on Landstar. Check loads to post them again.', 'auto');
       return;
     }

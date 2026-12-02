@@ -642,6 +642,15 @@ async function sendQueuedMessages(tabs) {
     // Marked before Enter: if the bot stops mid-send, the message is never sent a second time.
     markOutbox(item.name, 'check', 'Sending...');
     try {
+      // No message box: the chat is stuck on something else, e.g. a reply thread it opened to read
+      // (Daniel 2026-12-02: after a thread opened at 12:26 every offer failed "message box was not
+      // found"). Nothing was typed yet, so reopen the chat and look once more.
+      if (!(await findComposeBox(tab.page))) {
+        log(`${tab.chat.name}: message box not on screen; reopening the chat before sending.`);
+        await tab.page.keyboard.press('Escape').catch(() => {});
+        await tab.page.goto(tab.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
+        for (let i = 0; i < 20 && !(await findComposeBox(tab.page)); i++) await tab.page.waitForTimeout(1500);
+      }
       const result = await typeInChat(tab.page, item.text, { send: true });
       markOutbox(item.name, result, result === 'sent' ? '' : 'Sent, but it did not show in the chat; check the chat before sending again.');
       log(`${tab.chat.name}: ${result === 'sent' ? 'sent' : 'sent (not confirmed)'}: ${item.text}`);

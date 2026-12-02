@@ -4212,6 +4212,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     const brokerName = customerOverride || selectedBroker;
     let worker;
     let imageUrl;
+    // A picture too small to read every load number (Daniel 2026-12-02: a 512-pixel-wide Para
+    // list, copied from the chat's preview, gave 1 readable load # out of 26 rows).
+    let smallPicture = false;
 
     setScreenshotImportMode(importMode);
     setIsImportingScreenshot(true);
@@ -4245,6 +4248,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       });
       setScreenshotImportProgress('Loading OCR engine...');
 
+      if (importMode === 'ai' && image.width < 900) smallPicture = true;
       const scale = Math.min(3, 5000 / Math.max(image.width, image.height));
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(image.width * scale);
@@ -4775,7 +4779,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       mergedImportedLoads.forEach(order => mergedOrders.set(order.id, order));
       const replacement = replaceImportedCustomerLoads(brokerName, isDatImport ? importedLoads : recognizedLoads, existingOrders,
         isDatImport ? { additive: true, allowGeneratedIds: true, reportDroppedPostings: false }
-          : gridSkippedRows.length || addOnly
+          : gridSkippedRows.length || addOnly || smallPicture
             ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false }
             : { keepManualEnt: true });
       queueDroppedPostings(replacement, existingOrders);
@@ -4798,6 +4802,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       setFilter(replacement.usesScreenshotStatus ? 'ALL' : 'OPEN');
       // A picture with rows the TMS could not read only adds loads (a missing load and an unreadable
       // row look the same): say so, so old loads left in the list are not a surprise (2026-11-30).
+      if (smallPicture) {
+        pushNotice(`⚠ ${brokerName}: this picture is too small to read every load number, so loads were only added, none removed. Open the picture full size in Google Chat (click it), then right-click → Copy image and paste it again.`, 'warn');
+      }
       if (!isDatImport && gridSkippedRows.length) {
         pushNotice(`⚠ ${brokerName}: ${gridSkippedRows.length} row(s) of the picture could not be read, so loads missing from it were NOT removed. Check: ${gridSkippedRows.slice(0, 3).join(' · ')}${gridSkippedRows.length > 3 ? ' …' : ''}`, 'warn');
       }

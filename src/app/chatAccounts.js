@@ -50,6 +50,14 @@ function isDanielsChatAccount(customer) {
 // nothing goes back up until he says so). Lists still import; set to false to export again.
 const RXO_AUTO_EXPORT_STOPPED = true;
 
+// Daniel 2026-12-02 4:20 PM: "Make sure all my RXO loads are removed from the board. They can start
+// fresh tomorrow once they send a new list in the morning." Until then no RXO list exports by
+// itself, whatever the switch says; lists still import. Tomorrow's lists post as usual.
+const RXO_PAUSED_UNTIL = new Date(2026, 11, 3, 5, 0, 0).getTime();
+function isRxoPausedNow(now = Date.now()) {
+  return now < RXO_PAUSED_UNTIL;
+}
+
 function isChatAutoExportAccount(customer) {
   const key = accountKey(normalizeCustomerName(customer));
   return chatAutoExportAccounts.has(key) && !chatImportOnlyAccounts.has(key);
@@ -144,6 +152,8 @@ export {
   isDanielsChatAccount,
   isRxoVanAccount,
   RXO_AUTO_EXPORT_STOPPED,
+  RXO_PAUSED_UNTIL,
+  isRxoPausedNow,
   SNB_CHAT_ACCOUNT,
   getSnbChatSheetAccount,
   getChatSheetKey,

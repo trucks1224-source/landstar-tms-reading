@@ -322,6 +322,7 @@ import {
   isDanielsChatAccount,
   isRxoVanAccount,
   RXO_AUTO_EXPORT_STOPPED,
+  isRxoPausedNow,
   SNB_CHAT_ACCOUNT,
   getSnbChatSheetAccount,
   getChatSheetKey,
@@ -5262,7 +5263,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [autoExportFor, setAutoExportFor] = useState('');
   // RXO posting on/off, saved in My Settings (Mass unpost RXO turns it off, Resume RXO on;
   // src/lib/rxoPosting.js). Until it is saved once, the code default applies.
-  const rxoPostingStopped = profile.rxoPostingStopped ?? RXO_AUTO_EXPORT_STOPPED;
+  const rxoPostingStopped = isRxoPausedNow() || (profile.rxoPostingStopped ?? RXO_AUTO_EXPORT_STOPPED);
   rxoPostingLatest.stopped = rxoPostingStopped;
   const pausedPostingAccounts = profile.pausedPostingAccounts || [];
   rxoPostingLatest.paused = pausedPostingAccounts;

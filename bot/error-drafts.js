@@ -295,10 +295,29 @@ async function cleanErrorDrafts(context, { apply = true, log = console.log, repo
         : decision === 'atz' ? `ATZ already has it (#${atz.LoadId}) - delete the draft` : 'no Landstar error - post it')));
     if (!apply) return { deleted: errors, posted: checks.filter(c => c.decision === 'post').map(c => c.described) };
 
+    // Stuck drafts Landstar keeps refusing to post: after 8 hours (or once the pickup day is
+    // over) they are deleted instead of retried forever (Daniel 2026-12-03: 20 RXO drafts from
+    // the day before failed every few minutes; "delete every export from yesterday").
+    const staleAgeMs = 8 * 60 * 60 * 1000;
+    const pickupOver = text => {
+      const m = String(text || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+      if (!m) return false;
+      const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+      const end = new Date(year, Number(m[1]) - 1, Number(m[2]), 23, 59).getTime();
+      return end < Date.now();
+    };
+    for (const c of checks) {
+      if (c.decision !== 'post') continue;
+      const firstSeen = Number(seen[String(c.described.draftId)]) || Date.now();
+      if (Date.now() - firstSeen >= staleAgeMs || pickupOver(c.described.pickup)) c.decision = 'stale';
+    }
+    const staleDrafts = checks.filter(c => c.decision === 'stale')
+      .map(c => ({ ...c.described, reasons: ['never posted by Landstar; draft older than 8 hours or pickup day over'] }));
+    staleDrafts.forEach(d => log(`  Stuck draft #${d.draftId} ${d.customer} ${d.lane}: too old to keep trying - delete the draft`));
     const atzDrafts = checks.filter(c => c.decision === 'atz')
       .map(c => ({ ...c.described, reasons: [`ATZ already has this load on the board (#${c.atz.LoadId}); not posted`] }));
     const duplicates = checks.filter(c => c.decision === 'duplicate').map(c => c.described);
-    const toDelete = [...errors, ...atzDrafts, ...duplicates];
+    const toDelete = [...errors, ...atzDrafts, ...duplicates, ...staleDrafts];
     const deletedIds = new Set((await deleteDrafts(page, toDelete.map(d => d.draftId), log)).map(String));
     toDelete.filter(d => !deletedIds.has(d.draftId)).forEach(d => log(`    ! draft #${d.draftId} could not be deleted; it will be tried again.`));
     // Reported to the TMS: errors and ATZ skips (the load is not on Landstar). Duplicates are

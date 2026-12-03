@@ -5301,6 +5301,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (!force && rxoPostingStopped && isDanielsChatAccount(account)) return;
     // Posting paused for this account: nothing exports by itself (reposts included).
     if (!force && pausedPostingAccounts.includes(account)) return;
+    // UPS never exports by itself (Daniel 2026-12-02: "do not auto export the UPS list anymore").
+    if (!force && isUpsAccount(normalizeCustomerName(account))) return;
     if (!autoExportQueue.includes(account)) autoExportQueue.push(account);
     setAutoExportFor(current => current || autoExportQueue[0]);
   };

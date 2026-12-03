@@ -34,13 +34,14 @@ const chatAutoExportAccounts = new Set([
 
 // Lists that import by themselves but wait for Daniel to export (Daniel 2026-11-27: "RXO VAN,
 // this one can be imported automatically but don't export to Landstar automatically, let me do it").
-const chatImportOnlyAccounts = new Set(['R X O 2429200 - ATZ V'].map(name => name.toUpperCase().replace(/[^A-Z0-9]/g, '')));
+// UPS too (Daniel 2026-12-02: "do not auto export the UPS list anymore").
+const chatImportOnlyAccounts = new Set(['R X O 2429200 - ATZ V', 'R X O 2429200 - ATZ U'].map(name => name.toUpperCase().replace(/[^A-Z0-9]/g, '')));
 
 // Daniel's own RXO chat accounts (exported by him, by hand or automatically): a teammate's TMS
 // never exports them, even when shared.
 // RXO VAN (R X O 2429200 - VAN = ATZ V): the one list with Mass unpost / Resume (Daniel 2026-11-30).
 function isRxoVanAccount(customer) {
-  return chatImportOnlyAccounts.has(accountKey(normalizeCustomerName(customer)));
+  return accountKey(normalizeCustomerName(customer)) === 'RXO2429200ATZV';
 }
 function isDanielsChatAccount(customer) {
   return chatAutoExportAccounts.has(accountKey(normalizeCustomerName(customer)));

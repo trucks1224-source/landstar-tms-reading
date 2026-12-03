@@ -6835,6 +6835,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     const say = message => (options.quiet ? pushNotice(`🚀 Auto-export: ${String(message).replace(/\s*\n+\s*/g, ' ')}`, noticeLevel(message) === 'warn' ? 'warn' : 'auto') : notify(message));
     setExportErrorIds([]);
     const exportPhone = profile.phone.replace(/\D/g, '');
+    // UPS never posts (Daniel 2026-12-03: "do not export any UPS loads"). The list still imports.
+    if (isUpsAccount(normalizeCustomerName(selectedBroker))) {
+      say('UPS loads are not exported to Landstar (turned off by Daniel on 12/03). The list still imports.');
+      return;
+    }
     const exportVisibilityGroup = profile.visibilityGroup.trim().toUpperCase();
     if (exportPhone.length !== 10 || !profile.postingCode.trim() || !exportVisibilityGroup) {
       say('Open ⚙ My Settings and enter your 10-digit phone number, posting code and visibility group before exporting.');

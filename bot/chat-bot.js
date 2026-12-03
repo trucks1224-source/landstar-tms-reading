@@ -387,6 +387,35 @@ async function readPageImages(page) {
 // refused and only the small preview was saved); last, a screenshot of the picture as shown,
 // marked preview: true so the TMS asks for the full picture instead of a partial import.
 const PICTURE_TRIES = 3;
+
+// Clicks the picture so Chat shows it large, screenshots the biggest picture on screen when it is
+// clearly bigger than the thumbnail (at least 900 pixels wide), then closes the viewer.
+async function screenshotOpenedPicture(element, image) {
+  const page = image.frame.page();
+  const thumb = await element.boundingBox();
+  await element.click({ timeout: 5000 });
+  let best = null;
+  for (let i = 0; i < 12 && !best; i++) {
+    await page.waitForTimeout(700);
+    for (const frame of page.frames()) {
+      const handles = await frame.$$('img').catch(() => []);
+      for (const handle of handles) {
+        const box = await handle.boundingBox().catch(() => null);
+        if (!box || box.width < 900 || (thumb && box.width < thumb.width * 1.5)) continue;
+        const loaded = await handle.evaluate(img => img.complete && img.naturalWidth > 0).catch(() => false);
+        if (loaded && (!best || box.width > best.box.width)) best = { handle, box };
+      }
+    }
+  }
+  try {
+    if (!best) return null;
+    await page.waitForTimeout(800);
+    return { bytes: await best.handle.screenshot({ type: 'png' }), type: 'image/png' };
+  } finally {
+    await page.keyboard.press('Escape').catch(() => {});
+    await page.waitForTimeout(500).catch(() => {});
+  }
+}
 const pictureTries = new Map();
 
 async function downloadImage(context, image) {
@@ -426,6 +455,10 @@ async function downloadImage(context, image) {
   const element = await image.frame.$(`img[data-chat-bot-index="${image.index}"]`);
   if (!element) throw new Error('the picture left the page before it could be saved');
   await element.scrollIntoViewIfNeeded().catch(() => {});
+  // Opened in Chat's own picture viewer, like clicking it, and the large view saved (Daniel
+  // 2026-12-03: the 9:37 AM Para list came only as a 508-pixel preview, too small to read).
+  const large = await screenshotOpenedPicture(element, image).catch(() => null);
+  if (large) return large;
   // A screenshot only when the picture itself is on screen and big enough to read: the 3:12 and
   // 3:17 PM "previews" were pictures of the chat's own buttons, which the TMS then imported.
   const box = await element.boundingBox().catch(() => null);

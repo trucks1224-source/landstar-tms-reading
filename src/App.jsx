@@ -9754,9 +9754,14 @@ export default function App({ sharing = null, userId = null } = {}) {
           </span>
         </div>
         {profileDraft && (
-          <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60" role="dialog" aria-label="My Settings">
-            <form onSubmit={handleSaveProfile} className="w-96 max-w-full bg-[#121829] border border-[#1c2541] rounded-lg p-5 space-y-3">
-              <h2 className="text-sm font-bold text-gray-100">⚙ My Settings</h2>
+          // Above the bottom bot bar, scrolls inside the screen, closes with ✕ or a click outside
+          // (Daniel 2026-12-04: "not able to click off because of the bot information on the bottom").
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-3" role="dialog" aria-label="My Settings" onClick={() => setProfileDraft(null)}>
+            <form onSubmit={handleSaveProfile} onClick={event => event.stopPropagation()} className="w-96 max-w-full max-h-[92vh] overflow-y-auto bg-[#121829] border border-[#1c2541] rounded-lg p-5 space-y-3">
+              <div className="flex items-center justify-between sticky -top-5 -mx-5 -mt-5 px-5 pt-3 pb-2 bg-[#121829] z-10">
+                <h2 className="text-sm font-bold text-gray-100">⚙ My Settings</h2>
+                <button type="button" onClick={() => setProfileDraft(null)} aria-label="Close My Settings" className="text-gray-200 hover:text-white bg-slate-700 hover:bg-slate-600 rounded px-3 text-sm cursor-pointer" style={{ minHeight: 38 }}>✕ Close</button>
+              </div>
               <p className="text-[11px] text-gray-400">Used on your exports. Each teammate has their own.</p>
               {[
                 ['phone', 'Call back phone (10 digits)', '484-555-1234'],

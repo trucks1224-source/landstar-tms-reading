@@ -1,7 +1,7 @@
 // Moved out of App.jsx (Daniel 2026-11-27: splitting the TMS's main file). App.jsx imports
 // everything here, so it is used exactly as before.
 import { normalizeCustomerName } from '../lib/trackingEmails.js';
-import { isAmeriCustomer, fixedLaneRates, ameriMenardsStops, ameriPickupHours, applyAmeriLoadDefaults } from './laneRates.js';
+import { isAmeriCustomer, fixedLaneRates, ameriMenardsStops, ameriPickupHours, applyAmeriLoadDefaults, fixedLaneEquipment } from './laneRates.js';
 import { stateCodes, editDistance } from './screenshotParsers.js';
 
 // ==========================================
@@ -161,7 +161,10 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
     laneDayCounts.set(laneDay, count);
     loads.push(applyAmeriLoadDefaults(customer, {
       id: `${laneDay}${count}`,
-      eCode: isAmeriCustomer(customer) ? 'VR' : 'V',
+      // AMERI: van/reefer, except lanes the rate sheet has only as flatbed (Tacoma, Daniel 2026-12-04).
+      eCode: isAmeriCustomer(customer)
+        ? (fixedLaneEquipment(customer, { origCity: origin.city, origSt: origin.state, destCity: destination.city, destSt: destination.state }) || 'VR')
+        : 'V',
       status: 'OPEN',
       tag: 'OPEN',
       route: `${origin.city}, ${origin.state} → ${destination.city}, ${destination.state}`,

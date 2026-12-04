@@ -4,7 +4,8 @@ import { normalizeCustomerName } from '../lib/trackingEmails.js';
 import { accountKey } from '../lib/accountAliases.js';
 
 // AMERI 18347- ATZ (exact account; Daniel 2026-11-25): every load ships from Colony, WY.
-// Contractor rates from "americo rates.xlsx": the Rate column, never the Notes column. A lane's
+// Contractor rates from "americo rates.xlsx" (updated 2026-12-04 from the new sheet: Porterville, Shell Rock, Plano,
+// Terre Haute, Holiday City, Iron Ridge): the Rate column, never the Notes column. A lane's
 // "Got $X on 11/xx" note (an amount already approved) goes on imported loads as a Planning
 // Comment, not into the rate (Daniel, 2026-11-25). Flatbed-only rates
 // (Tacoma $2,800, Lovell $1,400) are left out: the list doesn't say the equipment.
@@ -24,20 +25,25 @@ function fixedRateCustomerKey(name) {
 
 const ameriColonyRates = [
   ['BENTONVILLE', 'AR', 3000], ['BUCKEYE', 'AZ', 4100], ['APPLE VALLEY', 'CA', 4000],
-  ['RED BLUFF', 'CA', 4500, 'Got $4,800 approved on 11/19'], ['PORTERVILLE', 'CA', 4000], ['LOVELAND', 'CO', 1800],
-  ['MOUNT PLEASANT', 'IA', 2600], ['SHELL ROCK', 'IA', 2000], ['PLANO', 'IL', 2200],
-  ['GRANITE CITY', 'IL', 2150], ['SPRING VALLEY', 'IL', 2800], ['TERRE HAUTE', 'IN', 2850],
+  ['RED BLUFF', 'CA', 4500, 'Got $4,800 approved on 11/19'], ['PORTERVILLE', 'CA', 4500], ['LOVELAND', 'CO', 1800],
+  ['MOUNT PLEASANT', 'IA', 2600], ['SHELL ROCK', 'IA', 1900], ['PLANO', 'IL', 2300],
+  ['GRANITE CITY', 'IL', 2150], ['SPRING VALLEY', 'IL', 2800], ['TERRE HAUTE', 'IN', 3000],
   ['SEYMOUR', 'IN', 3000, 'Got $3,800 approved on 11/18'], ['OTTAWA', 'KS', 2400], ['SAGINAW', 'MI', 3400],
   ['SAINT JAMES', 'MO', 3000], ['SULLIVAN', 'MO', 2700], ['MCKENZIE', 'ND', 1000],
-  ['VALLEY', 'NE', 1600], ['WASHINGTON COURT HOUSE', 'OH', 3400], ['HOLIDAY CITY', 'OH', 3000],
+  ['VALLEY', 'NE', 1600], ['WASHINGTON COURT HOUSE', 'OH', 3400], ['HOLIDAY CITY', 'OH', 2950],
   ['HERMISTON', 'OR', 3500, 'Got $4,100 approved on 11/16'], ['SEALY', 'TX', 3700], ['PALESTINE', 'TX', 4000, 'Got $4,300 approved on 11/18'],
   ['PLAINVIEW', 'TX', 2900], ['NEW BRAUNFELS', 'TX', 4000, 'Got $4,400 approved on 11/18'], ['SANGER', 'TX', 3500, 'Got $3,500 approved on 11/18'],
-  ['GRANTSVILLE', 'UT', 2700, 'Got $3,000 approved on 11/23'], ['EAU CLAIRE', 'WI', 1650], ['IRON RIDGE', 'WI', 2100],
+  ['GRANTSVILLE', 'UT', 2700, 'Got $3,000 approved on 11/23'], ['EAU CLAIRE', 'WI', 1650], ['IRON RIDGE', 'WI', 2300],
   ['MENOMONIE', 'WI', 1900], ['BEAVER DAM', 'WI', 2500], ['SEATTLE', 'WA', 2400],
-  ['FIFE', 'WA', 2500], ['LOVELL', 'WY', 1200]
-].map(([destCity, destSt, rate, approved]) => ({
+  ['FIFE', 'WA', 2500], ['LOVELL', 'WY', 1200],
+  // Flatbed lanes (Daniel 2026-12-04: the sheet's Equipment column, "Tacoma WA should be a flatbed").
+  // Tacoma is flatbed only, so its loads import as flatbed; Lovell has both, and a load the list
+  // shows without equipment stays van/reefer at $1,200.
+  ['TACOMA', 'WA', 2800, null, 'F'], ['LOVELL', 'WY', 1400, null, 'F']
+].map(([destCity, destSt, rate, approved, equipment]) => ({
   customer: 'AMERI 18347- ATZ', origCity: 'COLONY', origSt: 'WY', destCity, destSt, rate: String(rate),
-  ...(approved ? { approved } : {})
+  ...(approved ? { approved } : {}),
+  ...(equipment ? { equipment } : {})
 }));
 
 // AMERI 18347- ATZ loads picking up in York, PA (the sheet's "York PA" tab).
@@ -133,14 +139,30 @@ function getPerMileRate(customer, order) {
 function getFixedLaneRate(customer, order) {
   const perMile = getPerMileRate(customer, order);
   if (perMile) return perMile;
+  const matches = matchingFixedLanes(customer, order);
+  // A lane with a flatbed rate and a van/reefer rate (AMERI Lovell): the load's equipment picks.
+  const flat = isFlatbedCode(order?.eCode);
+  const match = matches.find(lane => (lane.equipment === 'F') === flat) || matches[0];
+  return match ? match.rate : '';
+}
+
+const isFlatbedCode = value => ['F', 'F,SD', 'FH', 'FV'].includes(String(value || '').replace(/\s/g, '').toUpperCase());
+
+function matchingFixedLanes(customer, order) {
   const text = value => String(value || '').trim().toUpperCase();
-  const match = fixedLaneRates.find(lane =>
+  return fixedLaneRates.filter(lane =>
     (!lane.customer || fixedRateCustomerKey(lane.customer) === fixedRateCustomerKey(customer))
     && (!lane.origSt || text(order.origSt) === lane.origSt)
     && (!lane.destSt || text(order.destSt) === lane.destSt)
     && (!lane.origCity || normalizeFixedLaneCity(order.origCity) === normalizeFixedLaneCity(lane.origCity))
     && (!lane.destCity || normalizeFixedLaneCity(order.destCity) === normalizeFixedLaneCity(lane.destCity)));
-  return match ? match.rate : '';
+}
+
+// The equipment a customer's list implies for a lane: 'F' when the rate sheet has that lane only as
+// flatbed (AMERI Tacoma), '' otherwise (the account's usual equipment).
+function fixedLaneEquipment(customer, order) {
+  const matches = matchingFixedLanes(customer, order).filter(lane => lane.origCity && lane.destCity);
+  return matches.length && matches.every(lane => lane.equipment === 'F') ? 'F' : '';
 }
 
 function createLaneRateKey(customer, order) {
@@ -199,6 +221,7 @@ export {
   applyAmeriLoadDefaults,
   normalizeFixedLaneCity,
   getFixedLaneRate,
+  fixedLaneEquipment,
   createLaneRateKey,
   getSavedLaneRate
 };

@@ -14,7 +14,8 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $ports = 5173, 47615
 function Say($text, $color = 'Gray') { if (-not $Quiet) { Write-Host $text -ForegroundColor $color } }
 
-# Supabase from .env (same keys the TMS uses).
+# Supabase from .env (same keys the TMS uses). -UserAgent: Supabase refuses the secret key from
+# anything that looks like a browser, and PowerShell's default User-Agent does (2026-12-04).
 $envFile = Join-Path $root '.env'
 if (-not (Test-Path $envFile)) { Say "No .env in $root." 'Red'; exit 1 }
 $vars = @{}
@@ -36,7 +37,7 @@ if ($Role -eq 'bot') {
   $value = @{ name = $env:COMPUTERNAME; ip = $ip; at = [DateTimeOffset]::Now.ToUnixTimeMilliseconds() } | ConvertTo-Json -Compress
   $body = @(@{ key = 'botComputer'; value = $value; updated_at = (Get-Date).ToUniversalTime().ToString('o') }) | ConvertTo-Json -Compress
   if ($body -notmatch '^\[') { $body = "[$body]" }
-  Invoke-RestMethod -Method Post -Uri "$($api)?on_conflict=key" -Headers ($headers + @{ Prefer = 'resolution=merge-duplicates' }) -Body $body | Out-Null
+  Invoke-RestMethod -UserAgent 'LandstarTMS-bot' -Method Post -Uri "$($api)?on_conflict=key" -Headers ($headers + @{ Prefer = 'resolution=merge-duplicates' }) -Body $body | Out-Null
   Say "This computer: $env:COMPUTERNAME ($ip). Saved for the main computer." 'Green'
   # Restart the TMS server and the bots so they listen on the home network; the watchdog (or the
   # sign-in starter) brings them back within a minute.
@@ -48,7 +49,7 @@ if ($Role -eq 'bot') {
 }
 
 # --- main computer -------------------------------------------------------------
-$row = Invoke-RestMethod -Uri "$($api)?key=eq.botComputer&select=value" -Headers $headers
+$row = Invoke-RestMethod -UserAgent 'LandstarTMS-bot' -Uri "$($api)?key=eq.botComputer&select=value" -Headers $headers
 if (-not $row) { Say 'The bot computer is not set up yet: run "Allow Main Computer" on it first.' 'Red'; exit 1 }
 $bot = $row[0].value | ConvertFrom-Json
 # Its current address: by name first (survives a new address), else the one it saved.

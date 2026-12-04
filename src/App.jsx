@@ -7922,7 +7922,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     return teamExportTried.current.get(account);
   };
   const teamExport = getTeamAutoExportAccounts({
-    userId, ownerId: TMS_OWNER_ID, sharedCustomers, brokers, ownerExports: isDanielsChatAccount
+    userId, ownerId: TMS_OWNER_ID, sharedCustomers, brokers, ownerExports: isDanielsChatAccount,
+    postingCode: getUserProfile().postingCode
   }).map(({ account, own }) => ({
     account,
     // SNB: every load exports, whatever list it came from (Daniel 2026-11-30: "all SNB loads

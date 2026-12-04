@@ -55,3 +55,10 @@ test('new open loads that were never posted are exported once', () => {
     'a load already tried is not retried; hand-added loads in their own accounts stay manual');
   assert.deepEqual(getLoadsToAutoExport(undefined), []);
 });
+
+test('ANP (Olga) never auto-exports, other teammates still do', () => {
+  const base = { userId: 'olga', ownerId: 'daniel', sharedCustomers: {}, brokers: ['Her Account'] };
+  assert.deepEqual(getTeamAutoExportAccounts({ ...base, postingCode: 'ANP' }), []);
+  assert.deepEqual(getTeamAutoExportAccounts({ ...base, postingCode: 'anp ' }), []);
+  assert.equal(getTeamAutoExportAccounts({ ...base, postingCode: 'SNB' }).length, 1);
+});

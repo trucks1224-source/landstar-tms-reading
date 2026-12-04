@@ -14,8 +14,13 @@ export const TEAM_EXPORT_SETTLE_MS = 90 * 1000;
 //  - their own accounts (not shared, or shared by them). Hand-added loads there stay manual.
 // An account another teammate shares with them is left to that teammate's TMS. Daniel's TMS
 // (userId === ownerId) never exports this way.
-export function getTeamAutoExportAccounts({ userId, ownerId, sharedCustomers, brokers, ownerExports = () => false }) {
+// Teammates whose TMS never exports by itself (Daniel 2026-12-04: "I do not want agency ANP to
+// auto export" - ANP is Olga Castro). They still export by hand with the Export button.
+export const NO_TEAM_AUTO_EXPORT_CODES = ['ANP'];
+
+export function getTeamAutoExportAccounts({ userId, ownerId, sharedCustomers, brokers, ownerExports = () => false, postingCode = '' }) {
   if (!userId || !ownerId || userId === ownerId) return [];
+  if (NO_TEAM_AUTO_EXPORT_CODES.includes(String(postingCode || '').trim().toUpperCase())) return [];
   const accounts = [];
   for (const name of brokers || []) {
     const shared = sharedCustomers?.[name];

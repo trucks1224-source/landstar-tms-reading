@@ -4788,6 +4788,12 @@ export default function App({ sharing = null, userId = null } = {}) {
       // loads to that list instead of replacing it, so pictures sent one at a time all stay.
       const ameriFollowUp = importMode === 'ai' && isAmeriCustomer(brokerName)
         && Date.now() - (ameriPictureImports.get(brokerName) || 0) < AMERI_PICTURE_SESSION_MS;
+      // Read off the customer's list today: the past-pickup cleanup leaves it until tomorrow
+      // (lib/pastPickupCleanup.js; AMERI lists show the early pickup day).
+      if (importMode === 'ai') {
+        const listedAt = new Date().toISOString();
+        recognizedLoads = recognizedLoads.map(load => ({ ...load, listedAt }));
+      }
       // AMERI rows have no load # (ids like 1208PAL1 = pickup day + destination + count), so two
       // pictures can give two different loads the same id: the later one gets the next number.
       if (importMode === 'ai' && isAmeriCustomer(brokerName)) {
@@ -4811,7 +4817,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       queueDroppedPostings(replacement, existingOrders);
       // Tells AMERI teammates the next picture adds to this list (Daniel 2026-12-04).
       if (importMode === 'ai' && isAmeriCustomer(brokerName)) {
-        pushNotice(`📷 ${ameriFollowUp ? 'Added to the list' : 'New list started'}: ${recognizedLoads.length} load(s) from ${files.length} picture(s). More pictures of this list? Click Customer Screenshot again within 15 minutes; each one is added, nothing is removed.`, 'info');
+        pushNotice(`📷 ${ameriFollowUp ? 'Added to the list' : 'New list started'}: ${recognizedLoads.length} load(s) from ${files.length} picture(s). More pictures of this list? Click Customer Screenshot again within 15 minutes; each one is added, nothing is removed.`, 'warn');
       }
       const finalLoads = replacement ? replacement.loads : Array.from(mergedOrders.values());
       // From the current accounts, not the copy from when this import started (2026-11-30).

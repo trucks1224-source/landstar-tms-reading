@@ -8,6 +8,10 @@ const REMOVABLE = new Set(['OPEN', 'ENT', 'ON HOLD']);
 export function isPastPickupLoad(load, now = Date.now()) {
   if (!load || !REMOVABLE.has(String(load.status || '').trim().toUpperCase())) return false;
   if (String(load.truck || '').trim() || String(load.carrier || '').trim()) return false;
+  // Read off a customer's list today (Daniel 2026-12-04: AMERI lists show the EARLY pickup day, so a
+  // load still on today's list can have an early pickup that passed): it stays until tomorrow.
+  const listed = Date.parse(load.listedAt || '');
+  if (Number.isFinite(listed) && new Date(listed).toDateString() === new Date(now).toDateString()) return false;
   const text = String(load.pickupTime || load.puDate || '');
   const match = [...text.matchAll(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/g)].pop();
   if (!match) return false;

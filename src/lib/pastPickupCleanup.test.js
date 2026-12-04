@@ -30,3 +30,12 @@ test('removing counts per customer and keeps the map when nothing changes', () =
   const again = removePastPickupLoads(orders, now);
   assert.equal(again.orders, orders);
 });
+
+test('a load read off a customer list today stays until tomorrow (AMERI early pickup day)', async () => {
+  const { isPastPickupLoad } = await import('./pastPickupCleanup.js');
+  const now = new Date(2026, 11, 4, 9, 0).getTime();
+  const load = { status: 'OPEN', pickupTime: '12/03/2026 0600 - 2300' };
+  assert.equal(isPastPickupLoad(load, now), true);
+  assert.equal(isPastPickupLoad({ ...load, listedAt: new Date(2026, 11, 4, 8, 30).toISOString() }, now), false);
+  assert.equal(isPastPickupLoad({ ...load, listedAt: new Date(2026, 11, 3, 8, 30).toISOString() }, now), true, 'listed yesterday: goes');
+});

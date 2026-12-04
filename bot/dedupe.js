@@ -190,13 +190,15 @@ function filterRemovable(requestedIds, { protectedIds, postings, confirmedAllOwn
 
 // olderCopies: every requested posting is an older copy whose newest copy stays live, so the load is
 // still posted: neither the TMS protection nor the hand-posted check keeps it (protected-loads.json still does).
-async function cancelPostings(page, requestedIds, log = console.log, { refreshLoad, confirmedAllOwnAvailable = false, olderCopies = false } = {}) {
+// codes: with confirmedAllOwnAvailable, the agency codes whose postings may go (default: your own codes;
+// mass-unpost.js passes another agency, e.g. ANP, when Daniel asks to clear that agency).
+async function cancelPostings(page, requestedIds, log = console.log, { refreshLoad, confirmedAllOwnAvailable = false, olderCopies = false, codes = OWN_POSTING_CODES } = {}) {
   const { readSnapshot, isProtectedPosting, refreshIsCurrent, postingKey } = require('./posting-maintenance');
   const snapshot = readSnapshot();
   const refreshAllowed = refreshLoad && refreshIsCurrent(refreshLoad, snapshot);
   const protectedIds = protectedLoadIds();
   const unprotected = filterRemovable(requestedIds, {
-    protectedIds, postings: seenPostings, confirmedAllOwnAvailable,
+    protectedIds, postings: seenPostings, confirmedAllOwnAvailable, ownCodes: codes,
     isStillProtected: posting => {
       if (olderCopies || !isProtectedPosting(posting, snapshot)) return false;
       if (!refreshAllowed) return true;

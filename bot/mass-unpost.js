@@ -24,6 +24,20 @@ const writeJson = (file, value) => {
   fs.renameSync(temp, file);
 };
 
+// Other agencies' postings Daniel may clear from the board (2026-12-04: "remove all the ANP loads").
+// Only codes listed here; the job takes down every available posting of that agency, except protected loads.
+const AGENCIES = ['ANP'];
+
+function requestAgencyUnpost(agency, now = Date.now()) {
+  const code = String(agency || '').trim().toUpperCase();
+  if (!AGENCIES.includes(code)) throw new Error(`Agency unpost is only set up for ${AGENCIES.join(', ')}`);
+  const pending = readJson(JOB_FILE, null);
+  if (pending) return { queued: false, pending };
+  const job = { agency: code, requestedAt: now };
+  writeJson(JOB_FILE, job);
+  return { queued: true, job };
+}
+
 function requestMassUnpost(customer, now = Date.now()) {
   const key = String(customer || '').toUpperCase();
   if (!CUSTOMERS[key]) throw new Error(`Mass unpost is only set up for ${Object.keys(CUSTOMERS).join(', ')}`);
@@ -107,20 +121,42 @@ async function massUnpost(context, customer, log = console.log) {
   }
 }
 
+async function massUnpostAgency(context, agency, log = console.log) {
+  const code = String(agency || '').trim().toUpperCase();
+  if (!AGENCIES.includes(code)) throw new Error(`Agency unpost is only set up for ${AGENCIES.join(', ')}`);
+  const { openBoard } = require('./rate-check');
+  const { listPostings, cancelPostings, protectedLoadIds } = require('./dedupe');
+  const board = await openBoard(context, log);
+  const ids = [...new Set((await listPostings(board, [code], log)).map(posting => String(posting.LoadId)))];
+  const protectedIds = protectedLoadIds();
+  const targets = ids.filter(id => !protectedIds.has(id));
+  log(`Agency unpost ${code}: ${targets.length} available posting(s); ${ids.length - targets.length} protected kept.`);
+  const portal = await context.newPage();
+  try {
+    const removed = targets.length ? await cancelPostings(portal, targets, log, { confirmedAllOwnAvailable: true, codes: [code] }) : 0;
+    const left = new Set((await listPostings(await openBoard(context, log), [code], log)).map(posting => String(posting.LoadId)));
+    const stillUp = targets.filter(id => left.has(id)).length;
+    return { customer: code, agency: code, found: targets.length, removed, stillUp, protectedKept: ids.length - targets.length, held: 0 };
+  } finally {
+    await portal.close().catch(() => {});
+  }
+}
+
 // Called by the removal bot each loop: runs a waiting request once and saves its result.
 async function runPendingMassUnpost(context, log = console.log) {
   const job = readJson(JOB_FILE, null);
   if (!job) return false;
   let result;
   try {
-    result = { ...(await massUnpost(context, job.customer, log)), at: Date.now(), requestedAt: job.requestedAt };
+    const run = job.agency ? massUnpostAgency(context, job.agency, log) : massUnpost(context, job.customer, log);
+    result = { ...(await run), at: Date.now(), requestedAt: job.requestedAt };
   } catch (error) {
-    result = { customer: job.customer, error: error.message, at: Date.now(), requestedAt: job.requestedAt };
+    result = { customer: job.customer || job.agency, error: error.message, at: Date.now(), requestedAt: job.requestedAt };
   }
   writeJson(RESULT_FILE, result);
   try { fs.unlinkSync(JOB_FILE); } catch { /* already gone */ }
-  log(result.error ? `Mass unpost ${job.customer} failed: ${result.error}` : `Mass unpost ${result.customer}: removed ${result.removed} of ${result.found}; still on the board: ${result.stillUp}.`);
+  log(result.error ? `Mass unpost ${job.customer || job.agency} failed: ${result.error}` : `Mass unpost ${result.customer}: removed ${result.removed} of ${result.found}; still on the board: ${result.stillUp}.`);
   return true;
 }
 
-module.exports = { CUSTOMERS, requestMassUnpost, readMassUnpost, holdWaitingExports, massUnpost, runPendingMassUnpost };
+module.exports = { CUSTOMERS, AGENCIES, requestAgencyUnpost, massUnpostAgency, requestMassUnpost, readMassUnpost, holdWaitingExports, massUnpost, runPendingMassUnpost };

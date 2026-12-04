@@ -21,3 +21,17 @@ test('RXO is matched by name with or without spaces, or by number', () => {
   assert.ok(CUSTOMERS.RXO.namePattern.test('RXO Capacity'));
   assert.equal(CUSTOMERS.RXO.number, '2429200');
 });
+
+test('agency unpost only accepts listed agencies, never your own codes', () => {
+  const { requestAgencyUnpost, AGENCIES } = require('./mass-unpost');
+  assert.deepEqual(AGENCIES, ['ANP']);
+  assert.throws(() => requestAgencyUnpost('ANQ'), /only set up for ANP/);
+  assert.throws(() => requestAgencyUnpost('ATZ'), /only set up for ANP/);
+});
+
+test('cancelPostings codes option limits which agency a full clear may remove', () => {
+  const { filterRemovable } = require('./dedupe');
+  const postings = new Map([['1', { Agency: 'ANP' }], ['2', { Agency: 'ANQ' }]]);
+  const ids = filterRemovable(['1', '2'], { protectedIds: new Set(), postings, confirmedAllOwnAvailable: true, ownCodes: ['ANP'] });
+  assert.deepEqual(ids, ['1']);
+});

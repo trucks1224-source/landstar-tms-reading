@@ -513,7 +513,9 @@ function start() {
       req.on('data', chunk => { body += chunk; if (body.length > 2000) req.destroy(); });
       req.on('end', () => {
         try {
-          const result = require('./mass-unpost').requestMassUnpost(JSON.parse(body || '{}').customer);
+          const request = JSON.parse(body || '{}');
+          const massUnpost = require('./mass-unpost');
+          const result = request.agency ? massUnpost.requestAgencyUnpost(request.agency) : massUnpost.requestMassUnpost(request.customer);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true, ...result }));
         } catch (error) {

@@ -6873,14 +6873,24 @@ export default function App({ sharing = null, userId = null } = {}) {
   // Works on the website too: a teammate's TMS hands the list to the bot on their own computer.
   const handleRemoveAllFromLandstar = async account => {
     const posted = (customerOrdersMap[account] || []).filter(load => load?.landstarPosting?.originZip && String(load.status || '').toUpperCase() !== 'BOOKED');
-    if (!posted.length) { pushNotice(`🧹 ${account}: no posted loads to take off Landstar.`, 'warn'); return; }
-    if (!window.confirm(`Take all ${posted.length} posted ${account} load(s) off the Landstar board?\n\nThe loads stay in the TMS; export them again to repost. Booked loads stay posted. This cannot be undone.`)) return;
-    addToUnpostQueue(posted.map(load => ({ customer: account, loadId: String(load.id), posting: load.landstarPosting })));
-    const sent = await sendUnpostQueueToBot();
-    setCustomerOrdersMap(prev => clearPostedMarks(prev, name => name === account).orders);
-    pushNotice(sent
-      ? `🧹 ${posted.length} ${account} load(s) handed to the Landstar bot; it takes them off the board in a few minutes.`
-      : `🧹 ${posted.length} ${account} load(s) are waiting for the Landstar bot: start it (Start Landstar Bot) and they come off the board.`, 'warn');
+    if (!window.confirm(`Take EVERY AMERI posting under your posting code off the Landstar board?\n\nThat includes AMERI postings the TMS no longer keeps track of (old ones with a rate on DAT). Waiting AMERI export files are set aside so nothing reposts. The loads stay in the TMS; export them again to repost. Booked loads stay. This cannot be undone.`)) return;
+    if (posted.length) {
+      addToUnpostQueue(posted.map(load => ({ customer: account, loadId: String(load.id), posting: load.landstarPosting })));
+      void sendUnpostQueueToBot();
+      setCustomerOrdersMap(prev => clearPostedMarks(prev, name => name === account).orders);
+    }
+    // The bot also clears AMERI postings the TMS no longer tracks (bot/mass-unpost.js, customer 18347;
+    // Daniel 2026-12-04: Jorge's old AMERI postings kept their rates on DAT).
+    let started = false;
+    try {
+      const response = await fetch('http://127.0.0.1:47615/mass-unpost', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ customer: 'AMERI' }), signal: AbortSignal.timeout(5000)
+      });
+      started = Boolean((await response.json().catch(() => ({})))?.ok);
+    } catch { /* bot not running */ }
+    pushNotice(started
+      ? `🧹 Removing every AMERI posting under your code from Landstar. The Landstar bot does it in a few minutes; the loads stay here.`
+      : `🧹 The Landstar bot is not running, so nothing came off yet. Start it (Start Landstar Bot), then press Remove all again.`, 'warn');
   };
 
   const handleMassUnpostRxo = async () => {

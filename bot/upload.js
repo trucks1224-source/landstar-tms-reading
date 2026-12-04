@@ -82,6 +82,14 @@ async function assignSafely(context, log = console.log) {
 // removed (see unpost.js). Never lets a problem stop uploads; it retries later.
 async function unpostSafely(context, log = console.log) {
   if (removalActive()) return;
+  // A teammate's computer has no removal bot: the posting bot runs "Remove all" (mass unpost) itself
+  // (Daniel 2026-12-04: Jorge's AMERI postings).
+  try {
+    const mass = require('./mass-unpost');
+    if (mass.readMassUnpost().pending) await mass.runPendingMassUnpost(context, log);
+  } catch (error) {
+    log(`  ! Remove all failed: ${error.message}. It will try again.`);
+  }
   if (!readUnpostQueue().length) return;
   try {
     await processUnpostQueue(context, { log });
@@ -832,7 +840,7 @@ async function watchSession(context, isStopping) {
         setStatus('logged-in', err.message);
       }
       lastActivity = Date.now();
-    } else if (readUnpostQueue().length && !removalActive()) {
+    } else if ((readUnpostQueue().length || require('./mass-unpost').readMassUnpost().pending) && !removalActive()) {
       // The TMS sent loads that dropped off a customer's list: remove their postings. (When the
       // removal bot is running it takes them; review 2026-11-30: this branch reloaded Bulk Postings
       // every few seconds while the removal bot was busy, and blocked the checks below.)

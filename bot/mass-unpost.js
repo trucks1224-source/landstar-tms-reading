@@ -14,8 +14,13 @@ const HELD_FOLDER = path.join(DOWNLOADS, 'landstar-held-rxo');
 
 // Which customers a button may clear, and how their names and export files look.
 const CUSTOMERS = {
-  RXO: { label: 'RXO', namePattern: /R\s*X\s*O/i, number: '2429200', exportPrefix: 'Landstar_Bulk_R_X_O_' }
+  RXO: { label: 'RXO', namePattern: /R\s*X\s*O/i, number: '2429200', exportPrefix: 'Landstar_Bulk_R_X_O_' },
+  // Every AMERI 18347 posting under this computer's codes, tracked by the TMS or not (Daniel 2026-12-04:
+  // Jorge's old AMERI postings still showed rates on DAT and his TMS no longer knew them).
+  AMERI: { label: 'AMERI', namePattern: /AMERI/i, number: '18347', exportPrefix: ['Landstar_Bulk_AMERI_18347', 'Landstar_Bulk_americo_18347'] }
 };
+// Waiting exports set aside per customer: Downloads\landstar-held-rxo, landstar-held-ameri.
+const heldFolderFor = label => (label === 'RXO' ? HELD_FOLDER : path.join(DOWNLOADS, `landstar-held-${String(label).toLowerCase()}`));
 
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 const writeJson = (file, value) => {
@@ -55,8 +60,10 @@ function readMassUnpost() {
 // Waiting export files of that customer are set aside first, so the upload bot does not post
 // them again right after the board is cleared (not deleted: Downloads\landstar-held-rxo).
 function holdWaitingExports(prefix, folder = DOWNLOADS, held = HELD_FOLDER) {
+  // One prefix or several (AMERI files: "AMERI_18347..." or "americo_18347..."), any letter case.
+  const prefixes = (Array.isArray(prefix) ? prefix : [prefix]).map(text => String(text).toLowerCase());
   let names = [];
-  try { names = fs.readdirSync(folder).filter(name => name.startsWith(prefix) && /\.xlsx$/i.test(name)); } catch { return 0; }
+  try { names = fs.readdirSync(folder).filter(name => prefixes.some(p => name.toLowerCase().startsWith(p)) && /\.xlsx$/i.test(name)); } catch { return 0; }
   if (names.length) fs.mkdirSync(held, { recursive: true });
   let moved = 0;
   for (const name of names) {
@@ -97,7 +104,7 @@ async function massUnpost(context, customer, log = console.log) {
   if (!spec) throw new Error(`Mass unpost is only set up for ${Object.keys(CUSTOMERS).join(', ')}`);
   const { openBoard, OWN_POSTING_CODES } = require('./rate-check');
   const { listPostings, cancelPostings, protectedLoadIds } = require('./dedupe');
-  const held = holdWaitingExports(spec.exportPrefix);
+  const held = holdWaitingExports(spec.exportPrefix, DOWNLOADS, heldFolderFor(spec.label));
   const board = await openBoard(context, log);
   const postings = await listPostings(board, OWN_POSTING_CODES, log);
   const portal = await context.newPage();

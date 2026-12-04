@@ -448,6 +448,11 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
         if (!/bulk-postings/i.test(page.url())) {
           await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
         }
+      } else if (/www\.landstaronline\.com\/public\/login\.aspx/i.test(page.url())
+        && await require('./landstar-login').trySavedLogin(page, line => console.log(line)).catch(() => false)) {
+        // Signed in with the saved sign-in (bot/landstar-login.js, Daniel 2026-12-04): back to Bulk Postings.
+        await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
+        continue;
       } else if (!asked) {
         asked = true;
         setStatus('signing-in', 'Log in to Landstar in the bot window');

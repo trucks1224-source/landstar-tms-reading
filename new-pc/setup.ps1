@@ -72,6 +72,8 @@ $desk.TargetPath = Join-Path $root 'Start At Sign-in.bat'
 $desk.WorkingDirectory = $root
 $desk.Save()
 Say 'The watchdog keeper task, the Startup shortcut and a desktop shortcut are set.' 'Green'
+# The "Update Landstar TMS" desktop icon (new-pc\update.ps1 makes it; -Test downloads nothing).
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'new-pc\update.ps1') -Test | Out-Null
 
 Step '5. Never sleep while plugged in'
 powercfg /change standby-timeout-ac 0

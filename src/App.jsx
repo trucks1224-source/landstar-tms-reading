@@ -108,6 +108,7 @@ import {
 } from './app/gmailLoads.js';
 import {
   exportedLoadRetentionMs,
+  exportedRetentionMsFor,
   isLoadBeingWorked,
   findDroppedPostings,
   isSkippableEquipment,
@@ -218,6 +219,7 @@ import CallsPanel, { dismissCallsFromPhone } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails } from './lib/offers.js';
 import { applyCounters } from './lib/rxoCounters.js';
+import { pruneExportedRegistry } from './lib/exportHistory.js';
 import { mergeStaleOrders, mergeStaleBrokers } from './lib/staleMerge.js';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
@@ -465,7 +467,8 @@ function removeExpiredExportedLoads(customerOrders, now = Date.now()) {
       if (load.manualEntry || String(load.needsCapacity || '').trim()) return true;
       if (load.status !== 'ENT' || !load.landstarExportedAt) return true;
       const exportedAt = Date.parse(load.coveredAt || load.landstarExportedAt);
-      const keep = !Number.isFinite(exportedAt) || now - exportedAt < exportedLoadRetentionMs;
+      // RXO lists keep covered loads 3 days, others 30 (importRules.exportedRetentionMsFor, 2026-12-04).
+      const keep = !Number.isFinite(exportedAt) || now - exportedAt < exportedRetentionMsFor(customer);
       if (!keep) changed = true;
       return keep;
     });
@@ -7965,6 +7968,20 @@ export default function App({ sharing = null, userId = null } = {}) {
   // Loads whose pickup day has passed are deleted (Daniel 2026-11-27), checked whenever the
   // loads change and every 30 minutes (a new day). Booked loads and loads with a truck stay.
   const [pastPickupTick, setPastPickupTick] = useState(0);
+  // Export history trimmed when the TMS starts and every 30 minutes (lib/exportHistory.js, Daniel
+  // 2026-12-04: browser storage full): only accounts still here, their loads, today on.
+  useEffect(() => {
+    const orders = paramountLatest.map || customerOrdersMap;
+    if (!orders || !Object.keys(orders).length) return;
+    const registry = getLatestExportedRegistry();
+    const pruned = pruneExportedRegistry(registry, orders, Date.now(), normalizeCustomerName);
+    if (pruned === registry) return;
+    try {
+      if (writeSyncedKey('landstar_exportedLoads', JSON.stringify(pruned))) setExportedLoadRegistry(pruned);
+    } catch (error) {
+      console.error('Could not trim the export history:', error);
+    }
+  }, [pastPickupTick, brokers.length]);
   useEffect(() => {
     const timer = setInterval(() => setPastPickupTick(tick => tick + 1), 30 * 60 * 1000);
     return () => clearInterval(timer);

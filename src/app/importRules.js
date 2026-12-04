@@ -8,6 +8,13 @@ import { isRxoCustomer, holdsRedScreenshotLoads, isCh593772Customer } from './cu
 import { stateCodes } from './screenshotParsers.js';
 
 const exportedLoadRetentionMs = 30 * 24 * 60 * 60 * 1000;
+// Daniel's RXO lists change every day: a covered (ENT) load stays 3 days, not 30 (Daniel 2026-12-04:
+// the browser's storage was full; 1,356 covered loads, mostly RXO). Ivan's SNB keeps 30 days.
+const rxoExportedLoadRetentionMs = 3 * 24 * 60 * 60 * 1000;
+function exportedRetentionMsFor(customer) {
+  const key = accountKey(normalizeCustomerName(customer));
+  return key.startsWith('RXO2429200') && key !== 'RXO2429200SNB' ? rxoExportedLoadRetentionMs : exportedLoadRetentionMs;
+}
 
 // Para 1522166 - HAZ / N HAZ (any spelling).
 const isParaAccount = customer => /^PARA1522166/.test(accountKey(normalizeCustomerName(customer)));
@@ -330,7 +337,7 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     const reservedLoads = existingLoads.filter(order => additive || order.status === 'BOOKED' || order.manualEntry
       || (order.status === 'ENT'
       && Number.isFinite(Date.parse(order.landstarExportedAt))
-      && now - Date.parse(order.landstarExportedAt) < exportedLoadRetentionMs));
+      && now - Date.parse(order.landstarExportedAt) < exportedRetentionMsFor(customer)));
     mergedLoads.push(assignImportedLoadIdentity(merged, reservedLoads, mergedLoads));
   }
   const rawImportedIds = new Set(importedLoads.map(load => normalizeLoadId(getBaseLoadId(load))).filter(Boolean));
@@ -360,16 +367,16 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     // Para (Daniel 2026-12-01: "take my old loads away from PARA"): a covered load leaves the
     // account at the next list once it is off Landstar (never posted, or its removal went through).
     if (load.status === 'ENT' && Number.isFinite(coveredAt) && isParaAccount(customer)) return !isOffLandstar(load);
-    if (load.status === 'ENT' && Number.isFinite(coveredAt)) return now - coveredAt < exportedLoadRetentionMs;
+    if (load.status === 'ENT' && Number.isFinite(coveredAt)) return now - coveredAt < exportedRetentionMsFor(customer);
     if (!additive) return load.status === 'ENT' && !Number.isFinite(exportedAt) && keepManualEnt;
     // Screenshot imports also keep loads moved to ENT by hand (no export date).
     const retainedArchive = load.status === 'ENT' && (Number.isFinite(exportedAt)
-      ? now - exportedAt < exportedLoadRetentionMs
+      ? now - exportedAt < exportedRetentionMsFor(customer)
       : keepManualEnt);
     if (retainedArchive) return true;
     if (importedLaneDays.has(createLaneDayKey(load))) return false;
     return retainedArchive || (additive && !(load.status === 'ENT' && Number.isFinite(exportedAt)
-      && now - exportedAt >= exportedLoadRetentionMs));
+      && now - exportedAt >= exportedRetentionMsFor(customer)));
   });
   // Posted loads missing from this (full) list: the upload bot removes their Landstar
   // postings. Each is handed over once, so its saved posting details are cleared here.
@@ -497,6 +504,7 @@ function keepNewerDriverInfo(finalLoads, currentLoads) {
 export {
   keepNewerDriverInfo,
   exportedLoadRetentionMs,
+  exportedRetentionMsFor,
   isLoadBeingWorked,
   findDroppedPostings,
   isSkippableEquipment,

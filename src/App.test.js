@@ -25,6 +25,7 @@ import * as bigListSplit from './lib/bigListSplit.js';
 import * as teamAutoExport from './lib/teamAutoExport.js';
 import * as rxoCounters from './lib/rxoCounters.js';
 import * as staleMerge from './lib/staleMerge.js';
+import * as exportHistory from './lib/exportHistory.js';
 import * as pastPickupCleanup from './lib/pastPickupCleanup.js';
 import * as teamStatus from './lib/teamStatus.js';
 import * as snbLists from './lib/snbLists.js';
@@ -164,6 +165,7 @@ const context = {
       if (name === './lib/teamAutoExport.js') return teamAutoExport;
       if (name === './lib/rxoCounters.js') return rxoCounters;
       if (name === './lib/staleMerge.js') return staleMerge;
+      if (name === './lib/exportHistory.js') return exportHistory;
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;
@@ -1714,6 +1716,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/teamAutoExport.js') return teamAutoExport;
       if (name === './lib/rxoCounters.js') return rxoCounters;
       if (name === './lib/staleMerge.js') return staleMerge;
+      if (name === './lib/exportHistory.js') return exportHistory;
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;
@@ -1957,6 +1960,7 @@ function createSyncContext(storage) {
       if (name === './lib/teamAutoExport.js') return teamAutoExport;
       if (name === './lib/rxoCounters.js') return rxoCounters;
       if (name === './lib/staleMerge.js') return staleMerge;
+      if (name === './lib/exportHistory.js') return exportHistory;
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;
@@ -2885,14 +2889,16 @@ test('DAT re-import reopens unchanged and manually priced ENT lanes while retain
   assert.equal(result.loads.find(order => order.id === 'archive').status, 'ENT');
 });
 
-test('exported loads missing from a new list are covered: ENT for 30 days, every customer; re-imports reopen', () => {
+test('exported loads missing from a new list are covered: ENT for 30 days (RXO lists 3 days), every customer; re-imports reopen', () => {
   const now = Date.parse('2026-10-28T12:00:00Z');
   const day = 24 * 60 * 60 * 1000;
   for (const customer of [...customers, 'Other customer']) {
+    // 2026-12-04: Daniel's RXO lists (R X O 2429200 - ..., not SNB) keep covered loads 3 days.
+    const keepDays = /^R X O 2429200/.test(customer) && !/SNB/.test(customer) ? 3 : 30;
     const recent = { ...load, id: 'recent', status: 'ENT', tag: 'ENT',
-      landstarExportedAt: new Date(now - 30 * day + 1).toISOString() };
+      landstarExportedAt: new Date(now - keepDays * day + 1).toISOString() };
     const expired = { ...load, id: 'expired', destCity: 'Austin', status: 'ENT', tag: 'ENT',
-      landstarExportedAt: new Date(now - 30 * day).toISOString() };
+      landstarExportedAt: new Date(now - keepDays * day).toISOString() };
     const incoming = { ...load, id: 'new', destCity: 'Reno' };
     const existing = [recent, expired];
     const result = policy.replaceImportedCustomerLoads(customer, [incoming], existing, { now });
@@ -2902,8 +2908,8 @@ test('exported loads missing from a new list are covered: ENT for 30 days, every
       assert.equal(covered.coveredAt, new Date(now).toISOString());
     }
     assert.equal(result.coveredCount, 2);
-    // Covered 31 days ago: gone on the next import.
-    const later = policy.replaceImportedCustomerLoads(customer, [incoming], result.loads, { now: now + 31 * day });
+    // Covered longer ago than the account keeps them: gone on the next import.
+    const later = policy.replaceImportedCustomerLoads(customer, [incoming], result.loads, { now: now + (keepDays + 1) * day });
     assert.equal(later.loads.some(order => order.id === 'recent'), false, customer);
     const reopened = policy.replaceImportedCustomerLoads(customer, [load], [recent], { now }).loads[0];
     // The pickup is still ahead, so the import lands as OPEN for every customer.

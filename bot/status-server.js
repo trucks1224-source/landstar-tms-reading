@@ -681,7 +681,10 @@ function start() {
   });
   // Another bot window already serving this address is fine; just skip.
   server.on('error', () => { server = null; });
-  server.listen(PORT, '127.0.0.1');
+  // Bot computer (TMS_SERVE_LAN=1 in .env, Daniel 2026-12-04): the main computer's TMS reaches the
+  // bots through its Windows port forward; the firewall only lets the home network in.
+  try { require('./workspace').loadEnv(); } catch { /* no .env: this computer only */ }
+  server.listen(PORT, process.env.TMS_SERVE_LAN === '1' ? '0.0.0.0' : '127.0.0.1');
   server.unref(); // never keeps the bot running by itself
 }
 

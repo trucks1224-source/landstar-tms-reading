@@ -10,9 +10,10 @@ BEFORE YOU START
 
 PART 1 - OLD COMPUTER (this one): make the move kit
 1. Open File Explorer, go to C:\LandstarTMS\new-pc
-2. Double-click "Make Move Kit". A file "Landstar move kit" appears on your Desktop.
+2. Double-click "Make Move Kit". A file "Landstar move kit" appears in your Downloads
+   folder (not the Desktop: OneDrive would upload it).
    (It holds your passwords. You delete it at the end.)
-3. Right-click "Landstar move kit" -> Share -> pick the new computer.
+3. In Downloads, right-click "Landstar move kit" -> Share -> pick the new computer.
 4. On the new computer, click Save when the file arrives (it goes to Downloads).
 
 PART 2 - NEW COMPUTER: download the TMS
@@ -53,9 +54,20 @@ PART 6 - see it from your main computer
     You now see and use the new computer in a window.
 
 PART 7 - clean up
-19. Delete "Landstar move kit" from the Desktop and Downloads on BOTH computers,
+19. Delete "Landstar move kit" from Downloads on BOTH computers,
     and empty the Recycle Bin.
 
 From now on: export loads from the TMS on the NEW computer (through Remote Desktop).
 Exports from the old computer would sit in its Downloads with no bot to post them.
 If the new computer restarts, everything starts by itself when you sign in.
+
+TMS ON THE MAIN COMPUTER, BOTS ON THE NEW ONE (Daniel 2026-12-04)
+-----------------------------------------------------------------
+Keep using the Landstar TMS window on your main computer; the new computer runs the bots.
+A. NEW computer: open PowerShell, paste this line and press Enter (gets the latest TMS and runs
+   the setup; click Yes when Windows asks):
+      & "C:\Program Files\Git\cmd\git.exe" -C C:\LandstarTMS checkout -- . ; & "C:\Program Files\Git\cmd\git.exe" -C C:\LandstarTMS pull ; & "C:\LandstarTMS\new-pc\Allow Main Computer.bat"
+B. MAIN computer: double-click C:\LandstarTMS\new-pc\Connect Main Computer (click Yes).
+   It ends with "Connected: the TMS here now runs on <new computer>".
+C. Open the Landstar TMS window on the main computer as always. Exports go straight to the new
+   computer's posting bot.

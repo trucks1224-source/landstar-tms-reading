@@ -44,7 +44,10 @@ export default defineConfig(({ mode }) => {
 
   return {
     server: {
-      host: '127.0.0.1',
+      // Bot computer (Daniel 2026-12-04, new-pc/Allow Main Computer.bat): TMS_SERVE_LAN=1 in .env lets
+      // the main computer reach this TMS through its Windows port forward (it still opens
+      // http://127.0.0.1:5173 there). The firewall rule only lets the home network in.
+      host: env.TMS_SERVE_LAN === '1' ? '0.0.0.0' : '127.0.0.1',
       watch: {
         // The bots write status files, logs, inbox files and exports every few seconds; watching
         // them kept the TMS server busy (Daniel 2026-11-27: pages took 30 s, "signal timed out").
@@ -93,6 +96,57 @@ export default defineConfig(({ mode }) => {
           // requests from other web pages are refused by the Origin check).
           let lastBotStart = 0
           let lastRatesStart = 0
+          // Bot computer: exports are saved straight into THIS computer's Downloads, where the
+          // posting bot watches, instead of downloading on the main computer's browser
+          // (Daniel 2026-12-04: "the new computer is just gonna be bots").
+          const exportsToServer = env.TMS_SERVE_LAN === '1'
+          server.middlewares.use('/api/server-info', (req, res) => {
+            res.setHeader('Content-Type', 'application/json')
+            res.setHeader('Cache-Control', 'no-store')
+            res.end(JSON.stringify({ exportsToServer, computer: os.hostname() }))
+          })
+          server.middlewares.use('/api/save-export', (req, res) => {
+            res.setHeader('Content-Type', 'application/json')
+            const origin = req.headers.origin
+            if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) {
+              res.statusCode = 403
+              return res.end(JSON.stringify({ error: 'Only the TMS can save exports here.' }))
+            }
+            if (req.method !== 'POST') {
+              res.statusCode = 405
+              return res.end(JSON.stringify({ error: 'Use POST.' }))
+            }
+            const chunks = []
+            let size = 0
+            req.on('data', chunk => {
+              size += chunk.length
+              if (size > 20 * 1024 * 1024) req.destroy()
+              else chunks.push(chunk)
+            })
+            req.on('end', async () => {
+              try {
+                const { name, data } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+                // Only Landstar bulk exports, by plain file name (no folders).
+                if (!/^Landstar_Bulk_[\w.() -]+\.xlsx$/.test(String(name || ''))) throw new Error('Not a Landstar export file name.')
+                const bytes = Buffer.from(String(data || ''), 'base64')
+                if (!bytes.length) throw new Error('The export file is empty.')
+                const { writeFile, rename } = await import('node:fs/promises')
+                const { existsSync } = await import('node:fs')
+                const folder = path.join(os.homedir(), 'Downloads')
+                // A file still waiting to be posted is never overwritten: "name (1).xlsx", like Chrome.
+                let target = path.join(folder, name)
+                for (let n = 1; existsSync(target) && n < 1000; n += 1) target = path.join(folder, name.replace(/\.xlsx$/, ` (${n}).xlsx`))
+                // Written under a temp name first so the posting bot never reads half a file.
+                const temp = `${target}.${process.pid}.part`
+                await writeFile(temp, bytes)
+                await rename(temp, target)
+                res.end(JSON.stringify({ ok: true, name: path.basename(target), bytes: bytes.length, computer: os.hostname() }))
+              } catch (error) {
+                res.statusCode = 400
+                res.end(JSON.stringify({ error: error.message }))
+              }
+            })
+          })
           server.middlewares.use('/api/local-bots', (req, res) => {
             res.setHeader('Content-Type', 'application/json')
             res.setHeader('Cache-Control', 'no-store')

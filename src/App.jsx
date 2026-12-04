@@ -1979,6 +1979,30 @@ const chatImportGuard = { running: false };
 // AMERI pictures sent one at a time count as one list for 15 minutes (see importScreenshotFile).
 const AMERI_PICTURE_SESSION_MS = 15 * 60 * 1000;
 const ameriPictureImports = new Map();
+// Bots on another computer (Daniel 2026-12-04): the TMS server there says so (/api/server-info,
+// TMS_SERVE_LAN=1), and exports are saved on it instead of downloaded here. Asked on every export
+// (cheap), so switching computers needs no reload. The website has no such server: false.
+async function getServerExportMode() {
+  if (typeof window === 'undefined' || !['127.0.0.1', 'localhost'].includes(window.location?.hostname)) return false;
+  try {
+    const info = await fetch('/api/server-info', { cache: 'no-store', signal: AbortSignal.timeout(3000) }).then(r => (r.ok ? r.json() : {}));
+    return info?.exportsToServer === true;
+  } catch {
+    return false;
+  }
+}
+async function saveExportOnServer(blob, name) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const response = await fetch('/api/save-export', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, data: btoa(binary) }), signal: AbortSignal.timeout(30000)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.ok) throw new Error(result.error || `HTTP ${response.status}`);
+  return result;
+}
 const paramountBusy = new Set();
 // Clarity results already handed to the App (the bot repeats them on every status check).
 const paramountResultSeen = new Map();
@@ -7538,13 +7562,26 @@ export default function App({ sharing = null, userId = null } = {}) {
 
     try {
       const brokerSlug = selectedBroker.replace(/[^a-zA-Z0-9]/g, '_');
+      // Bots on another computer (Daniel 2026-12-04): the TMS server saves the file straight into
+      // that computer's Downloads for its posting bot. If that fails, it downloads here as before.
+      const toServer = await getServerExportMode();
       for (let index = 0; index < exportBlobs.length; index += 1) {
+        const fileName = exportBlobs.length > 1
+          ? `Landstar_Bulk_${brokerSlug}_${index + 1}of${exportBlobs.length}.xlsx`
+          : `Landstar_Bulk_${brokerSlug}.xlsx`;
+        if (toServer) {
+          try {
+            await saveExportOnServer(exportBlobs[index], fileName);
+            continue;
+          } catch (error) {
+            console.error('Could not send the export to the bot computer:', error);
+            say(`⚠ ${fileName} could not be sent to the bot computer (${error.message}); it was downloaded on this computer instead, where no bot posts it.`);
+          }
+        }
         const downloadUrl = URL.createObjectURL(exportBlobs[index]);
         const downloadLink = document.createElement('a');
         downloadLink.href = downloadUrl;
-        downloadLink.download = exportBlobs.length > 1
-          ? `Landstar_Bulk_${brokerSlug}_${index + 1}of${exportBlobs.length}.xlsx`
-          : `Landstar_Bulk_${brokerSlug}.xlsx`;
+        downloadLink.download = fileName;
         document.body.appendChild(downloadLink);
         downloadLink.click();
         downloadLink.remove();

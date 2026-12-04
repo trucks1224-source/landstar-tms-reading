@@ -46,7 +46,7 @@ const isHazmatPosting = load => clean(load.CommodityCode) === 'HAZMAT'
 // Daniel 2026-11-27: "make sure I'm the highest paid on the board for hazmat loads" - every
 // hazmat posting the bot uploaded is checked, whatever the customer, except accounts whose rate
 // is fixed by the customer (AMERI's contract rates, CH's own rate).
-const fixedRateExport = name => /^Landstar_Bulk_(?:AMERI_18347|CH_593772)(?:_|\.xlsx$)/i.test(name);
+const fixedRateExport = name => /^Landstar_Bulk_(?:AMERI(?:CO)?_18347|CH_593772)(?:_|\.xlsx$)/i.test(name);
 
 function selectRateWatchPostings(postings, eligible, other, hazmatEligible = new Set(), fixedRate = new Set()) {
   return postings.filter(posting => {

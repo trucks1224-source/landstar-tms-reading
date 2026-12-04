@@ -6864,6 +6864,22 @@ export default function App({ sharing = null, userId = null } = {}) {
     pushNotice(`🧹 ${posted.length} ${account} load(s) are being taken off Landstar; posting is paused until you press Resume.`, 'auto');
   };
 
+  // 🧹 Remove all from Landstar, AMERI accounts (Daniel 2026-12-04: "a Remove all button for ATZ
+  // Americo"): every posted load of the account goes to this computer's bot, which finds each
+  // posting by its details and takes it down. The loads stay in the TMS (not posted any more).
+  // Works on the website too: a teammate's TMS hands the list to the bot on their own computer.
+  const handleRemoveAllFromLandstar = async account => {
+    const posted = (customerOrdersMap[account] || []).filter(load => load?.landstarPosting?.originZip && String(load.status || '').toUpperCase() !== 'BOOKED');
+    if (!posted.length) { pushNotice(`🧹 ${account}: no posted loads to take off Landstar.`, 'warn'); return; }
+    if (!window.confirm(`Take all ${posted.length} posted ${account} load(s) off the Landstar board?\n\nThe loads stay in the TMS; export them again to repost. Booked loads stay posted. This cannot be undone.`)) return;
+    addToUnpostQueue(posted.map(load => ({ customer: account, loadId: String(load.id), posting: load.landstarPosting })));
+    const sent = await sendUnpostQueueToBot();
+    setCustomerOrdersMap(prev => clearPostedMarks(prev, name => name === account).orders);
+    pushNotice(sent
+      ? `🧹 ${posted.length} ${account} load(s) handed to the Landstar bot; it takes them off the board in a few minutes.`
+      : `🧹 ${posted.length} ${account} load(s) are waiting for the Landstar bot: start it (Start Landstar Bot) and they come off the board.`, 'warn');
+  };
+
   const handleMassUnpostRxo = async () => {
     if (massUnpostBusy) return;
     if (!window.confirm('Take ALL your RXO loads off the Landstar board?\n\nHand-posted RXO loads come off too; protected loads stay. Waiting RXO export files are set aside so nothing reposts. This cannot be undone.')) return;
@@ -9508,6 +9524,17 @@ export default function App({ sharing = null, userId = null } = {}) {
                 style={{ minHeight: 38 }}
               >
                 🧹 Mass unpost VAN
+              </button>
+            )}
+            {isAmeriCustomer(selectedBroker) && (
+              <button
+                type="button"
+                onClick={() => handleRemoveAllFromLandstar(selectedBroker)}
+                title="Take every posted load of this AMERI account off the Landstar board (this computer's Landstar bot does it). The loads stay in the TMS. Asks first."
+                className="bg-red-800 hover:bg-red-700 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
+                style={{ minHeight: 38 }}
+              >
+                🧹 Remove all from Landstar
               </button>
             )}
             {datAvailable && (

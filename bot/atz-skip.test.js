@@ -152,7 +152,9 @@ test('AMERI 18347- ATZ posts at its contract rate even when ATZ or AAZ has the l
   delete require.cache[require.resolve('./rate-check')];
   const { checkFiles, isContractRateFile } = require('./rate-check');
   for (const name of ['Landstar_Bulk_AMERI_18347__ATZ.xlsx', 'Landstar_Bulk_AMERI_18347__ATZ_2of3.xlsx',
-    'Landstar_Bulk_AMERI_18347__ATZ (1).xlsx', 'Landstar_Bulk_AMERI_18347__ATZ_1.xlsx']) {
+    'Landstar_Bulk_AMERI_18347__ATZ (1).xlsx', 'Landstar_Bulk_AMERI_18347__ATZ_1.xlsx',
+    // Teammates' AMERI accounts (Jorge "americo 18347", AAQ "AMERI 18347"), 2026-12-04.
+    'Landstar_Bulk_americo_18347.xlsx', 'Landstar_Bulk_americo_18347_2of2.xlsx', 'Landstar_Bulk_AMERI_18347 (1).xlsx']) {
     assert.equal(isContractRateFile(name), true, name);
   }
   assert.equal(isContractRateFile('Landstar_Bulk_AMERI_18347__ATZ_H.xlsx'), false, 'exact account only');

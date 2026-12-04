@@ -40,7 +40,7 @@ export default function TeamStatusPanel({ supabase }) {
       <legend className="px-1 text-gray-400">Team status</legend>
       {error && <p className="text-amber-300">{error}</p>}
       {!error && rows === null && <p className="text-gray-500">Loading...</p>}
-      {!error && rows?.length === 0 && <p className="text-gray-500">No teammate has opened the TMS since this was turned on.</p>}
+      {!error && rows?.length === 0 && <p className="text-gray-500">No TMS has reported its status yet.</p>}
       {!error && rows?.length > 0 && (
         <ul className="space-y-2">
           {rows.map(row => {

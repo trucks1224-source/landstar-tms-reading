@@ -7925,12 +7925,12 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (summary) pushNotice(`🗑 Deleted ${pastPickupCount} load${pastPickupCount === 1 ? '' : 's'} whose pickup day has passed (${summary}).`, 'auto');
   }, [pastPickupCount, pastPickupTick]);
 
-  // Teammates' TMS reports to Daniel's Team status panel every 2 minutes: their upload bot, their
-  // Google Chat bot and their last export (team_status table, src/lib/teamStatus.js).
+  // Every TMS, Daniel's included, reports to Daniel's Team status panel every 2 minutes: its upload
+  // bot, its Google Chat bot and its last export (team_status table, src/lib/teamStatus.js).
   const teamStatusOrders = useRef(customerOrdersMap);
   teamStatusOrders.current = customerOrdersMap;
   useEffect(() => {
-    if (!supabase || !userId || isTmsOwner(userId)) return undefined;
+    if (!supabase || !userId) return undefined;
     let cancelled = false;
     const readLocal = async url => {
       const controller = new AbortController();

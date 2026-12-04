@@ -35,7 +35,10 @@ const chatAutoExportAccounts = new Set([
 // Lists that import by themselves but wait for Daniel to export (Daniel 2026-11-27: "RXO VAN,
 // this one can be imported automatically but don't export to Landstar automatically, let me do it").
 // UPS too (Daniel 2026-12-02: "do not auto export the UPS list anymore").
-const chatImportOnlyAccounts = new Set(['R X O 2429200 - ATZ V', 'R X O 2429200 - ATZ U'].map(name => name.toUpperCase().replace(/[^A-Z0-9]/g, '')));
+// Reefer and Flat too (Daniel 2026-12-04: "The only load I want you to auto export are the panel
+// loads and the hazmat loads for RXO").
+const chatImportOnlyAccounts = new Set(['R X O 2429200 - ATZ V', 'R X O 2429200 - ATZ U',
+  'R X O 2429200 - ATZ R', 'R X O 2429200 - ATZ F'].map(name => name.toUpperCase().replace(/[^A-Z0-9]/g, '')));
 
 // Daniel's own RXO chat accounts (exported by him, by hand or automatically): a teammate's TMS
 // never exports them, even when shared.

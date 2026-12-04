@@ -21,6 +21,10 @@ const path = require('path');
 
 const BULK_URL = 'https://portal.landstaronline.com/agent/bulk-postings';
 const SEEN_FILE = process.env.ERROR_DRAFTS_SEEN_FILE || path.join(__dirname, 'error-drafts-seen.json');
+const POSTING_HOLD_FILE = path.join(__dirname, 'posting-hold.json');
+function rxoPostingHeld() {
+  try { return JSON.parse(fs.readFileSync(POSTING_HOLD_FILE, 'utf8')).rxo === true; } catch { return false; }
+}
 const ERROR_DRAFT_MIN_AGE_MS = 10 * 60 * 1000;
 
 // "2026-11-30T17:00:00" -> "11/30/26 17:00" (the board / TMS posting format).
@@ -310,6 +314,9 @@ async function cleanErrorDrafts(context, { apply = true, log = console.log, repo
       if (c.decision !== 'post') continue;
       const firstSeen = Number(seen[String(c.described.draftId)]) || Date.now();
       if (Date.now() - firstSeen >= staleAgeMs || pickupOver(c.described.pickup)) c.decision = 'stale';
+      // RXO posting stopped (Daniel 2026-12-03: "remove all my RXO loads off my board"): stuck RXO
+      // drafts are deleted, never posted, while bot/posting-hold.json says {"rxo": true}.
+      if (rxoPostingHeld() && /R\s*X\s*O/i.test(c.described.customer)) c.decision = 'stale';
     }
     const staleDrafts = checks.filter(c => c.decision === 'stale')
       .map(c => ({ ...c.described, reasons: ['never posted by Landstar; draft older than 8 hours or pickup day over'] }));

@@ -51,6 +51,13 @@ export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER
             Last: driver ${last.driverRate} → sent ${last.rate} · {stateText[last.sendState] || last.sendState || ''}
           </span>
         )}
+        {last?.counter && (
+          <span className="w-full text-sm font-semibold text-amber-300" data-kind="rxo-counter">
+            RXO countered ${Number(last.counter.amount || 0).toLocaleString('en-US')} (you sent ${Number(last.rate || 0).toLocaleString('en-US')})
+            {last.counter.salesRep ? ` · sales rep ${last.counter.salesRep}` : ''}
+            {last.counter.at ? ` · ${new Date(last.counter.at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}
+          </span>
+        )}
         <button type="button" onClick={() => {
           if (!open) { setDriverRate(startRate()); setEta(offerDetails(load).eta); setEmpty(offerDetails(load).empty); }
           setOpen(value => !value);

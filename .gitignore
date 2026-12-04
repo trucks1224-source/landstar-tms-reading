@@ -103,3 +103,6 @@ bot/browser-profile-checks/
 bot/clarity-freight.json
 bot/team-key.json
 bot/board-capture/
+bot/rxo-counters.json
+bot/rxo-counters.json.*.tmp
+bot/posting-hold.json

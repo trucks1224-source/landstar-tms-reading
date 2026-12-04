@@ -1124,9 +1124,45 @@ async function sendSettlementToIvan({ subject, text, html }) {
   return { status: 200, body: { ok: true, id: sent.id } };
 }
 
+// 💬 RXO offer counters (Daniel 2026-12-04; src/lib/rxoCounters.js, bot/rxo-counters.js).
+// rxoCounters: the "Offer on Order <#> has been Countered" emails of the last 3 days (RXO's own, or
+// forwarded by Dashawn). rxoCounterForward: sends one to the teammate who made the offer: only to
+// a TMS user's email or Ivan's, never anyone else, and never with RXO's tracking copy.
+async function handleRxoCounters({ action, to, subject, text }) {
+  const { accessToken, myEmail } = await connect();
+  if (action === 'rxoCounters') {
+    const query = 'subject:"has been Countered" newer_than:3d';
+    const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(query)}&maxResults=25`);
+    const messages = [];
+    for (const { id } of list.messages || []) {
+      const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
+      messages.push({
+        id: message.id, threadId: message.threadId, subject: header(message, 'Subject') || '', from: header(message, 'From') || '',
+        at: Number(message.internalDate) || 0, text: getMessageText(message.payload || {})
+      });
+    }
+    return { status: 200, body: { messages } };
+  }
+  const address = emailOf(to);
+  if (!address || address === myEmail) return { status: 400, body: { error: 'No teammate address to forward to.' } };
+  const allowed = new Set([IVAN_EMAIL]);
+  const supabase = getServiceClient();
+  const { data } = await supabase.auth.admin.listUsers({ perPage: 200 });
+  for (const user of data?.users || []) if (user.email) allowed.add(String(user.email).toLowerCase());
+  if (!allowed.has(address)) return { status: 403, body: { error: `${address} is not a TMS teammate; counters are only forwarded to teammates.` } };
+  const body = String(text || '').trim().slice(0, 20000);
+  if (!body) return { status: 400, body: { error: 'The counter email is empty.' } };
+  const raw = buildSettlementMime({ to: address, subject: subject || 'RXO counter', text: body });
+  const sent = await gmailJson(accessToken, `${GMAIL}/messages/send`, {
+    method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url') })
+  });
+  return { status: 200, body: { ok: true, id: sent.id, to: address } };
+}
+
 export async function handleParamountEmail(request = {}) {
   const { action, orderNumber, since, text } = request;
   if (action === 'alertSelf') return sendAlertToSelf(request);
+  if (action === 'rxoCounters' || action === 'rxoCounterForward') return handleRxoCounters(request);
   if (action === 'checkCallSend') {
     if (!request.checkCallAt) return { status: 400, body: { error: 'The logged check call timestamp is required.' } };
     return handleDailyCustomerUpdate(request);

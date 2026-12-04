@@ -168,6 +168,16 @@ async function main() {
         } catch (error) {
           log(`Settlement check failed: ${error.message}`);
         }
+        // 💬 RXO offer counters go to whoever made the offer (bot/rxo-counters.js, Daniel 2026-12-04).
+        try {
+          const countersLib = await import('../src/lib/rxoCounters.js');
+          const routed = await require('./rxo-counters').checkRxoCounters({
+            gmail, lib: countersLib, readMap: () => readWorkspace(serviceClient()), ownerId: TMS_OWNER_ID, log
+          });
+          if (routed) log(routed);
+        } catch (error) {
+          log(`RXO counter check failed: ${error.message}`);
+        }
       }
       setStatus('logged-in', message);
     } catch (error) {

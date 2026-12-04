@@ -464,6 +464,7 @@ function start() {
         postingRefresh: require('./refresh').readRefreshStatus(),
         massUnpost: require('./mass-unpost').readMassUnpost(),
         repostResults: require('./repost-check').readRepostResults(),
+        rxoCounters: require('./rxo-counters').readCounters().counters.slice(-30),
         clarityFreight: require('./clarity-freight').readClarityFreight(),
         coordination: { dedicatedRates: process.argv.includes('--dedicated-rates') },
         // Which program answers here, so the watchdog and System check can tell it is the posting bot.

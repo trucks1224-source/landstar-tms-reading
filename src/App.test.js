@@ -23,6 +23,7 @@ import * as accountAliases from './lib/accountAliases.js';
 import * as capacityBook from './lib/capacityBook.js';
 import * as bigListSplit from './lib/bigListSplit.js';
 import * as teamAutoExport from './lib/teamAutoExport.js';
+import * as rxoCounters from './lib/rxoCounters.js';
 import * as pastPickupCleanup from './lib/pastPickupCleanup.js';
 import * as teamStatus from './lib/teamStatus.js';
 import * as snbLists from './lib/snbLists.js';
@@ -160,6 +161,7 @@ const context = {
       if (name === './lib/capacityBook.js') return capacityBook;
       if (name === './lib/bigListSplit.js') return bigListSplit;
       if (name === './lib/teamAutoExport.js') return teamAutoExport;
+      if (name === './lib/rxoCounters.js') return rxoCounters;
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;
@@ -738,8 +740,13 @@ test('Google Chat spreadsheets: the account is remembered by the list name above
   assert.equal(Object.keys(policy.rememberChatSheetAccount({}, '', 'X')).length, 0, 'nothing remembered without a name');
 
   // Auto-export to Landstar: Daniel's RXO accounts only, never Ivan's SNB account.
-  for (const name of ['R X O 2429200 - ATZ F', 'R X O 2429200 - ATZ R', 'R X O 2429200 - ATZ H', 'R X O 2429200 - ATZ P']) {
+  // Only Panels and Haz (Daniel 2026-12-04); Reefer and Flat import only, like VAN and UPS.
+  for (const name of ['R X O 2429200 - ATZ H', 'R X O 2429200 - ATZ P']) {
     assert.equal(policy.isChatAutoExportAccount(name), true, name);
+  }
+  for (const name of ['R X O 2429200 - ATZ F', 'R X O 2429200 - ATZ R', 'R X O 2429200 - REEFER', 'R X O 2429200 - Flat']) {
+    assert.equal(policy.isChatAutoExportAccount(name), false, `${name} waits for Daniel`);
+    assert.equal(policy.isDanielsChatAccount(name), true, name);
   }
   // RXO VAN (big list) imports by itself but Daniel exports it (2026-11-27).
   assert.equal(policy.isChatAutoExportAccount('R X O 2429200 - ATZ V'), false, 'big list waits for Daniel');
@@ -748,7 +755,7 @@ test('Google Chat spreadsheets: the account is remembered by the list name above
   assert.equal(policy.isChatAutoExportAccount('R X O 2429200 - SNB'), false, "Ivan's loads post under his code, from his TMS");
   assert.equal(policy.isChatAutoExportAccount('Para 1522166 - ATZ'), false, 'Para lists are never auto-exported');
   assert.equal(policy.isChatAutoExportAccount('R X O 2429200 - ATZ'), false);
-  for (const name of ['R X O 2429200 - REEFER', 'R X O 2429200 - Flat', 'R X O 2429200 - Panels']) {
+  for (const name of ['R X O 2429200 - Panels', 'R X O 2429200 - Haz']) {
     assert.equal(policy.isChatAutoExportAccount(name), true, `renamed account ${name}`);
   }
   assert.equal(policy.isParaCustomer('Para 1522166 - N HAZ'), true);
@@ -1703,6 +1710,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/capacityBook.js') return capacityBook;
       if (name === './lib/bigListSplit.js') return bigListSplit;
       if (name === './lib/teamAutoExport.js') return teamAutoExport;
+      if (name === './lib/rxoCounters.js') return rxoCounters;
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;
@@ -1944,6 +1952,7 @@ function createSyncContext(storage) {
       if (name === './lib/capacityBook.js') return capacityBook;
       if (name === './lib/bigListSplit.js') return bigListSplit;
       if (name === './lib/teamAutoExport.js') return teamAutoExport;
+      if (name === './lib/rxoCounters.js') return rxoCounters;
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;

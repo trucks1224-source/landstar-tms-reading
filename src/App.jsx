@@ -217,6 +217,7 @@ import { applyAssistantAction } from './lib/assistantActions.js';
 import CallsPanel, { dismissCallsFromPhone } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails } from './lib/offers.js';
+import { applyCounters } from './lib/rxoCounters.js';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
@@ -1974,6 +1975,9 @@ const paramountLatest = {};
 // A chat list is importing (Daniel 2026-11-30): the next list waits until it is saved. Lists for the
 // same account (lowes and $$ both go to SNB) imported side by side replaced each other's loads.
 const chatImportGuard = { running: false };
+// AMERI pictures sent one at a time count as one list for 15 minutes (see importScreenshotFile).
+const AMERI_PICTURE_SESSION_MS = 15 * 60 * 1000;
+const ameriPictureImports = new Map();
 const paramountBusy = new Set();
 // Clarity results already handed to the App (the bot repeats them on every status check).
 const paramountResultSeen = new Map();
@@ -4779,9 +4783,29 @@ export default function App({ sharing = null, userId = null } = {}) {
       const newLoads = mergedImportedLoads.filter(order => !existingIds.has(order.id));
       const mergedOrders = new Map(existingOrders.map(order => [order.id, order]));
       mergedImportedLoads.forEach(order => mergedOrders.set(order.id, order));
+      // AMERI lists longer than one screen (Daniel 2026-12-04: ATZ and AAQ "only one imports"): a
+      // picture imported within 15 minutes of the last one for the same AMERI account adds its
+      // loads to that list instead of replacing it, so pictures sent one at a time all stay.
+      const ameriFollowUp = importMode === 'ai' && isAmeriCustomer(brokerName)
+        && Date.now() - (ameriPictureImports.get(brokerName) || 0) < AMERI_PICTURE_SESSION_MS;
+      // AMERI rows have no load # (ids like 1208PAL1 = pickup day + destination + count), so two
+      // pictures can give two different loads the same id: the later one gets the next number.
+      if (importMode === 'ai' && isAmeriCustomer(brokerName)) {
+        const sameLoad = (a, b) => a.route === b.route && a.pickupTime === b.pickupTime;
+        const taken = new Map((ameriFollowUp ? existingOrders : []).map(order => [String(order.id), order]));
+        recognizedLoads = recognizedLoads.map(load => {
+          const base = String(load.id).replace(/\d+$/, '');
+          let id = String(load.id);
+          let count = Number(id.slice(base.length)) || 1;
+          while (taken.has(id) && !sameLoad(taken.get(id), load)) id = `${base}${++count}`;
+          taken.set(id, load);
+          return id === load.id ? load : { ...load, id };
+        });
+      }
+      if (importMode === 'ai' && isAmeriCustomer(brokerName)) ameriPictureImports.set(brokerName, Date.now());
       const replacement = replaceImportedCustomerLoads(brokerName, isDatImport ? importedLoads : recognizedLoads, existingOrders,
         isDatImport ? { additive: true, allowGeneratedIds: true, reportDroppedPostings: false }
-          : gridSkippedRows.length || addOnly || smallPicture
+          : gridSkippedRows.length || addOnly || smallPicture || ameriFollowUp
             ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false }
             : { keepManualEnt: true });
       queueDroppedPostings(replacement, existingOrders);
@@ -5402,8 +5426,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     const check = async () => {
       try {
         if (!chatInboxBase) return;
-        // One list at a time: the next one is taken after this one is saved.
-        if (chatImportGuard.running || pendingChatSheet) return;
+        // One list at a time: the next one is taken after this one is saved AND exported
+        // (Daniel 2026-12-04: "do not let new list come in unless you finish the old import").
+        if (chatImportGuard.running || pendingChatSheet || autoExportQueue.length || exportGuard.running) return;
         const response = await fetch(chatInboxBase);
         if (!response.ok) return;
         const { items = [] } = await response.json();
@@ -5500,19 +5525,20 @@ export default function App({ sharing = null, userId = null } = {}) {
     // A teammate's offer goes out from Daniel's chat account, so it says who sent it (Daniel
     // 2026-11-30: "it is sent to the chat like it was me, not him"): "SNB (Ivan Lopez): Offer on ...".
     let teammateText = offer.text;
+    // Who sent the offer, so RXO's counter email finds its way back to them (Daniel 2026-12-04,
+    // src/lib/rxoCounters.js).
+    let senderEmail = '';
+    try { senderEmail = (await supabase?.auth?.getSession?.())?.data?.session?.user?.email || ''; } catch { /* unknown */ }
+    const person = senderEmail.split('@')[0].split(/[._-]+/).filter(Boolean).map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
+    const by = userId ? { userId, email: senderEmail, name: person } : null;
     if (teammate && offer.kind) {
-      let person = '';
-      try {
-        const email = (await supabase?.auth?.getSession?.())?.data?.session?.user?.email || '';
-        person = email.split('@')[0].split(/[._-]+/).filter(Boolean).map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
-      } catch { /* the code alone is enough */ }
       const code = String(profile.postingCode || '').trim().toUpperCase();
       const label = [code, person && (code ? `(${person})` : person)].filter(Boolean).join(' ');
       if (label) teammateText = `${label}: ${offer.text}`;
     }
     patchParamountLoad(customer, load.id, current => ({
       ...current, status: 'OFFER', tag: 'OFFER',
-      offer: { driverRate: offer.driverRate, margin: offer.margin, rate: offer.rate, eta: offer.eta, notes: offer.notes, at, key, sendState, ...(teammate ? { kind: offer.kind, text: teammateText } : {}) }
+      offer: { driverRate: offer.driverRate, margin: offer.margin, rate: offer.rate, eta: offer.eta, notes: offer.notes, at, key, sendState, ...(by ? { by } : {}), ...(teammate ? { kind: offer.kind, text: teammateText } : {}) }
     }));
     if (!offer.kind) { pushNotice(`💬 Offer saved on load ${load.id} ($${offer.rate}); ${customer} has no watched chat.`, 'info'); return; }
     if (teammate) {
@@ -5914,10 +5940,29 @@ export default function App({ sharing = null, userId = null } = {}) {
             for (const item of clarityFilled.filled) pushNotice(`🚚 Load ${item.id} (${item.customer}): truck ${item.truck || '-'}${item.driver ? `, ${item.driver}` : ''} filled from Landstar Clarity (FB ${item.freightBill}).`, 'auto');
           }
         }
+        // 💬 RXO counters (bot/rxo-counters.js): onto the offer of the load, with a notice. A teammate's
+        // (SNB) load is shared, so the counter shows in their TMS too; the bot already emailed them.
+        if (status?.rxoCounters?.length) {
+          const counted = applyCounters(paramountLatest.map || {}, status.rxoCounters);
+          if (counted.applied.length) {
+            setCustomerOrdersMap(prev => applyCounters(prev, status.rxoCounters).orders);
+            for (const item of counted.applied) {
+              const amount = `$${Number(item.record.counter || 0).toLocaleString('en-US')}`;
+              const rep = item.record.salesRep ? `, sales rep ${item.record.salesRep}` : '';
+              pushNotice(item.teammate
+                ? `💬 RXO countered ${item.who || 'a teammate'}'s offer on order ${item.id} (${item.customer}): ${amount} vs $${item.offerRate.toLocaleString('en-US')}${rep}.${item.record.forwardedTo?.length ? ` Emailed to ${item.record.forwardedTo.join(', ')}.` : ' ! Not emailed: no address.'}`
+                : `💬 RXO countered your offer on order ${item.id} (${item.customer}): ${amount} (you offered $${item.offerRate.toLocaleString('en-US')})${rep}.`,
+              item.teammate ? 'info' : 'warn');
+            }
+          }
+        }
         const results = status?.repostResults || {};
         // Only accounts that may repost: never Ivan's SNB, a paused account or stopped RXO, even when
         // one of their loads shares a Landstar # with a load that may (2026-11-30).
+        // RXO lists Daniel exports himself (VAN, UPS, Reefer, Flat) never repost by themselves either
+        // (Daniel 2026-12-04: only Panels and Haz auto export).
         const mayRepost = customer => accountKey(customer) !== SNB_ACCOUNT_KEY && !(rxoPostingLatest.stopped && isDanielsChatAccount(customer))
+          && !(isDanielsChatAccount(customer) && !isChatAutoExportAccount(customer))
           && !(rxoPostingLatest.paused || []).includes(customer);
         const applied = applyRepostResults(paramountLatest.map || {}, results, Date.now(), { mayRepost });
         if (applied.orders !== paramountLatest.map) {

@@ -4809,6 +4809,10 @@ export default function App({ sharing = null, userId = null } = {}) {
             ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false }
             : { keepManualEnt: true });
       queueDroppedPostings(replacement, existingOrders);
+      // Tells AMERI teammates the next picture adds to this list (Daniel 2026-12-04).
+      if (importMode === 'ai' && isAmeriCustomer(brokerName)) {
+        pushNotice(`📷 ${ameriFollowUp ? 'Added to the list' : 'New list started'}: ${recognizedLoads.length} load(s) from ${files.length} picture(s). More pictures of this list? Click Customer Screenshot again within 15 minutes; each one is added, nothing is removed.`, 'info');
+      }
       const finalLoads = replacement ? replacement.loads : Array.from(mergedOrders.values());
       // From the current accounts, not the copy from when this import started (2026-11-30).
       const keptLoads = keepNewerDriverInfo(finalLoads, (paramountLatest.map || {})[brokerName]);

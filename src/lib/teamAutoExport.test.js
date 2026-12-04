@@ -62,3 +62,10 @@ test('ANP (Olga) never auto-exports, other teammates still do', () => {
   assert.deepEqual(getTeamAutoExportAccounts({ ...base, postingCode: 'anp ' }), []);
   assert.equal(getTeamAutoExportAccounts({ ...base, postingCode: 'SNB' }).length, 1);
 });
+
+test('AMERI accounts never export by themselves in a teammate\'s TMS (Daniel 2026-12-04)', async () => {
+  const { getTeamAutoExportAccounts } = await import('./teamAutoExport.js');
+  const accounts = getTeamAutoExportAccounts({ userId: 'jorge', ownerId: 'daniel', sharedCustomers: {},
+    brokers: ['americo 18347', 'AMERI 18347', 'R X O 2429200 - ATZ'], postingCode: 'ATZ' });
+  assert.deepEqual(accounts.map(item => item.account), ['R X O 2429200 - ATZ']);
+});

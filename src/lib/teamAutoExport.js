@@ -17,12 +17,16 @@ export const TEAM_EXPORT_SETTLE_MS = 90 * 1000;
 // Teammates whose TMS never exports by itself (Daniel 2026-12-04: "I do not want agency ANP to
 // auto export" - ANP is Olga Castro). They still export by hand with the Export button.
 export const NO_TEAM_AUTO_EXPORT_CODES = ['ANP'];
+// Any AMERI 18347 account ("AMERI 18347- ATZ", "americo 18347", "AMERI 18347").
+const isAmeriAccountName = name => /^AMERI(?:CO)?18347/.test(String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
 
 export function getTeamAutoExportAccounts({ userId, ownerId, sharedCustomers, brokers, ownerExports = () => false, postingCode = '' }) {
   if (!userId || !ownerId || userId === ownerId) return [];
   if (NO_TEAM_AUTO_EXPORT_CODES.includes(String(postingCode || '').trim().toUpperCase())) return [];
   const accounts = [];
   for (const name of brokers || []) {
+    // AMERI never exports by itself, in anyone's TMS (Daniel 2026-12-04): only with the Export button.
+    if (isAmeriAccountName(name)) continue;
     const shared = sharedCustomers?.[name];
     if (!shared || shared.isOwner) accounts.push({ account: name, own: true });
     else if (shared.ownerId === ownerId && !ownerExports(name)) accounts.push({ account: name, own: false });

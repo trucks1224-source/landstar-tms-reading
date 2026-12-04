@@ -877,6 +877,8 @@ async function fetchDatRateForImport(order, selectedBroker, laneRates) {
   if (savedLaneRate) {
     return { rateInput: savedLaneRate, rateSource: 'user-entered' };
   }
+  // AMERI (Daniel 2026-12-04): a lane not on the rate sheet stays at $0, never a DAT rate.
+  if (isAmeriCustomer(selectedBroker)) return { rateInput: '', rateSource: undefined };
 
   // 2. Fetch live rate automatically via backend DAT Ratecast API
   try {
@@ -6020,6 +6022,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         // (Daniel 2026-12-04: only Panels and Haz auto export).
         const mayRepost = customer => accountKey(customer) !== SNB_ACCOUNT_KEY && !(rxoPostingLatest.stopped && isDanielsChatAccount(customer))
           && !(isDanielsChatAccount(customer) && !isChatAutoExportAccount(customer))
+          // AMERI never exports or reposts by itself (Daniel 2026-12-04).
+          && !isAmeriCustomer(customer)
           && !(rxoPostingLatest.paused || []).includes(customer);
         const applied = applyRepostResults(paramountLatest.map || {}, results, Date.now(), { mayRepost });
         if (applied.orders !== paramountLatest.map) {
@@ -7001,21 +7005,28 @@ export default function App({ sharing = null, userId = null } = {}) {
     const notMexico = notSameCity.filter(o => !isMexicoLoad(o));
     const skippedMexicoCount = notSameCity.length - notMexico.length;
     // Intermodal ("INT") and oversized equipment is never posted.
-    const loadsToExport = notMexico.filter(o => !isSkippableEquipment(o.eCode));
-    const skippedEquipmentExportCount = notMexico.length - loadsToExport.length;
+    const notSkippableEquipment = notMexico.filter(o => !isSkippableEquipment(o.eCode));
+    const skippedEquipmentExportCount = notMexico.length - notSkippableEquipment.length;
+    // AMERI (Daniel 2026-12-04): a lane not on the rate sheet stays at $0 and only goes out when you
+    // check it and export it by hand. With nothing checked, $0 AMERI loads are left out.
+    const ameriAccount = isAmeriCustomer(selectedBroker);
+    const ameriUnpriced = load => ameriAccount && !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0);
+    const loadsToExport = selectedIds.length > 0 ? notSkippableEquipment : notSkippableEquipment.filter(o => !ameriUnpriced(o));
+    const skippedAmeriNoRateCount = notSkippableEquipment.length - loadsToExport.length;
 
     if (loadsToExport.length === 0 && selectedIds.length === 0 && exportScope.some(o => o.landstarExportedAt && !o.landstarOffBoardAt)) {
       pushNotice('Nothing new to export: every open load on this list is already posted on Landstar. Check loads to post them again.', 'auto');
       return;
     }
     if (loadsToExport.length === 0) {
-      say(skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount
+      say(skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount
         ? `Nothing to export: ${[
           skippedBookedCount && `${skippedBookedCount} booked load(s)`,
           skippedRxoVanCount && `${skippedRxoVanCount} RXO van load(s) picking up in WI, IN, OH, MI, MN, SD, ND, UT or ID`,
           skippedSameCityCount && `${skippedSameCityCount} RXO load(s) picking up and delivering in the same city`,
           skippedMexicoCount && `${skippedMexicoCount} load(s) to or from Mexico`,
-          skippedEquipmentExportCount && `${skippedEquipmentExportCount} intermodal (INT) or oversized load(s)`
+          skippedEquipmentExportCount && `${skippedEquipmentExportCount} intermodal (INT) or oversized load(s)`,
+          skippedAmeriNoRateCount && `${skippedAmeriNoRateCount} AMERI load(s) with no rate (lane not on the rate sheet: check them and export to post at $0)`
         ].filter(Boolean).join(' and ')} are not exported to Landstar.`
         : 'No loads selected for export!');
       return;
@@ -7272,7 +7283,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       // CH's bin rate and a Circle list rate post as they are, $0 included.
       const isChBinRate = ((isChCustomer && ord.rateSource === 'customer-bin') || ord.rateSource === 'customer-list')
         && String(ord.rateInput ?? '').trim() !== '' && Number.isFinite(rate) && rate >= 0;
-      if (!isChBinRate && (!(rate > 0) || !['user-entered', 'dat-screenshot', 'dat-api'].includes(ord.rateSource))) {
+      // An AMERI load checked and exported by hand with no rate posts at $0 (Daniel 2026-12-04).
+      const isAmeriZeroByHand = ameriAccount && selectedIds.length > 0 && !(rate > 0);
+      if (!isChBinRate && !isAmeriZeroByHand && (!(rate > 0) || !['user-entered', 'dat-screenshot', 'dat-api'].includes(ord.rateSource))) {
         rowErrors.push('rate (enter a current DAT quote or import one via DAT API/screenshot)');
       }
 
@@ -7690,6 +7703,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     if (skippedMexicoCount) {
       skippedNotes.push(`Left out ${skippedMexicoCount} load(s) to or from Mexico (never posted).`);
+    }
+    if (skippedAmeriNoRateCount) {
+      skippedNotes.push(`Left out ${skippedAmeriNoRateCount} AMERI load(s) with no rate (lane not on the rate sheet). Check them and export to post them at $0.`);
     }
     if (skippedEquipmentExportCount) {
       skippedNotes.push(`Left out ${skippedEquipmentExportCount} intermodal (INT) or oversized load(s) (never posted).`);

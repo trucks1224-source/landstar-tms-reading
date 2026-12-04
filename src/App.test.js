@@ -314,9 +314,9 @@ test('CH Gmail re-import replaces stale rates with latest BIN or zero while pres
 
 test('zero BIN export is allowed only for CH, not missing, invalid, or unrelated rates', () => {
   const validation = source.slice(source.indexOf('      const isChBinRate ='), source.indexOf('      if (rowErrors.length)', source.indexOf('      const isChBinRate =')));
-  const validate = (customer, rateInput, rateSource) => vm.runInNewContext(
+  const validate = (customer, rateInput, rateSource, { ameriAccount = false, selectedIds = [] } = {}) => vm.runInNewContext(
     `${validation}; rowErrors`, {
-      isChCustomer: policy.isCh593772Customer(customer), ord: { rateInput, rateSource },
+      isChCustomer: policy.isCh593772Customer(customer), ord: { rateInput, rateSource }, ameriAccount, selectedIds,
       rate: Number(rateInput), rowErrors: []
     }
   );
@@ -328,6 +328,9 @@ test('zero BIN export is allowed only for CH, not missing, invalid, or unrelated
   assert.equal(validate(chCustomer, '0', 'user-entered').length, 1);
   assert.equal(validate('Other customer', '0', 'customer-bin').length, 1);
   assert.equal(validate('Other customer', '2770', 'user-entered').length, 0);
+  // AMERI (2026-12-04): a $0 load goes out only when checked and exported by hand.
+  assert.equal(validate('americo 18347', '', undefined, { ameriAccount: true, selectedIds: ['x'] }).length, 0);
+  assert.equal(validate('americo 18347', '', undefined, { ameriAccount: true, selectedIds: [] }).length, 1);
 });
 
 test('posting code validation prevents Landstar exports with more than 10 characters', () => {

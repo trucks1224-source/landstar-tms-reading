@@ -1,0 +1,61 @@
+MOVE THE LANDSTAR TMS AND BOTS TO THE NEW COMPUTER
+==================================================
+The TMS and the bots run together on the new computer. You use it from your main
+computer with Chrome Remote Desktop. About 30-45 minutes.
+
+BEFORE YOU START
+- Both computers on the same Wi-Fi, both signed in to Windows.
+- On BOTH computers: Settings -> System -> Nearby sharing -> "My devices only"
+  (or "Everyone nearby").
+
+PART 1 - OLD COMPUTER (this one): make the move kit
+1. Open File Explorer, go to C:\LandstarTMS\new-pc
+2. Double-click "Make Move Kit". A file "Landstar move kit" appears on your Desktop.
+   (It holds your passwords. You delete it at the end.)
+3. Right-click "Landstar move kit" -> Share -> pick the new computer.
+4. On the new computer, click Save when the file arrives (it goes to Downloads).
+
+PART 2 - NEW COMPUTER: download the TMS
+5. Click Start, type PowerShell, open it.
+6. Paste this line and press Enter (installs Git; say Yes if asked):
+      winget install --id Git.Git -e
+7. Close PowerShell, open it again, paste this line and press Enter:
+      git clone https://github.com/trucks1224-source/landstar-tms-reading.git C:\LandstarTMS
+   A browser window asks you to sign in to GitHub: sign in, click Authorize.
+
+PART 3 - NEW COMPUTER: run the setup
+8. Open File Explorer, go to C:\LandstarTMS\new-pc
+9. Double-click "Setup This PC".
+   - "Windows protected your PC"? Click More info -> Run anyway.
+   - It installs Node.js, Chrome (if missing) and everything else. Say Yes if asked.
+   - It takes 5-10 minutes. Wait for "All set."
+10. When it asks "Start the TMS and the bots now?" type n and press Enter
+    (do PART 4 first).
+
+PART 4 - OLD COMPUTER: turn the bots off
+11. Tell Claude: "turn off the bots and the TMS on my old computer".
+    (Both computers running bots = every load posts twice.)
+
+PART 5 - NEW COMPUTER: start and sign in
+12. Double-click "Start Landstar TMS" on the Desktop.
+13. Chrome opens the TMS (http://127.0.0.1:5173). Sign in with your TMS account:
+    your loads come back from the cloud.
+14. Make it an app window: in Chrome click the three dots (top right) ->
+    Cast, save and share -> Install page as app -> Install.
+15. The bots open their own Landstar windows. Sign in to Landstar in EACH one
+    (posting, helper, removal, rate and refresh bots). Only the first time.
+16. The Google Chat bot window: sign in to your Google account.
+
+PART 6 - see it from your main computer
+17. NEW computer: open Chrome, go to remotedesktop.google.com/access
+    -> Set up remote access -> follow the steps, pick a PIN.
+18. MAIN computer: open the same page, click the new computer, type the PIN.
+    You now see and use the new computer in a window.
+
+PART 7 - clean up
+19. Delete "Landstar move kit" from the Desktop and Downloads on BOTH computers,
+    and empty the Recycle Bin.
+
+From now on: export loads from the TMS on the NEW computer (through Remote Desktop).
+Exports from the old computer would sit in its Downloads with no bot to post them.
+If the new computer restarts, everything starts by itself when you sign in.

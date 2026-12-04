@@ -382,6 +382,13 @@ async function openBoard(context, log = console.log, { reuse = false } = {}) {
       await page.goto(BOARD_URL, { waitUntil: 'domcontentloaded' }).catch(() => {}); // sign-in redirects can abort a load; the loop below re-checks
       continue;
     }
+    // Landstar's login page: the saved sign-in, if this computer has one (bot/landstar-login.js,
+    // Daniel 2026-12-04). Not saved, refused, or another bot signing in: the person is asked below.
+    if (/www\.landstaronline\.com\/public\/login\.aspx/i.test(page.url())) {
+      let signedIn = false;
+      try { signedIn = await require('./landstar-login').trySavedLogin(page, log); } catch { /* ask a person */ }
+      if (signedIn) continue;
+    }
     if (!warned && Date.now() > autoLoginUntil) {
       setStatus('signing-in', 'Log in to Landstar in the bot window');
       log('\n>>> ACTION NEEDED: log in to Landstar in the bot window. The bot continues by itself.\n');

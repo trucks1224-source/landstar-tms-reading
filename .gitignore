@@ -106,3 +106,6 @@ bot/board-capture/
 bot/rxo-counters.json
 bot/rxo-counters.json.*.tmp
 bot/posting-hold.json
+bot/landstar-login.json
+bot/landstar-login-state.json
+bot/landstar-login.lock

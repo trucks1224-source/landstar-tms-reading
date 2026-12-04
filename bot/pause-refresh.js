@@ -26,7 +26,10 @@ const SETTINGS_FILE = process.env.PAUSE_REFRESH_SETTINGS_FILE || path.join(__dir
 const DETAIL_URL = loadId => `https://portal.landstaronline.com/agent/detail/PORTAL/${loadId}/LRGR`;
 // Uploaded AMERI 18347- ATZ exports (exact account, not ATZ H), including renamed copies
 // ("..._3of9.xlsx", "... (1).xlsx", "..._1.xlsx", "...__7.xlsx").
-const AMERI_EXPORT = /^Landstar_Bulk_AMERI_18347__ATZ(?:_\d+of\d+)?(?:_{1,2}\d+)?(?: \(\d+\))?\.xlsx$/i;
+// Every AMERI 18347 account (Daniel 2026-12-04: Jorge's "americo 18347" loads too): AMERI_18347__ATZ,
+// AMERI_18347, americo_18347. Each computer only sees its own uploads, so Daniel's bots refresh his
+// and a teammate's bot refreshes theirs.
+const AMERI_EXPORT = /^Landstar_Bulk_AMERI(?:CO)?_18347(?:__ATZ)?(?:_\d+of\d+)?(?:_{1,2}\d+)?(?: \(\d+\))?\.xlsx$/i;
 
 const clean = value => String(value ?? '').trim().toUpperCase();
 const postedAt = load => Number(String(load.OrderDate || '').match(/-?\d+/)?.[0] || 0);

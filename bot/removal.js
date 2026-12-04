@@ -44,6 +44,11 @@ async function main() {
     let errorDraftsDueAt = Date.now() + 60 * 1000;
     // Live board snapshot for the TMS (bot/board-snapshot.js): the first one a minute after start.
     let boardSnapshotDueAt = Date.now() + 60 * 1000;
+    // Teammates have no refresh bot: their removal bot pauses and unpauses their AMERI postings every
+    // 5 minutes so they show fresh on DAT (bot/pause-refresh.js; Daniel 2026-12-04, Jorge's ATZ loads).
+    // Their posting bot starts this bot with TEAM_AUTO_UPDATE=1 (bot/team-removal.js).
+    const teammateRefresh = process.env.TEAM_AUTO_UPDATE === '1';
+    let pauseRefreshDueAt = Date.now() + 60 * 1000;
     while (!closed) {
       try {
         if (!readBotControl()) {
@@ -60,6 +65,16 @@ async function main() {
         if (count) {
           setStatus('working', `Removing ${count} queued load(s)`);
           await processUnpostQueue(context);
+        }
+        if (teammateRefresh && Date.now() >= pauseRefreshDueAt) {
+          pauseRefreshDueAt = Date.now() + 60 * 1000; // checks every minute; each posting is due every 5
+          setStatus('working', 'Refreshing AMERI postings on DAT (pause/unpause)');
+          try {
+            const refreshed = await require('./pause-refresh').runPauseRefresh(context, { log: console.log });
+            (refreshed?.problems || []).forEach(problem => console.error(`  ! ${problem}`));
+          } catch (error) {
+            console.error('AMERI pause refresh failed; it runs again in a minute:', error.message);
+          }
         }
         if (Date.now() >= errorDraftsDueAt) {
           errorDraftsDueAt = Date.now() + ERROR_DRAFT_CHECK_MS;

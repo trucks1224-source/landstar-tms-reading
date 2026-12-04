@@ -41,7 +41,9 @@ test('only AMERI postings are paused and unpaused, every 5 minutes (hazmat no lo
 
 test('AMERI exports are recognized by file name (exact account); PAUSE never matches UNPAUSE', () => {
   for (const name of ['Landstar_Bulk_AMERI_18347__ATZ.xlsx', 'Landstar_Bulk_AMERI_18347__ATZ__7.xlsx',
-    'Landstar_Bulk_AMERI_18347__ATZ_2of3.xlsx', 'Landstar_Bulk_AMERI_18347__ATZ (1).xlsx']) {
+    'Landstar_Bulk_AMERI_18347__ATZ_2of3.xlsx', 'Landstar_Bulk_AMERI_18347__ATZ (1).xlsx',
+    // Teammates' AMERI accounts (Jorge "americo 18347", AAQ "AMERI 18347"), 2026-12-04.
+    'Landstar_Bulk_americo_18347.xlsx', 'Landstar_Bulk_americo_18347_2of2.xlsx', 'Landstar_Bulk_AMERI_18347.xlsx']) {
     assert.equal(AMERI_EXPORT.test(name), true, name);
   }
   assert.equal(AMERI_EXPORT.test('Landstar_Bulk_AMERI_18347__ATZ_H.xlsx'), false);

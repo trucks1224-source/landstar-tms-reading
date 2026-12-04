@@ -464,7 +464,9 @@ function start() {
         postingRefresh: require('./refresh').readRefreshStatus(),
         massUnpost: require('./mass-unpost').readMassUnpost(),
         repostResults: require('./repost-check').readRepostResults(),
-        rxoCounters: require('./rxo-counters').readCounters().counters.slice(-30),
+        // Daniel's email bot only; a teammate's bot (team-files.json) has no rxo-counters.js
+        // (2026-12-04: Olga's bot crashed on it every 5 minutes).
+        rxoCounters: (() => { try { return require('./rxo-counters').readCounters().counters.slice(-30); } catch { return []; } })(),
         clarityFreight: require('./clarity-freight').readClarityFreight(),
         coordination: { dedicatedRates: process.argv.includes('--dedicated-rates') },
         // Which program answers here, so the watchdog and System check can tell it is the posting bot.

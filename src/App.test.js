@@ -24,6 +24,7 @@ import * as capacityBook from './lib/capacityBook.js';
 import * as bigListSplit from './lib/bigListSplit.js';
 import * as teamAutoExport from './lib/teamAutoExport.js';
 import * as rxoCounters from './lib/rxoCounters.js';
+import * as staleMerge from './lib/staleMerge.js';
 import * as pastPickupCleanup from './lib/pastPickupCleanup.js';
 import * as teamStatus from './lib/teamStatus.js';
 import * as snbLists from './lib/snbLists.js';
@@ -162,6 +163,7 @@ const context = {
       if (name === './lib/bigListSplit.js') return bigListSplit;
       if (name === './lib/teamAutoExport.js') return teamAutoExport;
       if (name === './lib/rxoCounters.js') return rxoCounters;
+      if (name === './lib/staleMerge.js') return staleMerge;
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;
@@ -1711,6 +1713,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/bigListSplit.js') return bigListSplit;
       if (name === './lib/teamAutoExport.js') return teamAutoExport;
       if (name === './lib/rxoCounters.js') return rxoCounters;
+      if (name === './lib/staleMerge.js') return staleMerge;
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;
@@ -1953,6 +1956,7 @@ function createSyncContext(storage) {
       if (name === './lib/bigListSplit.js') return bigListSplit;
       if (name === './lib/teamAutoExport.js') return teamAutoExport;
       if (name === './lib/rxoCounters.js') return rxoCounters;
+      if (name === './lib/staleMerge.js') return staleMerge;
       if (name === './lib/pastPickupCleanup.js') return pastPickupCleanup;
       if (name === './lib/teamStatus.js') return teamStatus;
       if (name === './lib/snbLists.js') return snbLists;

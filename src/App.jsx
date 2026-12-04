@@ -218,6 +218,7 @@ import CallsPanel, { dismissCallsFromPhone } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails } from './lib/offers.js';
 import { applyCounters } from './lib/rxoCounters.js';
+import { mergeStaleOrders, mergeStaleBrokers } from './lib/staleMerge.js';
 import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
@@ -2543,10 +2544,29 @@ export default function App({ sharing = null, userId = null } = {}) {
       const ordersStale = (versions.landstar_customerOrdersMap || 0) > (lastSavedVersions.landstar_customerOrdersMap || 0);
       if (brokersStale || ordersStale) {
         // Another tab or device saved newer data since this tab's state was last synced.
-        // Adopt it instead of overwriting it with this tab's older state.
-        setStorageError('Newer data was saved from another tab or device, so the list was refreshed.');
-        if (reloadSavedDataFn) reloadSavedDataFn();
-        return true;
+        // The accounts this tab changed (an import) go on top of that newer copy, the rest keep
+        // it (lib/staleMerge.js). Before 2026-12-04 the change was dropped while the import
+        // still said "Saved" (Jorge's AMERI pictures: 49 added, then 49 removed, every time).
+        const parse = (text, fallback) => { try { const value = JSON.parse(text); return value ?? fallback; } catch { return fallback; } };
+        const baseOrdersText = lastSavedValues.landstar_customerOrdersMap;
+        const storedOrdersText = localStorage.getItem('landstar_customerOrdersMap');
+        const merged = baseOrdersText && storedOrdersText
+          ? mergeStaleOrders(parse(baseOrdersText, {}), parse(storedOrdersText, {}), nextOrders)
+          : { orders: null, changed: [] };
+        const mergedBrokers = mergeStaleBrokers(parse(lastSavedValues.landstar_brokers, []), parse(localStorage.getItem('landstar_brokers'), []), nextBrokers);
+        const brokersChanged = JSON.stringify(mergedBrokers) !== localStorage.getItem('landstar_brokers');
+        if (!merged.orders || (!merged.changed.length && !brokersChanged)) {
+          setStorageError('Newer data was saved from another tab or device, so the list was refreshed.');
+          if (reloadSavedDataFn) reloadSavedDataFn();
+          return true;
+        }
+        lastSavedVersions.landstar_brokers = versions.landstar_brokers || 0;
+        lastSavedVersions.landstar_customerOrdersMap = versions.landstar_customerOrdersMap || 0;
+        nextOrders = merged.orders;
+        nextBrokers = mergedBrokers;
+        setCustomerOrdersMap(merged.orders);
+        setBrokers(mergedBrokers);
+        console.warn(`Saved over newer data from another tab or device: kept this tab's ${merged.changed.join(', ') || 'customer list'}, took the rest from the saved copy.`);
       }
       const brokersValue = JSON.stringify(nextBrokers);
       const ordersValue = JSON.stringify(nextOrders);

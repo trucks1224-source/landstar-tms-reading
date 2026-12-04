@@ -24,7 +24,8 @@ function trace(entry) {
 }
 
 // The upload bot, plus the Google Chat bot (bot/team-chat.js) and the live-posting rate worker
-// (bot/team-rates.js -> rates.js --sweep-only) it starts for teammates.
-if (require.main === module) console.log([...new Set([...trace('upload.js'), ...trace('chat-bot.js'), ...trace('rates.js')])].join('\n'));
+// (bot/team-rates.js -> rates.js --sweep-only) it starts for teammates, and their removal bot
+// (bot/team-removal.js -> removal.js, 2026-12-04).
+if (require.main === module) console.log([...new Set([...trace('upload.js'), ...trace('chat-bot.js'), ...trace('rates.js'), ...trace('removal.js')])].join('\n'));
 
 module.exports = { trace };

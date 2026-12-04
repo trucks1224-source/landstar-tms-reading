@@ -26,10 +26,12 @@ Install (about 5 minutes, once):
 
 Use it:
 1. Double-click "Start Landstar Bot" on your desktop.
-2. Two browser windows open: sign in to Landstar in each (only the first time).
-   One posts your loads; the other is the rate bot: every 15 minutes it checks
-   your live postings against other agencies and raises yours when outbid.
-   If the bot crashes or freezes, it starts again by itself.
+2. Three browser windows open: sign in to Landstar in each (only the first time).
+   One posts your loads; one is the rate bot: every 15 minutes it checks
+   your live postings against other agencies and raises yours when outbid;
+   one is the removal bot: it takes loads off Landstar when they drop off a
+   customer's list or you press "Remove all", and clears Landstar's error drafts.
+   If a bot crashes or freezes, it starts again by itself.
 3. Export loads from the TMS as usual. The bot posts them within a minute or
    two and moves each file to Downloads\landstar-uploaded.
 

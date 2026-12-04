@@ -13,6 +13,7 @@
                   "clarity-freight.js",
                   "dedupe.js",
                   "desktop-exports.js",
+                  "error-drafts.js",
                   "export-order.js",
                   "file-log.js",
                   "hazmat-watch.js",
@@ -31,17 +32,21 @@
                   "rates.js",
                   "rate-work.js",
                   "refresh.js",
+                  "removal.js",
                   "repost-check.js",
                   "review-settle.js",
+                  "rxo-counters.js",
                   "stale-exports.js",
                   "status-server.js",
                   "team-chat.js",
                   "team-rates.js",
+                  "team-removal.js",
                   "team-watchdog.js",
                   "unpost.js",
                   "update.js",
                   "upload.js",
                   "upload-completion.js",
-                  "upload-safety.js"
+                  "upload-safety.js",
+                  "workspace.js"
               ]
 }

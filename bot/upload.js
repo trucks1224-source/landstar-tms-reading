@@ -746,6 +746,8 @@ async function watchSession(context, isStopping) {
     if (autoUpdate) require('./team-chat').keepTeamChatBot();
     // Teammates: the live-posting rate sweep runs next to this bot (bot/team-rates.js).
     if (autoUpdate) require('./team-rates').keepTeamRateWorker();
+    // Teammates: their own removal bot runs next to this one too (bot/team-removal.js, 2026-12-04).
+    if (autoUpdate) require('./team-removal').keepTeamRemovalBot();
     if (autoUpdate && !updateWaiting && Date.now() >= updateCheckAt) {
       updateCheckAt = Date.now() + 30 * 60 * 1000;
       updateWaiting = await require('./update').updateAvailable().catch(() => false);

@@ -13,8 +13,14 @@ import { stateCodes, editDistance } from './screenshotParsers.js';
 // "|A" = IA, "Wv" = WY) and highlighted rows lose their slashes ("1124120260600" =
 // 11/24/2026 0600). Each city is matched to a real place: the customer's rate-sheet lanes
 // first, then the ZIP database's cities in that state (or nearby state codes).
+// The header as OCR reads it, misreadings included (Daniel 2026-12-04: Jorge's small AMERI picture
+// came out "ongin city ongin state |oest ty vest si.."), or, with no header at all, three or more
+// rows shaped like the list: "CITY ST CITY ST 12/04/2026 0600 12/06/2026 0500".
+const CITY_GRID_ROW = /[A-Z][A-Z .'-]+\s+[|\[(]?[A-Z]{2}\b.*\d{1,2}[/1Il|]?\d{2}[/1Il|]20\d{2}.*\d{1,2}[/1Il|]?\d{2}[/1Il|]20\d{2}/;
 function isCityGridScreenshot(lineTexts) {
-  return lineTexts.some(text => /origin\s*c\w*/i.test(text) && /dest/i.test(text));
+  const lines = (lineTexts || []).map(text => String(text || ''));
+  if (lines.some(text => /(origin|ongin|orgin|onigin|0rigin)\s*c\w*/i.test(text) && /(dest|oest|vest|desi)/i.test(text))) return true;
+  return lines.filter(text => CITY_GRID_ROW.test(text)).length >= 3;
 }
 
 const ocrStateLookalikes = { I: 'TLJ', J: 'I', L: 'I', T: 'I', V: 'Y', Y: 'V', H: 'A', '|': 'I', 1: 'I' };

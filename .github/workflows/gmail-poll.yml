@@ -1,8 +1,11 @@
 name: Gmail load poll
 
+# Turned off (2026-12-05): the APP_URL / CRON_SECRET secrets were never set, so every scheduled run
+# skipped the poll and still showed success. To use it, set both secrets, then add back:
+#   schedule:
+#     - cron: '*/5 * * * *'
+# It can still be run by hand from the Actions tab (Run workflow).
 on:
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 jobs:

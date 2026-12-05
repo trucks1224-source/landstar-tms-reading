@@ -1,4 +1,4 @@
-// A teammate's bot talks to the TMS website's server (api/team-bot.js), not only to the browser
+// A teammate's bot talks to the TMS website's server (api/team-key.js, api/_lib/teamBotRequest.js), not only to the browser
 // (Daniel 2026-12-04: Jorge's Chrome never let his TMS reach his bot at 127.0.0.1). Every minute:
 //   - no approved key yet: it makes one (bot/team-key.json) and asks to connect; Daniel approves it
 //     in My Settings → Team status;
@@ -8,7 +8,7 @@
 const os = require('os');
 const crypto = require('crypto');
 
-const SITE = process.env.TEAM_CLOUD_URL || 'https://landstar-tms-reading-cffe.vercel.app/api/team-bot';
+const SITE = process.env.TEAM_CLOUD_URL || 'https://landstar-tms-reading-cffe.vercel.app/api/team-key';
 const EVERY_MS = 60 * 1000;
 let nextAt = 0;
 let running = false;

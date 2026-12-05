@@ -136,7 +136,7 @@ async function sendAssignQueueToBot() {
 }
 
 // When the website cannot reach this computer's bot (Daniel 2026-12-04: Jorge's Chrome blocks
-// 127.0.0.1), the queue goes to the bot through the cloud instead (App.jsx sets this; api/team-bot.js).
+// 127.0.0.1), the queue goes to the bot through the cloud instead (App.jsx sets this; api/_lib/teamBotRequest.js).
 let unpostCloudSender = null;
 function setUnpostCloudSender(send) { unpostCloudSender = typeof send === 'function' ? send : null; }
 

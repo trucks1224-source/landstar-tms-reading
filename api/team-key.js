@@ -1,6 +1,7 @@
 import { getServiceClient } from './_lib/server.js';
 import { isTmsOwner } from '../src/lib/teamAdmin.js';
 import { readTeamBotKeys, saveTeamBotKeys, addKey, makeKey } from './_lib/teamBotKeys.js';
+import { processTeamBotRequest } from './_lib/teamBotRequest.js';
 
 // A teammate's TMS gets a key for its bot's updates:
 //   POST /api/team-key   (Authorization: Bearer <the signed-in teammate's Supabase token>)
@@ -25,7 +26,10 @@ export async function processTeamKeyRequest({ method, authorization }, { getClie
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    const result = await processTeamKeyRequest({ method: req.method, authorization: req.headers.authorization });
+    // Bots through the cloud also come here (a JSON body with an action), to stay within the 12 functions.
+    const result = req.body && typeof req.body === 'object' && req.body.action
+      ? await processTeamBotRequest({ method: req.method, body: req.body, teamKey: req.headers['x-team-key'], authorization: req.headers.authorization })
+      : await processTeamKeyRequest({ method: req.method, authorization: req.headers.authorization });
     return res.status(result.status).json(result.body);
   } catch (error) {
     console.error('Team bot key failed:', error);

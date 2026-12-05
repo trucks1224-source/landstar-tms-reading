@@ -8,7 +8,7 @@
 //      shows it when it cannot reach the bot itself.
 //   3. The teammate's TMS leaves work for the bot (team_data 'teamBotJobs': removals, Remove all);
 //      the bot picks it up with its report and confirms it next time.
-// Pure helpers here; api/team-bot.js does the reading and writing. Tested in teamBotCloud.test.js.
+// Pure helpers here; api/_lib/teamBotRequest.js does the reading and writing. Tested in teamBotCloud.test.js.
 import { hashKey } from './teamBotKeys.js';
 
 export const TEAM_BOT_REQUESTS = 'teamBotRequests';

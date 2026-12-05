@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { processTeamBotRequest } from './team-bot.js';
+import { processTeamBotRequest } from './_lib/teamBotRequest.js';
 import { approveRequest, isFreshReport } from './_lib/teamBotCloud.js';
 import { hashKey } from './_lib/teamBotKeys.js';
 

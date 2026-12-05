@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
-import { getServiceClient } from './_lib/server.js';
-import { readTeamBotKeys, findKeyOwner, hashKey } from './_lib/teamBotKeys.js';
+import { getServiceClient } from './server.js';
+import { readTeamBotKeys, findKeyOwner, hashKey } from './teamBotKeys.js';
 import {
   TEAM_BOT_REQUESTS, TEAM_BOT_REPORTS, TEAM_BOT_JOBS, addRequest, makeReport, isFreshReport, takeJobs, addJob
-} from './_lib/teamBotCloud.js';
+} from './teamBotCloud.js';
 
-// Teammates' bots through the cloud (api/_lib/teamBotCloud.js). POST JSON { action, ... }:
+// Teammates' bots through the cloud (api/_lib/teamBotCloud.js), served by api/team-key.js because
+// Vercel's free plan allows only 12 website functions (2026-12-05 the deploy failed at 13). POST JSON { action, ... }:
 //   request  (bot, no key yet)  { key, postingCode, computer }      -> asks Daniel to connect it
 //   report   (bot, X-Team-Key)  { status, ack: [jobId], computer }  -> { jobs } (401 until approved)
 //   mine     (teammate's TMS, Authorization: Bearer <Supabase token>) -> { report, fresh }
@@ -65,16 +66,4 @@ export async function processTeamBotRequest({ method, body, teamKey, authorizati
     return { status: 200, body: { ok: true, id } };
   }
   return { status: 400, body: { error: 'Unknown action.' } };
-}
-
-export default async function handler(req, res) {
-  try {
-    const result = await processTeamBotRequest({
-      method: req.method, body: req.body, teamKey: req.headers['x-team-key'], authorization: req.headers.authorization
-    });
-    return res.status(result.status).json(result.body);
-  } catch (error) {
-    console.error('Team bot request failed:', error);
-    return res.status(400).json({ error: error.message || 'Team bot request failed.' });
-  }
 }

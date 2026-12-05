@@ -16,7 +16,7 @@ function Light({ part }) {
   );
 }
 
-// Bots asking to connect through the cloud (api/team-bot.js; Daniel 2026-12-04: Jorge's Chrome never
+// Bots asking to connect through the cloud (api/_lib/teamBotRequest.js; Daniel 2026-12-04: Jorge's Chrome never
 // lets his TMS reach his bot). Daniel approves one for a teammate: the bot's key hash joins that
 // teammate's bot keys (team_data 'teamBotKeys', newest 3), and the request goes away.
 const parseValue = value => { try { return value ? JSON.parse(value) || {} : {}; } catch { return {}; } };

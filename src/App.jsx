@@ -792,7 +792,7 @@ function saveRoadMiles(laneKey, miles) {
 
 // The website's DAT and road-miles lookups need the TMS sign-in (security review 2026-11-30: they
 // were open to anyone and run on Daniel's DAT and Google accounts).
-// A teammate's bot seen through the cloud (api/team-bot.js; Daniel 2026-12-04: Jorge's Chrome never
+// A teammate's bot seen through the cloud (api/_lib/teamBotRequest.js; Daniel 2026-12-04: Jorge's Chrome never
 // lets the website reach his bot at 127.0.0.1). Only on the website; asked at most every 30 seconds.
 // -> { state, message } from the bot's own report of the last 5 minutes, or null.
 const cloudBotCache = { at: 0, value: null };
@@ -801,7 +801,7 @@ async function readCloudBotStatus() {
   if (Date.now() - cloudBotCache.at < 30 * 1000) return cloudBotCache.value;
   cloudBotCache.at = Date.now();
   try {
-    const response = await fetch('/api/team-bot', {
+    const response = await fetch('/api/team-key', {
       method: 'POST', headers: await signedInJsonHeaders(), body: JSON.stringify({ action: 'mine' }), signal: AbortSignal.timeout(8000)
     });
     const reply = await response.json().catch(() => ({}));
@@ -818,7 +818,7 @@ async function readCloudBotStatus() {
 async function sendJobThroughCloud(type, payload) {
   if (typeof window === 'undefined' || ['127.0.0.1', 'localhost'].includes(window.location?.hostname)) return false;
   try {
-    const response = await fetch('/api/team-bot', {
+    const response = await fetch('/api/team-key', {
       method: 'POST', headers: await signedInJsonHeaders(), body: JSON.stringify({ action: 'job', type, payload }), signal: AbortSignal.timeout(15000)
     });
     return response.ok && Boolean((await response.json().catch(() => ({})))?.ok);

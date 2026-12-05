@@ -22,11 +22,11 @@ drop policy if exists "users read own app_data" on public.app_data;
 drop policy if exists "users insert own app_data" on public.app_data;
 drop policy if exists "users update own app_data" on public.app_data;
 create policy "users read own app_data" on public.app_data
-  for select to authenticated using (user_id = auth.uid());
+  for select to authenticated using (user_id = (select auth.uid()));
 create policy "users insert own app_data" on public.app_data
-  for insert to authenticated with check (user_id = auth.uid());
+  for insert to authenticated with check (user_id = (select auth.uid()));
 create policy "users update own app_data" on public.app_data
-  for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+  for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 
 -- The owner keeps the phone number, posting code and visibility group used so far.
 insert into public.app_data (user_id, key, value)
@@ -50,9 +50,9 @@ drop policy if exists "team can update email_loads" on public.email_loads;
 drop policy if exists "owner reads email_loads" on public.email_loads;
 drop policy if exists "owner updates email_loads" on public.email_loads;
 create policy "owner reads email_loads" on public.email_loads
-  for select to authenticated using (owner_id = auth.uid());
+  for select to authenticated using (owner_id = (select auth.uid()));
 create policy "owner updates email_loads" on public.email_loads
-  for update to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());
+  for update to authenticated using (owner_id = (select auth.uid())) with check (owner_id = (select auth.uid()));
 
 -- ---------------------------------------------------------------
 -- Shared customers: an owner shares one customer (its loads and lane rates)
@@ -99,6 +99,9 @@ as $$
   select exists (select 1 from shared_customers where name = customer and owner_id = auth.uid())
       or exists (select 1 from shared_customer_members where customer_name = customer and user_id = auth.uid());
 $$;
+-- Only signed-in users' access rules call this; nobody needs it without signing in.
+revoke all on function public.can_use_shared_customer(text) from public, anon;
+grant execute on function public.can_use_shared_customer(text) to authenticated;
 
 -- Lets signed-in teammates pick each other by email when sharing.
 create or replace function public.team_directory()
@@ -123,13 +126,13 @@ create policy "shared customer read" on public.shared_customers
   for select to authenticated using (public.can_use_shared_customer(name));
 drop policy if exists "shared customer create" on public.shared_customers;
 create policy "shared customer create" on public.shared_customers
-  for insert to authenticated with check (owner_id = auth.uid());
+  for insert to authenticated with check (owner_id = (select auth.uid()));
 drop policy if exists "shared customer order" on public.shared_customers;
 create policy "shared customer order" on public.shared_customers
   for update to authenticated using (public.can_use_shared_customer(name)) with check (public.can_use_shared_customer(name));
 drop policy if exists "shared customer stop" on public.shared_customers;
 create policy "shared customer stop" on public.shared_customers
-  for delete to authenticated using (owner_id = auth.uid());
+  for delete to authenticated using (owner_id = (select auth.uid()));
 -- Teammates may only change the load order, never the owner or name.
 revoke update on public.shared_customers from authenticated;
 grant update (load_order) on public.shared_customers to authenticated;
@@ -140,13 +143,13 @@ create policy "shared members read" on public.shared_customer_members
 drop policy if exists "shared members add" on public.shared_customer_members;
 create policy "shared members add" on public.shared_customer_members
   for insert to authenticated with check (
-    exists (select 1 from public.shared_customers c where c.name = customer_name and c.owner_id = auth.uid())
+    exists (select 1 from public.shared_customers c where c.name = customer_name and c.owner_id = (select auth.uid()))
   );
 drop policy if exists "shared members remove" on public.shared_customer_members;
 create policy "shared members remove" on public.shared_customer_members
   for delete to authenticated using (
-    user_id = auth.uid()
-    or exists (select 1 from public.shared_customers c where c.name = customer_name and c.owner_id = auth.uid())
+    user_id = (select auth.uid())
+    or exists (select 1 from public.shared_customers c where c.name = customer_name and c.owner_id = (select auth.uid()))
   );
 
 drop policy if exists "shared loads access" on public.shared_loads;

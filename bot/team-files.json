@@ -6,6 +6,7 @@
                   "automation-policy.json",
                   "board-snapshot.js",
                   "bot-postings.js",
+                  "bounded.js",
                   "chat-bot.js",
                   "chat-inbox.js",
                   "chat-outbox.js",

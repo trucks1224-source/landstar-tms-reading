@@ -9,7 +9,7 @@ const fs = require('fs');
 
 // "Landstar_Bulk_R_X_O_2429200___REEFER_3of34 (1).xlsx" -> { group: 'R_X_O_2429200___REEFER', part: 3, of: 34 }
 function exportParts(file) {
-  const name = path.basename(String(file || '')).replace(/\s*\(\d+\)(?=\.xlsx?$)/i, '').replace(/\.xlsx?$/i, '');
+  const name = path.win32.basename(String(file || '')).replace(/\s*\(\d+\)(?=\.xlsx?$)/i, '').replace(/\.xlsx?$/i, '');
   const found = name.match(/^Landstar_Bulk_(.*?)(?:_(\d+)of(\d+))?$/i);
   const group = found ? found[1] : name;
   return { group, part: found && found[2] ? Number(found[2]) : 1, of: found && found[3] ? Number(found[3]) : 1 };

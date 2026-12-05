@@ -22,7 +22,8 @@ function serviceClient() {
   const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) throw new Error('SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are missing from .env');
   const { createClient } = require(path.join(ROOT, 'node_modules', '@supabase', 'supabase-js'));
-  return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+  // No sign-in to keep fresh: autoRefreshToken: false stops a refresh timer being left running.
+  return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
 }
 
 const parseJson = (text, fallback) => {

@@ -4,7 +4,9 @@ import { createClient } from '@supabase/supabase-js';
 export function getServiceClient() {
   const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return null;
-  return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+  // A service-role client has no sign-in to keep fresh: without autoRefreshToken: false every call
+  // left a refresh timer running forever (2026-12-05: the TMS server calls this on many requests).
+  return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
 }
 
 export function secretsMatch(actual, expected) {

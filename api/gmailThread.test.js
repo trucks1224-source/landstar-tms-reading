@@ -565,7 +565,8 @@ test('standalone paperwork requires an exact freight bill subject', async () => 
 test('standalone driver paperwork is discovered and manual forwards are not duplicated', async t => {
   const env = {
     SUPABASE_URL: 'https://tms-test.example', SUPABASE_SERVICE_ROLE_KEY: 'test-key',
-    GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-secret'
+    GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-secret',
+    GMAIL_REQUEST_SPACING_MS: '0' // the real half-second spacing made this test take two minutes
   };
   const previous = Object.fromEntries(Object.keys(env).map(name => [name, process.env[name]]));
   Object.assign(process.env, env);

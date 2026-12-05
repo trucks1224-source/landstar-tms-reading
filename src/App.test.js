@@ -4079,7 +4079,10 @@ test('Excel import of several files at once only queues removal for postings on 
     status: 'ENT', tag: 'ENT', landstarExportedAt: exportedAt, landstarPosting: posting
   }));
 
-  const app = createAppHarness(customers[1], existing, null, {}, { AbortController, setTimeout, clearTimeout });
+  // Real timers, but they must not keep the test run open after it ends (the app's notice and
+  // board-sync timers ran for minutes).
+  const unrefTimeout = (...args) => { const timer = setTimeout(...args); timer.unref?.(); return timer; };
+  const app = createAppHarness(customers[1], existing, null, {}, { AbortController, setTimeout: unrefTimeout, clearTimeout });
   await app.importExcelFiles([[header, row('910001', 'Chicago')], [header, row('910002', 'Elgin')]]);
   const queue = JSON.parse(app.storage.get('landstar_unpostQueue') || '[]');
   assert.deepEqual(queue.map(item => item.loadId), ['910003']);

@@ -143,7 +143,9 @@ async function gmailJson(accessToken, url, options = {}) {
 
 async function requestGmailJson(accessToken, url, options = {}) {
   const startAt = Math.max(Date.now(), gmailNextRequestAt);
-  gmailNextRequestAt = startAt + 500;
+  // Half a second between Gmail requests; tests set GMAIL_REQUEST_SPACING_MS=0 so they do not wait.
+  const spacing = process.env.GMAIL_REQUEST_SPACING_MS ? Number(process.env.GMAIL_REQUEST_SPACING_MS) : 500;
+  gmailNextRequestAt = startAt + (Number.isFinite(spacing) && spacing >= 0 ? spacing : 500);
   const delay = startAt - Date.now();
   if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
   if (Date.now() < gmailRetryAt) {

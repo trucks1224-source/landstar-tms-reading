@@ -471,6 +471,17 @@ function start() {
         return reply(404, { error: error.message });
       }
     }
+    // Bot activity for the TMS's System check (bot/activity.js): each export's step and today's problems.
+    if (req.method === 'GET' && route === '/activity') {
+      try {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(require('./activity').buildActivity()));
+      } catch (error) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: error.message }));
+      }
+      return;
+    }
     if (req.method === 'GET' && route === '/status') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       const shared = readResults();

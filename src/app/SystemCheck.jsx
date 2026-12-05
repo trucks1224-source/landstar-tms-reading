@@ -1,6 +1,7 @@
 // Moved out of App.jsx (Daniel 2026-11-27: splitting the TMS's main file). App.jsx imports
 // everything here, so it is used exactly as before.
 import { useState, useEffect } from 'react';
+import { BotActivity } from './BotActivity.jsx';
 
 // Morning system check (header): TMS, watchdog, every bot, the bot switch, a recent PC
 // restart (from /api/health, bot/health.js) and this tab's email checks. Opens by itself
@@ -37,6 +38,7 @@ function SystemCheck({ emailStore }) {
   const [emailStatus, setEmailStatus] = useState(emailStore.get);
   const [open, setOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [showActivity, setShowActivity] = useState(false);
   useEffect(() => {
     setEmailStatus(emailStore.get());
     return emailStore.subscribe(setEmailStatus);
@@ -119,8 +121,13 @@ function SystemCheck({ emailStore }) {
             </div>
           ))}
           {merged.at && <p className="text-gray-500">Checked {new Date(merged.at).toLocaleTimeString()} · refreshes every 30 seconds</p>}
+          <button type="button" onClick={() => { setShowActivity(true); setOpen(false); }}
+            className="w-full min-h-[38px] bg-sky-800 hover:bg-sky-700 text-white font-semibold rounded cursor-pointer">
+            📋 Bot activity: exports and problems today
+          </button>
         </div>
       )}
+      {showActivity && <BotActivity onClose={() => setShowActivity(false)} />}
     </div>
   );
 }

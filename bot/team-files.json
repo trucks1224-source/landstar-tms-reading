@@ -1,6 +1,7 @@
 {
     "note":  "Files a teammate bot keeps up to date (written by teammate-setup\\build.ps1).",
     "files":  [
+                  "activity.js",
                   "agent-config.js",
                   "assign.js",
                   "automation-policy.json",

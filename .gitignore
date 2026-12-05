@@ -109,3 +109,5 @@ bot/posting-hold.json
 bot/landstar-login.json
 bot/landstar-login-state.json
 bot/landstar-login.lock
+bot/landstar-miles.json
+bot/landstar-miles.json.*.tmp

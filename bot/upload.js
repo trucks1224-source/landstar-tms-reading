@@ -302,6 +302,11 @@ async function uploadOne(page, filePath) {
   assertPostingEnabled();
   const fileName = path.basename(filePath);
   console.log(`  Uploading: ${fileName}`);
+  // Landstar's own (PCMiler) miles into "Bill as Miles" first (bot/landstar-miles.js). Never blocks the upload.
+  const miles = await require('./landstar-miles').fillLandstarMiles(page, filePath, { log: line => console.log(line) });
+  if (miles.changed.length) {
+    try { require('./status-server').reportLandstarMiles(miles.changed); } catch { /* the TMS just keeps its miles */ }
+  }
 
   // The page has two states:
   //  - Empty ("No postings available"): an inline dropzone with a file input.

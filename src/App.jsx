@@ -371,6 +371,7 @@ import {
   assignSeenKey,
   rateRaiseSeenKey,
   takeNewRateRaises,
+  takeNewLandstarMiles,
   errorDraftSeenKey,
   takeNewErrorDrafts,
   removalSeenKey,
@@ -2288,6 +2289,9 @@ export function BotStatusLight() {
         // Rates the bot raised on Landstar -> the load's rate and a warning (one event per batch).
         const raises = takeNewRateRaises(next.rateRaises);
         if (raises.length) window.dispatchEvent(new CustomEvent('landstar-rate-raises', { detail: raises }));
+        // Landstar's (PCMiler) miles the bot used for "Bill as Miles" -> the loads and the lane memory.
+        const landstarMiles = takeNewLandstarMiles(next.landstarMiles);
+        if (landstarMiles.length) window.dispatchEvent(new CustomEvent('landstar-miles', { detail: landstarMiles }));
         // Bulk Postings error drafts the bot deleted -> a banner and a badge on the load.
         const errorDrafts = takeNewErrorDrafts(next.errorDrafts);
         if (errorDrafts.length) window.dispatchEvent(new CustomEvent('landstar-error-drafts', { detail: errorDrafts }));
@@ -5153,6 +5157,36 @@ export default function App({ sharing = null, userId = null } = {}) {
       // No pop-up (Daniel, 2026-11-23): the ⬆ RAISED badge and the note by the rate box show it.
     };
     window.addEventListener('landstar-rate-raises', onRateRaises);
+    // Landstar's own miles (PCMiler, Daniel 2026-12-05): the bot put them into "Bill as Miles";
+    // loads on those lanes take them, and the lane memory keeps them for the next imports.
+    const onLandstarMiles = event => {
+      const byLane = new Map();
+      (Array.isArray(event.detail) ? event.detail : []).forEach(entry => {
+        const key = getRoadMilesLaneKey(entry);
+        if (key && Number(entry.miles) > 0) byLane.set(key, String(Math.round(Number(entry.miles))));
+      });
+      if (!byLane.size) return;
+      byLane.forEach((miles, key) => saveRoadMiles(key, miles));
+      const withLandstarMiles = load => {
+        const miles = byLane.get(getRoadMilesLaneKey(load));
+        if (!miles || String(load.miles) === miles) return load;
+        const note = 'miles from Landstar (PCMiler)';
+        const comment = String(load.planningComment || '').replace(/driving miles calculated by Google Routes/g, note);
+        return { ...load, miles, planningComment: comment.includes(note) ? comment : (comment ? `${comment}; ${note}` : note) };
+      };
+      setCustomerOrdersMap(prev => {
+        let changed = false;
+        const next = { ...prev };
+        Object.entries(prev).forEach(([customer, loads]) => {
+          if (!Array.isArray(loads)) return;
+          const updated = loads.map(withLandstarMiles);
+          if (updated.some((load, index) => load !== loads[index])) { next[customer] = updated; changed = true; }
+        });
+        return changed ? next : prev;
+      });
+      setSelectedOrder(current => (current ? withLandstarMiles(current) : current));
+    };
+    window.addEventListener('landstar-miles', onLandstarMiles);
     // Landstar rejected these postings; the bot deleted the error drafts from Bulk Postings.
     const onErrorDrafts = event => {
       const drafts = Array.isArray(event.detail) ? event.detail : [];
@@ -5215,6 +5249,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       clearInterval(assignTimer);
       window.removeEventListener('landstar-assign-result', onAssignResult);
       window.removeEventListener('landstar-rate-raises', onRateRaises);
+      window.removeEventListener('landstar-miles', onLandstarMiles);
     };
   }, []);
 

@@ -31,6 +31,20 @@ function takeNewRateRaises(raises) {
   return fresh;
 }
 
+// ---------- Landstar's (PCMiler) miles the bot put on exports (bot/landstar-miles.js) ----------
+const landstarMilesSeenKey = 'landstar_landstarMilesSeenAt';
+
+function takeNewLandstarMiles(entries) {
+  if (!Array.isArray(entries) || !entries.length) return [];
+  let seenAt = 0;
+  try { seenAt = Number(localStorage.getItem(landstarMilesSeenKey)) || 0; } catch { /* first time */ }
+  const fresh = entries.filter(entry => Number(entry?.at) > seenAt && Number(entry?.miles) > 0);
+  if (fresh.length) {
+    try { localStorage.setItem(landstarMilesSeenKey, String(Math.max(...fresh.map(entry => Number(entry.at))))); } catch { /* applied again next time */ }
+  }
+  return fresh;
+}
+
 // ---------- Bulk Postings error drafts the bot deleted (bot/error-drafts.js) ----------
 const errorDraftSeenKey = 'landstar_errorDraftSeenAt';
 
@@ -91,6 +105,7 @@ export {
   assignSeenKey,
   rateRaiseSeenKey,
   takeNewRateRaises,
+  takeNewLandstarMiles,
   errorDraftSeenKey,
   takeNewErrorDrafts,
   removalSeenKey,

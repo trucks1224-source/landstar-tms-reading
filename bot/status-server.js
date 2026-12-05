@@ -130,10 +130,10 @@ function readResults() {
     const parsed = JSON.parse(fs.readFileSync(RESULTS_FILE, 'utf8'));
     return {
       assign: parsed.assign || [], tracking: parsed.tracking || {}, mercurygate: parsed.mercurygate || [],
-      rates: parsed.rates || [], errorDrafts: parsed.errorDrafts || []
+      rates: parsed.rates || [], errorDrafts: parsed.errorDrafts || [], miles: parsed.miles || []
     };
   } catch {
-    return { assign: [], tracking: {}, mercurygate: [], rates: [], errorDrafts: [] };
+    return { assign: [], tracking: {}, mercurygate: [], rates: [], errorDrafts: [], miles: [] };
   }
 }
 
@@ -340,6 +340,21 @@ function reportMercuryGateResult(result) {
 // A posting the rate watch raised on Landstar (hazmat-watch.js). The TMS matches it to the
 // load by its posting (origin ZIP, destination ZIP, pickup end, weight), sets the load's rate
 // to the new board rate and shows a "rate raised" warning. Served as /status rateRaises.
+// Landstar's (PCMiler) miles the posting bot put into "Bill as Miles" (bot/landstar-miles.js), for the
+// TMS: the same miles on the load and for that lane's next imports. Newest 500 lanes.
+function reportLandstarMiles(changes) {
+  start();
+  try {
+    const at = Date.now();
+    const fresh = changes.map(change => ({
+      origCity: change.from.city, origSt: change.from.state, origZip: change.from.postal,
+      destCity: change.to.city, destSt: change.to.state, destZip: change.to.postal, miles: change.miles, at
+    }));
+    updateResults(results => ({ ...results, miles: [...results.miles, ...fresh].slice(-500) }));
+  } catch (error) {
+    console.error('Could not record Landstar miles for the TMS:', error.message);
+  }
+}
 function reportRateRaise(raise) {
   start();
   try {
@@ -475,6 +490,7 @@ function start() {
         ...(Object.keys(shared.tracking).length ? { trackingResults: Object.values(shared.tracking) } : {}),
         ...(shared.mercurygate.length ? { mercurygateResults: shared.mercurygate } : {}),
         ...(shared.rates.length ? { rateRaises: shared.rates } : {}),
+        ...(shared.miles.length ? { landstarMiles: shared.miles } : {}),
         ...(shared.errorDrafts.length ? { errorDrafts: shared.errorDrafts } : {}),
         ...(duplicates.length ? { duplicateBills: duplicates } : {}),
         // Only results newer than ?removalsSince= (the TMS sends the newest it has seen).
@@ -743,5 +759,5 @@ module.exports = {
   readTrackingWatch, setTrackingWatch, reportTrackingResults, TRACKING_WATCH_FILE, readTrackingBills,
   readDuplicateBills, reportDuplicateBills,
   readMercuryGateQueue, writeMercuryGateQueue, enqueueMercuryGate, reportMercuryGateResult,
-  reportRateRaise, reportErrorDraft, reportRemovalResults, readRemovalResults, REMOVAL_RESULTS_FILE
+  reportRateRaise, reportLandstarMiles, reportErrorDraft, reportRemovalResults, readRemovalResults, REMOVAL_RESULTS_FILE
 };

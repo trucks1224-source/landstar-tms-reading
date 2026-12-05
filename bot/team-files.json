@@ -19,6 +19,7 @@
                   "file-log.js",
                   "hazmat-watch.js",
                   "landstar-login.js",
+                  "landstar-miles.js",
                   "local-bot-control.js",
                   "mass-unpost.js",
                   "mercurygate.js",

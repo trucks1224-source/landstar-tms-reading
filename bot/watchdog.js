@@ -2,7 +2,7 @@ require('./file-log')('watchdog'); // also writes this bot's output to bot/logs
 // Watchdog: keeps the whole local Landstar stack running.
 //
 // Every few seconds it checks the local workers and restarts any that died:
-//   - the TMS dev server (Vite, http://127.0.0.1:5173)
+//   - the TMS server (TMS Server.bat: built TMS + local API, http://127.0.0.1:5173)
 //   - the upload bot      (bot/status-server.js on http://127.0.0.1:47615)
 //   - the helper bot      (bot/helper-status.json, written every few seconds)
 //   - the removal bot     (bot/removal-status.json, written every few seconds)
@@ -37,6 +37,8 @@ const BOT_STATUS_URL = 'http://127.0.0.1:47615/status';
 const RESTART_AFTER_MS = 45 * 1000;
 // Do not relaunch the same piece twice within this window (it may still be opening).
 const RELAUNCH_COOLDOWN_MS = 90 * 1000;
+// The TMS server prepares the TMS before it answers (TMS Server.bat, up to a minute or so).
+const TMS_RELAUNCH_COOLDOWN_MS = 4 * 60 * 1000;
 const CHECK_MS = 10 * 1000;
 
 const downSince = { tms: 0, bot: 0, helper: 0, removal: 0, rates: 0, refresh: 0, emailbot: 0, chatbot: 0 };
@@ -126,10 +128,10 @@ function launch(batFile, title) {
 
 async function launchTms() {
   if (await portOpen(5173)) {
-    log('The TMS dev server is slow to answer but still running on port 5173 - not starting a second copy.');
+    log('The TMS server is slow to answer but still running on port 5173 - not starting a second copy.');
     return;
   }
-  const child = spawn('cmd.exe', ['/c', 'start "Landstar TMS" npx vite --port 5173 --strictPort'], {
+  const child = spawn('cmd.exe', ['/c', 'start "Landstar TMS" "TMS Server.bat"'], {
     cwd: ROOT, detached: true, stdio: 'ignore', windowsVerbatimArguments: true
   });
   child.on('error', error => log(`Could not start the TMS: ${error.message}`));
@@ -142,7 +144,7 @@ function maybeRestart(key, isUp, start, label) {
   if (isUp) { downSince[key] = 0; return; }
   if (!downSince[key]) { downSince[key] = now; return; }
   if (now - downSince[key] < RESTART_AFTER_MS) return;
-  if (now - lastLaunch[key] < RELAUNCH_COOLDOWN_MS) return;
+  if (now - lastLaunch[key] < (key === 'tms' ? TMS_RELAUNCH_COOLDOWN_MS : RELAUNCH_COOLDOWN_MS)) return;
   lastLaunch[key] = now;
   downSince[key] = 0;
   log(`${label} is down - restarting it.`);
@@ -163,7 +165,7 @@ async function check() {
   } catch { /* keep the loaded copy */ }
   void require('./alerts').checkAlerts({ log }).catch(() => {});
   const [tmsUp, posting] = await Promise.all([answers(TMS_URL), postingBotState()]);
-  maybeRestart('tms', tmsUp, launchTms, 'The TMS dev server');
+  maybeRestart('tms', tmsUp, launchTms, 'The TMS server');
   if (!readBotControl()) return;
   const postingEnabled = JSON.parse(fs.readFileSync(path.join(BOT_DIR, 'automation-policy.json'), 'utf8')).automaticPostingEnabled !== false;
   if (posting.heldBy) {
@@ -196,7 +198,7 @@ log('Close this window to turn the watchdog off.');
 (async () => {
   if (!(await answers(TMS_URL))) {
     lastLaunch.tms = Date.now();
-    log('The TMS dev server is not running - starting it now.');
+    log('The TMS server is not running - starting it now.');
     launchTms();
   }
   void check().catch(error => log(`Check failed: ${error.message}`));

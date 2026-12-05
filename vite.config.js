@@ -42,29 +42,8 @@ export default defineConfig(({ mode }) => {
     }
   }
 
-  return {
-    server: {
-      // Bot computer (Daniel 2026-12-04, new-pc/Allow Main Computer.bat): TMS_SERVE_LAN=1 in .env lets
-      // the main computer reach this TMS through its Windows port forward (it still opens
-      // http://127.0.0.1:5173 there). The firewall rule only lets the home network in.
-      host: env.TMS_SERVE_LAN === '1' ? '0.0.0.0' : '127.0.0.1',
-      watch: {
-        // The bots write status files, logs, inbox files and exports every few seconds; watching
-        // them kept the TMS server busy (Daniel 2026-11-27: pages took 30 s, "signal timed out").
-        // Only the bot files the TMS imports (automation-policy.json) are still watched.
-        ignored: (file) => {
-          const name = String(file).replace(/\\/g, '/');
-          if (name.includes('browser-profile') || name.includes('/teammate-setup/out/')) return true;
-          if (!name.includes('/bot/')) return false;
-          return !name.endsWith('/bot/automation-policy.json') && /\/bot\/(logs|chat-inbox|refresh-exports|node_modules)\/|\.(json|log|tmp|png|xlsx|lock)$/.test(name);
-        }
-      }
-    },
-    plugins: [
-      react(),
-      {
-        name: 'road-miles-api',
-        configureServer(server) {
+  // The TMS's local API: bots on/off, exports, chat inbox, DAT, road miles (see each route).
+  function localApi(server) {
           // 📱 Bots on/off from the phone (bot/phone-control.js): every 30 seconds this computer reads
           // the switch Daniel sets on the TMS website, applies it and reports the bots' state back.
           // Driver offers sent from the phone ('chatOutbox') are handed to the chat bot the same way,
@@ -295,7 +274,7 @@ export default defineConfig(({ mode }) => {
             }
             let health = null
             try {
-              const port = server.config.server.port || 5173
+              const port = server.config.preview?.port || server.config.server.port || 5173
               const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(5000) })
               if (response.ok) health = await response.json()
             } catch { /* no system check this time */ }
@@ -839,7 +818,40 @@ export default defineConfig(({ mode }) => {
               return send(502, { error: error.message || 'Could not reach DAT.' })
             }
           })
+  }
+
+  return {
+    // The built TMS (Start TMS / the watchdog: vite build, then vite preview) on the same address.
+    preview: {
+      host: env.TMS_SERVE_LAN === '1' ? '0.0.0.0' : '127.0.0.1',
+      port: 5173,
+      strictPort: true
+    },
+    server: {
+      // Bot computer (Daniel 2026-12-04, new-pc/Allow Main Computer.bat): TMS_SERVE_LAN=1 in .env lets
+      // the main computer reach this TMS through its Windows port forward (it still opens
+      // http://127.0.0.1:5173 there). The firewall rule only lets the home network in.
+      host: env.TMS_SERVE_LAN === '1' ? '0.0.0.0' : '127.0.0.1',
+      watch: {
+        // The bots write status files, logs, inbox files and exports every few seconds; watching
+        // them kept the TMS server busy (Daniel 2026-11-27: pages took 30 s, "signal timed out").
+        // Only the bot files the TMS imports (automation-policy.json) are still watched.
+        ignored: (file) => {
+          const name = String(file).replace(/\\/g, '/');
+          if (name.includes('browser-profile') || name.includes('/teammate-setup/out/')) return true;
+          if (!name.includes('/bot/')) return false;
+          return !name.endsWith('/bot/automation-policy.json') && /\/bot\/(logs|chat-inbox|refresh-exports|node_modules)\/|\.(json|log|tmp|png|xlsx|lock)$/.test(name);
         }
+      }
+    },
+    plugins: [
+      react(),
+      {
+        name: 'road-miles-api',
+        // The same local API for the dev server (npx vite) and the built TMS (vite preview, what
+        // Start TMS runs: one prepared file instead of hundreds, so it uses less memory).
+        configureServer: localApi,
+        configurePreviewServer: localApi
       }
     ]
   }

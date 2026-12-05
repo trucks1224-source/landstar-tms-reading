@@ -3,7 +3,8 @@
 #   1. Downloads the latest TMS from GitHub (git pull; changes made on this computer are kept).
 #   2. Installs new packages when package.json changed.
 #   3. Restarts what needs it: the bots when bot files changed, the TMS server when its setup
-#      (vite.config.js, .env reading) changed. TMS screen changes need nothing: they show by themselves.
+#      (vite.config.js, .env reading) or the TMS screens changed: it serves a prepared copy of the TMS
+#      (TMS Server.bat) and prepares it again when it restarts.
 #   4. Puts the "Update Landstar TMS" icon on the desktop if it is missing.
 param([switch]$Test)
 $ErrorActionPreference = 'Stop'
@@ -50,7 +51,7 @@ if ($changed -contains 'bot/package.json') {
 }
 
 $botFiles = @($changed | Where-Object { $_ -like 'bot/*' -and $_ -notlike '*.test.js' -and $_ -like '*.js' })
-$serverFiles = @($changed | Where-Object { $_ -in @('vite.config.js', 'package.json') -or $_ -like 'api/*' })
+$serverFiles = @($changed | Where-Object { $_ -in @('vite.config.js', 'package.json', 'index.html', 'TMS Server.bat') -or $_ -like 'api/*' -or $_ -like 'src/*' -or $_ -like 'public/*' })
 $botScripts = 'upload\.js|helper\.js|removal\.js|rates\.js|refresh-bot\.js|email-bot\.js|chat-bot\.js|watchdog\.js'
 if ($botFiles.Count) {
   Say 'Bot files changed: restarting the bots (the watchdog starts them again in about a minute; they sign in by themselves).' 'Yellow'
@@ -58,7 +59,7 @@ if ($botFiles.Count) {
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 if ($serverFiles.Count) {
-  Say 'TMS server setup changed: restarting the TMS server.' 'Yellow'
+  Say 'TMS changed: restarting the TMS server (it prepares the new version, about a minute).' 'Yellow'
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'vite' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
@@ -66,4 +67,4 @@ if ($botFiles.Count -or $serverFiles.Count) {
   # Starts the watchdog again if it was stopped too (it brings back the TMS and every bot).
   Start-Process -FilePath (Join-Path $root 'Start At Sign-in.bat') -WorkingDirectory $root -WindowStyle Minimized
 }
-Say 'Done. The TMS on your main computer shows the changes by itself (press F5 if it does not).' 'Green'
+Say 'Done. Once the TMS server is back (about a minute), press F5 in the TMS to see the changes.' 'Green'

@@ -31,8 +31,9 @@ echo Starting the Landstar TMS...
 echo Leave this window open while you work. Closing it turns the TMS off.
 echo.
 rem Open the TMS in your browser once the server is up.
-start "" /min cmd /c "timeout /t 5 >nul & start http://127.0.0.1:5173"
-call npx vite --port 5173 --strictPort
+rem The server first prepares the TMS (TMS Server.bat), so wait for it to answer before opening it.
+start "" /min powershell -NoProfile -Command "for ($i=0; $i -lt 90; $i++) { try { Invoke-WebRequest http://127.0.0.1:5173 -UseBasicParsing -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep 2 } }; Start-Process http://127.0.0.1:5173"
+call "%~dp0TMS Server.bat"
 echo.
 echo The TMS has stopped. Double-click Start TMS to start it again.
 pause

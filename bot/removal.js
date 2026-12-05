@@ -34,7 +34,7 @@ async function main() {
     } catch { /* next beat */ }
   }, 10000);
   try {
-    context = await chromium.launchPersistentContext(path.join(__dirname, 'browser-profile-removal'), {
+    context = await require('./shared-browser').launchBotContext(chromium, path.join(__dirname, 'browser-profile-removal'), {
       headless: false, viewport: null, args: ['--start-maximized', ...require('./light-browser').lightBrowserArgs()]
     });
     context.on('close', () => { closed = true; });

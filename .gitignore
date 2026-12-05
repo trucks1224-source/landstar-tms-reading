@@ -111,3 +111,8 @@ bot/landstar-login-state.json
 bot/landstar-login.lock
 bot/landstar-miles.json
 bot/landstar-miles.json.*.tmp
+
+# One Chrome for three bots, test mode (bot/shared-browser.js)
+bot/browser-profile-shared/
+bot/shared-chrome.txt
+bot/shared-chrome.lock

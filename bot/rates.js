@@ -28,7 +28,7 @@ async function main() {
   // The profile is an exclusive browser lock as well as a separate sign-in.
   // Launch it before publishing status, so a duplicate launch cannot replace the owner's light.
   fs.mkdirSync(sourceFolder, { recursive: true });
-  const context = await chromium.launchPersistentContext(path.join(__dirname, 'browser-profile-rates'), {
+  const context = await require('./shared-browser').launchBotContext(chromium, path.join(__dirname, 'browser-profile-rates'), {
     headless: false, viewport: null, args: ['--start-maximized', ...require('./light-browser').lightBrowserArgs()]
   });
   let closed = false;

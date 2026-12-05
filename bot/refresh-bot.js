@@ -33,7 +33,7 @@ async function main() {
     setStatus(status.state === 'off' ? 'logged-in' : status.state, status.message);
   }, 10000);
   try {
-    context = await chromium.launchPersistentContext(path.join(__dirname, 'browser-profile-refresh'), {
+    context = await require('./shared-browser').launchBotContext(chromium, path.join(__dirname, 'browser-profile-refresh'), {
       headless: false, viewport: null, args: ['--start-maximized', ...require('./light-browser').lightBrowserArgs()]
     });
     context.on('close', () => { closed = true; });

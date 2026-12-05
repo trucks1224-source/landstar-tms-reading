@@ -41,6 +41,7 @@
                   "repost-check.js",
                   "review-settle.js",
                   "rxo-counters.js",
+                  "shared-browser.js",
                   "stale-exports.js",
                   "status-server.js",
                   "stuck.js",

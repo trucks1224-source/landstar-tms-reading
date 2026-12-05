@@ -81,6 +81,12 @@ test('a posted load that lost its posting link is linked again by lane and picku
   // Marked gone before this board read but still live: sent again.
   const gone = { Panels: [{ ...orders.Panels[1], landstarRemoval: { state: 'gone', at: new Date(at - 3600000).toISOString() } }] };
   assert.equal(applyBoardSnapshot(gone, snapshot, realKey, now).strays.length, 1);
+  assert.equal(strays[0].landstarLoadId, '191451472', 'the Landstar # goes with it (the bot trusts its own export)');
+  // The bot answered "not removed" an hour ago: wait 2 hours, not every board read (507 re-sends, 2026-12-05).
+  const failed = { Panels: [{ ...orders.Panels[1], landstarRemoval: { state: 'failed', at: new Date(at - 3600000).toISOString() } }] };
+  assert.equal(applyBoardSnapshot(failed, snapshot, realKey, now).strays.length, 0);
+  const failedEarlier = { Panels: [{ ...orders.Panels[1], landstarRemoval: { state: 'failed', at: new Date(at - 3 * 3600000).toISOString() } }] };
+  assert.equal(applyBoardSnapshot(failedEarlier, snapshot, realKey, now).strays.length, 1, 'tried again after 2 hours');
 });
 
 test('an open load gets the posting first when an open and a covered load share a lane and day', () => {

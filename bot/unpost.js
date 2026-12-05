@@ -89,16 +89,22 @@ async function processClaimedQueue(context, { log }) {
   const boardPostings = await listPostings(boardPage, OWN_POSTING_CODES, log, statesFor(queue));
 
   const loadIds = new Set();
+  // Postings the TMS confirmed as its own export of the load: same Landstar # AND the same details.
+  // They may go even when the bot's upload record missed them (2026-12-05: four covered REEFER
+  // loads uploaded 12/03, before the bot computer move, were refused as "posted by hand" 507 times).
+  const trustedIds = new Set();
   const outcome = new Map(); // customer|loadId -> 'matched' | 'missing'
   for (const item of queue) {
     const matches = findMatchingPostings(boardPostings, item.posting);
     matches.forEach(load => loadIds.add(load.LoadId));
+    const trusted = item.landstarLoadId && matches.find(load => String(load.LoadId) === String(item.landstarLoadId));
+    if (trusted) trustedIds.add(String(trusted.LoadId));
     outcome.set(`${item.customer}|${item.loadId}`, matches.length ? 'matched' : 'missing');
     log(`  ${item.customer} #${item.loadId}: ${matches.length ? `${matches.length} posting(s) found` : 'no posting found'}`);
   }
 
   // Landstar can accept a batch without actually removing its postings.
-  for (const id of loadIds) await cancelPostings(boardPage, [id], log);
+  for (const id of loadIds) await cancelPostings(boardPage, [id], log, { trustedIds });
   const stillPosted = loadIds.size
     ? await listPostings(boardPage, OWN_POSTING_CODES, log, statesFor(queue))
     : [];

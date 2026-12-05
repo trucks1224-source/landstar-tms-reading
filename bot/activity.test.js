@@ -28,6 +28,7 @@ test('each export shows its step and its log lines; repeated problems are one li
   fs.writeFileSync(path.join(logDir, `upload-${stamp}.log`), [
     '[12:01:02]   Uploading: Landstar_Bulk_R_X_O_2429200___VAN_1of2__1.xlsx',
     '[12:01:20]   Done: Landstar_Bulk_R_X_O_2429200___VAN_1of2__1.xlsx',
+    '[12:04:00] Removal bot signed in. Processing the removal queue and Bulk Postings error drafts.',
     '[12:05:00] ERROR Upload bot failed: Timeout',
     '[12:06:00] ERROR Upload bot failed: Timeout'
   ].join('\n'));

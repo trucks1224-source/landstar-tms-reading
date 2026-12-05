@@ -48,6 +48,7 @@ const postingFromKey = key => {
 // Covered and finished loads (ENT) must not stay on the board.
 const isOffBoardStatus = load => String(load?.status || '').toUpperCase() === 'ENT';
 const REMOVAL_RETRY_MS = 30 * 60 * 1000;
+const REMOVAL_FAILED_WAIT_MS = 2 * 60 * 60 * 1000;
 
 // customerOrdersMap + snapshot { at, postings: { key: { loadId, revenue } } } -> { orders, onBoard, changed, strays }.
 // keyOf(load) gives the posting key of a load's export ('' when it was never exported).
@@ -124,7 +125,14 @@ export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Dat
       if (live && isOffBoardStatus(load)) {
         const removalAt = Date.parse(load.landstarRemoval?.at || '') || 0;
         const recentlySent = load.landstarRemoval?.state === 'queued' && now - removalAt < REMOVAL_RETRY_MS;
-        if (!recentlySent && removalAt < at - 5 * 60 * 1000) strays.push({ customer, loadId: String(load.id), posting: load.landstarPosting });
+        // The bot answered "not removed" (2026-12-05: four covered REEFER loads were re-sent every
+        // 9 minutes all day, 507 times): wait before sending it again; the load shows NOT REMOVED.
+        const recentlyFailed = load.landstarRemoval?.state === 'failed' && now - removalAt < REMOVAL_FAILED_WAIT_MS;
+        if (!recentlySent && !recentlyFailed && removalAt < at - 5 * 60 * 1000) {
+          // The Landstar # lets the bot take down this load's own posting even when its upload
+          // record missed it (uploads before the bot computer move, 12/03).
+          strays.push({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(live.loadId || '') });
+        }
       }
       if (live) {
         onBoard += 1;

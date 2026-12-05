@@ -47,8 +47,12 @@ function enqueue(postings) {
     const key = `${item.customer}|${item.loadId}`;
     if (seen.has(key)) return;
     seen.add(key);
+    // landstarLoadId: the Landstar # the TMS confirmed for its own export of this load (bot/unpost.js
+    // trusts a posting with that # and the same details even if the upload record missed it).
+    const landstarLoadId = String(item.landstarLoadId || '').replace(/\D/g, '');
     queue.push({
       customer: String(item.customer || ''), loadId: String(item.loadId || ''), attempts: 0,
+      ...(landstarLoadId ? { landstarLoadId } : {}),
       posting: {
         originZip: String(posting.originZip), destZip: String(posting.destZip),
         pickupThru: String(posting.pickupThru), deliveryThru: String(posting.deliveryThru || ''),

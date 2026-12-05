@@ -209,7 +209,7 @@ function filterRemovable(requestedIds, { protectedIds, postings, confirmedAllOwn
 // still posted: neither the TMS protection nor the hand-posted check keeps it (protected-loads.json still does).
 // codes: with confirmedAllOwnAvailable, the agency codes whose postings may go (default: your own codes;
 // mass-unpost.js passes another agency, e.g. ANP, when Daniel asks to clear that agency).
-async function cancelPostings(page, requestedIds, log = console.log, { refreshLoad, confirmedAllOwnAvailable = false, olderCopies = false, codes = OWN_POSTING_CODES } = {}) {
+async function cancelPostings(page, requestedIds, log = console.log, { refreshLoad, confirmedAllOwnAvailable = false, olderCopies = false, codes = OWN_POSTING_CODES, trustedIds = new Set() } = {}) {
   const { readSnapshot, isProtectedPosting, refreshIsCurrent, postingKey } = require('./posting-maintenance');
   const snapshot = readSnapshot();
   const refreshAllowed = refreshLoad && refreshIsCurrent(refreshLoad, snapshot);
@@ -235,8 +235,9 @@ async function cancelPostings(page, requestedIds, log = console.log, { refreshLo
   // stay up even when they are not on the customer's list. See bot-postings.js.
   const signatures = uploadedSignatures();
   const bulk = bulkUploadedIds([...seenPostings.values()]);
+  // trustedIds (bot/unpost.js): the TMS confirmed these as its own exports (Landstar # and details).
   const isOwn = id => seenPostings.has(String(id))
-    && (isBotPosting(seenPostings.get(String(id)), signatures) || bulk.has(String(id)));
+    && (isBotPosting(seenPostings.get(String(id)), signatures) || bulk.has(String(id)) || trustedIds.has(String(id)));
   // An older copy goes even if it was posted by hand: the newest copy keeps the load on the board.
   const loadIds = confirmedAllOwnAvailable || olderCopies ? unprotected : unprotected.filter(isOwn);
   if (loadIds.length < unprotected.length) {

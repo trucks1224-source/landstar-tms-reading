@@ -3272,7 +3272,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       + '⏳ SENT TO REMOVAL BOT, then RMOV once it is off Landstar, and it is never exported again.\n\nRemove it?'
     );
     if (!ok) return;
-    addToUnpostQueue([{ customer: selectedBroker, loadId: String(selectedOrder.id), posting }]);
+    addToUnpostQueue([{ customer: selectedBroker, loadId: String(selectedOrder.id), posting, landstarLoadId: String(selectedOrder.landstarLoadId || '') }]);
     void sendUnpostQueueToBot();
     saveLoad(markRemovalQueued(selectedOrder, 'covered'));
   };
@@ -3292,7 +3292,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     if (action.type === 'unpost_load') {
       if (!current.landstarPosting) return `${where} has no saved Landstar posting. If it was posted by hand, remove it on LandstarOnline.`;
-      addToUnpostQueue([{ customer, loadId: id, posting: current.landstarPosting }]);
+      addToUnpostQueue([{ customer, loadId: id, posting: current.landstarPosting, landstarLoadId: String(current.landstarLoadId || '') }]);
       void sendUnpostQueueToBot();
       patchParamountLoad(customer, id, item => markRemovalQueued(item, 'covered'));
       return '';
@@ -3300,7 +3300,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (action.type === 'delete_load') {
       // Off Landstar first (the removal request carries the posting, so the load can go now).
       if (current.landstarPosting && !current.landstarRemoval) {
-        addToUnpostQueue([{ customer, loadId: id, posting: current.landstarPosting }]);
+        addToUnpostQueue([{ customer, loadId: id, posting: current.landstarPosting, landstarLoadId: String(current.landstarLoadId || '') }]);
         void sendUnpostQueueToBot();
       }
       if (String(current.status || '').toUpperCase() === 'BOOKED') dropBookingLogEntry(customer, id);

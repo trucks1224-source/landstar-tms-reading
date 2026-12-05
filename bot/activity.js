@@ -67,7 +67,11 @@ function readTodayLines(now, logDir) {
   return lines.sort((a, b) => a.time.localeCompare(b.time));
 }
 
-const PROBLEM = /\bERROR\b|^!|^>>> ACTION NEEDED|\bfailed\b|\brefused\b|could not|did not confirm|not answering/i;
+// The bots print real errors as "ERROR ..." (capitals) or "! ..."; a word like "error drafts" in a
+// normal line is not a problem (2026-12-05: "Processing ... Bulk Postings error drafts" was listed).
+const PROBLEM_START = /^(?:ERROR\b|!|>>> ACTION NEEDED)/;
+const PROBLEM_WORDS = /\bfailed\b|\brefused\b|could not|did not confirm|not answering/i;
+const isProblem = text => PROBLEM_START.test(text) || PROBLEM_WORDS.test(text);
 
 function listExports(now, downloads, isPrechecked) {
   const files = [];
@@ -105,7 +109,7 @@ function buildActivity({ now = Date.now(), downloads = DOWNLOADS, logDir = LOG_D
   // The same problem again and again (a failing check every 35 seconds) is one line with a count,
   // newest first.
   const grouped = new Map();
-  for (const line of lines.filter(item => PROBLEM.test(item.text))) {
+  for (const line of lines.filter(item => isProblem(item.text))) {
     const key = `${line.bot}|${line.text}`;
     const seen = grouped.get(key);
     grouped.set(key, { bot: line.bot, text: line.text, time: line.time, firstTime: seen ? seen.firstTime : line.time, count: (seen?.count || 0) + 1 });

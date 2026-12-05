@@ -76,6 +76,7 @@ function removalHarness(afterCancellation) {
   let queue = [{ customer: 'Para', loadId: '1', posting: request }];
   let scans = 0;
   const cancellations = [];
+  const trusted = [];
   const reports = [];
   const module = { exports: {} };
   const realRequire = require;
@@ -91,12 +92,12 @@ function removalHarness(afterCancellation) {
       if (name === './dedupe') return {
         STATES: ['IL'],
         listPostings: async () => ++scans === 1 ? [board(101), board(102)] : afterCancellation,
-        cancelPostings: async (_page, ids) => { cancellations.push(Array.from(ids)); return ids.length; }
+        cancelPostings: async (_page, ids, _log, options = {}) => { cancellations.push(Array.from(ids)); trusted.push(Array.from(options.trustedIds || [])); return ids.length; }
       };
       return realRequire(name);
     }
   });
-  return { run: () => module.exports.processUnpostQueue(null, { log: () => {} }), cancellations, queue: () => queue, reports, setQueue: next => { queue = next; } };
+  return { run: () => module.exports.processUnpostQueue(null, { log: () => {} }), cancellations, trusted, queue: () => queue, reports, setQueue: next => { queue = next; } };
 }
 
 test('removals cancel individually and clear requests only after board verification', async () => {
@@ -121,4 +122,15 @@ test('a posting still on Landstar after the last try is dropped and reported as 
   await assert.rejects(worker.run(), /still on Landstar/);
   assert.equal(worker.queue().length, 0);
   assert.equal(worker.reports[0].state, 'failed');
+});
+
+test('a posting the TMS confirmed as its own (same Landstar # and details) is trusted for removal', async () => {
+  const worker = removalHarness([]);
+  worker.setQueue([{ customer: 'Para', loadId: '1', posting: request, landstarLoadId: '102' }]);
+  await worker.run();
+  assert.deepEqual(worker.trusted, [['102'], ['102']], 'only #102: its Landstar # and details both match');
+  const other = removalHarness([]);
+  other.setQueue([{ customer: 'Para', loadId: '1', posting: request, landstarLoadId: '999' }]);
+  await other.run();
+  assert.deepEqual(other.trusted, [[], []], 'a Landstar # that does not match the details trusts nothing');
 });

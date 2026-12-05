@@ -19,6 +19,7 @@ import Prospects from './Prospects.jsx';
 import ChOffers from './ChOffers.jsx';
 import { ProblemBanner, TodayPanel } from './TodayPanel.jsx';
 import { findBigListChanges, describeListChange, restoredPostedLoads } from './lib/undo.js';
+import { getLoadProblems, describeImportProblems } from './lib/loadChecks.js';
 import LoadTable from './LoadTable.jsx';
 import { getCustomerRules, hasCustomerRules, filterByImportEquipment, ruleEquipment2, ruleLaneRate, startingRate, higherRate } from './app/customerRules.js';
 import CustomerRulesPanel from './app/CustomerRulesPanel.jsx';
@@ -1187,6 +1188,37 @@ const syncedDataKeys = [
 let syncGuardReady = false;
 const lastSavedValues = {};
 const lastSavedVersions = {};
+
+// Edits are saved shortly after the last change, not on every keystroke (Daniel 2026-12-05: each
+// typed character re-saved the whole 4 MB load list). What is waiting is saved at once when the tab
+// is hidden or closed, before sign-out (AuthGate calls window.__tmsFlushSaves) and before another
+// tab's or device's change is loaded, so nothing typed is lost.
+const SAVE_DELAY_MS = 400;
+let pendingSave = null;
+let pendingSaveTimer = null;
+// Set by typing in a load's boxes (handleInputChange): only typing waits; every other change
+// (moves, bookings, imports, bot results) still saves at once.
+let deferNextSave = false;
+function scheduleSave(save) {
+  pendingSave = save;
+  clearTimeout(pendingSaveTimer);
+  pendingSaveTimer = setTimeout(flushPendingSave, SAVE_DELAY_MS);
+}
+function flushPendingSave() {
+  clearTimeout(pendingSaveTimer);
+  pendingSaveTimer = null;
+  const save = pendingSave;
+  pendingSave = null;
+  if (save) save();
+}
+// An explicit save (an import, an export) already holds the newest list: the waiting one is dropped.
+function dropPendingSave() {
+  clearTimeout(pendingSaveTimer);
+  pendingSaveTimer = null;
+  pendingSave = null;
+}
+// Sign-out and the cloud save (AuthGate.jsx) and the History restore call this first.
+globalThis.__tmsFlushSaves = flushPendingSave;
 let reloadSavedDataFn = null;
 let loadListHealTimer = null;
 
@@ -2637,6 +2669,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   };
 
   const persistAppData = (nextBrokers = brokers, nextOrders = customerOrdersMap) => {
+    dropPendingSave();
     try {
       initSyncGuardFromStorage();
       const versions = readDataVersions();
@@ -2670,6 +2703,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       const brokersValue = JSON.stringify(nextBrokers);
       const ordersValue = JSON.stringify(nextOrders);
+      // Nothing changed since the last save (an import saves, then its screen update asks again):
+      // skip the browser write, the cloud upload and the version bump.
+      if (brokersValue === lastSavedValues.landstar_brokers && ordersValue === lastSavedValues.landstar_customerOrdersMap) {
+        return true;
+      }
       localStorage.setItem('landstar_brokers', brokersValue);
       localStorage.setItem('landstar_customerOrdersMap', ordersValue);
       const nextVersions = {
@@ -2692,7 +2730,13 @@ export default function App({ sharing = null, userId = null } = {}) {
   };
 
   useEffect(() => {
-    persistAppData();
+    const save = () => persistAppData(); // this render's brokers and loads (the defaults)
+    if (deferNextSave) {
+      deferNextSave = false;
+      scheduleSave(save);
+    } else {
+      save();
+    }
   }, [brokers, customerOrdersMap]);
 
   useEffect(() => {
@@ -2892,6 +2936,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (updatedOrder.rateInput !== selectedOrder.rateInput) delete updatedOrder.rateRaise;
 
     setSelectedOrder(updatedOrder);
+    deferNextSave = true; // typing: saved once you pause, not on every key
     setCustomerOrdersMap(prev => ({
       ...prev,
       [selectedBroker]: (prev[selectedBroker] || []).map(o => o.id === selectedOrder.id ? updatedOrder : o)
@@ -3019,6 +3064,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         updatedOrder = moveToOfferWithDriverPhone(updatedOrder);
       }
     }
+    deferNextSave = true; // typing: saved once you pause
     saveLoad(updatedOrder);
   };
 
@@ -3029,6 +3075,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       || driverDirectory.drivers.find(entry => entry.truck && truckKey(entry.truck) === truckKey(value)) || null;
     let { load: next } = fillFromTruck({ ...selectedOrder, truck: value }, saved);
     if (next.driverPhone !== selectedOrder.driverPhone) next = moveToOfferWithDriverPhone(next);
+    deferNextSave = true; // typing: saved once you pause
     saveLoad(next);
   };
 
@@ -3043,11 +3090,13 @@ export default function App({ sharing = null, userId = null } = {}) {
   const handleCarrierMcChange = value => {
     if (!selectedOrder) return;
     const saved = lookupCarrier(profile.carrierBook, value);
+    deferNextSave = true; // typing: saved once you pause
     saveLoad({ ...selectedOrder, carrierMc: value, ...(saved && !String(selectedOrder.carrierName || '').trim() ? { carrierName: saved.name } : {}) });
   };
   const handleCarrierNameChange = value => {
     if (!selectedOrder) return;
     const saved = Object.values(profile.carrierBook || {}).find(entry => entry.name.toUpperCase() === String(value).trim().toUpperCase());
+    deferNextSave = true; // typing: saved once you pause
     saveLoad({ ...selectedOrder, carrierName: value, ...(saved && !getCarrierMc(selectedOrder) ? { carrierMc: saved.mc } : {}) });
   };
 
@@ -3305,7 +3354,7 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   // After an import: show the imported list itself, not a leftover search, filter or the
   // Booked Loads page (those made fresh imports look like they never arrived).
-  const showImportedList = () => {
+  const showImportedList = (customer, importedLoads) => {
     handleClearAllFilters();
     setView('loads');
     // The import is done: close the Tools & Customers drawer (even when kept open) so the
@@ -3313,6 +3362,10 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {
       window.dispatchEvent(new Event('tms-close-drawer'));
     }
+    // Loads that came in misread or that the export would refuse (src/lib/loadChecks.js,
+    // Daniel 2026-12-05): one warning listing them, instead of finding out at export.
+    const problems = customer ? describeImportProblems(customer, importedLoads) : '';
+    if (problems) pushNotice(problems, 'warn');
   };
 
   // Paste Text List: a load list written as text (Ryan's Square 2570577 messages) into the
@@ -3339,7 +3392,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       const saved = persistAppData(brokers, nextOrders);
       setCustomerOrdersMap(prev => ({ ...prev, [selectedBroker]: keepNewerDriverInfo(replacement.loads, prev[selectedBroker]) }));
       setSelectedIds(getImportedLoadSelection(selectedBroker, replacement.processedLoads));
-      showImportedList();
+      showImportedList(selectedBroker, replacement.processedLoads);
       setFilter('OPEN');
       setTextImport(null);
       notify(
@@ -3435,6 +3488,9 @@ export default function App({ sharing = null, userId = null } = {}) {
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const reloadSavedData = event => {
+      // Edits still waiting to be saved go first, so a change from another tab or device can't
+      // replace them (the save's own newer-data check merges the two).
+      flushPendingSave();
       const fromCloud = event?.type === 'landstar-data-changed';
       // 🔥 Hot lanes imported on another computer arrive with the cloud sync too.
       if (fromCloud) setHotLanes(readHotLanes());
@@ -3879,7 +3935,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       setCustomerOrdersMap(prev => ({ ...prev, [selectedBroker]: keepNewerDriverInfo(finalLoads, prev[selectedBroker]) }));
       setSelectedOrder(finalLoads.find(load => load.id === resolvedLoads[0].id) || finalLoads[0]);
       setSelectedIds(getImportedLoadSelection(selectedBroker, replacement?.processedLoads || resolvedLoads));
-      showImportedList();
+      showImportedList(selectedBroker, replacement?.processedLoads || resolvedLoads);
       setFilter('OPEN');
       
       notify(
@@ -4283,7 +4339,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         const shownLoads = nextOrders[selectedBroker] || finalLoads;
         setSelectedOrder(shownLoads.find(load => load.id === resolvedImportedLoads[0].id) || shownLoads[0]);
         setSelectedIds(getImportedLoadSelection(selectedBroker, replacement?.processedLoads || resolvedImportedLoads));
-        showImportedList();
+        showImportedList(selectedBroker, replacement?.processedLoads || resolvedImportedLoads);
         setFilter('OPEN');
 
         const duplicatesRemoved = replacement ? 0 : duplicateImportCount + duplicateExistingCount;
@@ -4954,7 +5010,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       const firstImported = replacement.processedLoads[0];
       setSelectedOrder(keptLoads.find(load => String(load.id) === String(firstImported?.id)) || firstImported);
       setSelectedIds(getImportedLoadSelection(brokerName, replacement.processedLoads));
-      showImportedList();
+      showImportedList(brokerName, replacement.processedLoads);
       setFilter(replacement.usesScreenshotStatus ? 'ALL' : 'OPEN');
       // A picture with rows the TMS could not read only adds loads (a missing load and an unreadable
       // row look the same): say so, so old loads left in the list are not a surprise (2026-11-30).
@@ -8600,6 +8656,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   const driverDirectory = buildDriverDirectory(customerOrdersMap);
 
   const handleBackupExport = () => {
+    flushPendingSave(); // the backup includes what was typed a moment ago
     const data = {};
     Object.keys(localStorage)
       .filter(key => key.startsWith('landstar_') && key !== 'landstar_gmailClientId')
@@ -8661,6 +8718,21 @@ export default function App({ sharing = null, userId = null } = {}) {
       notify(`Could not restore the backup: ${error.message}`);
     }
   };
+
+  // A tab that is hidden or closed saves typing that is still waiting (scheduleSave). Kept last
+  // among the hooks: tests address the earlier effects by position.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const onHidden = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'hidden') flushPendingSave();
+    };
+    window.addEventListener('pagehide', flushPendingSave);
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onHidden);
+    return () => {
+      window.removeEventListener?.('pagehide', flushPendingSave);
+      if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onHidden);
+    };
+  }, []);
 
   return (
     <div className="tms-shell flex flex-col md:flex-row min-h-screen md:h-screen text-white overflow-x-hidden md:overflow-hidden font-sans">
@@ -9500,6 +9572,12 @@ export default function App({ sharing = null, userId = null } = {}) {
                           {(getPostingState(ord) === 'error' || (customer === selectedBroker && exportErrorIds.includes(String(ord.id)))) && (
                             <span title={getPostingErrorText(ord) || 'This load could not be exported. Open it to see what to fix.'} className="tms-post-badge" data-state="error">
                               ⚠ {hasOpenLandstarError(ord) ? 'LANDSTAR ERROR' : ord.exportError ? 'EXPORT ERROR' : 'NOT CONFIRMED'}
+                            </span>
+                          )}
+                          {getLoadProblems(ord, customer).length > 0 && (
+                            // Misread or would be refused at export (src/lib/loadChecks.js): the first problem in words.
+                            <span aria-label={`Load ${ord.id} needs a check`} title={`Check this load: ${getLoadProblems(ord, customer).join('; ')}`} className={`bg-amber-500 text-black ${badge}`}>
+                              ⚠ CHECK: {getLoadProblems(ord, customer)[0]}{getLoadProblems(ord, customer).length > 1 ? ` +${getLoadProblems(ord, customer).length - 1}` : ''}
                             </span>
                           )}
                           {getRemovalBadge(ord) && (
@@ -10405,6 +10483,14 @@ export default function App({ sharing = null, userId = null } = {}) {
                   </div>
                 );
               })()}
+
+              {/* Misread or would be refused at export (src/lib/loadChecks.js, Daniel 2026-12-05). */}
+              {getLoadProblems(selectedOrder, selectedBroker).length > 0 && (
+                <div role="alert" className="mb-2 rounded border-2 border-amber-500 bg-amber-950/60 px-3 py-2 text-sm text-amber-100">
+                  <span className="font-extrabold text-amber-300">⚠ Check this load before export: </span>
+                  {getLoadProblems(selectedOrder, selectedBroker).join(' · ')}
+                </div>
+              )}
 
               {/* Rarely changed posting settings, folded into one line (open it to edit). */}
               <div className="tms-posting-row">

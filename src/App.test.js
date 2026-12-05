@@ -19,6 +19,7 @@ import * as teamData from './lib/teamData.js';
 import * as chOffers from './lib/chOffers.js';
 import * as chatLoads from './lib/chatLoads.js';
 import * as undoLib from './lib/undo.js';
+import * as loadChecksLib from './lib/loadChecks.js';
 import * as accountAliases from './lib/accountAliases.js';
 import * as capacityBook from './lib/capacityBook.js';
 import * as bigListSplit from './lib/bigListSplit.js';
@@ -159,6 +160,8 @@ const context = {
       if (name === './lib/chOffers.js') return chOffers;
       if (name === './lib/chatLoads.js') return chatLoads;
       if (name === './lib/undo.js') return undoLib;
+
+      if (name === './lib/loadChecks.js') return loadChecksLib;
       if (name === './lib/accountAliases.js') return accountAliases;
       if (name === './lib/capacityBook.js') return capacityBook;
       if (name === './lib/bigListSplit.js') return bigListSplit;
@@ -1678,7 +1681,14 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
         states[index] = typeof value === 'function' ? value(states[index]) : value;
       }];
     },
-    useEffect(effect) { effects.push(effect); },
+    // Typing saves after a short pause (App.jsx scheduleSave); the harness has no timers, so running
+    // an effect also saves what is waiting. toString stays the effect's (tests pick effects by text).
+    useEffect(effect) {
+      const run = () => { const result = effect(); appContext.__tmsFlushSaves?.(); return result; };
+      run.toString = () => effect.toString();
+      run.raw = effect; // the effect alone, without saving what is waiting
+      effects.push(run);
+    },
     useMemo: compute => compute(),
     useRef: initial => react.useState({ current: initial })[0]
   };
@@ -1715,6 +1725,8 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/chOffers.js') return chOffers;
       if (name === './lib/chatLoads.js') return chatLoads;
       if (name === './lib/undo.js') return undoLib;
+
+      if (name === './lib/loadChecks.js') return loadChecksLib;
       if (name === './lib/accountAliases.js') return accountAliases;
       if (name === './lib/capacityBook.js') return capacityBook;
       if (name === './lib/bigListSplit.js') return bigListSplit;
@@ -1781,6 +1793,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
     return null;
   }
   return {
+    flushSaves: () => appContext.__tmsFlushSaves?.(),
     effects, states, alerts, errors, storage,
     find: predicate => find(tree, predicate),
     render() {
@@ -1959,6 +1972,8 @@ function createSyncContext(storage) {
       if (name === './lib/chOffers.js') return chOffers;
       if (name === './lib/chatLoads.js') return chatLoads;
       if (name === './lib/undo.js') return undoLib;
+
+      if (name === './lib/loadChecks.js') return loadChecksLib;
       if (name === './lib/accountAliases.js') return accountAliases;
       if (name === './lib/capacityBook.js') return capacityBook;
       if (name === './lib/bigListSplit.js') return bigListSplit;
@@ -2960,6 +2975,22 @@ test('export keeps loads OPEN and marks only the exported pickup-day variant as 
   const reopened = policy.replaceImportedCustomerLoads(customers[2], [orders[1]], saved).processedLoads[0];
   assert.equal(reopened.status, 'OPEN');
   assert.equal(reopened.landstarExportedAt, exportedAt, 'still on the list: it stays posted');
+});
+
+test('typing in a load saves once you pause, not on every key (Daniel 2026-12-05)', () => {
+  const app = createAppHarness(customers[0], [load]);
+  app.effects[1].raw();
+  const before = app.storage.get('landstar_customerOrdersMap');
+  const input = app.find(node => node.props?.id === 'assignment-truck');
+  input.props.onChange({ target: { value: 'T-9' } });
+  app.render();
+  app.effects[1].raw();
+  assert.equal(app.storage.get('landstar_customerOrdersMap'), before, 'not saved on the keystroke');
+  app.flushSaves(); // the pause, a hidden tab or sign-out
+  assert.equal(JSON.parse(app.storage.get('landstar_customerOrdersMap'))[customers[0]][0].truck, 'T-9', 'saved after the pause');
+  const version = app.storage.get('landstar_dataVersion');
+  app.effects[1].raw();
+  assert.equal(app.storage.get('landstar_dataVersion'), version, 'nothing changed: no second save');
 });
 
 test('assignment fields save with the load and survive reload and re-import', () => {

@@ -155,6 +155,8 @@ function SyncBadge({ email }) {
   useEffect(() => onSyncStatus(setStatus), []);
 
   const handleSignOut = async () => {
+    // Edits the TMS is still about to save (App.jsx saves shortly after typing stops) go first.
+    window.__tmsFlushSaves?.();
     await flushCloudSyncNow();
     await supabase.auth.signOut();
     clearLocalWorkspace();
@@ -244,7 +246,11 @@ export default function AuthGate() {
 
   useEffect(() => {
     if (phase !== 'ready') return undefined;
-    const flush = () => { if (document.visibilityState === 'hidden') flushCloudSyncNow(); };
+    const flush = () => {
+      if (document.visibilityState !== 'hidden') return;
+      window.__tmsFlushSaves?.();
+      flushCloudSyncNow();
+    };
     document.addEventListener('visibilitychange', flush);
     return () => document.removeEventListener('visibilitychange', flush);
   }, [phase]);

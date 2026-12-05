@@ -57,6 +57,7 @@ function LoadListHistory({ onRestore }) {
       const { data, error } = await supabase.from('app_data_history').select('value').eq('id', row.id).single();
       if (error) throw error;
       const { data: userData } = await supabase.auth.getUser();
+      window.__tmsFlushSaves?.(); // the copy kept in History includes what was typed a moment ago
       const current = localStorage.getItem('landstar_customerOrdersMap');
       if (userData?.user?.id && current) {
         const { error: saveError } = await supabase.from('app_data_history').insert({

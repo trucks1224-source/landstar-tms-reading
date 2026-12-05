@@ -128,7 +128,7 @@ async function launch() {
   const context = await chromium.launchPersistentContext(PROFILE_DIR, {
     headless: false,
     viewport: null,
-    args: [...(screen ? [`--window-position=${screen.x + 80},${screen.y + 80}`] : []), '--start-maximized']
+    args: [...(screen ? [`--window-position=${screen.x + 80},${screen.y + 80}`] : []), '--start-maximized', ...require('./light-browser').lightBrowserArgs()]
   });
   const page = context.pages()[0] || await context.newPage();
   let session = null;

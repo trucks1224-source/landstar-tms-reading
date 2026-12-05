@@ -585,7 +585,8 @@ async function launchBrowser() {
     viewport: null,
     args: [
       ...(screen ? [`--window-position=${screen.x + 40},${screen.y + 40}`] : []),
-      '--start-maximized'
+      '--start-maximized',
+      ...require('./light-browser').lightBrowserArgs()
     ],
   });
   // With --window-position Chrome opens on that screen but not maximized; maximize it there

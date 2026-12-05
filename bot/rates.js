@@ -29,7 +29,7 @@ async function main() {
   // Launch it before publishing status, so a duplicate launch cannot replace the owner's light.
   fs.mkdirSync(sourceFolder, { recursive: true });
   const context = await chromium.launchPersistentContext(path.join(__dirname, 'browser-profile-rates'), {
-    headless: false, viewport: null, args: ['--start-maximized']
+    headless: false, viewport: null, args: ['--start-maximized', ...require('./light-browser').lightBrowserArgs()]
   });
   let closed = false;
   context.on('close', () => { closed = true; });

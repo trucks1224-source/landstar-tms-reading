@@ -20,6 +20,7 @@
                   "hazmat-watch.js",
                   "landstar-login.js",
                   "landstar-miles.js",
+                  "light-browser.js",
                   "local-bot-control.js",
                   "mass-unpost.js",
                   "mercurygate.js",

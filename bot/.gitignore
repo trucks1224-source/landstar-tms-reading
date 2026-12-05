@@ -1,2 +1,5 @@
 node_modules/
 auth.json
+
+# Turns off the lighter bot Chrome on one computer (bot/light-browser.js)
+full-browser.txt

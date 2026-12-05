@@ -34,7 +34,7 @@ async function main() {
   }, 10000);
   try {
     context = await chromium.launchPersistentContext(path.join(__dirname, 'browser-profile-refresh'), {
-      headless: false, viewport: null, args: ['--start-maximized']
+      headless: false, viewport: null, args: ['--start-maximized', ...require('./light-browser').lightBrowserArgs()]
     });
     context.on('close', () => { closed = true; });
     process.once('SIGINT', () => { closed = true; void context.close(); });

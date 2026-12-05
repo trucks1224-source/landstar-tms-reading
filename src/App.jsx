@@ -1,5 +1,19 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import * as XLSX from 'xlsx';
+// The spreadsheet reader (xlsx, about 30% of the TMS's startup file) loads with the first Excel
+// import or export, not when the TMS opens (Daniel 2026-12-05: faster opening). Every use is in an
+// import/export step that calls loadXlsx() first.
+let XLSX = null;
+async function loadXlsx() {
+  if (!XLSX) {
+    const module = await import('xlsx');
+    XLSX = module.read ? module : module.default;
+  }
+  return XLSX;
+}
+// Fetched quietly 15 seconds after the TMS opens, so the first import doesn't wait for it.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  setTimeout(() => { void loadXlsx().catch(() => {}); }, 15000);
+}
 import { supabase } from './lib/supabase';
 import { isTmsOwner, TMS_OWNER_ID } from './lib/teamAdmin.js';
 import { detectScreenshotGrid, readScreenshotGrid } from './lib/screenshotTable.js';
@@ -2578,6 +2592,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // An RXO order export (loads other agents booked: it has the carrier's line haul pay) is not a
   // load list. 📂 Import Excel sends it here and it becomes the 🔥 hot lanes instead.
   const readOrderExportRows = async file => {
+    await loadXlsx();
     const workbook = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellDates: false });
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { raw: false, defval: '' });
     const columns = rows[0] || {};
@@ -4000,6 +4015,7 @@ export default function App({ sharing = null, userId = null } = {}) {
 
     const runImport = async () => {
       try {
+        await loadXlsx();
         // 🔥 Order exports of other agents' bookings become hot lanes, not loads.
         const loadFiles = [];
         for (const file of files) {
@@ -7138,6 +7154,12 @@ export default function App({ sharing = null, userId = null } = {}) {
   // TMS notices instead of pop-ups, so the export never waits for a click.
   const runExportToLandstar = async (options = {}) => {
     const say = message => (options.quiet ? pushNotice(`🚀 Auto-export: ${String(message).replace(/\s*\n+\s*/g, ' ')}`, noticeLevel(message) === 'warn' ? 'warn' : 'auto') : notify(message));
+    try {
+      await loadXlsx();
+    } catch (error) {
+      say(`The spreadsheet part of the TMS could not load (${error.message}). Check the connection and export again.`);
+      return;
+    }
     setExportErrorIds([]);
     const exportPhone = profile.phone.replace(/\D/g, '');
     // UPS never posts (Daniel 2026-12-03: "do not export any UPS loads"). The list still imports.

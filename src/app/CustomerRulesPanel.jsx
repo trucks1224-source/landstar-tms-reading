@@ -2,7 +2,11 @@
 // here, with no code: equipment the import keeps, the 2nd equipment on Landstar, where the rate
 // comes from, fixed lane rates, and which Excel column is which for this customer's files.
 import { useState } from 'react';
-import * as XLSX from 'xlsx';
+// The spreadsheet reader loads only when a sample file is read (faster TMS opening, 2026-12-05).
+const loadXlsx = async () => {
+  const module = await import('xlsx');
+  return module.read ? module : module.default;
+};
 import {
   normalizeCustomerRules, EQUIPMENT_FAMILIES, EQUIPMENT2_CHOICES, RATE_SOURCES, EXCEL_FIELDS, CAPACITY_CHOICES
 } from './customerRules.js';
@@ -31,6 +35,7 @@ export default function CustomerRulesPanel({ customer, rules, onSave, onClose })
     event.target.value = '';
     if (!file) return;
     try {
+      const XLSX = await loadXlsx();
       const workbook = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
       const first = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1 })[0] || [];
       const names = first.map(cell => String(cell ?? '').trim()).filter(Boolean);

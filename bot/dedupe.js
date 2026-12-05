@@ -18,7 +18,24 @@ const { setStatus } = require('./status-server');
 const { isBotPosting, uploadedSignatures } = require('./bot-postings');
 
 // Every posting listPostings has read, by load ID: cancelPostings checks each one is the bot's.
+// A posting not read again for SEEN_POSTING_MS is dropped (2026-12-05: the list grew for as long
+// as the bot ran); cancelPostings only ever removes postings a recent listPostings read.
 const seenPostings = new Map();
+const seenPostingAt = new Map();
+const SEEN_POSTING_MS = 6 * 60 * 60 * 1000;
+function rememberPostings(loads, now = Date.now()) {
+  loads.forEach(load => {
+    const id = String(load.LoadId);
+    seenPostings.delete(id); // re-inserted below, so the Map stays oldest-first
+    seenPostings.set(id, load);
+    seenPostingAt.set(id, now);
+  });
+  for (const [id, at] of seenPostingAt) {
+    if (now - at <= SEEN_POSTING_MS) continue;
+    seenPostingAt.delete(id);
+    seenPostings.delete(id);
+  }
+}
 
 const PROFILE_DIR = path.join(__dirname, 'browser-profile');
 const PORTAL_LOADS_URL = 'https://portal.landstaronline.com/agent/available-loads';
@@ -131,7 +148,7 @@ async function listPostings(boardPage, agencies, log, states = STATES) {
           String(load.Agency || '').trim().toUpperCase() === agencyCode && String(load.OriginState || '').trim() === originState);
       }, { body: searchCriteria(agency, state), agencyCode: agency, originState: state });
       if (loads.length >= MAX_ROWS) log(`  ! ${agency} ${state}: ${MAX_ROWS}-posting limit reached; some duplicates may be missed this round`);
-      loads.forEach(load => seenPostings.set(String(load.LoadId), load));
+      rememberPostings(loads);
       all.push(...loads);
     }
   }

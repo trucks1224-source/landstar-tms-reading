@@ -468,6 +468,8 @@ async function cachedSearch(page, originState, destState, pickupDate) {
   const hit = boardCache.get(key);
   if (hit && Date.now() - hit.at < BOARD_CACHE_MS) return hit.loads;
   const loads = await searchBoard(page, originState, destState, pickupDate);
+  // Expired searches are never read again: drop them so the cache does not grow all day.
+  require('./bounded').dropOlderThan(boardCache, BOARD_CACHE_MS, entry => entry.at);
   boardCache.set(key, { at: Date.now(), loads });
   return loads;
 }

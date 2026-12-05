@@ -100,7 +100,9 @@ function readSeen() {
 }
 
 function writeSeen(seen) {
-  writeJson(SEEN_FILE, { started: [...seen.started], keys: [...seen.keys].slice(-SEEN_LIMIT) });
+  // The file keeps only the newest SEEN_LIMIT keys; the list in memory is trimmed to match.
+  require('./bounded').capSize(seen.keys, SEEN_LIMIT);
+  writeJson(SEEN_FILE, { started: [...seen.started], keys: [...seen.keys] });
 }
 
 // Saves one picture or spreadsheet for the TMS. meta = { chat, kind, sender, postedAt, key,

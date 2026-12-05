@@ -418,6 +418,17 @@ async function screenshotOpenedPicture(element, image) {
 }
 const pictureTries = new Map();
 
+// The lists above only need recent entries; capped once per check so they do not grow for as
+// long as the bot runs (2026-12-05). Older pictures are already in the seen list; a picture
+// still being retried is the newest entry, so it is never the one dropped.
+const CHAT_MEMORY_LIMIT = 2000;
+function trimChatMemory(now = Date.now()) {
+  const { capSize, dropOlderThan } = require('./bounded');
+  dropOlderThan(recentSheetBytes, 60 * 60 * 1000, entry => entry.at, now); // only read for an hour
+  [contentKeyByAddress, sheetFailures, sheetHeldOnce, pictureTries, loggedThreadButtons]
+    .forEach(list => capSize(list, CHAT_MEMORY_LIMIT));
+}
+
 async function downloadImage(context, image) {
   const urls = [fullSizeUrl(image.src), image.src];
   for (const url of urls) {
@@ -950,6 +961,7 @@ async function main() {
         await context.close();
         return;
       }
+      trimChatMemory();
       const reload = Date.now() - lastReload > RELOAD_MS;
       let chatFailed = '';
       for (const tab of tabs) {

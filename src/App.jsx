@@ -3134,7 +3134,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         note = 'city-to-city driving miles calculated by Google Routes';
       } catch (error) {
         try {
-          const zipModule = await import('zipcodes');
+          const zipModule = await import('./lib/zipcodesLite.js');
           miles = estimateRoadMilesFromZips(zipModule.default || zipModule, originZip, destZip);
           note = 'miles estimated from the ZIPs (Google Routes unavailable); check before posting';
         } catch (zipError) {
@@ -3727,7 +3727,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           aria-label={label}
           list={field === 'origCity' || field === 'destCity' ? `${field}-suggestions` : undefined}
           onFocus={() => {
-            if (!locationData) void import('zipcodes').then(module => setLocationData(module.default || module))
+            if (!locationData) void import('./lib/zipcodesLite.js').then(module => setLocationData(module.default || module))
               .catch(error => { console.error('Could not load city suggestions:', error); pushNotice('City suggestions could not load. Enter the city, state and ZIP by hand.'); });
           }}
           value={selectedOrder[field] || ''}
@@ -4479,7 +4479,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       // AMERI only: Paramount's list also has "Origin City" and "Dest" columns (2026-11-25).
       if (importMode === 'ai' && isAmeriCustomer(brokerName) && isCityGridScreenshot(lines.map(line => line.text))) {
         setScreenshotImportProgress('Reading cities and dates...');
-        const zipModule = await import('zipcodes');
+        const zipModule = await import('./lib/zipcodesLite.js');
         const cityGrid = parseCityGridScreenshotText(lines.map(line => line.text), zipModule.default || zipModule, brokerName);
         if (!cityGrid.loads.length) {
           throw new Error(`No rows could be read from this list. Existing loads were not changed.${cityGrid.skippedRows.length ? `\n${cityGrid.skippedRows.slice(0, 10).join('\n')}` : ''}`);
@@ -4759,7 +4759,7 @@ export default function App({ sharing = null, userId = null } = {}) {
 
       if (!isDatImport && !isNtgImport && recognizedLoads.length > 0) {
         try {
-          const zipModule = await import('zipcodes');
+          const zipModule = await import('./lib/zipcodesLite.js');
           correctCitiesFromZip(recognizedLoads, zipModule.default || zipModule);
         } catch (error) {
           console.error('Could not use ZIP data to verify screenshot cities:', error);
@@ -4768,7 +4768,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       const applyDatCityFix = async () => {
         if (!(isDatImport || isChImport) || recognizedLoads.length === 0) return;
         try {
-          const zipModule = await import('zipcodes');
+          const zipModule = await import('./lib/zipcodesLite.js');
           correctDatCities(recognizedLoads, zipModule.default || zipModule);
         } catch (error) {
           console.error('Could not verify DAT cities:', error);
@@ -7252,7 +7252,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     const allowMissingMiles = isChCustomer;
     let zipModule = null;
     try {
-      zipModule = await import('zipcodes');
+      zipModule = await import('./lib/zipcodesLite.js');
     } catch (error) {
       console.error('Could not load offline ZIP location data for the Landstar export:', error);
       say('Could not load the offline ZIP location data needed for the Landstar export.');

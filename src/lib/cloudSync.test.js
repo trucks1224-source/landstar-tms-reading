@@ -12,7 +12,7 @@ ${moduleCode}
 })(module, module.exports);`;
 
 // Loads cloudSync.js against an in-memory browser and app_data table.
-function setup(appData, { maxValueLength = Infinity } = {}) {
+function setup(appData, { maxValueLength = Infinity, tables = {} } = {}) {
   const store = new Map();
   class Storage {
     getItem(key) { return store.has(key) ? store.get(key) : null; }
@@ -42,7 +42,7 @@ function setup(appData, { maxValueLength = Infinity } = {}) {
       select: () => builder,
       eq(col, val) { filters.push(row => row[col] === val); return builder; },
       order: () => builder,
-      range: async () => ({ data: [], error: null }),
+      range: async (from, to) => ({ data: rows.slice(from, to + 1), error: null }),
       async maybeSingle() { return { data: rows.find(row => filters.every(f => f(row))) || null, error: null }; },
       then: resolve => resolve({ data: rows.filter(row => filters.every(f => f(row))), error: null }),
       async upsert(newRows) {
@@ -57,7 +57,7 @@ function setup(appData, { maxValueLength = Infinity } = {}) {
     return builder;
   };
   const supabase = {
-    from: table => query(table === 'app_data' ? appData : []),
+    from: table => query(table === 'app_data' ? appData : (tables[table] || [])),
     channel() {
       const channel = { on(_type, _filter, handler) { handlers.push(handler); return channel; }, subscribe: () => channel };
       return channel;
@@ -83,7 +83,7 @@ function setup(appData, { maxValueLength = Infinity } = {}) {
     vm.runInContext(code, ctx);
     return ctx.module.exports;
   };
-  return { sync: ctx.module.exports, localStorage, events, handlers, appData, reload, timers };
+  return { sync: ctx.module.exports, localStorage, events, handlers, appData, reload, timers, store };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -168,4 +168,48 @@ test('the big load list saves at most once a minute; small items still save righ
   assert.ok(timers.at(-1).ms > 50 * 1000, 'retried when its minute is up');
   await sync.flushCloudSyncNow();
   assert.equal(JSON.parse(appData[0].value).RXO[0].id, '2', 'closing or hiding the tab saves it at once');
+});
+
+
+test('shared customers (SNB) stay out of the browser copy, but the app still reads and edits them', async () => {
+  const snb = 'R X O 2429200 - SNB';
+  const appData = [{ user_id: 'u1', key: ordersKey, value: '{"Para":[{"id":"p1"}]}' }];
+  const tables = {
+    shared_customers: [{ name: snb, owner_id: 'u1', load_order: '["s1","s2"]' }],
+    shared_customer_members: [{ customer_name: snb, user_id: 'ivan' }],
+    shared_loads: [{ customer_name: snb, load_id: 's1', data: '{"id":"s1"}' }, { customer_name: snb, load_id: 's2', data: '{"id":"s2"}' }],
+    shared_lane_rates: []
+  };
+  const { sync, localStorage, store, appData: rows } = setup(appData, { tables });
+  await sync.startCloudSync('u1');
+  assert.deepEqual(JSON.parse(store.get(ordersKey)), { Para: [{ id: 'p1' }] }, 'browser copy has no SNB');
+  const read = JSON.parse(localStorage.getItem(ordersKey));
+  assert.deepEqual(read[snb].map(load => load.id), ['s1', 's2'], 'the app still sees SNB');
+  assert.deepEqual(read.Para, [{ id: 'p1' }]);
+
+  // The app saves the whole list with an SNB edit and a Para edit.
+  localStorage.setItem(ordersKey, JSON.stringify({ Para: [{ id: 'p1' }, { id: 'p2' }], [snb]: [{ id: 's1' }, { id: 's2' }, { id: 's3' }] }));
+  assert.deepEqual(JSON.parse(store.get(ordersKey)), { Para: [{ id: 'p1' }, { id: 'p2' }] });
+  assert.deepEqual(JSON.parse(localStorage.getItem(ordersKey))[snb].map(load => load.id), ['s1', 's2', 's3']);
+
+  // Another TMS tab saves its own copy (also without SNB): this tab takes it and keeps SNB.
+  store.set(ordersKey, '{"Para":[{"id":"p9"}]}');
+  const afterOtherTab = JSON.parse(localStorage.getItem(ordersKey));
+  assert.deepEqual(afterOtherTab.Para, [{ id: 'p9' }]);
+  assert.deepEqual(afterOtherTab[snb].map(load => load.id), ['s1', 's2', 's3']);
+
+  // The personal save never carries SNB, and nothing marks SNB loads for deletion.
+  await sync.flushCloudSyncNow().catch(() => {});
+  assert.ok(!rows[0].value.includes(snb), 'SNB is never saved into the personal list');
+
+  localStorage.removeItem(ordersKey);
+  assert.equal(localStorage.getItem(ordersKey), null);
+});
+
+test('without shared customers the browser copy is the whole list, as before', async () => {
+  const appData = [{ user_id: 'u1', key: ordersKey, value: '{"Para":[{"id":"p1"}]}' }];
+  const { sync, localStorage, store } = setup(appData);
+  await sync.startCloudSync('u1');
+  assert.equal(store.get(ordersKey), '{"Para":[{"id":"p1"}]}');
+  assert.equal(localStorage.getItem(ordersKey), '{"Para":[{"id":"p1"}]}');
 });

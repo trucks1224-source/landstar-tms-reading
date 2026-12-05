@@ -42,27 +42,82 @@ const memoryOverlay = window.__landstarStorageOverlay || (window.__landstarStora
 const isQuotaError = error => Boolean(error) && (error.name === 'QuotaExceededError' || error.name === 'NS_ERROR_DOM_QUOTA_REACHED'
   || error.code === 22 || error.code === 1014 || /quota/i.test(String(error.message || '')));
 
-function safeSetItem(storage, key, value) {
+// Shared customers (Ivan's SNB, 1,600+ loads) stay out of the browser's copy of the load list
+// (Daniel 2026-12-05, browser storage step 3): they come from the shared tables every time the
+// TMS starts, so the browser copy was only taking room. The full list, shared ones included,
+// stays in memory: { full, slim, names } per key, slim being what the browser holds.
+const slimCopies = window.__landstarSlimCopies || (window.__landstarSlimCopies = new Map());
+
+// The list without the shared customers, or the same text when there is nothing to leave out.
+function withoutShared(key, text) {
+  if (key !== 'landstar_customerOrdersMap') return { slim: text, names: [] };
+  const names = Object.keys(shared || {}).filter(name => text.includes(JSON.stringify(name)));
+  if (!names.length) return { slim: text, names: [] };
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { return { slim: text, names: [] }; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { slim: text, names: [] };
+  names.forEach(name => delete parsed[name]);
+  return { slim: JSON.stringify(parsed), names };
+}
+
+// Another tab saved its own (slim) copy: take it, with this tab's shared customers put back.
+function putSharedBack(native, entry) {
   try {
-    nativeSetItem.call(storage, key, value);
-    if (storage === window.localStorage) memoryOverlay.delete(key);
-  } catch (error) {
-    if (storage !== window.localStorage || !isQuotaError(error)) throw error;
-    if (!memoryOverlay.has(key)) console.warn(`Browser storage is full: "${key}" is kept in memory and saved to the cloud only.`);
-    memoryOverlay.set(key, String(value));
+    const parsed = JSON.parse(native);
+    const full = JSON.parse(entry.full);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return entry.full;
+    entry.names.forEach(name => { if (name in full) parsed[name] = full[name]; });
+    return JSON.stringify(parsed);
+  } catch {
+    return entry.full;
   }
 }
 
-if (!Storage.prototype.getItem.__overlay) {
+function safeSetItem(storage, key, value) {
+  if (storage !== window.localStorage) {
+    nativeSetItem.call(storage, key, value);
+    return;
+  }
+  const text = String(value);
+  const { slim, names } = withoutShared(key, text);
+  try {
+    nativeSetItem.call(storage, key, slim);
+    memoryOverlay.delete(key);
+    if (slim === text) slimCopies.delete(key);
+    else slimCopies.set(key, { full: text, slim, names });
+  } catch (error) {
+    if (!isQuotaError(error)) throw error;
+    if (!memoryOverlay.has(key)) console.warn(`Browser storage is full: "${key}" is kept in memory and saved to the cloud only.`);
+    slimCopies.delete(key);
+    memoryOverlay.set(key, text);
+  }
+}
+
+// __slimAware: a hook installed by an older copy of this module (before slim copies) is replaced.
+if (!Storage.prototype.getItem.__slimAware) {
   const getItem = function getItem(key) {
     if (this === window.localStorage && memoryOverlay.has(key)) return memoryOverlay.get(key);
-    return nativeGetItem.call(this, key);
+    const native = nativeGetItem.call(this, key);
+    const slimCopy = this === window.localStorage && window.__landstarSlimCopies?.get(key);
+    if (!slimCopy) return native;
+    if (native === null) {
+      window.__landstarSlimCopies.delete(key);
+      return null;
+    }
+    if (native === slimCopy.slim) return slimCopy.full;
+    const full = putSharedBack(native, slimCopy);
+    window.__landstarSlimCopies.set(key, { ...slimCopy, full, slim: native });
+    return full;
   };
   getItem.__overlay = true;
+  getItem.__slimAware = true;
   getItem.__native = nativeGetItem;
   Storage.prototype.getItem = getItem;
   const removeItem = function removeItem(key) {
-    if (this === window.localStorage) memoryOverlay.delete(key);
+    if (this === window.localStorage) {
+      memoryOverlay.delete(key);
+      window.__landstarSlimCopies?.delete(key);
+    }
     return nativeRemoveItem.call(this, key);
   };
   removeItem.__native = nativeRemoveItem;

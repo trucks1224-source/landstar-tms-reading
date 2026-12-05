@@ -3,3 +3,5 @@ auth.json
 
 # Turns off the lighter bot Chrome on one computer (bot/light-browser.js)
 full-browser.txt
+# Stuck-bot restarts the watchdog wrote down for the alert email (bot/stuck.js)
+stuck-restarts.json

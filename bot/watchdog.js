@@ -25,7 +25,8 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const BOT_DIR = __dirname;
 const HELPER_STATUS_FILE = path.join(BOT_DIR, 'helper-status.json');
-const { removalActive, readRatesStatus, readRefreshStatus } = require('./status-server');
+const { removalActive, readRatesStatus, readRefreshStatus, readRemovalStatus, readHelperStatus } = require('./status-server');
+const { createStuckWatch, isChatBusy, killTree, recordStuckRestart } = require('./stuck');
 const { readBotControl } = require('./local-bot-control');
 const { writeWatchdogHeartbeat, readEmailBotStatus, postingBotFromStatus } = require('./health');
 const { readChatConfig, readChatStatus } = require('./chat-inbox');
@@ -64,7 +65,10 @@ async function postingBotState() {
     if (response.ok) body = await response.json();
   } catch { /* not answering */ }
   const status = postingBotFromStatus(body);
-  return { up: Boolean(status && status.state !== 'off'), heldBy: status?.heldBy || '' };
+  return {
+    up: Boolean(status && status.state !== 'off'), heldBy: status?.heldBy || '',
+    status: status && !status.heldBy ? { ...status, pid: body?.bot?.pid } : null
+  };
 }
 
 function helperRunning() {
@@ -187,6 +191,28 @@ async function check() {
   // Google Chat bot: only once it is turned on in bot/chat-bot-config.json (off until the new laptop).
   if (readChatConfig().enabled) {
     maybeRestart('chatbot', readChatStatus().state !== 'off', () => launch('Start Chat Bot.bat', 'Landstar Google Chat Bot'), 'The Google Chat bot');
+  }
+  await restartStuckBots(posting.status, rates);
+}
+
+// A bot that is running but frozen on one job (bot/stuck.js): end it, and the checks above start
+// it again once it is down. Written down for the alert email (bot/alerts.js).
+const stuckWatch = createStuckWatch();
+async function restartStuckBots(postingStatus, ratesStatus) {
+  const bots = [
+    ['bot', 'The upload bot', postingStatus],
+    ['helper', 'The helper bot', readHelperStatus()],
+    ['removal', 'The removal bot', readRemovalStatus()],
+    ['rates', 'The rate worker', ratesStatus],
+    ['refresh', 'The refresh bot', readRefreshStatus()],
+    ['chatbot', 'The Google Chat bot', readChatConfig().enabled ? readChatStatus() : null, isChatBusy]
+  ];
+  for (const [key, label, status, busy] of bots) {
+    const stuck = stuckWatch(key, status, Date.now(), busy);
+    if (!stuck) continue;
+    log(`${label} has shown "${stuck.message}" for ${stuck.minutes} minutes - it looks stuck. Restarting it.`);
+    recordStuckRestart({ label, message: stuck.message, minutes: stuck.minutes });
+    if (!(await killTree(stuck.pid))) log(`${label} could not be stopped (process ${stuck.pid}); it is tried again later.`);
   }
 }
 

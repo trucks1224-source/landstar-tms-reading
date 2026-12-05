@@ -42,6 +42,7 @@
                   "rxo-counters.js",
                   "stale-exports.js",
                   "status-server.js",
+                  "stuck.js",
                   "team-chat.js",
                   "team-cloud.js",
                   "team-rates.js",

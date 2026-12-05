@@ -3,11 +3,13 @@
 // supervisor, which runs the real posting bot as a child and:
 //   - restarts it when it crashes (Daniel's own bots have bot/watchdog.js for this),
 //   - restarts it when it stops answering (its status address, 47615, silent for 3 minutes),
+//   - restarts it when it is stuck on one job (the same busy status for an hour, bot/stuck.js),
 //   - passes an update restart (exit 75) back to the launcher, which updates and starts again,
 //   - stops when the bot is turned off on purpose (exit 0).
 // Closing the black bot window still turns everything off. Tested in team-watchdog.test.js.
 const { spawn } = require('child_process');
 const path = require('path');
+const { createStuckWatch, killTree } = require('./stuck');
 
 const RESTART_DELAY_MS = 20 * 1000;
 const HUNG_AFTER_MS = 3 * 60 * 1000;
@@ -34,7 +36,10 @@ function supervise(args = process.argv.slice(2), { spawnBot, fetchStatus, exit =
   const startBot = spawnBot || (() => spawn(process.execPath, [path.join(__dirname, 'upload.js'), ...args], {
     cwd: __dirname, stdio: 'inherit', env: { ...process.env, TEAM_SUPERVISED: '1' }
   }));
-  const ping = fetchStatus || (() => fetch('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(10000) }).then(response => response.ok));
+  // The bot's status ({ state, message }), true when it answered without one, false when silent.
+  const ping = fetchStatus || (() => fetch('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(10000) })
+    .then(response => (response.ok ? response.json().catch(() => true) : false)));
+  const stuckWatch = createStuckWatch();
   const crashes = [];
   let child = null;
   let startedAt = 0;
@@ -59,7 +64,16 @@ function supervise(args = process.argv.slice(2), { spawnBot, fetchStatus, exit =
   const timer = setInterval(async () => {
     if (!child || Date.now() - startedAt < START_GRACE_MS) return;
     const answered = await ping().catch(() => false);
-    if (answered) { lastAnswer = Date.now(); return; }
+    if (answered) {
+      lastAnswer = Date.now();
+      const status = typeof answered === 'object' ? answered : null;
+      const stuck = status && child ? stuckWatch('bot', { ...status, pid: child.pid }, Date.now()) : null;
+      if (stuck) {
+        log(`\n[${time()}] The Landstar bot has shown "${stuck.message}" for ${stuck.minutes} minutes - it looks stuck. Restarting it...`);
+        void killTree(child.pid).then(ok => { if (!ok && child) child.kill(); });
+      }
+      return;
+    }
     if (Date.now() - lastAnswer >= HUNG_AFTER_MS && child) {
       log(`\n[${time()}] The Landstar bot stopped answering for 3 minutes. Restarting it...`);
       child.kill();

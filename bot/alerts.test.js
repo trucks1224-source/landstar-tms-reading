@@ -119,3 +119,38 @@ test('a list that has not come in by its usual time is one alert that day', () =
   assert.deepEqual(missingListProblems([...items, { kind: 'rxo', label: 'big list', savedAt: at(28, 9, 0) }], at(28, 9, 50)), [], 'came in today');
   assert.deepEqual(missingListProblems(items, at(28, 18, 30)), [], 'not after 6 PM');
 });
+
+test("a teammate's upload bot down 15 minutes with their TMS open is emailed; a closed TMS is not", () => {
+  const { teamProblems, planAlerts: plan, LASTS_MS: lasts } = require('./alerts');
+  const now = Date.parse('2026-12-05T12:00:00'); // local noon: outside the quiet hours anywhere
+  const ago = minutes => new Date(now - minutes * 60 * 1000).toISOString();
+  const rows = [
+    { user_id: 'ivan', name: 'ivan.lopez', posting_code: 'SNB', bot_state: 'signing-in', bot_message: 'Log in to Landstar in the bot window',
+      last_export_at: ago(12), updated_at: ago(1) },
+    { user_id: 'olga', name: 'olga.castro', posting_code: 'ANP', bot_state: 'signing-in', bot_message: 'Log in to Landstar in the bot window',
+      updated_at: ago(13 * 60) },
+    { user_id: 'jorge', name: 'jorge.farinhas', posting_code: 'ATZ', bot_state: 'logged-in', bot_message: '1 submitted export(s) need Landstar review in C:\\x',
+      updated_at: ago(2) },
+    { user_id: 'ok', name: 'ok', bot_state: 'logged-in', bot_message: 'Watching for exports', updated_at: ago(1) },
+    { user_id: '1ad2f272-4490-4fe8-9c7d-bd692e107f8a', name: 'trucks1224', bot_state: 'off', updated_at: ago(1) }
+  ];
+  const problems = teamProblems(rows, now);
+  assert.deepEqual(problems.map(problem => problem.key), ['team-ivan-bot-signing-in', 'team-jorge-review']);
+  assert.match(problems[0].title, /ivan\.lopez \(SNB\): upload bot is waiting for the Landstar sign-in/);
+  assert.match(problems[0].detail, /last export was at/);
+  // Waits 15 minutes (not the usual 5) before emailing.
+  let { send, state } = plan([problems[0]], {}, now);
+  ({ send, state } = plan([problems[0]], state, now + lasts));
+  assert.equal(send.length, 0);
+  ({ send } = plan([problems[0]], state, now + 15 * 60 * 1000));
+  assert.equal(send.length, 1);
+});
+
+test('a stuck-bot restart is emailed right away, only while recent', () => {
+  const { stuckRestartProblems } = require('./alerts');
+  const event = { label: 'The rate worker', message: 'Rate-checking an export', minutes: 60, at: 1000 };
+  const [problem] = stuckRestartProblems([event], 1000 + 60 * 1000);
+  assert.equal(problem.immediate, true);
+  assert.match(problem.title, /The rate worker was stuck and has been restarted/);
+  assert.deepEqual(stuckRestartProblems([event], 1000 + 20 * 60 * 1000), []);
+});

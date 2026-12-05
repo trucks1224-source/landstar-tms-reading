@@ -6,6 +6,9 @@
 //     uploads failing, Chat bot stuck, uploads to check, a bot down...)
 //   - Google Chat files waiting more than 15 minutes (a question for you, or the TMS tab
 //     is closed so nothing imports)
+//   - a bot the watchdog restarted because it was stuck on one job (bot/stuck.js)
+//   - a teammate's upload bot down or waiting for the Landstar sign-in for 15 minutes while
+//     their TMS is open (team_status table, the Team status panel's data)
 // A problem is emailed once it has lasted 5 minutes, once per problem (again after 4 hours if
 // it is still there), and at most one email every 10 minutes (problems are grouped).
 // Settings: alerts-settings.json { "enabled": true }. Tested in alerts.test.js.
@@ -140,6 +143,62 @@ function chatWaitingProblem(items, now = Date.now()) {
   };
 }
 
+// Bots the watchdog restarted because they were stuck (bot/stuck.js): one email each, right away.
+function stuckRestartProblems(events, now = Date.now()) {
+  return (events || []).filter(event => now - Number(event.at || 0) < 15 * 60 * 1000).map(event => ({
+    key: `stuck-${event.label}-${event.at}`, level: 'warn', immediate: true,
+    title: `${event.label} was stuck and has been restarted`,
+    detail: `It showed "${event.message}" for ${event.minutes} minutes without moving on. The watchdog restarted it; check that it is working again.`
+  }));
+}
+
+// Teammates' bots (team_status, written by each teammate's TMS every 2 minutes). Only while their
+// TMS is open: a closed TMS after hours is normal. Daniel's own bots are in the Today panel already.
+const TMS_OWNER_ID = '1ad2f272-4490-4fe8-9c7d-bd692e107f8a'; // src/lib/teamAdmin.js
+const TEAM_ROW_FRESH_MS = 6 * 60 * 1000; // src/lib/teamStatus.js TEAM_STATUS_STALE_MS
+const TEAM_DOWN_MS = 15 * 60 * 1000;
+const TEAM_BOT_OK = /^(logged-in|uploading|working|starting)$/;
+const clockText = time => new Date(time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+function teamProblems(rows, now = Date.now()) {
+  const problems = [];
+  for (const row of rows || []) {
+    if (!row?.user_id || row.user_id === TMS_OWNER_ID) continue;
+    if (now - (Date.parse(row.updated_at) || 0) > TEAM_ROW_FRESH_MS) continue;
+    const who = `${row.name || 'A teammate'}${row.posting_code ? ` (${row.posting_code})` : ''}`;
+    const lastExport = Date.parse(row.last_export_at) || 0;
+    const exportNote = lastExport ? ` Their last export was at ${clockText(lastExport)}.` : '';
+    if (!TEAM_BOT_OK.test(String(row.bot_state || ''))) {
+      problems.push({
+        key: `team-${row.user_id}-bot-${row.bot_state || 'off'}`, level: 'bad', lastsMs: TEAM_DOWN_MS,
+        title: `${who}: ${row.bot_state === 'signing-in' ? 'upload bot is waiting for the Landstar sign-in' : 'upload bot is not running'}`,
+        detail: `${row.bot_message || 'Upload bot is not running'}. Their TMS is open, so loads they export are not posted until this is fixed.${exportNote}`
+      });
+    } else if (/need Landstar review/i.test(String(row.bot_message || ''))) {
+      problems.push({
+        key: `team-${row.user_id}-review`, level: 'warn', lastsMs: TEAM_DOWN_MS, resendMs: 24 * 60 * 60 * 1000,
+        title: `${who}: exports are waiting for a Landstar review`, detail: row.bot_message
+      });
+    }
+  }
+  return problems;
+}
+
+// team_status rows through Supabase with the server key from .env (read every 2 minutes at most).
+let teamRows = { at: 0, rows: [] };
+async function readTeamRows(fetchImpl = fetch, now = Date.now()) {
+  if (now - teamRows.at < 2 * 60 * 1000) return teamRows.rows;
+  teamRows.at = now;
+  require('./workspace').loadEnv();
+  const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return teamRows.rows = [];
+  const response = await fetchImpl(`${SUPABASE_URL}/rest/v1/team_status?select=*`, {
+    headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}` },
+    signal: AbortSignal.timeout(15000)
+  });
+  teamRows.rows = response.ok ? await response.json() : teamRows.rows;
+  return teamRows.rows;
+}
+
 // Which problems to email now: { send: [problems], state } (pure, for the tests).
 function planAlerts(problems, state = {}, now = Date.now()) {
   const next = { seen: { ...(state.seen || {}) }, sent: { ...(state.sent || {}) }, lastEmailAt: Number(state.lastEmailAt) || 0 };
@@ -150,7 +209,7 @@ function planAlerts(problems, state = {}, now = Date.now()) {
   const due = [];
   for (const problem of problems) {
     if (!next.seen[problem.key]) next.seen[problem.key] = now;
-    if (!problem.immediate && now - next.seen[problem.key] < LASTS_MS) continue;
+    if (!problem.immediate && now - next.seen[problem.key] < (problem.lastsMs ?? LASTS_MS)) continue;
     if (next.sent[problem.key] && now - next.sent[problem.key] < (problem.resendMs || RESEND_MS)) continue;
     due.push(problem);
   }
@@ -204,6 +263,10 @@ async function checkAlerts({ log = console.log, now = Date.now(), fetchImpl = fe
     const unconfirmed = unconfirmedProblem(readJson(UNCONFIRMED_FILE, null), now);
     if (unconfirmed) problems.push(unconfirmed);
     problems.push(...callOfferProblems(readJson(CALL_OFFERS_FILE, null), now));
+    problems.push(...stuckRestartProblems(require('./stuck').readStuckRestarts(), now));
+    try {
+      problems.push(...teamProblems(await readTeamRows(fetchImpl, now), now));
+    } catch (error) { log(`Teammates' bot status could not be read: ${error.message}`); }
     try {
       const doneDir = path.join(__dirname, 'chat-inbox', 'done');
       const items = fs.readdirSync(doneDir).filter(name => name.endsWith('.json'))
@@ -234,4 +297,4 @@ async function checkAlerts({ log = console.log, now = Date.now(), fetchImpl = fe
   }
 }
 
-module.exports = { checkAlerts, planAlerts, buildAlertEmail, chatWaitingProblem, unconfirmedProblem, callOfferProblems, missingListProblems, LASTS_MS, GAP_MS, RESEND_MS };
+module.exports = { checkAlerts, planAlerts, buildAlertEmail, chatWaitingProblem, unconfirmedProblem, callOfferProblems, missingListProblems, stuckRestartProblems, teamProblems, LASTS_MS, GAP_MS, RESEND_MS };

@@ -117,8 +117,13 @@ async function buildRefreshWorkbook(source, revenue, now = Date.now()) {
       return `<c r="${address}"${style ? ` s="${style}"` : ''}><v>${value}</v></c>`;
     });
   };
-  setNumber(rate, revenue);
-  setNumber(carrier, revenue);
+  // The board's revenue is the total; with a flat fuel surcharge on the row (Daniel 2026-12-05) the
+  // Rate is the linehaul, so it gets the total minus that fuel. Carrier Amt is 78% of the total.
+  const fuelColumn = headers.indexOf('fuel surcharge');
+  const fuel = fuelColumn >= 0 ? Number(row[fuelColumn]) || 0 : 0;
+  if (!(revenue - fuel > 0)) throw new Error('The fuel surcharge is more than the board rate. No refresh submitted.');
+  setNumber(rate, Math.round((revenue - fuel) * 100) / 100);
+  setNumber(carrier, require('./carrier-pay').carrierAmountFor(revenue));
   setNumber(pickup, pickupFrom);
   zip.file(sheetPath, xml
     .replace(/<dimension\b[^>]*\/>/, `<dimension ref="A1:${XLSX.utils.encode_col(headers.length - 1)}2"/>`)

@@ -29,11 +29,11 @@ function readMilesRows(buffer) {
   const header = (rows[0] || []).map(normalizeHeader);
   const col = name => header.indexOf(name);
   const c = {
-    customer: col('customer id'), milesColumn: col('bill as miles'),
+    customer: col('customer id'), milesColumn: col('bill as miles'), rate: col('rate'), fuel: col('fuel surcharge'),
     originCity: col('origin city'), originZip: col('origin zipcode'), originState: col('origin state'), originCountry: col('origin country'),
     destCity: col('destination city'), destZip: col('destination zipcode'), destState: col('destination state'), destCountry: col('destination country')
   };
-  if (c.milesColumn < 0 || c.customer < 0 || c.originState < 0 || c.destState < 0) return { rows: [], milesColumn: -1 };
+  if (c.milesColumn < 0 || c.customer < 0 || c.originState < 0 || c.destState < 0) return { rows: [], milesColumn: -1, rateColumn: -1, fuelColumn: -1 };
   const loads = [];
   for (let r = 1; r < rows.length; r += 1) {
     const row = rows[r] || [];
@@ -42,11 +42,13 @@ function readMilesRows(buffer) {
       rowNumber: r + 1,
       customer: text(row[c.customer]),
       miles: Number(row[c.milesColumn]) || 0,
+      rate: c.rate >= 0 ? Number(row[c.rate]) || 0 : 0,
+      fuel: c.fuel >= 0 ? Number(row[c.fuel]) || 0 : 0,
       from: { city: text(row[c.originCity]), state: text(row[c.originState]).toUpperCase(), country: text(row[c.originCountry]).toUpperCase() || 'US', postal: zip5(row[c.originZip]) },
       to: { city: text(row[c.destCity]), state: text(row[c.destState]).toUpperCase(), country: text(row[c.destCountry]).toUpperCase() || 'US', postal: zip5(row[c.destZip]) }
     });
   }
-  return { rows: loads, milesColumn: c.milesColumn };
+  return { rows: loads, milesColumn: c.milesColumn, rateColumn: c.rate, fuelColumn: c.fuel };
 }
 
 const placeKey = place => `${place.city.toUpperCase().replace(/[^A-Z]/g, '')},${place.state},${place.postal}`;
@@ -73,7 +75,7 @@ function saveCache(cache, file = CACHE_FILE) {
 }
 
 // Rewrites only the "Bill as Miles" values, so the official Landstar template stays as it is.
-async function writeMiles(filePath, milesColumn, changes) {
+async function writeMiles(filePath, milesColumn, changes, { rateColumn = -1, fuelColumn = -1 } = {}) {
   const zip = await JSZip.loadAsync(fs.readFileSync(filePath));
   const workbookXml = await zip.file('xl/workbook.xml').async('string');
   const relsXml = await zip.file('xl/_rels/workbook.xml.rels').async('string');
@@ -83,11 +85,24 @@ async function writeMiles(filePath, milesColumn, changes) {
   const sheetPath = `xl/${target[1].replace(/^\/?xl\//, '')}`;
   let xml = await zip.file(sheetPath).async('string');
   let written = 0;
-  for (const { rowNumber, miles } of changes) {
-    const address = XLSX.utils.encode_cell({ r: rowNumber - 1, c: milesColumn });
-    const pattern = new RegExp(`<c r="${address}"([^>]*?)(?:/>|>[\\s\\S]*?</c>)`);
-    if (!pattern.test(xml)) continue; // a cell the template doesn't have: that load keeps its miles
-    xml = xml.replace(pattern, (_, attrs) => `<c r="${address}"${attrs.replace(/\s+t="[^"]*"/, '')}><v>${miles}</v></c>`);
+  const cellPattern = (row, column) => {
+    const address = XLSX.utils.encode_cell({ r: row - 1, c: column });
+    return { address, pattern: new RegExp(`<c r="${address}"([^>]*?)(?:/>|>[\\s\\S]*?</c>)`) };
+  };
+  const setCell = (row, column, value) => {
+    const { address, pattern } = cellPattern(row, column);
+    xml = xml.replace(pattern, (_, attrs) => `<c r="${address}"${attrs.replace(/\s+t="[^"]*"/, '')}><v>${value}</v></c>`);
+  };
+  for (const { rowNumber, miles, rate, fuel } of changes) {
+    if (!cellPattern(rowNumber, milesColumn).pattern.test(xml)) continue; // a cell the template doesn't have: that load keeps its miles
+    // Fuel and linehaul move together (same total), or neither moves.
+    const withFuel = fuel !== undefined && rateColumn >= 0 && fuelColumn >= 0
+      && cellPattern(rowNumber, rateColumn).pattern.test(xml) && cellPattern(rowNumber, fuelColumn).pattern.test(xml);
+    setCell(rowNumber, milesColumn, miles);
+    if (withFuel) {
+      setCell(rowNumber, fuelColumn, fuel);
+      setCell(rowNumber, rateColumn, rate);
+    }
     written += 1;
   }
   if (!written) return 0;
@@ -151,7 +166,7 @@ async function askLandstar(page, questions) {
 // Never throws: on any problem the file goes up with the miles it already has.
 async function fillLandstarMiles(page, filePath, { ask = askLandstar, cacheFile = CACHE_FILE, log = () => {}, now = Date.now } = {}) {
   try {
-    const { rows, milesColumn } = readMilesRows(fs.readFileSync(filePath));
+    const { rows, milesColumn, rateColumn, fuelColumn } = readMilesRows(fs.readFileSync(filePath));
     const usable = rows.filter(row => row.customer && complete(row.from) && complete(row.to));
     if (milesColumn < 0 || !usable.length) return { changed: [] };
     const cache = readCache(cacheFile);
@@ -166,9 +181,19 @@ async function fillLandstarMiles(page, filePath, { ask = askLandstar, cacheFile 
     const changes = usable
       .map(row => ({ row, miles: cache[laneKey(row)]?.miles }))
       .filter(({ row, miles }) => miles > 0 && miles !== row.miles)
-      .map(({ row, miles }) => ({ rowNumber: row.rowNumber, miles, before: row.miles, from: row.from, to: row.to }));
+      .map(({ row, miles }) => {
+        const change = { rowNumber: row.rowNumber, miles, before: row.miles, from: row.from, to: row.to };
+        // A flat fuel surcharge was figured for the old miles: same $/mile on Landstar's miles, and
+        // the linehaul moves the other way so the posted total stays the same (Daniel 2026-12-05).
+        if (row.fuel > 0 && row.miles > 0 && row.rate > 0) {
+          const fuel = Math.round(row.fuel * (miles / row.miles) * 100) / 100;
+          const rate = Math.round((row.rate + row.fuel - fuel) * 100) / 100;
+          if (rate > 0) Object.assign(change, { fuel, rate });
+        }
+        return change;
+      });
     if (!changes.length) return { changed: [] };
-    const written = await writeMiles(filePath, milesColumn, changes);
+    const written = await writeMiles(filePath, milesColumn, changes, { rateColumn, fuelColumn });
     if (written) log(`    Landstar miles (PCMiler) on ${written} load(s): ${changes.slice(0, 3).map(c => `${c.from.city} -> ${c.to.city} ${c.before} -> ${c.miles}`).join('; ')}${changes.length > 3 ? '; ...' : ''}`);
     return { changed: written ? changes : [] };
   } catch (error) {

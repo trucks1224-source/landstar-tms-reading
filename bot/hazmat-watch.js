@@ -119,7 +119,15 @@ async function raisePostingRate(context, loadId, rate, log) {
     await flat.waitFor({ timeout: 30000 });
     // Landstar's rate box reformats typed digits (typing 1945 left "$1760.02", 2026-11-23), so
     // try a few ways to enter the rate and keep the first one the box really shows.
-    const target = Number(rate);
+    // A posting with a flat fuel surcharge (Daniel 2026-12-05: rate = linehaul, fuel separate) keeps
+    // its fuel: the raise is to the total, so the rate box gets the total minus that fuel.
+    let fuel = 0;
+    try {
+      const fuelBox = page.locator('input[formcontrolname="fuelAccessorialFlatRate"]');
+      if (await fuelBox.count()) fuel = moneyValue(await fuelBox.inputValue()) || 0;
+    } catch { fuel = 0; } // no fuel box to read: the posting has no flat fuel
+    const target = Math.round((Number(rate) - fuel) * 100) / 100;
+    if (!(target > 0)) throw new Error(`Load #${loadId}: the fuel ($${fuel}) is more than the new total $${rate}; nothing was saved.`);
     const shows = async () => moneyValue(await flat.inputValue().catch(() => ''));
     const tried = [];
     const ways = [
@@ -127,7 +135,7 @@ async function raisePostingRate(context, loadId, rate, log) {
         await flat.click();
         await flat.press('Control+A');
         await flat.press('Backspace');
-        await flat.pressSequentially(String(rate), { delay: 40 });
+        await flat.pressSequentially(String(target), { delay: 40 });
       }],
       ['cleared then typed with cents', async () => {
         await flat.click({ clickCount: 3 });
@@ -159,15 +167,31 @@ async function raisePostingRate(context, loadId, rate, log) {
       const box = await flat.evaluate(el => [...el.attributes].map(a => `${a.name}="${a.value}"`).join(' ')).catch(() => '');
       const shot = path.join(__dirname, 'logs', `rate-box-${loadId}.png`);
       await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
-      throw new Error(`The rate box for load #${loadId} would not take $${rate} (${tried.join('; ')}); nothing was saved. Box: ${box.slice(0, 400)}. Screenshot: ${shot}`);
+      throw new Error(`The rate box for load #${loadId} would not take $${target}${fuel ? ` (total $${rate} with $${fuel} fuel)` : ''} (${tried.join('; ')}); nothing was saved. Box: ${box.slice(0, 400)}. Screenshot: ${shot}`);
     }
+    // Carrier Amt follows the new total at 78% (bot/carrier-pay.js, Daniel 2026-12-05). A box that
+    // won't take it is left as it was; the raise itself still goes through.
+    const carrierAmount = require('./carrier-pay').carrierAmountFor(rate);
+    try {
+      const carrierBox = page.locator('input[formcontrolname="carrierAmount"]');
+      if (carrierAmount > 0 && await carrierBox.count() && await carrierBox.isEnabled()) {
+        await carrierBox.click({ clickCount: 3 });
+        await carrierBox.press('Delete');
+        for (let i = 0; i < 12; i += 1) await carrierBox.press('Backspace');
+        await carrierBox.pressSequentially(String(carrierAmount), { delay: 40 });
+        await carrierBox.blur();
+        await page.waitForTimeout(300);
+        const shown = moneyValue(await carrierBox.inputValue());
+        if (Math.abs(shown - carrierAmount) >= 0.005 && log) log(`  ! #${loadId}: Carrier Amt box shows $${shown}, not $${carrierAmount}; saving the rate anyway.`);
+      }
+    } catch { /* no Carrier Amt box on this posting */ }
     const save = page.getByRole('button', { name: /^\s*save(?:\s+changes)?\s*$/i });
     await save.click({ timeout: 15000 });
     for (let i = 0; i < 30 && saved === null; i += 1) await page.waitForTimeout(500);
     if (saved !== 204) {
       throw new Error(`Landstar did not confirm saving rate for load #${loadId} (${saved === null ? 'no answer; verify before retrying' : `HTTP ${saved}`}).`);
     }
-    if (sentBody && !numbersIn(sentBody).some(n => Math.abs(n - Number(rate)) < 0.005)) {
+    if (sentBody && !numbersIn(sentBody).some(n => Math.abs(n - target) < 0.005)) {
       throw new Error(`Landstar saved load #${loadId} without the new rate $${rate} (sent: ${JSON.stringify(sentBody).slice(0, 300)}).`);
     }
     return true;

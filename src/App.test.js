@@ -678,7 +678,7 @@ test('schedule picker parts round-trip pickup and delivery ranges', () => {
   assert.equal(empty.to, null);
 });
 
-test('AMERI 18347- ATZ: Colony and York lanes are priced, brokerable, $0 Carrier Amt', () => {
+test('AMERI 18347- ATZ: Colony and York lanes are priced, brokerable, Carrier Amt 78%, no carrier alerts', () => {
   const ameri = 'AMERI 18347- ATZ';
   const colony = { ...load, origCity: 'COLONY', origSt: 'WY', destCity: 'RED BLUFF', destSt: 'CA' };
   assert.equal(policy.getFixedLaneRate(ameri, colony), '4500', 'the Rate column, not the "Got $4,800" note');
@@ -704,12 +704,14 @@ test('AMERI 18347- ATZ: Colony and York lanes are priced, brokerable, $0 Carrier
   assert.equal(policy.isAmeriCustomer('AMERI 18347 - ATZ'), true);
   assert.equal(policy.isAmeriCustomer('AMERI 18347- ATZ P'), false);
   assert.equal(policy.getLandstarBrokerable(ameri, { brokerable: 'false' }), 'Y', 'AMERI: always brokerable');
-  assert.equal(policy.getLandstarCarrierAmount(ameri, 4800), undefined, 'blank Carrier Amt cell (Landstar refused Y with 0)');
-  assert.equal(policy.getLandstarCarrierLoadAlerts(ameri), 'N', 'alerts off: brokerable with no Carrier Amt');
-  assert.equal(policy.getLandstarCarrierLoadAlerts(customers[0]), '', 'other customers unchanged');
+  assert.equal(policy.getLandstarCarrierAmount(ameri, 4800), 3744, 'Carrier Amt 78% of the total (Daniel 2026-12-05)');
+  assert.equal(policy.getLandstarCarrierAmount('R X O 2429200 - VAN', 2500), 1950, 'every account');
+  assert.equal(policy.getLandstarCarrierAmount(ameri, 0), undefined, 'no rate: empty cell');
+  assert.equal(policy.getLandstarCarrierLoadAlerts(ameri), 'N', 'alerts off');
+  assert.equal(policy.getLandstarCarrierLoadAlerts('R X O 2429200 - VAN'), 'N', 'never any carrier alerts (Daniel 2026-12-05)');
   assert.equal(policy.getLandstarBrokerable(customers[0], { brokerable: 'false' }), 'N');
   assert.equal(policy.getLandstarBrokerable(customers[0], { brokerable: 'true' }), 'Y');
-  assert.equal(policy.getLandstarCarrierAmount(customers[0], 4800), 4800);
+  assert.equal(policy.getLandstarCarrierAmount(customers[0], 4800), 3744);
 });
 
 test('Google Chat spreadsheets: the account is remembered by the list name above the file', () => {

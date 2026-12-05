@@ -58,6 +58,7 @@ function readLoads(filePath) {
     equipment: col('equipment 1'), rate: col('rate'), carrierAmt: header.indexOf('carrier amt'),
     attributes: header.indexOf('load attributes'),
     weight: header.indexOf('weight'),
+    fuel: header.indexOf('fuel surcharge'),
   };
   const loads = [];
   for (let r = 1; r < rows.length; r += 1) {
@@ -78,7 +79,10 @@ function readLoads(filePath) {
       pickupDate: excelSerialToDate(row[c.pickupFrom]),
       postingCode: String(row[c.postingCode] || '').trim().toUpperCase(),
       equipment: String(row[c.equipment] || '').trim().toUpperCase(),
-      rate: Number(row[c.rate]) || 0,
+      // Rate is the linehaul and the fuel is its own flat amount (Daniel 2026-12-05); the board
+      // compares totals, so the bot works with the total and writes back total - fuel.
+      fuel: c.fuel >= 0 ? Number(row[c.fuel]) || 0 : 0,
+      rate: Math.round(((Number(row[c.rate]) || 0) + (c.fuel >= 0 ? Number(row[c.fuel]) || 0 : 0)) * 100) / 100,
       weight: c.weight >= 0 ? Number(String(row[c.weight] ?? '').replace(/[^\d.]/g, '')) || 0 : 0,
       hazmat: c.attributes >= 0 && /hazmat/i.test(String(row[c.attributes] || '')),
     });
@@ -113,9 +117,10 @@ async function writeRates(filePath, rateColumn, carrierAmtColumn, changes) {
       return `<c r="${address}"${cleanAttrs}><v>${value}</v></c>`;
     });
   };
-  for (const { rowNumber, newRate } of changes) {
-    setCell(XLSX.utils.encode_cell({ r: rowNumber - 1, c: rateColumn }), newRate);
-    if (carrierAmtColumn >= 0) setCell(XLSX.utils.encode_cell({ r: rowNumber - 1, c: carrierAmtColumn }), newRate);
+  for (const { rowNumber, newRate, fuel = 0 } of changes) {
+    // newRate is the total: the Rate cell gets the linehaul (total - fuel), Carrier Amt 78% of the total.
+    setCell(XLSX.utils.encode_cell({ r: rowNumber - 1, c: rateColumn }), Math.round((newRate - fuel) * 100) / 100);
+    if (carrierAmtColumn >= 0) setCell(XLSX.utils.encode_cell({ r: rowNumber - 1, c: carrierAmtColumn }), require('./carrier-pay').carrierAmountFor(newRate));
   }
   zip.file(sheetPath, xml);
   const out = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
@@ -581,7 +586,8 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 
     warnings.forEach(w => log(`  ! ${w}`));
     if (changes.length && apply) {
-      await writeRates(filePath, rateColumn, carrierAmtColumn, changes);
+      const fuelOf = new Map(loads.map(load => [load.rowNumber, load.fuel]));
+      await writeRates(filePath, rateColumn, carrierAmtColumn, changes.map(change => ({ ...change, fuel: fuelOf.get(change.rowNumber) || 0 })));
       log(`  Updated ${changes.length} rate(s) in ${fileName}`);
     } else if (changes.length) {
       log(`  ${changes.length} rate(s) would change (report only; nothing written)`);
@@ -602,7 +608,7 @@ module.exports = {
   getWorkPage, openBoard, showLoggedIn, searchBoard, boardForLoad, checkFiles, sameCity, abbreviates, OWN_POSTING_CODES, isSameLoadNearby,
   getTrailerGroups, boardPickupDate, OUTBID_BY, isSkipAgencyPosting, removeRowsFromSheetXml, SKIP_IF_POSTED_BY,
   isContractRateFile, POSTS_OVER_ATZ_CUSTOMER_NUMBERS,
-  matchesTopCompetitor, isNolanFile, MATCH_AGENCY_FOR_NOLAN, getChPostingRate
+  matchesTopCompetitor, isNolanFile, MATCH_AGENCY_FOR_NOLAN, getChPostingRate, readLoads, writeRates
 };
 
 // ---------- standalone report ----------

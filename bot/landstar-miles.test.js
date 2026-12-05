@@ -52,7 +52,23 @@ test('when Landstar cannot answer, the file keeps its miles and the upload goes 
   const before = fs.readFileSync(file);
   const failing = await fillLandstarMiles(null, file, { ask: async () => { throw new Error('signed out'); }, cacheFile: path.join(dir, 'a.json'), log: () => {} });
   assert.deepEqual(failing.changed, []);
-  const noAnswer = await fillLandstarMiles(null, file, { ask: async questions => questions.map(() => null), cacheFile: path.join(dir, 'b.json') });
+  const noAnswer = await fillLandstarMiles(null, file, { ask: async (_page, questions) => questions.map(() => null), cacheFile: path.join(dir, 'b.json') });
   assert.deepEqual(noAnswer.changed, []);
   assert.ok(fs.readFileSync(file).equals(before), 'file untouched');
+});
+
+test('new miles: the flat fuel follows the miles and the linehaul moves the other way (same total)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-miles-'));
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([[...header, 'Fuel Surcharge Rate Type', 'Fuel Surcharge'],
+    ['1522166', 'Bartow', '33830', 'FL', 'US', 'Madisonville', '37354', 'TN', 'US', 614, 657.78, 'Flat Rate', 448.22]]), 'Loads');
+  const file = path.join(dir, 'Landstar_Bulk_Para.xlsx');
+  XLSX.writeFile(workbook, file);
+  const result = await fillLandstarMiles(null, file, { ask: async (_page, questions) => questions.map(() => 612), cacheFile: path.join(dir, 'm.json') });
+  const sheet = XLSX.read(fs.readFileSync(file)).Sheets.Loads;
+  assert.equal(sheet.J2.v, 612);
+  assert.equal(sheet.M2.v, 446.76, 'fuel = 448.22 x 612/614');
+  assert.equal(sheet.K2.v, 659.24, 'linehaul up by the same amount');
+  assert.equal(Math.round((sheet.K2.v + sheet.M2.v) * 100) / 100, 1106, 'total unchanged');
+  assert.equal(result.changed[0].fuel, 446.76);
 });

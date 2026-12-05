@@ -7,6 +7,7 @@
                   "board-snapshot.js",
                   "bot-postings.js",
                   "bounded.js",
+                  "carrier-pay.js",
                   "chat-bot.js",
                   "chat-inbox.js",
                   "chat-outbox.js",

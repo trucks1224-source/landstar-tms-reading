@@ -65,7 +65,7 @@ test('raise to the top rate + $25 when someone pays the same or more; otherwise 
   assert.equal(planRaise(mine, []), null);
 });
 
-function editContext(label, status = 204, { shows, sentRate } = {}) {
+function editContext(label, status = 204, { shows, sentRate, fuel } = {}) {
   let onResponse;
   const calls = [];
   let typed = '';
@@ -74,6 +74,10 @@ function editContext(label, status = 204, { shows, sentRate } = {}) {
     async goto() {},
     async waitForURL() {},
     locator(selector) {
+      // The posting's flat fuel box (none unless the test gives one).
+      if (selector === 'input[formcontrolname="fuelAccessorialFlatRate"]') {
+        return { async count() { return fuel ? 1 : 0; }, async inputValue() { return fuel ? `$${fuel}` : ''; } };
+      }
       assert.equal(selector, 'input[formcontrolname="flatRate"]');
       return {
         async waitFor() {},
@@ -118,6 +122,12 @@ for (const label of ['Save', 'Save Changes']) {
     assert.deepEqual(calls, [['rate', '3225'], ['save', label], ['closed']]);
   });
 }
+
+test('a posting with flat fuel keeps its fuel: the rate box gets the new total minus the fuel', async () => {
+  const { context, calls } = editContext('Save', 204, { fuel: 448.22 });
+  assert.equal(await raisePostingRate(context, 123, 1200), true);
+  assert.deepEqual(calls, [['rate', '751.78'], ['save', 'Save'], ['closed']]);
+});
 
 for (const status of [400, 403, 500, null]) {
   test(`rate edit surfaces ${status === null ? 'missing confirmation' : `HTTP ${status}`} and closes its page`, async () => {

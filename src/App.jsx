@@ -1156,15 +1156,17 @@ function getLandstarBrokerable(customer, ord) {
   return ['true', 'y'].includes(String(ord?.brokerable || '').trim().toLowerCase()) ? 'Y' : 'N';
 }
 
-// undefined leaves the spreadsheet cell empty (not 0).
+// Carrier Amt is 78% of the total rate on every account, AMERI included (Daniel 2026-12-05:
+// "carriers get anywhere from 78 to 85%, so always post at 78%"; bot/carrier-pay.js does the
+// same for the bots). Whole dollars; undefined (empty cell) when there is no rate.
 function getLandstarCarrierAmount(customer, rate) {
-  return isAmeriCustomer(customer) ? undefined : rate;
+  return Number(rate) > 0 ? Math.round(Number(rate) * CARRIER_PAY_LOW) : undefined;
 }
 
-// Brokerable with no Carrier Amt posts only with Carrier Load Alerts off (Daniel, Landstar's
-// Edit Posting form, 2026-11-25); a blank cell left a validation error, so AMERI sends N.
-function getLandstarCarrierLoadAlerts(customer) {
-  return isAmeriCustomer(customer) ? 'N' : '';
+// Carrier Load Alerts are off on every load, every account (Daniel 2026-12-05: "There should
+// never be any carrier alerts going out"). AMERI already sent N since 2026-11-25.
+function getLandstarCarrierLoadAlerts() {
+  return 'N';
 }
 
 // ==========================================
@@ -7398,6 +7400,14 @@ export default function App({ sharing = null, userId = null } = {}) {
         return;
       }
 
+      // Fuel goes on the posting as its own flat amount and the Rate is the linehaul, so the total
+      // stays the same (Daniel 2026-12-05: $1,106 = $657.78 linehaul + $448.22 fuel). Fuel = the
+      // origin region's $/mile (My Settings) x the load's miles. Carrier Amt stays the total.
+      const fuelAmount = fuelSurchargeRate > 0 && miles > 0 && rate > 0
+        ? Math.round(fuelSurchargeRate * miles * 100) / 100 : 0;
+      const postsFuel = fuelAmount > 0 && rate - fuelAmount >= 1;
+      const linehaulRate = postsFuel ? Math.round((rate - fuelAmount) * 100) / 100 : rate;
+
       exportEntries.push({ ord, record: {
         "Customer ID(Required)": customerIdVal,
         "Posting Call Back 10 Digits Phone Number": exportPhone,
@@ -7421,7 +7431,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         "Equipment 3": ord.equipment3 || "",
         "Weight(Required)": weight ?? '',
         "Rate Type(Required)": "Flat Rate",
-        "Rate(Required)": rate,
+        "Rate(Required)": linehaulRate,
         "Commodity": getLandstarCommodityValue(commodity),
         "Brokerable": brokerable,
         "Carrier Amt": getLandstarCarrierAmount(selectedBroker, rate),
@@ -7429,9 +7439,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         // The Landstar template has no Team column; team is set through this attribute.
         "Load Attributes": [isHazmatLoad(ord) && 'Hazmat', isTeamLoad(ord) && 'Team Required'].filter(Boolean).join(', '),
         "Comments": getLandstarExportComment(ord),
-        // FSC columns stay blank; the fuel surcharge is already removed from the linehaul rate.
-        "Fuel Surcharge Rate Type": "",
-        "Fuel Surcharge": "",
+        "Fuel Surcharge Rate Type": postsFuel ? 'Flat Rate' : '',
+        "Fuel Surcharge": postsFuel ? fuelAmount : '',
         "Team": isTeamLoad(ord) ? 'true' : 'false'
       } });
     });

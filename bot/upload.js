@@ -753,6 +753,8 @@ async function watchSession(context, isStopping) {
     if (autoUpdate) require('./team-rates').keepTeamRateWorker();
     // Teammates: their own removal bot runs next to this one too (bot/team-removal.js, 2026-12-04).
     if (autoUpdate) require('./team-removal').keepTeamRemovalBot();
+    // Teammates: status and work through the TMS website's server (bot/team-cloud.js), every minute.
+    if (autoUpdate) void require('./team-cloud').syncTeamCloud().catch(() => {});
     if (autoUpdate && !updateWaiting && Date.now() >= updateCheckAt) {
       updateCheckAt = Date.now() + 30 * 60 * 1000;
       updateWaiting = await require('./update').updateAvailable().catch(() => false);

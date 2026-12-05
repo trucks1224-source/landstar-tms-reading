@@ -31,3 +31,18 @@ test('AMERI flatbed lanes from the sheet: Tacoma is flatbed at $2,800; Lovell $1
     'COLONY WY OTTAWA KS 12/17/2026 0600 12/19/2026 0500'], zip, 'americo 18347');
   assert.deepEqual(read.loads.map(load => [load.destCity, load.eCode]), [['TACOMA', 'F'], ['OTTAWA', 'VR']]);
 });
+
+test('a sheet city in one state wins over a misread state: Mount Pleasant is Iowa (1209MOU1, 2026-12-04)', async () => {
+  const { parseCityGridScreenshotText } = await import('./cityGrid.js');
+  const zip = (await import('zipcodes')).default;
+  const head = 'Origin city Origin state Dest city Dest st Early PU dt Early del dt';
+  for (const customer of ['AMERI 18347- ATZ', 'americo 18347']) {
+    for (const state of ['IA', '|A', 'A', 'IN']) {
+      const read = parseCityGridScreenshotText([head, `COLONY WY MOUNT PLEASANT ${state} 12/09/2026 0600 12/11/2026 0500`], zip, customer);
+      assert.equal(`${read.loads[0]?.destCity}, ${read.loads[0]?.destSt}`, 'MOUNT PLEASANT, IA', `${customer} "${state}"`);
+    }
+  }
+  // A clearly printed other state of a city not on the sheet stays as read.
+  const texas = parseCityGridScreenshotText([head, 'COLONY WY PALESTINE TX 12/09/2026 0600 12/11/2026 0500'], zip, 'americo 18347');
+  assert.equal(texas.loads[0].destSt, 'TX');
+});

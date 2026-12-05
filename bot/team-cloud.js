@@ -1,0 +1,88 @@
+// A teammate's bot talks to the TMS website's server (api/team-bot.js), not only to the browser
+// (Daniel 2026-12-04: Jorge's Chrome never let his TMS reach his bot at 127.0.0.1). Every minute:
+//   - no approved key yet: it makes one (bot/team-key.json) and asks to connect; Daniel approves it
+//     in My Settings → Team status;
+//   - approved: it reports its status (posting, removal and rate bots) and picks up work the
+//     teammate's TMS left (removals, Remove all), confirming it on the next report.
+// The same key then works for this bot's updates (bot/update.js). Run by upload.js for teammates.
+const os = require('os');
+const crypto = require('crypto');
+
+const SITE = process.env.TEAM_CLOUD_URL || 'https://landstar-tms-reading-cffe.vercel.app/api/team-bot';
+const EVERY_MS = 60 * 1000;
+let nextAt = 0;
+let running = false;
+let acks = [];
+let lastNote = '';
+
+async function post(body, headers = {}, fetchImpl = fetch) {
+  const response = await fetchImpl(SITE, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000)
+  });
+  const reply = await response.json().catch(() => ({}));
+  return { status: response.status, body: reply };
+}
+
+// This computer's bot status, as the TMS would read it (same computer: no browser in the way).
+async function localStatus(fetchImpl = fetch) {
+  try {
+    const response = await fetchImpl('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(5000) });
+    return response.ok ? await response.json() : { state: 'off', message: 'Upload bot is not running' };
+  } catch {
+    return { state: 'off', message: 'Upload bot is not running' };
+  }
+}
+
+function applyJob(job, log) {
+  if (job.type === 'unpost') {
+    const queued = require('./status-server').enqueue(job.payload.postings || []);
+    log(`  Cloud: ${job.payload.postings.length} load(s) to take off Landstar (queue ${queued}).`);
+  } else if (job.type === 'mass-unpost') {
+    require('./mass-unpost').requestMassUnpost(job.payload.customer);
+    log(`  Cloud: Remove all ${job.payload.customer} requested from the TMS.`);
+  }
+}
+
+// One round (at most every minute). deps for tests: { fetchImpl, keyStore, postingCode, now, log }.
+async function syncTeamCloud({ fetchImpl = fetch, keyStore = require('./update'), postingCode, now = Date.now(), log = console.log } = {}) {
+  if (running || now < nextAt) return '';
+  running = true;
+  nextAt = now + EVERY_MS;
+  try {
+    let key = keyStore.readTeamKey().key;
+    if (!key) {
+      key = crypto.randomBytes(32).toString('base64url');
+      keyStore.saveTeamKey(key);
+    }
+    const code = postingCode ?? (() => { try { return require('./agent-config').readPostingCodes()[0] || ''; } catch { return ''; } })();
+    const computer = os.hostname();
+    const reply = await post({ action: 'report', status: await localStatus(fetchImpl), ack: acks, computer }, { 'X-Team-Key': key }, fetchImpl);
+    if (reply.status === 401) {
+      await post({ action: 'request', key, postingCode: code, computer }, {}, fetchImpl);
+      const note = 'Waiting for Daniel to connect this bot (My Settings → Team status).';
+      if (note !== lastNote) log(`  ${note}`);
+      lastNote = note;
+      return 'waiting';
+    }
+    if (reply.status !== 200) return '';
+    if (lastNote) log('  Connected to the TMS through the cloud.');
+    lastNote = '';
+    // An approved key also works for updates: clear an earlier "refused" mark.
+    const saved = keyStore.readTeamKey();
+    if (saved.rejectedAt) keyStore.saveTeamKey(key);
+    acks = [];
+    for (const job of reply.body.jobs || []) {
+      try { applyJob(job, log); } catch (error) { log(`  ! Cloud job not done: ${error.message}`); }
+      acks.push(job.id);
+    }
+    return 'connected';
+  } catch {
+    return '';
+  } finally {
+    running = false;
+  }
+}
+
+const resetTeamCloud = () => { nextAt = 0; running = false; acks = []; lastNote = ''; };
+
+module.exports = { syncTeamCloud, resetTeamCloud, SITE };

@@ -1,0 +1,40 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+test('asks to connect until approved, then reports and does the work it picks up once', async () => {
+  const { syncTeamCloud, resetTeamCloud } = require('./team-cloud');
+  resetTeamCloud();
+  let saved = {};
+  const keyStore = { readTeamKey: () => saved, saveTeamKey: key => { saved = { key }; } };
+  let approved = false;
+  const sent = [];
+  const fetchImpl = async (url, options = {}) => {
+    if (url.includes('127.0.0.1')) return { ok: true, json: async () => ({ state: 'logged-in', message: 'Watching for exports' }) };
+    const body = JSON.parse(options.body);
+    sent.push(body);
+    if (body.action === 'request') return { status: 200, json: async () => ({ ok: true }) };
+    if (!approved) return { status: 401, json: async () => ({ waiting: true }) };
+    return { status: 200, json: async () => ({ jobs: body.ack.length ? [] : [{ id: 'j1', type: 'mass-unpost', payload: { customer: 'AMERI' } }] }) };
+  };
+  const requested = [];
+  const massUnpost = require('./mass-unpost');
+  const original = massUnpost.requestMassUnpost;
+  massUnpost.requestMassUnpost = customer => requested.push(customer);
+  try {
+    assert.equal(await syncTeamCloud({ fetchImpl, keyStore, postingCode: 'ATZ', now: 1, log: () => {} }), 'waiting');
+    assert.ok(saved.key && saved.key.length >= 40, 'made its own key');
+    const ask = sent.find(item => item.action === 'request');
+    assert.deepEqual([ask.postingCode, ask.key], ['ATZ', saved.key]);
+    assert.equal(await syncTeamCloud({ fetchImpl, keyStore, now: 30 * 1000, log: () => {} }), '', 'once a minute');
+    approved = true;
+    assert.equal(await syncTeamCloud({ fetchImpl, keyStore, now: 61 * 1000, log: () => {} }), 'connected');
+    assert.deepEqual(requested, ['AMERI']);
+    assert.equal(sent.filter(item => item.action === 'report').pop().status.state, 'logged-in', 'reports its local status');
+    await syncTeamCloud({ fetchImpl, keyStore, now: 122 * 1000, log: () => {} });
+    assert.deepEqual(sent.filter(item => item.action === 'report').pop().ack, ['j1'], 'confirms the job');
+    assert.deepEqual(requested, ['AMERI'], 'never done twice');
+  } finally {
+    massUnpost.requestMassUnpost = original;
+    resetTeamCloud();
+  }
+});

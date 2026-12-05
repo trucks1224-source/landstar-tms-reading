@@ -1,0 +1,77 @@
+// Teammates' bots through the cloud (Daniel 2026-12-04, option A: Jorge's Chrome never lets the TMS
+// website reach his bot at 127.0.0.1, so his TMS showed the bots off, his bot never got its update
+// key, and Remove all could not reach it). Instead the bot talks to the website's server:
+//   1. A bot with no approved key makes its own key and asks to connect (with its posting code).
+//      Daniel approves it in My Settings → Team status (TeamStatusPanel): the key's hash joins
+//      teamBotKeys for that teammate. Nobody types or passes keys around.
+//   2. Every minute the bot reports its status (team_data 'teamBotReports'); the teammate's TMS
+//      shows it when it cannot reach the bot itself.
+//   3. The teammate's TMS leaves work for the bot (team_data 'teamBotJobs': removals, Remove all);
+//      the bot picks it up with its report and confirms it next time.
+// Pure helpers here; api/team-bot.js does the reading and writing. Tested in teamBotCloud.test.js.
+import { hashKey } from './teamBotKeys.js';
+
+export const TEAM_BOT_REQUESTS = 'teamBotRequests';
+export const TEAM_BOT_REPORTS = 'teamBotReports';
+export const TEAM_BOT_JOBS = 'teamBotJobs';
+export const REQUEST_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+export const REPORT_FRESH_MS = 5 * 60 * 1000;
+export const MAX_REQUESTS = 20;
+export const MAX_JOBS = 200;
+export const JOB_TYPES = ['unpost', 'mass-unpost'];
+export const KEY_FORMAT = /^[\w-]{20,100}$/;
+
+const clean = (value, max) => String(value ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
+
+// A bot asks to connect. -> the requests with this one added (newest MAX_REQUESTS, last 7 days).
+export function addRequest(requests, { key, postingCode, computer }, now = Date.now()) {
+  if (!KEY_FORMAT.test(String(key || ''))) throw new Error('Not a bot key.');
+  const kept = Object.entries(requests || {}).filter(([, item]) => now - Number(item?.at || 0) < REQUEST_KEEP_MS);
+  const next = Object.fromEntries(kept);
+  next[hashKey(key)] = { postingCode: clean(postingCode, 10).toUpperCase(), computer: clean(computer, 60), at: now };
+  return Object.fromEntries(Object.entries(next).sort((a, b) => b[1].at - a[1].at).slice(0, MAX_REQUESTS));
+}
+
+// The bot's report: state and message as the bot shows them.
+export function makeReport(status, now = Date.now(), computer = '') {
+  return {
+    state: clean(status?.state || 'off', 30),
+    message: clean(status?.message || '', 160),
+    removal: clean(status?.removal?.state || '', 30),
+    rates: clean(status?.rates?.state || '', 30),
+    computer: clean(computer, 60),
+    at: now
+  };
+}
+
+export const isFreshReport = (report, now = Date.now()) => Boolean(report?.at) && now - Number(report.at) < REPORT_FRESH_MS;
+
+// The bot's waiting work, after removing what it confirmed. -> { jobs (left), give (to send now) }
+export function takeJobs(jobs, userId, acked = []) {
+  const done = new Set((acked || []).map(String));
+  const mine = (jobs?.[userId] || []).filter(job => !done.has(String(job.id)));
+  return { jobs: { ...(jobs || {}), [userId]: mine }, give: mine };
+}
+
+// The teammate's TMS leaves a job. -> jobs with it added (newest MAX_JOBS per teammate).
+export function addJob(jobs, userId, { type, payload }, id, now = Date.now()) {
+  if (!JOB_TYPES.includes(type)) throw new Error('Unknown job.');
+  if (type === 'unpost' && !Array.isArray(payload?.postings)) throw new Error('No postings.');
+  if (type === 'mass-unpost' && !['AMERI', 'RXO'].includes(String(payload?.customer || '').toUpperCase())) throw new Error('Unknown customer.');
+  if (JSON.stringify(payload || {}).length > 500000) throw new Error('Too big.');
+  const mine = [...(jobs?.[userId] || []), { id, type, payload, at: now }].slice(-MAX_JOBS);
+  return { ...(jobs || {}), [userId]: mine };
+}
+
+// Daniel approves a bot for a teammate: its key hash joins that teammate's keys (newest 3).
+export function approveRequest(keys, requests, hash, userId, email, now = new Date().toISOString()) {
+  if (!requests?.[hash]) throw new Error('That request is gone.');
+  const entry = keys?.[userId] || { email, revoked: false, keys: [] };
+  const nextKeys = {
+    ...(keys || {}),
+    [userId]: { ...entry, email: email || entry.email, revoked: false, keys: [...(entry.keys || []).filter(item => item.hash !== hash), { hash, at: now }].slice(-3) }
+  };
+  const nextRequests = { ...requests };
+  delete nextRequests[hash];
+  return { keys: nextKeys, requests: nextRequests };
+}

@@ -271,7 +271,8 @@ import {
   getCarrierMc,
   readAssignQueue,
   sendAssignQueueToBot,
-  sendUnpostQueueToBot
+  sendUnpostQueueToBot,
+  setUnpostCloudSender
 } from './app/botQueues.jsx';
 import {
   getLoadCardRoute,
@@ -791,6 +792,44 @@ function saveRoadMiles(laneKey, miles) {
 
 // The website's DAT and road-miles lookups need the TMS sign-in (security review 2026-11-30: they
 // were open to anyone and run on Daniel's DAT and Google accounts).
+// A teammate's bot seen through the cloud (api/team-bot.js; Daniel 2026-12-04: Jorge's Chrome never
+// lets the website reach his bot at 127.0.0.1). Only on the website; asked at most every 30 seconds.
+// -> { state, message } from the bot's own report of the last 5 minutes, or null.
+const cloudBotCache = { at: 0, value: null };
+async function readCloudBotStatus() {
+  if (typeof window === 'undefined' || ['127.0.0.1', 'localhost'].includes(window.location?.hostname)) return null;
+  if (Date.now() - cloudBotCache.at < 30 * 1000) return cloudBotCache.value;
+  cloudBotCache.at = Date.now();
+  try {
+    const response = await fetch('/api/team-bot', {
+      method: 'POST', headers: await signedInJsonHeaders(), body: JSON.stringify({ action: 'mine' }), signal: AbortSignal.timeout(8000)
+    });
+    const reply = await response.json().catch(() => ({}));
+    cloudBotCache.value = response.ok && reply.fresh && reply.report
+      ? { state: reply.report.state, message: `${reply.report.message || 'Running'} (seen through the cloud)` }
+      : null;
+  } catch {
+    cloudBotCache.value = null;
+  }
+  return cloudBotCache.value;
+}
+// Leaves work for a teammate's bot in the cloud when the website cannot reach it (removals, Remove
+// all). -> true when the server took it.
+async function sendJobThroughCloud(type, payload) {
+  if (typeof window === 'undefined' || ['127.0.0.1', 'localhost'].includes(window.location?.hostname)) return false;
+  try {
+    const response = await fetch('/api/team-bot', {
+      method: 'POST', headers: await signedInJsonHeaders(), body: JSON.stringify({ action: 'job', type, payload }), signal: AbortSignal.timeout(15000)
+    });
+    return response.ok && Boolean((await response.json().catch(() => ({})))?.ok);
+  } catch {
+    return false;
+  }
+}
+
+// Removals the website cannot hand to this computer's bot go through the cloud (botQueues.jsx).
+setUnpostCloudSender(queue => sendJobThroughCloud('unpost', { postings: queue }));
+
 async function signedInJsonHeaders() {
   let token = '';
   try { token = (await supabase?.auth?.getSession?.())?.data?.session?.access_token || ''; } catch { token = ''; }
@@ -2256,7 +2295,9 @@ export function BotStatusLight() {
           window.dispatchEvent(new CustomEvent('landstar-refresh-issue', { detail: issue }));
         });
       } catch {
-        if (!cancelled) setStatus(offStatus());
+        // Not reachable here: a teammate's bot may still report through the cloud.
+        const cloud = showOnly ? await readCloudBotStatus() : null;
+        if (!cancelled) setStatus(cloud && botStatusStyles[cloud.state] ? cloud : offStatus());
       } finally {
         clearTimeout(timer);
       }
@@ -6891,10 +6932,14 @@ export default function App({ sharing = null, userId = null } = {}) {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ customer: 'AMERI' }), signal: AbortSignal.timeout(5000)
       });
       started = Boolean((await response.json().catch(() => ({})))?.ok);
-    } catch { /* bot not running */ }
+    } catch { /* bot not reachable from this page */ }
+    // Not reachable from the website (Jorge's Chrome): through the cloud; the bot picks it up within a minute.
+    const throughCloud = !started && await sendJobThroughCloud('mass-unpost', { customer: 'AMERI' });
     pushNotice(started
       ? `🧹 Removing every AMERI posting under your code from Landstar. The Landstar bot does it in a few minutes; the loads stay here.`
-      : `🧹 The Landstar bot is not running, so nothing came off yet. Start it (Start Landstar Bot), then press Remove all again.`, 'warn');
+      : throughCloud
+        ? `🧹 Remove all sent to your Landstar bot through the cloud: it starts within a minute and takes every AMERI posting under your code off Landstar. The loads stay here.`
+        : `🧹 The Landstar bot is not running, so nothing came off yet. Start it (Start Landstar Bot), then press Remove all again.`, 'warn');
   };
 
   const handleMassUnpostRxo = async () => {
@@ -8043,7 +8088,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     const report = async () => {
       try {
-        const bot = await readLocal(BOT_STATUS_URL);
+        // The bot on this computer, or (when the website cannot reach it) its report through the cloud.
+        const bot = await readLocal(BOT_STATUS_URL) || await readCloudBotStatus();
         const chat = (await readLocal('http://127.0.0.1:47615/chat-config'))?.bot || null;
         const email = (await supabase.auth.getSession())?.data?.session?.user?.email || '';
         if (cancelled) return;

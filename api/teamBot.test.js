@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { processTeamBotRequest } from './team-bot.js';
+import { approveRequest, isFreshReport } from './_lib/teamBotCloud.js';
+import { hashKey } from './_lib/teamBotKeys.js';
+
+// In-memory team_data and sign-in, like the Supabase client the endpoint uses.
+function fakeClient(users = {}) {
+  const rows = {};
+  const client = {
+    rows,
+    auth: { getUser: async token => (users[token] ? { data: { user: users[token] } } : { error: new Error('bad token') }) },
+    from: () => ({
+      select: () => ({ eq: (_col, key) => ({ maybeSingle: async () => ({ data: key in rows ? { value: rows[key] } : null }) }) }),
+      upsert: async row => { rows[row.key] = row.value; return {}; }
+    })
+  };
+  return client;
+}
+
+test('a bot asks to connect, Daniel approves it, then it reports and picks up jobs', async () => {
+  const client = fakeClient({ 'jorge-token': { id: 'jorge', email: 'jorge@example.com' } });
+  const call = (body, extra = {}) => processTeamBotRequest({ method: 'POST', body, ...extra }, { getClient: () => client, now: 1000, newId: () => 'job-1' });
+  const key = 'k'.repeat(43);
+
+  // Not approved yet: report is refused, the bot asks to connect.
+  let reply = await call({ action: 'report', status: { state: 'logged-in' } }, { teamKey: key });
+  assert.equal(reply.status, 401);
+  reply = await call({ action: 'request', key, postingCode: 'atz', computer: 'JORGE-PC' });
+  assert.equal(reply.status, 200);
+  const requests = JSON.parse(client.rows.teamBotRequests);
+  assert.deepEqual(requests[hashKey(key)], { postingCode: 'ATZ', computer: 'JORGE-PC', at: 1000 });
+  assert.equal((await call({ action: 'report', status: {} }, { teamKey: key })).body.waiting, true);
+
+  // Daniel approves it for Jorge (TeamStatusPanel writes these two values).
+  const approved = approveRequest({}, requests, hashKey(key), 'jorge', 'jorge@example.com');
+  client.rows.teamBotKeys = JSON.stringify(approved.keys);
+  client.rows.teamBotRequests = JSON.stringify(approved.requests);
+
+  // Jorge's TMS leaves Remove all; the bot reports and gets it; next report confirms it.
+  reply = await call({ action: 'job', type: 'mass-unpost', payload: { customer: 'AMERI' } }, { authorization: 'Bearer jorge-token' });
+  assert.deepEqual(reply.body, { ok: true, id: 'job-1' });
+  reply = await call({ action: 'report', status: { state: 'logged-in', message: 'Watching for exports' }, computer: 'JORGE-PC' }, { teamKey: key });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body.jobs.map(job => [job.type, job.payload.customer]), [['mass-unpost', 'AMERI']]);
+  reply = await call({ action: 'report', status: { state: 'logged-in' }, ack: ['job-1'] }, { teamKey: key });
+  assert.deepEqual(reply.body.jobs, []);
+
+  // Jorge's TMS reads its bot's report.
+  reply = await call({ action: 'mine' }, { authorization: 'Bearer jorge-token' });
+  assert.equal(reply.body.report.state, 'logged-in');
+  assert.equal(reply.body.fresh, true);
+  assert.equal(isFreshReport(reply.body.report, 1000 + 6 * 60 * 1000), false, 'older than 5 minutes: not fresh');
+});
+
+test('refuses strangers: no sign-in, bad key, unknown jobs', async () => {
+  const client = fakeClient({});
+  const call = (body, extra = {}) => processTeamBotRequest({ method: 'POST', body, ...extra }, { getClient: () => client });
+  assert.equal((await call({ action: 'mine' })).status, 401);
+  assert.equal((await call({ action: 'job', type: 'unpost', payload: { postings: [] } }, { authorization: 'Bearer nope' })).status, 401);
+  await assert.rejects(() => call({ action: 'request', key: 'short' }), /Not a bot key/);
+  assert.equal((await processTeamBotRequest({ method: 'GET' }, { getClient: () => client })).status, 405);
+});

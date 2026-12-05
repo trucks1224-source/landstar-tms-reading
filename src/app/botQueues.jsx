@@ -135,12 +135,23 @@ async function sendAssignQueueToBot() {
   }
 }
 
+// When the website cannot reach this computer's bot (Daniel 2026-12-04: Jorge's Chrome blocks
+// 127.0.0.1), the queue goes to the bot through the cloud instead (App.jsx sets this; api/team-bot.js).
+let unpostCloudSender = null;
+function setUnpostCloudSender(send) { unpostCloudSender = typeof send === 'function' ? send : null; }
+
 // Hands the queue to the bot; returns how many it accepted (0 if the bot is off).
 async function sendUnpostQueueToBot() {
   const queue = readUnpostQueue();
   if (!queue.length) return 0;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
+  const markSent = () => {
+    const sent = new Set(queue.map(item => `${item.customer}|${item.loadId}`));
+    writeUnpostQueue(readUnpostQueue().filter(item => !sent.has(`${item.customer}|${item.loadId}`)));
+    return queue.length;
+  };
+  let direct = false;
   try {
     const response = await fetch(BOT_UNPOST_URL, {
       method: 'POST',
@@ -148,18 +159,19 @@ async function sendUnpostQueueToBot() {
       body: JSON.stringify({ postings: queue }),
       signal: controller.signal
     });
-    if (!response.ok) return 0;
-    const sent = new Set(queue.map(item => `${item.customer}|${item.loadId}`));
-    writeUnpostQueue(readUnpostQueue().filter(item => !sent.has(`${item.customer}|${item.loadId}`)));
-    return queue.length;
+    direct = response.ok;
   } catch {
-    return 0;
+    direct = false;
   } finally {
     clearTimeout(timer);
   }
+  if (direct) return markSent();
+  if (unpostCloudSender && await unpostCloudSender(queue).catch(() => false)) return markSent();
+  return 0;
 }
 
 export {
+  setUnpostCloudSender,
   excelSerialToBoardTime,
   postingZip,
   buildLandstarPosting,

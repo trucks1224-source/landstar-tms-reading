@@ -41,7 +41,10 @@ function readCityGridDates(text) {
 function parseCityGridScreenshotText(lineTexts, zipData, customer) {
   const letters = value => String(value || '').toUpperCase().replace(/[^A-Z]/g, '');
   const known = [];
-  fixedLaneRates.filter(lane => lane.customer && normalizeCustomerName(lane.customer) === normalizeCustomerName(customer))
+  // Every AMERI 18347 account uses the AMERI sheet's places (Jorge's "americo 18347" got none before
+  // 2026-12-04, so its cities were matched against all of the US).
+  fixedLaneRates.filter(lane => lane.customer && (normalizeCustomerName(lane.customer) === normalizeCustomerName(customer)
+    || (isAmeriCustomer(customer) && isAmeriCustomer(lane.customer))))
     .forEach(lane => {
       known.push({ city: lane.origCity, state: lane.origSt });
       known.push({ city: lane.destCity, state: lane.destSt });
@@ -147,10 +150,22 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
       destWords = words.slice(1);
       if (destWords.length > 1 && isStateToken(destWords[destWords.length - 1])) destStateRaw = destWords.pop();
     }
-    const destination = destWords.length
+    let destination = destWords.length
       ? matchCity(destWords.join(' '), destStateRaw ? stateCandidates(destStateRaw) : allStates)
         || (destStateRaw ? matchCity(destWords.join(' '), allStates) : null)
       : null;
+    // A city the rate sheet has in exactly one state wins over a misread state (Daniel 2026-12-04:
+    // 1209MOU1 went out as Mount Pleasant, AR: "IA" read as "|A"). Only a state read clearly as
+    // that other state keeps it.
+    if (destination) {
+      const readCode = letters(destStateRaw);
+      const sameCity = known.filter(place => letters(place.city) === letters(destination.city));
+      const sheetStates = [...new Set(sameCity.map(place => place.state))];
+      const readClearly = stateCodes.has(readCode) && readCode === destination.state;
+      if (!readClearly && sheetStates.length === 1 && sheetStates[0] !== destination.state) {
+        destination = { ...destination, state: sheetStates[0] };
+      }
+    }
     if (!origin || !destination) {
       skippedRows.push(`${text} (${!origin ? 'origin' : 'destination'} city not readable)`);
       return;

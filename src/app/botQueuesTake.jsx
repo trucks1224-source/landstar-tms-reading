@@ -32,7 +32,9 @@ function takeNewRateRaises(raises) {
 }
 
 // ---------- Landstar's (PCMiler) miles the bot put on exports (bot/landstar-miles.js) ----------
-const landstarMilesSeenKey = 'landstar_landstarMilesSeenAt';
+// "v2" (2026-12-05): the first entries were marked seen before posted ZIPs could be matched;
+// a new key reads the bot's list once more.
+const landstarMilesSeenKey = 'landstar_landstarMilesSeenAt_v2';
 
 function takeNewLandstarMiles(entries) {
   if (!Array.isArray(entries) || !entries.length) return [];

@@ -678,7 +678,7 @@ test('schedule picker parts round-trip pickup and delivery ranges', () => {
   assert.equal(empty.to, null);
 });
 
-test('AMERI 18347- ATZ: Colony and York lanes are priced, brokerable, Carrier Amt 78%, no carrier alerts', () => {
+test('AMERI 18347- ATZ: Colony and York lanes are priced, brokerable, blank Carrier Amt, no carrier alerts', () => {
   const ameri = 'AMERI 18347- ATZ';
   const colony = { ...load, origCity: 'COLONY', origSt: 'WY', destCity: 'RED BLUFF', destSt: 'CA' };
   assert.equal(policy.getFixedLaneRate(ameri, colony), '4500', 'the Rate column, not the "Got $4,800" note');
@@ -704,14 +704,14 @@ test('AMERI 18347- ATZ: Colony and York lanes are priced, brokerable, Carrier Am
   assert.equal(policy.isAmeriCustomer('AMERI 18347 - ATZ'), true);
   assert.equal(policy.isAmeriCustomer('AMERI 18347- ATZ P'), false);
   assert.equal(policy.getLandstarBrokerable(ameri, { brokerable: 'false' }), 'Y', 'AMERI: always brokerable');
-  assert.equal(policy.getLandstarCarrierAmount(ameri, 4800), 3744, 'Carrier Amt 78% of the total (Daniel 2026-12-05)');
-  assert.equal(policy.getLandstarCarrierAmount('R X O 2429200 - VAN', 2500), 1950, 'every account');
+  assert.equal(policy.getLandstarCarrierAmount(ameri, 4800), undefined, 'AMERI: blank Carrier Amt, so no rate on DAT');
+  assert.equal(policy.getLandstarCarrierAmount('R X O 2429200 - VAN', 2500), undefined, 'every customer: blank (Daniel 2026-12-05)');
   assert.equal(policy.getLandstarCarrierAmount(ameri, 0), undefined, 'no rate: empty cell');
   assert.equal(policy.getLandstarCarrierLoadAlerts(ameri), 'N', 'alerts off');
   assert.equal(policy.getLandstarCarrierLoadAlerts('R X O 2429200 - VAN'), 'N', 'never any carrier alerts (Daniel 2026-12-05)');
   assert.equal(policy.getLandstarBrokerable(customers[0], { brokerable: 'false' }), 'N');
   assert.equal(policy.getLandstarBrokerable(customers[0], { brokerable: 'true' }), 'Y');
-  assert.equal(policy.getLandstarCarrierAmount(customers[0], 4800), 3744);
+  assert.equal(policy.getLandstarCarrierAmount(customers[0], 4800), undefined);
 });
 
 test('Google Chat spreadsheets: the account is remembered by the list name above the file', () => {

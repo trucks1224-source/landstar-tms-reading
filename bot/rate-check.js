@@ -118,9 +118,9 @@ async function writeRates(filePath, rateColumn, carrierAmtColumn, changes) {
     });
   };
   for (const { rowNumber, newRate, fuel = 0 } of changes) {
-    // newRate is the total: the Rate cell gets the linehaul (total - fuel), Carrier Amt 78% of the total.
+    // newRate is the total: the Rate cell gets the linehaul (total - fuel).
     setCell(XLSX.utils.encode_cell({ r: rowNumber - 1, c: rateColumn }), Math.round((newRate - fuel) * 100) / 100);
-    if (carrierAmtColumn >= 0) setCell(XLSX.utils.encode_cell({ r: rowNumber - 1, c: carrierAmtColumn }), require('./carrier-pay').carrierAmountFor(newRate));
+    // Carrier Amt is never written: it stays blank for every customer (Daniel 2026-12-05).
   }
   zip.file(sheetPath, xml);
   const out = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });

@@ -1156,11 +1156,11 @@ function getLandstarBrokerable(customer, ord) {
   return ['true', 'y'].includes(String(ord?.brokerable || '').trim().toLowerCase()) ? 'Y' : 'N';
 }
 
-// Carrier Amt is 78% of the total rate on every account, AMERI included (Daniel 2026-12-05:
-// "carriers get anywhere from 78 to 85%, so always post at 78%"; bot/carrier-pay.js does the
-// same for the bots). Whole dollars; undefined (empty cell) when there is no rate.
-function getLandstarCarrierAmount(customer, rate) {
-  return Number(rate) > 0 ? Math.round(Number(rate) * CARRIER_PAY_LOW) : undefined;
+// Carrier Amt is left blank for every customer (Daniel 2026-12-05): a Carrier Amt is what DAT
+// shows as the rate (AMERI load #192938061 showed $3,120 on DAT). undefined = empty cell.
+// Brokerable with no Carrier Amt needs Carrier Load Alerts N, which every load sends.
+function getLandstarCarrierAmount() {
+  return undefined;
 }
 
 // Carrier Load Alerts are off on every load, every account (Daniel 2026-12-05: "There should
@@ -5169,9 +5169,20 @@ export default function App({ sharing = null, userId = null } = {}) {
       });
       if (!byLane.size) return;
       byLane.forEach((miles, key) => saveRoadMiles(key, miles));
+      // The bot reports the ZIPs the export posted (Colony, WY went out as Aladdin 82710), which the
+      // load keeps in landstarPosting; the load's own lane key matches loads typed with ZIPs.
+      const milesFor = load => {
+        const posted = load?.landstarPosting;
+        const postedKey = posted?.originZip && posted?.destZip
+          ? getRoadMilesLaneKey({ origZip: posted.originZip, destZip: posted.destZip }) : '';
+        return (postedKey && byLane.get(postedKey)) || byLane.get(getRoadMilesLaneKey(load));
+      };
       const withLandstarMiles = load => {
-        const miles = byLane.get(getRoadMilesLaneKey(load));
-        if (!miles || String(load.miles) === miles) return load;
+        const miles = milesFor(load);
+        if (!miles) return load;
+        // Remember it under the load's own lane too (a load typed with no ZIP), for the next import.
+        saveRoadMiles(getRoadMilesLaneKey(load), miles);
+        if (String(load.miles) === miles) return load;
         const note = 'miles from Landstar (PCMiler)';
         const comment = String(load.planningComment || '').replace(/driving miles calculated by Google Routes/g, note);
         return { ...load, miles, planningComment: comment.includes(note) ? comment : (comment ? `${comment}; ${note}` : note) };

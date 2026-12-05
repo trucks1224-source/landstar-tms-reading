@@ -169,22 +169,6 @@ async function raisePostingRate(context, loadId, rate, log) {
       await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
       throw new Error(`The rate box for load #${loadId} would not take $${target}${fuel ? ` (total $${rate} with $${fuel} fuel)` : ''} (${tried.join('; ')}); nothing was saved. Box: ${box.slice(0, 400)}. Screenshot: ${shot}`);
     }
-    // Carrier Amt follows the new total at 78% (bot/carrier-pay.js, Daniel 2026-12-05). A box that
-    // won't take it is left as it was; the raise itself still goes through.
-    const carrierAmount = require('./carrier-pay').carrierAmountFor(rate);
-    try {
-      const carrierBox = page.locator('input[formcontrolname="carrierAmount"]');
-      if (carrierAmount > 0 && await carrierBox.count() && await carrierBox.isEnabled()) {
-        await carrierBox.click({ clickCount: 3 });
-        await carrierBox.press('Delete');
-        for (let i = 0; i < 12; i += 1) await carrierBox.press('Backspace');
-        await carrierBox.pressSequentially(String(carrierAmount), { delay: 40 });
-        await carrierBox.blur();
-        await page.waitForTimeout(300);
-        const shown = moneyValue(await carrierBox.inputValue());
-        if (Math.abs(shown - carrierAmount) >= 0.005 && log) log(`  ! #${loadId}: Carrier Amt box shows $${shown}, not $${carrierAmount}; saving the rate anyway.`);
-      }
-    } catch { /* no Carrier Amt box on this posting */ }
     const save = page.getByRole('button', { name: /^\s*save(?:\s+changes)?\s*$/i });
     await save.click({ timeout: 15000 });
     for (let i = 0; i < 30 && saved === null; i += 1) await page.waitForTimeout(500);

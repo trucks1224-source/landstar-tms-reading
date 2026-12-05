@@ -61,7 +61,7 @@ test('refresh copies only the exact archived load, preserves template sheets and
   assert.equal(rows.length, 2, 'no unrelated load is reposted');
   assert.equal(rows[1][0], '30349');
   assert.equal(rows[1][8], 3250);
-  assert.equal(rows[1][9], 2535, 'Carrier Amt 78% of the board rate');
+  assert.equal(rows[1][9], undefined, 'Carrier Amt emptied (blank for every customer)');
   assert.equal(rows[1][10], 'Keep original details');
   assert.ok(Math.abs(rows[1][2] - (serial(20, 8) + 15 / 1440)) < 0.000001);
   assert.equal(XLSX.utils.sheet_to_json(result.Sheets.Comments, { header: 1 })[0][0], 'Keep this sheet');

@@ -62,8 +62,8 @@ test('CH rate check writes both spreadsheet amounts and keeps future BIN instead
     assert.deepEqual(result.changes, [{ rowNumber: 2, newRate: 2010 }, { rowNumber: 3, newRate: 2010 }]);
     const sheet = XLSX.readFile(file).Sheets.Loads;
     assert.deepEqual(XLSX.utils.sheet_to_json(sheet, { header: 1 }).slice(1).map(row => row.slice(9)), [
-      // Carrier Amt is 78% of the rate on raised rows (Daniel 2026-12-05).
-      [2010, 1568], [2010, 1568], [2770, 2770], [0, 0]
+      // The rate check never writes Carrier Amt (blank for every customer, Daniel 2026-12-05).
+      [2010, 2770], [2010, 0], [2770, 2770], [0, 0]
     ]);
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });

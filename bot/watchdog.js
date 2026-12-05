@@ -26,7 +26,7 @@ const ROOT = path.resolve(__dirname, '..');
 const BOT_DIR = __dirname;
 const HELPER_STATUS_FILE = path.join(BOT_DIR, 'helper-status.json');
 const { removalActive, readRatesStatus, readRefreshStatus, readRemovalStatus, readHelperStatus } = require('./status-server');
-const { createStuckWatch, isChatBusy, killTree, recordStuckRestart } = require('./stuck');
+const { createStuckWatch, isBusy, isChatBusy, killTree, recordStuckRestart } = require('./stuck');
 const { readBotControl } = require('./local-bot-control');
 const { writeWatchdogHeartbeat, readEmailBotStatus, postingBotFromStatus } = require('./health');
 const { readChatConfig, readChatStatus } = require('./chat-inbox');
@@ -193,6 +193,8 @@ async function check() {
     maybeRestart('chatbot', readChatStatus().state !== 'off', () => launch('Start Chat Bot.bat', 'Landstar Google Chat Bot'), 'The Google Chat bot');
   }
   await restartStuckBots(posting.status, rates);
+  // GitHub has newer code: install it by itself when nothing here would be lost (bot/self-update.js).
+  void require('./self-update').checkForUpdate({ log, busy: posting.status?.state === 'uploading' || isBusy(posting.status) }).catch(() => {});
 }
 
 // A bot that is running but frozen on one job (bot/stuck.js): end it, and the checks above start

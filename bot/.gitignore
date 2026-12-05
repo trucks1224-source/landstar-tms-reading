@@ -5,3 +5,5 @@ auth.json
 full-browser.txt
 # Stuck-bot restarts the watchdog wrote down for the alert email (bot/stuck.js)
 stuck-restarts.json
+# Turns off automatic updates on this computer (bot/self-update.js)
+no-auto-update.txt

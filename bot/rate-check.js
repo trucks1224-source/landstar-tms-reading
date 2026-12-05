@@ -516,16 +516,18 @@ async function checkFiles(page, files, { apply, log = console.log }) {
         warnings.push(`row ${load.rowNumber}: skipped (${lane}) - only US loads with a known ZIP and pickup date are checked`);
         continue;
       }
+      // AMERI posts its contract rate whatever the board shows: no board search for it
+      // (Daniel 2026-12-05: faster exports; the search result was never used).
+      if (isContractRateFile(fileName)) {
+        log(`  row ${load.rowNumber}: ${lane}  $${load.rate}  (AMERI: contract rate, posted even if ATZ has it)`);
+        continue;
+      }
       const boardLoads = await boardForLoad(page, load, log);
       if (boardLoads.length >= MAX_ROWS) {
         warnings.push(`${load.originState}->${load.destState} ${load.pickupDate}: board returned the ${MAX_ROWS}-row maximum; some postings may be missed`);
       }
 
       // A load ATZ already has posted on the board is never posted again by you.
-      if (isContractRateFile(fileName)) {
-        log(`  row ${load.rowNumber}: ${lane}  $${load.rate}  (AMERI: contract rate, posted even if ATZ has it)`);
-        continue;
-      }
       const atzPosting = boardLoads.find(b => isSkipAgencyPosting(b, load));
       if (atzPosting) {
         skips.push(load.rowNumber);

@@ -6,7 +6,8 @@
 // while it posts them; the result window comes only when it is finished. On 11/23 the bot took
 // "no window yet" as done, moved to the next file and reloaded Bulk Postings, and Landstar left
 // 224 good loads (9 files) as unposted drafts - the "226 Errors" on Bulk Postings.
-const RESULT_TIMEOUT_MS = 3 * 60 * 1000;
+// 4 minutes: the minute the bot used to spend waiting for the page to go quiet is kept here (2026-12-05).
+const RESULT_TIMEOUT_MS = 4 * 60 * 1000;
 
 async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOUT_MS } = {}) {
   let result;

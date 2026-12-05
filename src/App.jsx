@@ -836,10 +836,21 @@ async function signedInJsonHeaders() {
   return { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
 }
 
+// The same lane asked for twice at once (a big import) waits for the first answer instead of
+// asking Google again (Daniel 2026-12-05: faster imports).
+const roadMilesInFlight = new Map();
 async function getGoogleRoadMiles(order) {
   const laneKey = getRoadMilesLaneKey(order);
   const savedMiles = laneKey ? readRoadMilesCache()[laneKey] : undefined;
   if (Number(savedMiles) > 0) return String(savedMiles);
+  if (!laneKey) return fetchGoogleRoadMiles(order, laneKey);
+  if (!roadMilesInFlight.has(laneKey)) {
+    roadMilesInFlight.set(laneKey, fetchGoogleRoadMiles(order, laneKey).finally(() => roadMilesInFlight.delete(laneKey)));
+  }
+  return roadMilesInFlight.get(laneKey);
+}
+
+async function fetchGoogleRoadMiles(order, laneKey) {
   const response = await fetch('/api/road-miles', {
     method: 'POST',
     headers: await signedInJsonHeaders(),
@@ -866,14 +877,16 @@ async function getGoogleRoadMiles(order) {
 // the miles printed on the import, for every customer. Lookups run a few at a time
 // so big imports do not wait on one request after another.
 const importLookupConcurrency = 5;
+// Google Routes takes more at once than DAT does (Daniel 2026-12-05: faster imports).
+const roadMilesConcurrency = 8;
 
 async function applyGoogleRoadMiles(loads, onProgress, sourceLabel) {
   const eligible = loads.filter(load => load.origCity && load.origSt && load.destCity && load.destSt);
   let mileageError = '';
   let done = 0;
   let failed = false;
-  for (let start = 0; start < eligible.length; start += importLookupConcurrency) {
-    const batch = eligible.slice(start, start + importLookupConcurrency);
+  for (let start = 0; start < eligible.length; start += roadMilesConcurrency) {
+    const batch = eligible.slice(start, start + roadMilesConcurrency);
     // eslint-disable-next-line no-await-in-loop
     await Promise.all(batch.map(async load => {
       if (failed) return;
@@ -950,15 +963,26 @@ async function applyDatRatesForImport(loads, selectedBroker, laneRates, setLaneR
   const targets = loads.filter(load => !(isCh593772Customer(selectedBroker) && load.rateSource === 'customer-bin')
     && load.rateSource !== 'customer-list'
     && !(Number(load.rateInput) > 0) && shouldFetch(load));
-  for (let start = 0; start < targets.length; start += importLookupConcurrency) {
-    const batch = targets.slice(start, start + importLookupConcurrency);
+  // Big lists repeat lanes (Daniel 2026-12-05: faster imports): one DAT lookup per lane and
+  // equipment, shared by every load on it, instead of one per load.
+  const lanes = new Map();
+  targets.forEach((load, index) => {
+    const key = `${createLaneRateKey(selectedBroker, load) || `#${index}`}|${load.origZip || ''}|${load.destZip || ''}`;
+    if (!lanes.has(key)) lanes.set(key, []);
+    lanes.get(key).push(load);
+  });
+  const groups = [...lanes.values()];
+  for (let start = 0; start < groups.length; start += importLookupConcurrency) {
+    const batch = groups.slice(start, start + importLookupConcurrency);
     // eslint-disable-next-line no-await-in-loop
-    await Promise.all(batch.map(async load => {
-      const datRateInfo = await fetchDatRateForImport(load, selectedBroker, laneRates);
+    await Promise.all(batch.map(async group => {
+      const datRateInfo = await fetchDatRateForImport(group[0], selectedBroker, laneRates);
       if (datRateInfo.rateInput) {
-        load.rateInput = datRateInfo.rateInput;
-        load.rateSource = datRateInfo.rateSource;
-        setLaneRates(prev => rememberLaneRate(prev, selectedBroker, load, load.rateInput, load.rateSource));
+        group.forEach(load => {
+          load.rateInput = datRateInfo.rateInput;
+          load.rateSource = datRateInfo.rateSource;
+        });
+        setLaneRates(prev => rememberLaneRate(prev, selectedBroker, group[0], datRateInfo.rateInput, datRateInfo.rateSource));
       } else if (!rateError && datRateInfo.error) {
         rateError = datRateInfo.error;
       }

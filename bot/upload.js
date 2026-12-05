@@ -259,14 +259,17 @@ function alreadyUploaded() {
 async function waitForUploadToFinish(page) {
   // Landstar processes one file at a time. Wait for the upload to process and
   // the modal (and its close animation) to fully clear before the next file.
-  await page.waitForLoadState('networkidle', { timeout: 60000 }).catch(() => {});
+  // Landstar's result window is the sign the file is done, so the bot waits for it directly
+  // (Daniel 2026-12-05: faster exports). It no longer first waits for the page to go quiet
+  // (up to 60 seconds) or sits 4 seconds after it; the overlay check below still waits as
+  // long as the window takes to close.
 
   // Wait for Landstar's result window: moving on or reloading before it shows leaves the
   // file's loads as unposted drafts. Success stays open until Done is clicked; a partial
   // result is closed here and its error drafts are filed by the draft check.
   const outcome = await closeSuccessfulUploadConfirmation(page);
   if (outcome.state === 'partial') await closeLeftoverDialogs(page);
-  await page.waitForTimeout(4000);
+  await page.waitForTimeout(1000);
 
   // Confirm the upload button is clickable again (no overlay intercepting).
   const btn = uploadSpreadsheetButton(page);

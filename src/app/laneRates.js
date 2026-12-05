@@ -189,7 +189,19 @@ function getSavedLaneRate(laneRates, customer, order) {
   if (!key) return '';
   if (laneRates[key]) return laneRates[key];
   // Older saved keys include ZIPs. Keep that history usable without rewriting it.
-  for (const [savedKey, rate] of Object.entries(laneRates).reverse()) {
+  return legacyLaneRateIndex(laneRates).get(key) || '';
+}
+
+// Older keys (with ZIPs) by their current key, built once per saved-rates list (Daniel 2026-12-05:
+// re-reading all 8,315 saved rates for every load froze a 1,294-load import for 12 seconds).
+// The newest saved rate for a lane wins, as before.
+const legacyIndexCache = new WeakMap();
+function legacyLaneRateIndex(laneRates) {
+  let index = legacyIndexCache.get(laneRates);
+  if (index) return index;
+  index = new Map();
+  for (const [savedKey, rate] of Object.entries(laneRates)) {
+    if (!rate) continue;
     let parts;
     try {
       parts = JSON.parse(savedKey);
@@ -201,9 +213,11 @@ function getSavedLaneRate(laneRates, customer, order) {
     const legacyOrder = {
       origCity: parts[1], origSt: parts[2], destCity: parts[4], destSt: parts[5], eCode: parts[7]
     };
-    if (createLaneRateKey(parts[0], legacyOrder) === key && rate) return rate;
+    const current = createLaneRateKey(parts[0], legacyOrder);
+    if (current) index.set(current, rate);
   }
-  return '';
+  legacyIndexCache.set(laneRates, index);
+  return index;
 }
 
 export {

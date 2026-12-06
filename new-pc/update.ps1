@@ -58,6 +58,14 @@ if ($botFiles.Count) {
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match $botScripts } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
+# The email bot also loads TMS library files (src/lib, api/_lib: settlements, emails). 2026-12-06:
+# a settlement change reached the TMS but not the email bot, which kept the old one until restarted.
+$emailBotFiles = @($changed | Where-Object { ($_ -like 'src/lib/*' -or $_ -like 'api/_lib/*') -and $_ -notlike '*.test.js' })
+if ($emailBotFiles.Count -and -not $botFiles.Count) {
+  Say 'TMS library changed: restarting the email bot (the watchdog starts it again in about a minute).' 'Yellow'
+  Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'email-bot\.js' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
 if ($serverFiles.Count) {
   Say 'TMS changed: restarting the TMS server (it prepares the new version, about a minute).' 'Yellow'
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'vite' } |

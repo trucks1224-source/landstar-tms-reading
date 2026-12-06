@@ -35,6 +35,7 @@ const OUTBID_BY = 25;
 // as competition (the load's own posting code is always skipped too).
 // This computer's own posting code(s), from bot/agent-config.json (Daniel: ANQ).
 const OWN_POSTING_CODES = require('./agent-config').readPostingCodes();
+const { isTeamCode } = require('./team-codes');
 const MAX_ROWS = 500;
 
 // ---------- spreadsheet ----------
@@ -542,8 +543,10 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 
       const myGroup = trailerGroup(load.equipment);
       const ownCodes = new Set([...OWN_POSTING_CODES, load.postingCode]);
+      // A teammate's posting (bot/team-codes.js) is not competition: never raise to beat it.
       const competitors = boardLoads.filter(b =>
         !ownCodes.has(String(b.Agency || '').trim().toUpperCase()) &&
+        !isTeamCode(b.Agency) &&
         boardPickupDate(b) === load.pickupDate &&
         b.OriginState === load.originState && b.DestinationState === load.destState &&
         (((sameCity(b.OriginCity, load.originCity) || (b.OriginZipCode && b.OriginZipCode === load.originZip)) &&

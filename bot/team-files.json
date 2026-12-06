@@ -47,6 +47,7 @@
                   "stuck.js",
                   "team-chat.js",
                   "team-cloud.js",
+                  "team-codes.js",
                   "team-rates.js",
                   "team-removal.js",
                   "team-watchdog.js",

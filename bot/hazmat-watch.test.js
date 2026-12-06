@@ -187,6 +187,15 @@ test('the same load re-posted from towns within 25 miles still counts (HUC Perry
   }
 });
 
+test("a teammate's posting is never competition (Olga ANP beat Daniel ANQ on Para #2293656, 2026-12-06)", () => {
+  const ours = posting(1, { Agency: 'ANQ', OriginCity: 'BARTOW', OriginState: 'FL', OriginZipCode: '33830',
+    DestinationCity: 'HIALEAH', DestinationState: 'FL', DestinationZipCode: '33014', TotalRevenue: 897 });
+  for (const agency of ['ANP', 'SNB', 'ATZ', 'QNX', 'ATK', 'AAQ']) {
+    assert.deepEqual(findCompetitors(ours, [{ ...ours, LoadId: 2, Agency: agency, TotalRevenue: 922 }], trailerGroup), [], `${agency} is a teammate`);
+  }
+  assert.equal(findCompetitors(ours, [{ ...ours, LoadId: 3, Agency: 'HUC', TotalRevenue: 922 }], trailerGroup).length, 1, 'other agencies still count');
+});
+
 test('a saved raise is reported to the TMS with the posting details it matches loads by', () => {
   const { rateRaiseReport } = require('./hazmat-watch');
   const mine = posting(190228717, {

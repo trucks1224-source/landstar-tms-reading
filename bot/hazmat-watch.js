@@ -14,6 +14,7 @@ const { listPostings } = require('./dedupe');
 const {
   openBoard, searchBoard, sameCity, getTrailerGroups, boardPickupDate, OWN_POSTING_CODES, OUTBID_BY, isSameLoadNearby
 } = require('./rate-check');
+const { TEAM_POSTING_CODES } = require('./team-codes');
 const { setStatus, reportRateRaise } = require('./status-server');
 
 // What the TMS needs to find the load and show the raise: the same posting details the TMS
@@ -58,8 +59,9 @@ function selectRateWatchPostings(postings, eligible, other, hazmatEligible = new
 }
 
 // Other agencies' postings that compete with `mine` (same lane, pickup date and trailer group).
+// A teammate's posting (bot/team-codes.js) is never competition: the team never outbids itself.
 function findCompetitors(mine, boardLoads, trailerGroup, ownCodes = OWN_POSTING_CODES) {
-  const own = new Set(ownCodes.map(clean));
+  const own = new Set([...ownCodes, ...TEAM_POSTING_CODES].map(clean));
   const myGroups = new Set((mine.TrailerTypes || []).map(t => trailerGroup(t)));
   const sameZipOrCity = (zip, city, myZip, myCity) =>
     (clean(zip) && clean(zip) === clean(myZip)) || sameCity(city, myCity) || clean(city) === clean(myCity);

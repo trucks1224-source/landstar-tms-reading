@@ -182,6 +182,35 @@ test("Ivan's settlement: only SNB lines, his 5%, unpaid SNB trips", () => {
   assert.match(lastOfMonth.html, /\$212\.97/);
 });
 
+test('adjustment lines under the totals go whole to that code: + adds, - takes off (Daniel 2026-12-06)', async () => {
+  const { rulesFor } = await import('./settlement.js');
+  const settlement = parseSettlementText([
+    'DATE: 12/05/26',
+    'SNB $21,810.00 $14,625.39 = $ 877.52',
+    'SNB 2887406 12/03/26 - Updtd FB From Agency 12.02      12.02+',
+    'SNB 5129285 11/30/26 - Updtd FB From Agency 6.19       6.19+',
+    'SNB 5130001 12/01/26 - Chargeback From Agency 25.00    25.00-',
+    'ANQ 4532973 12/02/26 - Updtd FB From Agency 3.50       3.50+'
+  ].join('\n'));
+  assert.equal(settlement.totals.SNB.commission, 877.52, 'the total line is still read');
+  assert.equal(settlement.paid.length, 0, 'adjustments are not paid loads');
+  assert.deepEqual(settlement.adjustments.map(line => [line.code, line.freightBill, line.amount]),
+    [['SNB', '2887406', 12.02], ['SNB', '5129285', 6.19], ['SNB', '5130001', -25], ['ANQ', '4532973', 3.5]]);
+  assert.equal(settlement.adjustments[0].text, 'Updtd FB From Agency 12.02');
+  const email = buildIvanSettlement(settlement);
+  assert.equal(email.adjustments, -6.79, '12.02 + 6.19 - 25.00');
+  assert.equal(email.net, Math.round((email.yours - 6.79) * 100) / 100);
+  assert.match(email.text, /Adjustment SNB 2887406 \(Updtd FB From Agency 12\.02\): \+\$12\.02/);
+  assert.match(email.text, /Adjustment SNB 5130001 \(Chargeback From Agency 25\.00\): -\$25\.00/);
+  assert.doesNotMatch(email.text, /4532973/, "Daniel's ANQ adjustment is not on Ivan's statement");
+  // Daniel's pay: his ANQ adjustment, none of SNB's.
+  const daniel = settlementPay(settlement);
+  assert.deepEqual(daniel.parts.find(part => part.label === 'ANQ adjustments'), { code: 'ANQ', label: 'ANQ adjustments', amount: 3.5 });
+  assert.equal(daniel.parts.some(part => /SNB adjustments/.test(part.label)), false);
+  // Ivan's own view: his adjustments, the charge included.
+  assert.equal(settlementPay(settlement, rulesFor(null, 'SNB')).parts.find(part => part.label === 'SNB adjustments').amount, -6.79);
+});
+
 test("a sub-agent teammate's own pay: commission - Daniel's 1% - DAT once a month (Ivan's statement)", async () => {
   const { rulesFor, settlementPay } = await import('./settlement.js');
   const rules = rulesFor(null, 'SNB');

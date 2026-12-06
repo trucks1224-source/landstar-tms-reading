@@ -35,6 +35,11 @@ const PAID = /^([A-Z]{3})\s+(\d{6,8})\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+([\d,]
 // dropped most weeks' totals before (2026-11-28).
 const TOTAL = /^([A-Z]{3})\s+\$\s*([\d,]+\.\d{1,2})\s+\$\s*([\d,]+\.\d{1,2})\s*=\s*\$\s*([\d,]+\.\d{1,2})/;
 const UNBILLED = /^(T\d{4,})\s+([A-Z]{3})\s+(\d{6,8})\s+(\d{1,2})-(\d{1,2})-(\d{2,4})\s+\d+\s+(.+?)\s+(\d{5,8})\s+(\S+)(?:\s+(\S+))?(?:\s+(\S+))?\s*$/;
+// Adjustments under the totals (Daniel 2026-12-06: "these positive charges should go to SNB;
+// sometimes it's gonna be negative charges"):
+//   "SNB 2887406 12/03/26 - Updtd FB From Agency 12.02      12.02+"
+// The amount at the end goes, whole, to that code's agent: + adds to their pay, - takes off.
+const ADJUSTMENT = /^([A-Z]{3})\s+(\d{6,8})\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+-\s*(.*?)\s+(-)?\$?\s*([\d,]+\.\d{2})\s*([+-])?$/;
 const isoDay = (month, day, year) => `${fullYear(year)}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
 // The settlement text -> { date, paid, totals, unbilled }.
@@ -42,6 +47,7 @@ export function parseSettlementText(text, { date = '' } = {}) {
   const paid = [];
   const totals = {};
   const unbilled = [];
+  const adjustments = [];
   let settlementDate = date;
   for (const raw of String(text || '').split(/\n/)) {
     const line = raw.replace(/\s+/g, ' ').trim();
@@ -58,6 +64,15 @@ export function parseSettlementText(text, { date = '' } = {}) {
       totals[match[1]] = { gross: num(match[2]), commissionRevenue: num(match[3]), commission: num(match[4]) };
       continue;
     }
+    match = line.match(ADJUSTMENT);
+    if (match) {
+      const negative = match[7] === '-' || match[9] === '-';
+      adjustments.push({
+        code: match[1], freightBill: match[2], date: isoDay(match[3], match[4], match[5]),
+        text: match[6].trim(), amount: (negative ? -1 : 1) * num(match[8])
+      });
+      continue;
+    }
     match = line.match(UNBILLED);
     if (match) {
       const tir = [match[10], match[11]].filter(Boolean);
@@ -68,7 +83,13 @@ export function parseSettlementText(text, { date = '' } = {}) {
       });
     }
   }
-  return { date: settlementDate, paid, totals, unbilled };
+  return { date: settlementDate, paid, totals, unbilled, adjustments };
+}
+
+// A code's adjustments on one settlement and their sum (negative = charges taken off).
+export function adjustmentsFor(settlement, code) {
+  const lines = (settlement?.adjustments || []).filter(line => line.code === String(code || '').toUpperCase());
+  return { lines, total: Math.round(lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0) * 100) / 100 };
 }
 
 // Daniel's pay from one settlement: { own, onePercent, total }.
@@ -107,6 +128,11 @@ export function settlementPay(settlement, rules = DANIEL_RULES) {
       code, label: `${Number(percent)}% of ${code}`, amount: round((totals[code]?.commissionRevenue || 0) * (Number(percent) || 0) / 100)
     }))
   ].filter(part => part.amount > 0);
+  // Adjustments go whole to the code's agent (+ or -): Daniel's for ANQ/QNX, Ivan's for SNB.
+  for (const code of rules.own || []) {
+    const { total } = adjustmentsFor(settlement, code);
+    if (total) parts.push({ code, label: `${code} adjustments`, amount: total });
+  }
   // A sub-agent's own view (rulesFor cuts): Daniel's share and the monthly DAT fee come off.
   for (const [code, percent] of Object.entries(rules.cuts || {})) {
     if (!totals[code]) continue;
@@ -341,7 +367,10 @@ export function buildIvanSettlement(settlement, { code = 'SNB', note = '', unpai
   const yours = agentShare(total);
   const date = settlement?.date || '';
   const dat = datFeeFor(code, date);
-  const net = Math.round((yours - dat.amount) * 100) / 100;
+  // Adjustment lines for this code (+ added, - taken off), whole to the agent.
+  const adjust = adjustmentsFor(settlement, code);
+  const net = Math.round((yours - dat.amount + adjust.total) * 100) / 100;
+  const signed = amount => `${amount < 0 ? '-' : '+'}${money(Math.abs(amount))}`;
   const subject = `${code} Settlement Statement · ${longDay(date)}`;
   const cleanNote = String(note || '').trim();
   // From Daniel (Daniel 2026-11-28: never say it comes from Jorge).
@@ -352,7 +381,9 @@ export function buildIvanSettlement(settlement, { code = 'SNB', note = '', unpai
     `${code} SETTLEMENT STATEMENT · ${longDay(date)}`, 'Broski Transportation & Logistics', '',
     'Hi Ivan,', '', cleanNote || intro, '',
     `Gross revenue: ${money(total.gross)}`, `Commission revenue: ${money(total.commissionRevenue)}`, `Your 5%: ${money(yours)}`,
-    ...(dat.amount ? [`DAT subscription (${dat.month}): -${money(dat.amount)}`] : []), `NET PAY: ${money(net)}`, '',
+    ...(dat.amount ? [`DAT subscription (${dat.month}): -${money(dat.amount)}`] : []),
+    ...adjust.lines.map(line => `Adjustment ${code} ${line.freightBill} (${line.text}): ${signed(line.amount)}`),
+    `NET PAY: ${money(net)}`, '',
     `PAID THIS WEEK (${paid.length})`,
     ...(paid.length ? paid.map(line => `  ${code} ${line.freightBill} · ${shortDay(line.date)} · gross ${money(line.gross)} · commission revenue ${money(line.commissionRevenue)}`) : ['  None this week.']),
     ''
@@ -412,6 +443,7 @@ export function buildIvanSettlement(settlement, { code = 'SNB', note = '', unpai
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:${C.card};border:1px solid ${C.line};border-radius:12px;">
         <tr><td style="padding:11px 14px;font:14px ${C.font};color:${C.text};border-bottom:1px solid ${C.line};">Your 5% of ${money(total.commissionRevenue)} commission revenue</td><td style="padding:11px 14px;font:600 14px ${C.font};color:${C.text};border-bottom:1px solid ${C.line};text-align:right;white-space:nowrap;">${money(yours)}</td></tr>
         ${dat.amount ? `<tr><td style="padding:11px 14px;font:14px ${C.font};color:${C.text};border-bottom:1px solid ${C.line};">DAT subscription · ${escapeHtml(dat.month)}</td><td style="padding:11px 14px;font:600 14px ${C.font};color:${C.amber};border-bottom:1px solid ${C.line};text-align:right;white-space:nowrap;">−${money(dat.amount)}</td></tr>` : ''}
+        ${adjust.lines.map(line => `<tr><td style="padding:11px 14px;font:14px ${C.font};color:${C.text};border-bottom:1px solid ${C.line};">Adjustment · ${code} ${escapeHtml(line.freightBill)} · ${escapeHtml(line.text)}</td><td style="padding:11px 14px;font:600 14px ${C.font};color:${line.amount < 0 ? C.amber : C.green};border-bottom:1px solid ${C.line};text-align:right;white-space:nowrap;">${line.amount < 0 ? '−' : '+'}${money(Math.abs(line.amount))}</td></tr>`).join('')}
         <tr><td style="padding:13px 14px;font:700 13px ${C.font};letter-spacing:1.5px;text-transform:uppercase;color:${C.green};">Net pay</td><td style="padding:13px 14px;font:800 18px ${C.font};color:${C.green};text-align:right;white-space:nowrap;">${money(net)}</td></tr>
       </table>
     </td></tr>
@@ -425,7 +457,7 @@ export function buildIvanSettlement(settlement, { code = 'SNB', note = '', unpai
 </td></tr></table>
 </body></html>`;
 
-  return { to: IVAN_EMAIL, subject, text: lines.join('\n'), html, yours, datFee: dat.amount, net, paidCount: paid.length };
+  return { to: IVAN_EMAIL, subject, text: lines.join('\n'), html, yours, datFee: dat.amount, adjustments: adjust.total, net, paidCount: paid.length };
 }
 
 // 💵 A teammate's own part of Daniel's settlements (Daniel 2026-11-29: teammates see the same totals,
@@ -442,7 +474,8 @@ export function agentPart(settlement, code) {
     date: settlement?.date,
     totals: totals[code] ? { [code]: totals[code] } : {},
     paid: (settlement?.paid || []).filter(line => line.code === code),
-    unbilled: (settlement?.unbilled || []).filter(line => line.code === code)
+    unbilled: (settlement?.unbilled || []).filter(line => line.code === code),
+    adjustments: (settlement?.adjustments || []).filter(line => line.code === code)
   };
 }
 // { code, settlements (newest 6), weeks: [{ date, totals }] } or null when the code is in none of them.

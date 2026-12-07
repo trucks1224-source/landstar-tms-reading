@@ -936,6 +936,10 @@ async function applyGoogleRoadMiles(loads, onProgress, sourceLabel) {
   return { mileageError };
 }
 
+// AMERI rates come only from the rate sheet or by hand (Daniel 2026-12-07): a DAT rate on an AMERI
+// load (one fetched before the 12/04 $0 rule) is never used.
+const isAmeriDatRate = load => ['dat-api', 'dat-screenshot'].includes(load?.rateSource);
+
 // ==========================================
 // DAT RATECAST API AUTO-FETCH HELPER
 // ==========================================
@@ -7205,7 +7209,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     // AMERI (Daniel 2026-12-04): a lane not on the rate sheet stays at $0 and only goes out when you
     // check it and export it by hand. With nothing checked, $0 AMERI loads are left out.
     const ameriAccount = isAmeriCustomer(selectedBroker);
-    const ameriUnpriced = load => ameriAccount && !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0);
+    // A DAT rate on an AMERI load counts as no rate (Daniel 2026-12-07: #1214BAT1 Colony -> Baton Rouge
+    // was imported with a $5,963 DAT rate minutes before the $0 rule and posted at it).
+    const ameriUnpriced = load => ameriAccount && (isAmeriDatRate(load) || !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0));
     const loadsToExport = selectedIds.length > 0 ? notSkippableEquipment : notSkippableEquipment.filter(o => !ameriUnpriced(o));
     const skippedAmeriNoRateCount = notSkippableEquipment.length - loadsToExport.length;
 
@@ -7436,7 +7442,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       const miles = Number(normalizeMilesValue(ord.miles));
       // UPS loads all post at 42,000 lbs (Daniel 2026-12-02); the list shows 2 lbs on many.
       const weight = upsAccount ? UPS_WEIGHT : parseWeightPounds(ord.weight);
-      const quotedRate = Number(String(ord.rateInput || '').replace(/[$,]/g, ''));
+      const quotedRate = ameriAccount && isAmeriDatRate(ord) ? 0 : Number(String(ord.rateInput || '').replace(/[$,]/g, ''));
       // RXO ATZ van loads priced from DAT post under the DAT rate (see getRxoAtzDatVanDiscount).
       const rate = quotedRate - getRxoAtzDatVanDiscount(selectedBroker, ord, quotedRate);
       const postingCode = String(ord.postingCode || profile.postingCode).trim().toUpperCase();
@@ -8743,6 +8749,22 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   // A tab that is hidden or closed saves typing that is still waiting (scheduleSave). Kept last
   // among the hooks: tests address the earlier effects by position.
+  // AMERI loads never keep a DAT rate (Daniel 2026-12-07: #1214BAT1 kept the $5,963 DAT rate it got
+  // minutes before the 12/04 "$0 off the rate sheet" rule). The rate goes blank for him to type.
+  useEffect(() => {
+    const stale = Object.entries(customerOrdersMap)
+      .filter(([customer, list]) => isAmeriCustomer(customer) && Array.isArray(list) && list.some(isAmeriDatRate))
+      .map(([customer]) => customer);
+    if (!stale.length) return;
+    const clear = load => (isAmeriDatRate(load) ? { ...load, rateInput: '', rateSource: undefined } : load);
+    setCustomerOrdersMap(prev => {
+      const next = { ...prev };
+      stale.forEach(customer => { next[customer] = (prev[customer] || []).map(clear); });
+      return next;
+    });
+    if (isAmeriCustomer(selectedBroker)) setSelectedOrder(current => (current ? clear(current) : current));
+  }, [customerOrdersMap, selectedBroker]);
+
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
     const onHidden = () => {

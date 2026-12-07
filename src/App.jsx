@@ -4268,7 +4268,27 @@ export default function App({ sharing = null, userId = null } = {}) {
           return applySnbList(list, snbShare, 'big');
         };
         if (snbAccount) {
+          // Google down at import (Daniel 2026-12-07: five New Iberia -> Wilson, 491-mile loads stayed
+          // here with no miles): the ZIP estimate decides, only when it is clearly under 500 miles
+          // (450 or less), so a load near the line still stays with Daniel.
+          const unknownMiles = importedRows.filter(load => !(Number(normalizeMilesValue(load.miles)) > 0));
+          const zipShort = new Set();
+          if (unknownMiles.length) {
+            try {
+              const zipModule = await import('./lib/zipcodesLite.js');
+              unknownMiles.forEach(load => {
+                const estimate = Number(estimateRoadMilesFromZips(zipModule.default || zipModule, load.origZip, load.destZip));
+                if (estimate > 0 && estimate <= BIG_LIST_MILES - 50) zipShort.add(load);
+              });
+            } catch (error) {
+              console.error('Could not estimate big list miles from the ZIPs:', error);
+            }
+          }
           const split = splitBigList(importedRows);
+          if (zipShort.size) {
+            split.mine = split.mine.filter(load => !zipShort.has(load) || String(load.origSt || '').trim().toUpperCase() === 'TX');
+            split.snb = [...split.snb, ...importedRows.filter(load => zipShort.has(load) && String(load.origSt || '').trim().toUpperCase() !== 'TX')];
+          }
           if (split.snb.length) {
             snbShare = split.snb;
             snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);

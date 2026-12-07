@@ -62,6 +62,18 @@ test('refuses strangers: no sign-in, bad key, unknown jobs', async () => {
   assert.equal((await processTeamBotRequest({ method: 'GET' }, { getClient: () => client })).status, 405);
 });
 
+test("a teammate bot's removal results go in its cloud report (covered loads turn RMOV, 2026-12-07)", () => {
+  const now = 10 * 24 * 60 * 60 * 1000;
+  const results = [
+    { customer: 'R X O 2429200 - ATZ', loadId: '24900001', state: 'removed', at: now - 60 * 1000, extra: 'dropped' },
+    { customer: 'R X O 2429200 - ATZ', loadId: '24800001', state: 'removed', at: now - 3 * 24 * 60 * 60 * 1000 },
+    { loadId: 'no-customer', state: 'removed', at: now }
+  ];
+  assert.deepEqual(makeReport({ state: 'logged-in', removalResults: results }, now).removals,
+    [{ customer: 'R X O 2429200 - ATZ', loadId: '24900001', state: 'removed', at: now - 60 * 1000 }]);
+  assert.equal('removals' in makeReport({ state: 'logged-in' }, now), false);
+});
+
 test("a teammate's offer on their own load goes into Daniel's chat queue once (Olga 2026-12-07)", async () => {
   const client = fakeClient({ 'olga-token': { id: 'olga', email: 'olga@example.com' } });
   const call = (body, extra = {}) => processTeamBotRequest({ method: 'POST', body, ...extra }, { getClient: () => client, now: 2000 });

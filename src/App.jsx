@@ -823,7 +823,7 @@ async function readCloudBotStatus() {
     });
     const reply = await response.json().catch(() => ({}));
     cloudBotCache.value = response.ok && reply.fresh && reply.report
-      ? { state: reply.report.state, message: `${reply.report.message || 'Running'} (seen through the cloud)`, raises: reply.report.raises || [] }
+      ? { state: reply.report.state, message: `${reply.report.message || 'Running'} (seen through the cloud)`, raises: reply.report.raises || [], removals: reply.report.removals || [] }
       : null;
   } catch {
     cloudBotCache.value = null;
@@ -2332,14 +2332,15 @@ export function BotStatusLight() {
         // batch). A teammate's TMS too (Daniel 2026-12-07: ATZ showed no banners for raises).
         const raises = takeNewRateRaises(next.rateRaises);
         if (raises.length) window.dispatchEvent(new CustomEvent('landstar-rate-raises', { detail: raises }));
+        // Removal results -> RMOV / NOT REMOVED on the loads. A teammate's TMS too (Daniel 2026-12-07:
+        // their covered loads stayed at "SENT TO REMOVAL BOT" after the bot took them off).
+        const removals = takeNewRemovalResults(next.removalResults);
+        if (removals.length) window.dispatchEvent(new CustomEvent('landstar-removal-results', { detail: removals }));
         if (showOnly) return;
         // Assign Capacity results for booked loads: the TMS adds them to the load's notes.
         takeNewAssignResults(next.assignResults).forEach(result => {
           window.dispatchEvent(new CustomEvent('landstar-assign-result', { detail: result }));
         });
-        // Removal results -> RMOV / NOT REMOVED on the loads.
-        const removals = takeNewRemovalResults(next.removalResults);
-        if (removals.length) window.dispatchEvent(new CustomEvent('landstar-removal-results', { detail: removals }));
         // Landstar's (PCMiler) miles the bot used for "Bill as Miles" -> the loads and the lane memory.
         const landstarMiles = takeNewLandstarMiles(next.landstarMiles);
         if (landstarMiles.length) window.dispatchEvent(new CustomEvent('landstar-miles', { detail: landstarMiles }));
@@ -2380,6 +2381,9 @@ export function BotStatusLight() {
         // The teammate bot's raises come with its cloud report (Jorge's Chrome blocks 127.0.0.1).
         const cloudRaises = takeNewRateRaises(cloud?.raises);
         if (cloudRaises.length) window.dispatchEvent(new CustomEvent('landstar-rate-raises', { detail: cloudRaises }));
+        // ...and its removal results (covered loads -> RMOV).
+        const cloudRemovals = takeNewRemovalResults(cloud?.removals);
+        if (cloudRemovals.length) window.dispatchEvent(new CustomEvent('landstar-removal-results', { detail: cloudRemovals }));
       } finally {
         clearTimeout(timer);
       }

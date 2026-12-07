@@ -45,8 +45,24 @@ export function makeReport(status, now = Date.now(), computer = '') {
     // The bot's rate raises on Landstar (Daniel 2026-12-07: "ATZ is not showing banners when the
     // bots jack up the loads"): the teammate's TMS sets the load's rate and shows ⬆ RAISED.
     ...(() => { const raises = reportRaises(status?.rateRaises); return raises.length ? { raises } : {}; })(),
+    // Its removal results (Daniel 2026-12-07): covered loads turn RMOV in the teammate's TMS.
+    ...(() => { const removals = reportRemovals(status?.removalResults, now); return removals.length ? { removals } : {}; })(),
     at: now
   };
+}
+
+// The newest removal results of the last 2 days, only what the TMS uses (customer, load, state).
+export const MAX_REPORT_REMOVALS = 100;
+export function reportRemovals(results, now = Date.now()) {
+  return (Array.isArray(results) ? results : [])
+    .filter(result => result && result.customer && result.loadId && Number(result.at) > now - 2 * 24 * 60 * 60 * 1000)
+    .slice(-MAX_REPORT_REMOVALS)
+    .map(result => ({
+      customer: clean(result.customer, 80),
+      loadId: clean(result.loadId, 40),
+      state: clean(result.state, 20),
+      at: Number(result.at)
+    }));
 }
 
 // The newest raises, only the fields the TMS uses (it matches the load by its posting).

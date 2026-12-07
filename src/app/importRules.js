@@ -278,7 +278,7 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     if (oldLoadStays && isNewDayForExistingLoad(existing, load)) {
       [...postedFields, 'driver', 'driverPhone', 'truck', 'trailer', 'carrier', 'carrierMc', 'pickupEta', 'emptyLocation', 'offer',
         'landstarAssignment', 'landstarFreightBill', 'paramountTracking', 'driverEmails', 'trackingStage', 'trackingStartedAt', 'checkCalls',
-        'bookedAt', 'coveredAt', 'needsCapacity', 'landstarComment', 'paperworkReceivedAt', 'paperworkDone', 'paperworkFiles', 'paperworkSince', 'paperworkSentAt']
+        'bookedAt', 'coveredAt', 'needsCapacity', 'landstarComment', 'paperworkReceivedAt', 'paperworkDone', 'paperworkFiles', 'paperworkSince', 'paperworkSentAt', 'paperworkSaidSentAt']
         .forEach(field => { if (!(field in populatedFields)) delete merged[field]; });
     }
     if (existing && !isNewDayForExistingLoad(existing, load)) {

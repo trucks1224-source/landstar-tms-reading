@@ -2249,7 +2249,8 @@ async function checkBeforePodRequest(load, tracking, readPaperwork = callParamou
     action: 'driverPaperwork', freightBill: tracking.freightBill, since: getPaperworkSince(load, tracking)
   });
   if (!Array.isArray(result.files)) throw new Error('Could not verify driver paperwork: invalid attachment response.');
-  return { received: result.files.length > 0, files: result.files };
+  // saidSent: the driver wrote that it is sent, or mailed it under another subject (stops reminders).
+  return { received: result.files.length > 0, files: result.files, saidSent: Boolean(result.saidSent) };
 }
 
 // ---------- Notices (instead of alert() pop-ups) ----------
@@ -5953,6 +5954,16 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   const findParamountLoad = (customer, id) => (paramountLatest.map?.[customer] || []).find(load => String(load.id) === String(id));
 
+  // The driver wrote that the paperwork is sent (often to Landstar's app) or mailed it under another
+  // subject: no more paperwork reminders (Daniel 2026-12-07). Nothing is forwarded to the customer.
+  const markPaperworkSaidSent = (customer, load) => {
+    patchParamountLoad(customer, load.id, current => (current.paperworkSaidSentAt ? current : {
+      ...current,
+      paperworkSaidSentAt: new Date().toISOString(),
+      notes: [current.notes, 'Driver says the paperwork is sent: no more paperwork reminders.'].filter(Boolean).join('\n')
+    }));
+  };
+
   const recordDriverPaperwork = (customer, load, files) => {
     if (files.length) {
       patchParamountLoad(customer, load.id, current => ({
@@ -6072,6 +6083,10 @@ export default function App({ sharing = null, userId = null } = {}) {
           const paperwork = await checkBeforePodRequest(load, { ...load.paramountTracking, freightBill: draft.freightBill });
           if (paperwork.received) {
             recordDriverPaperwork(draft.customer, load, paperwork.files);
+            return;
+          }
+          if (paperwork.saidSent) {
+            markPaperworkSaidSent(draft.customer, load);
             return;
           }
         }
@@ -6629,6 +6644,11 @@ export default function App({ sharing = null, userId = null } = {}) {
               if (cancelled) return;
               if (paperwork.received) {
                 recordDriverPaperwork(customer, load, paperwork.files);
+                paramountBusy.delete(id);
+                continue;
+              }
+              if (paperwork.saidSent) {
+                markPaperworkSaidSent(customer, load);
                 paramountBusy.delete(id);
                 continue;
               }

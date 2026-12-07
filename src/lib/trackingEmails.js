@@ -440,7 +440,10 @@ export function getDueDriverEmails(load, tracking = {}, now = Date.now()) {
   if (!delivered && !pickedUp && !sent.dispatch && !sent.pickupMorning) return ['dispatch'];
   if (!hasPickupDayStarted(load, now)) return [];
   if (delivered) {
-    if (load.paperworkReceivedAt) return [];
+    // Paperwork is in (Daniel 2026-12-07: drivers were asked again after sending it): received
+    // by email, sent on to the customer, marked done, the driver wrote that it is sent (e.g. to
+    // Landstar's app), or Landstar already paid the load (a paid load has its paperwork).
+    if (load.paperworkReceivedAt || load.paperworkDone || load.paperworkSentAt || load.paperworkSaidSentAt || load.settlementPaid) return [];
     if (!sent.pod) return ['pod'];
     // No paperwork yet: one reminder each morning (not on the day the POD email went out),
     // for up to a week after delivery.

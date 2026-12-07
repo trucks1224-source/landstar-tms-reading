@@ -484,16 +484,32 @@ export function isStandalonePaperworkSubject(subject, freightBill) {
   return Boolean(number && number === String(freightBill));
 }
 
+// A driver saying the paperwork is already in (Daniel 2026-12-07: drivers were asked for
+// paperwork again after sending it, often to Landstar's app instead of by email): "sent the POD",
+// "BOL uploaded", "paperwork submitted". Questions and plans ("will send it tomorrow", "where do
+// I send the paperwork?") do not count. Only stops the reminders; nothing is forwarded on it.
+export function driverSaysPaperworkSent(text) {
+  const own = String(text || '').replace(/\r/g, '').split(/(?:\bOn\b[^\n]{0,200}\bwrote:|-{2,}\s*(?:Original|Forwarded) Message|(?:^|\n)\s*(?:From:|>))/i)[0];
+  const done = /\b(sent|uploaded|submitted|turned\s+in|scanned(?:\s+in)?|emailed|faxed|dropped\s+off)\b/i;
+  const papers = /\b(pod|pods|bol|bols|paper\s*work|papers|docs?|documents?|bills?\s+of\s+lading|receipts?)\b/i;
+  return own.split(/(?<=[.!?\n])/).some(sentence => done.test(sentence) && papers.test(sentence)
+    && !/\?|\b(will|gonna|going\s+to|tomorrow|later|tonight|soon|asap|when\s+i|where|how|can\s+(?:you|i)|could|should|need\s+to|have\s+to|not\s+yet|haven'?t|didn'?t|don'?t)\b/i.test(sentence));
+}
+
 // Separate "Load# ..." messages must come from the driver on the selected BCO dispatch.
+// -> files (forwarded to the customer: exact matches only) and saidSent (stops the reminders):
+// the driver wrote that it is sent, or mailed files under another subject that names the load.
 async function findDriverPaperwork(accessToken, myEmail, freightBill, since) {
   const found = await findBcoThread(accessToken, freightBill, myEmail);
-  if (!found) return [];
+  if (!found) return { files: [], saidSent: false };
   const messages = new Map();
   const sinceMs = Date.parse(since) || 0;
+  let saidSent = false;
   for (const thread of found.all) {
     for (const reply of findDriverReplies(thread.messages, myEmail, sinceMs)) {
       const full = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(reply.id)}?format=full`);
       messages.set(full.id, full);
+      if (driverSaysPaperworkSent(getMessageText(withoutDriverQuotes(full.payload || {})))) saidSent = true;
     }
   }
   const drivers = new Set(buildDriverRecipients(found.messages[0], myEmail).to.map(emailOf));
@@ -505,8 +521,11 @@ async function findDriverPaperwork(accessToken, myEmail, freightBill, since) {
         + (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''));
       for (const { id } of list.messages || []) {
         const full = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
-        if (drivers.has(emailOf(header(full, 'From'))) && Number(full.internalDate) > sinceMs
-          && isStandalonePaperworkSubject(header(full, 'Subject'), freightBill)) messages.set(id, full);
+        const fromDriver = drivers.has(emailOf(header(full, 'From'))) && Number(full.internalDate) > sinceMs;
+        if (fromDriver && isStandalonePaperworkSubject(header(full, 'Subject'), freightBill)) messages.set(id, full);
+        // Files from the driver under another subject that names this load ("POD 4253383 Akron"):
+        // not forwarded (it must be exact), but the paperwork is in, so no more reminders.
+        else if (fromDriver && findPaperworkParts(full.payload).length) saidSent = true;
       }
       pageToken = list.nextPageToken || '';
     } while (pageToken);
@@ -519,7 +538,7 @@ async function findDriverPaperwork(accessToken, myEmail, freightBill, since) {
       at: new Date(Number(full.internalDate)).toISOString(), from: header(full, 'From')
     }));
   }
-  return files.sort((a, b) => a.at.localeCompare(b.at));
+  return { files: files.sort((a, b) => a.at.localeCompare(b.at)), saidSent };
 }
 
 // A reply-all with files attached (multipart/mixed); files: [{ filename, mimeType, data (base64) }].
@@ -843,8 +862,8 @@ async function handlePaperwork({ action, freightBill, since, orderNumber, target
   const bill = String(freightBill || '').trim();
   if (!/^\d{5,}$/.test(bill)) return { status: 400, body: { error: 'A Landstar freight bill number is needed.' } };
   const { accessToken, myEmail } = await connect();
-  const files = await findDriverPaperwork(accessToken, myEmail, bill, since);
-  if (action === 'driverPaperwork') return { status: 200, body: { files } };
+  const { files, saidSent } = await findDriverPaperwork(accessToken, myEmail, bill, since);
+  if (action === 'driverPaperwork') return { status: 200, body: { files, saidSent } };
   // sendPaperwork: reply-all on the customer's tracking thread with the driver's files.
   const order = String(orderNumber || '').trim();
   if (!/^\d{4,}$/.test(order) || !['paramount', 'rxo'].includes(target)) return { status: 400, body: { error: 'Which customer thread to send the paperwork to is missing.' } };

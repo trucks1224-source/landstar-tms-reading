@@ -17,7 +17,7 @@
 // onlyLoadId limits it to one Landstar load # (for the first test).
 const fs = require('fs');
 const path = require('path');
-const { uploadedSignatures, postingSignature } = require('./bot-postings');
+const { uploadedSignatures, postingSignature, UPLOADED_FOLDER } = require('./bot-postings');
 
 const AMERI_REFRESH_MS = 5 * 60 * 1000;
 const HAZMAT_REFRESH_MS = 30 * 60 * 1000; // was 10; Daniel, 2026-11-25
@@ -201,7 +201,16 @@ async function runPauseRefresh(context, { log = console.log, shouldYield, stateP
   });
   // How many of the board's postings are AMERI ones (status note, 2026-12-07).
   const ameriPosted = selectDue(postings, { ameriSignatures, ownCodes: OWN_POSTING_CODES, state: {}, now: Infinity }).length;
-  if (!due.length) return { refreshed: 0, problems, ameriPosted };
+  // What the match had to work with (2026-12-07: Jorge's bot found 0 AMERI postings): AMERI export
+  // files in landstar-uploaded, the loads in them, and this account's own postings on the board.
+  const own = new Set(OWN_POSTING_CODES.map(clean));
+  const counts = {
+    ameriFiles: (() => { try { return fs.readdirSync(UPLOADED_FOLDER).filter(name => AMERI_EXPORT.test(name)).length; } catch { return 0; } })(),
+    ameriLoads: ameriSignatures.size,
+    ownPostings: postings.filter(posting => own.has(clean(posting.Agency))).length,
+    colonyPostings: postings.filter(posting => own.has(clean(posting.Agency)) && String(posting.OriginZipCode || '').trim() === '82710').length
+  };
+  if (!due.length) return { refreshed: 0, problems, ameriPosted, counts };
   log(`  Pause refresh: ${due.length} posting(s) due (${due.filter(d => d.group === 'AMERI').length} AMERI, ${due.filter(d => d.group === 'HAZMAT').length} hazmat).`);
   let refreshed = 0;
   const done = new Set();
@@ -229,7 +238,7 @@ async function runPauseRefresh(context, { log = console.log, shouldYield, stateP
       log(`    ! #${loadId} ${group} ${lane}: ${error.message}`);
     }
   }
-  return { refreshed, problems, ameriPosted };
+  return { refreshed, problems, ameriPosted, counts };
 }
 
 module.exports = {

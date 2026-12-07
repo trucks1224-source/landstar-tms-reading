@@ -77,9 +77,7 @@ async function main() {
             const refreshed = await require('./pause-refresh').runPauseRefresh(context, { log: console.log });
             (refreshed?.problems || []).forEach(problem => console.error(`  ! ${problem}`));
             const problems = refreshed?.problems || [];
-            if (refreshed?.refreshed || problems.length || !pauseNote) {
-              pauseNote = `AMERI refresh ${stamp()}: ${refreshed?.refreshed || 0} paused/unpaused${refreshed?.ameriPosted !== undefined ? `, ${refreshed.ameriPosted} AMERI posting(s) found` : ''}${problems.length ? `, problem: ${problems[0]}` : ''}`;
-            }
+            pauseNote = `AMERI refresh ${stamp()}: ${refreshed?.refreshed || 0} paused/unpaused${refreshed?.ameriPosted !== undefined ? `, ${refreshed.ameriPosted} AMERI posting(s) found` : ''}${refreshed?.counts ? ` (${refreshed.counts.ameriFiles} AMERI file(s), ${refreshed.counts.ameriLoads} load(s) in them; ${refreshed.counts.ownPostings} own posting(s), ${refreshed.counts.colonyPostings} from Colony)` : ''}${problems.length ? `, problem: ${problems[0]}` : ''}`;
           } catch (error) {
             console.error('AMERI pause refresh failed; it runs again in a minute:', error.message);
             pauseNote = `AMERI refresh ${stamp()} failed: ${error.message}`;

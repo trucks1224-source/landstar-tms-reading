@@ -39,7 +39,7 @@ export function makeReport(status, now = Date.now(), computer = '') {
     message: clean(status?.message || '', 160),
     removal: clean(status?.removal?.state || '', 30),
     // The removal bot's message: for teammates it carries the last AMERI pause/unpause pass.
-    removalMessage: clean(status?.removal?.message || '', 200),
+    removalMessage: clean(status?.removal?.message || '', 320),
     rates: clean(status?.rates?.state || '', 30),
     computer: clean(computer, 60),
     // The bot's rate raises on Landstar (Daniel 2026-12-07: "ATZ is not showing banners when the

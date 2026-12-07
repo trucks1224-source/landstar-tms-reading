@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { getServiceClient } from './server.js';
 import { readTeamBotKeys, findKeyOwner, hashKey } from './teamBotKeys.js';
+import { readTeamBookings } from './teamBookings.js';
+import { isTmsOwner } from '../../src/lib/teamAdmin.js';
 import {
   TEAM_BOT_REQUESTS, TEAM_BOT_REPORTS, TEAM_BOT_JOBS, addRequest, makeReport, isFreshReport, takeJobs, addJob
 } from './teamBotCloud.js';
@@ -57,6 +59,13 @@ export async function processTeamBotRequest({ method, body, teamKey, authorizati
   // A teammate's driver offer on one of their own loads (Daniel 2026-12-07: "when ANP sends an offer
   // from her system it does not come up on the Google chat"). Teammates cannot write team_data, so the
   // server adds it to 'chatOutbox', the queue Daniel's computer hands to his chat bot every 30 seconds.
+  // Olga's (ANP) bookings for the owner's Bookings Report on the website/phone (api/_lib/teamBookings.js).
+  if (action === 'team-bookings') {
+    const user = await signedInUser(client, authorization);
+    if (!user) return { status: 401, body: { error: 'Sign in to the TMS first.' } };
+    if (!isTmsOwner(user.id)) return { status: 403, body: { error: 'Only the TMS owner sees teammates\' bookings.' } };
+    return { status: 200, body: { loads: await readTeamBookings(client, user.id) } };
+  }
   if (action === 'offer') {
     const user = await signedInUser(client, authorization);
     if (!user) return { status: 401, body: { error: 'Sign in to the TMS first.' } };

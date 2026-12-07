@@ -850,6 +850,18 @@ async function sendJobThroughCloud(type, payload) {
 // Removals the website cannot hand to this computer's bot go through the cloud (botQueues.jsx).
 setUnpostCloudSender(queue => sendJobThroughCloud('unpost', { postings: queue }));
 
+// Olga's (ANP) booked loads for Daniel's Bookings Report (api/_lib/teamBookings.js): from this
+// computer's TMS server, or from the website's server on the phone. Owner only (the server checks).
+async function loadTeamBookings() {
+  const local = typeof window !== 'undefined' && ['127.0.0.1', 'localhost'].includes(window.location?.hostname);
+  const response = local
+    ? await fetch('/api/team-bookings', { headers: await signedInJsonHeaders(), signal: AbortSignal.timeout(20000) })
+    : await fetch('/api/team-key', { method: 'POST', headers: await signedInJsonHeaders(), body: JSON.stringify({ action: 'team-bookings' }), signal: AbortSignal.timeout(20000) });
+  const reply = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+  return Array.isArray(reply.loads) ? reply.loads : [];
+}
+
 async function signedInJsonHeaders() {
   let token = '';
   try { token = (await supabase?.auth?.getSession?.())?.data?.session?.access_token || ''; } catch { token = ''; }
@@ -10503,7 +10515,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             onSendIvan={approveIvanSettlement}
           />
         ) : view === 'report' ? (
-          <BookingsReportPage onBack={() => setView('loads')} fuelRates={profile.fuelSurcharge} />
+          <BookingsReportPage onBack={() => setView('loads')} fuelRates={profile.fuelSurcharge} loadTeamBookings={isTmsOwner(userId) ? loadTeamBookings : null} />
         ) : view === 'booked' ? (
           <BookedLoadsPage
             entries={getBookedLoads(customerOrdersMap)}

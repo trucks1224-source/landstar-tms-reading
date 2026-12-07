@@ -1,7 +1,7 @@
 // Moved out of App.jsx (Daniel 2026-11-27: splitting the TMS's main file). App.jsx imports
 // everything here, so it is used exactly as before.
 import { useState, useEffect } from 'react';
-import { summarizeBookings, isSnbBooking } from './bookings.js';
+import { summarizeBookings, isSnbBooking, addBookingEntry } from './bookings.js';
 
 // ---------- Bookings report ----------
 // Every booked load is logged here (customer, line haul, when), so weekly and monthly
@@ -10,8 +10,29 @@ const bookingLogKey = 'landstar_bookingLog';
 
 // Weekly and monthly booking totals from the booking log: how many loads were booked,
 // for which customers, and the total line haul.
-function BookingsReportPage({ onBack, fuelRates = null }) {
+// loadTeamBookings (owner only): Olga's (ANP) booked loads from the server, counted in My bookings
+// under the same customers as Daniel's (Daniel 2026-12-07: "me and ANP follow the same report").
+function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null }) {
   const [log, setLog] = useState([]);
+  const [teamLog, setTeamLog] = useState([]);
+  const [teamError, setTeamError] = useState('');
+  useEffect(() => {
+    if (!loadTeamBookings) return undefined;
+    let cancelled = false;
+    const read = async () => {
+      try {
+        const loads = await loadTeamBookings();
+        if (cancelled) return;
+        setTeamLog((loads || []).reduce((entries, load) => addBookingEntry(entries, load.customer, load), []));
+        setTeamError('');
+      } catch (error) {
+        if (!cancelled) setTeamError(error.message || "Teammates' bookings could not be read.");
+      }
+    };
+    read();
+    const timer = setInterval(read, 5 * 60 * 1000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [loadTeamBookings]);
   useEffect(() => {
     const read = () => {
       try {
@@ -33,7 +54,7 @@ function BookingsReportPage({ onBack, fuelRates = null }) {
   // and what I book on my side"): his bookings (R X O 2429200 - SNB) are not in Mine.
   const [view, setView] = useState('mine');
   const ivanLog = log.filter(entry => isSnbBooking(entry?.customer));
-  const shownLog = view === 'ivan' ? ivanLog : log.filter(entry => !isSnbBooking(entry?.customer));
+  const shownLog = view === 'ivan' ? ivanLog : [...log.filter(entry => !isSnbBooking(entry?.customer)), ...teamLog];
   const { weeks, months } = summarizeBookings(shownLog, fuelRates);
   const tab = active => `rounded-lg px-4 text-sm font-semibold cursor-pointer ${active ? 'bg-sky-700 text-white' : 'bg-slate-700 hover:bg-slate-600 text-gray-100'}`;
   const money = value => `$${(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -56,6 +77,7 @@ function BookingsReportPage({ onBack, fuelRates = null }) {
         <button type="button" aria-pressed={view === 'mine'} onClick={() => setView('mine')} className={tab(view === 'mine')} style={{ minHeight: 38 }}>My bookings</button>
         <button type="button" aria-pressed={view === 'ivan'} onClick={() => setView('ivan')} className={tab(view === 'ivan')} style={{ minHeight: 38 }}>Ivan (SNB) · {ivanLog.length}</button>
       </div>
+      {view === 'mine' && teamError && <p className="text-amber-300 text-sm mb-2">⚠ Olga's (ANP) bookings are not included right now: {teamError}</p>}
       {!weeks.length && <p className="text-gray-400 text-sm">{view === 'ivan' ? 'Ivan has no bookings recorded yet.' : 'No bookings recorded yet. Book a load and it shows up here.'}</p>}
       <div className="space-y-4">
         {weeks.map(week => (

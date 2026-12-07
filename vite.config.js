@@ -570,6 +570,24 @@ export default defineConfig(({ mode }) => {
             }
           })
 
+          // Olga's (ANP) bookings for the owner's Bookings Report (api/_lib/teamBookings.js,
+          // Daniel 2026-12-07). Signed-in owner only; the website has the same as team-key 'team-bookings'.
+          server.middlewares.use('/api/team-bookings', async (req, res) => {
+            res.setHeader('Content-Type', 'application/json')
+            res.setHeader('Cache-Control', 'no-store')
+            try {
+              const { processTeamBookingsRequest } = await import('./api/_lib/teamBookings.js')
+              const { isTmsOwner } = await import('./src/lib/teamAdmin.js')
+              const result = await processTeamBookingsRequest({ authorization: req.headers.authorization }, { getClient: getServiceClient, isOwner: isTmsOwner })
+              res.statusCode = result.status
+              res.end(JSON.stringify(result.body))
+            } catch (error) {
+              console.error('Team bookings failed:', error.message)
+              res.statusCode = 500
+              res.end(JSON.stringify({ error: 'Teammates\' bookings could not be read.' }))
+            }
+          })
+
           // "Add teammate" (⚙ My Settings): the same handler as the website's /api/invite-user.
           server.middlewares.use('/api/invite-user', async (req, res) => {
             let body = ''

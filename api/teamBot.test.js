@@ -62,6 +62,18 @@ test('refuses strangers: no sign-in, bad key, unknown jobs', async () => {
   assert.equal((await processTeamBotRequest({ method: 'GET' }, { getClient: () => client })).status, 405);
 });
 
+test("a teammate's Book Load reaches their bot through the cloud, and its result comes back (2026-12-07)", async () => {
+  const client = fakeClient({ 'jorge-token': { id: 'jorge', email: 'jorge@example.com' } });
+  const call = (body, extra = {}) => processTeamBotRequest({ method: 'POST', body, ...extra }, { getClient: () => client, now: 1000, newId: () => 'job-a' });
+  const booking = { customer: 'R X O 2429200 - ATZ', loadId: '24900001', truck: '582212', posting: { originZip: '55401', destZip: '72143', pickupThru: '12/08/26 08:00', weight: 42000 } };
+  assert.deepEqual((await call({ action: 'job', type: 'assign', payload: { bookings: [booking] } }, { authorization: 'Bearer jorge-token' })).body, { ok: true, id: 'job-a' });
+  assert.equal(JSON.parse(client.rows.teamBotJobs).jorge[0].type, 'assign');
+  await assert.rejects(() => call({ action: 'job', type: 'assign', payload: {} }, { authorization: 'Bearer jorge-token' }), /No bookings/);
+  const now = 5 * 24 * 60 * 60 * 1000;
+  const report = makeReport({ assignResults: [{ customer: 'R X O 2429200 - ATZ', loadId: '24900001', truck: '582212', ok: true, message: 'Assigned 582212 - LDWY', landstarLoadId: '193100001', at: now - 1000 }] }, now);
+  assert.deepEqual(report.assigns, [{ customer: 'R X O 2429200 - ATZ', loadId: '24900001', truck: '582212', ok: true, message: 'Assigned 582212 - LDWY', landstarLoadId: '193100001', at: now - 1000 }]);
+});
+
 test("a teammate bot's removal results go in its cloud report (covered loads turn RMOV, 2026-12-07)", () => {
   const now = 10 * 24 * 60 * 60 * 1000;
   const results = [

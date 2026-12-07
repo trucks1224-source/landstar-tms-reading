@@ -289,7 +289,8 @@ import {
   readAssignQueue,
   sendAssignQueueToBot,
   sendUnpostQueueToBot,
-  setUnpostCloudSender
+  setUnpostCloudSender,
+  setAssignCloudSender
 } from './app/botQueues.jsx';
 import {
   getLoadCardRoute,
@@ -824,7 +825,7 @@ async function readCloudBotStatus() {
     });
     const reply = await response.json().catch(() => ({}));
     cloudBotCache.value = response.ok && reply.fresh && reply.report
-      ? { state: reply.report.state, message: `${reply.report.message || 'Running'} (seen through the cloud)`, raises: reply.report.raises || [], removals: reply.report.removals || [] }
+      ? { state: reply.report.state, message: `${reply.report.message || 'Running'} (seen through the cloud)`, raises: reply.report.raises || [], removals: reply.report.removals || [], assigns: reply.report.assigns || [] }
       : null;
   } catch {
     cloudBotCache.value = null;
@@ -2337,11 +2338,12 @@ export function BotStatusLight() {
         // their covered loads stayed at "SENT TO REMOVAL BOT" after the bot took them off).
         const removals = takeNewRemovalResults(next.removalResults);
         if (removals.length) window.dispatchEvent(new CustomEvent('landstar-removal-results', { detail: removals }));
-        if (showOnly) return;
-        // Assign Capacity results for booked loads: the TMS adds them to the load's notes.
+        // Assign Capacity results for booked loads: the TMS adds them to the load's notes. A
+        // teammate's TMS too (Daniel 2026-12-07: their bookings never showed "Landstar: Assigned").
         takeNewAssignResults(next.assignResults).forEach(result => {
           window.dispatchEvent(new CustomEvent('landstar-assign-result', { detail: result }));
         });
+        if (showOnly) return;
         // Landstar's (PCMiler) miles the bot used for "Bill as Miles" -> the loads and the lane memory.
         const landstarMiles = takeNewLandstarMiles(next.landstarMiles);
         if (landstarMiles.length) window.dispatchEvent(new CustomEvent('landstar-miles', { detail: landstarMiles }));
@@ -2385,6 +2387,10 @@ export function BotStatusLight() {
         // ...and its removal results (covered loads -> RMOV).
         const cloudRemovals = takeNewRemovalResults(cloud?.removals);
         if (cloudRemovals.length) window.dispatchEvent(new CustomEvent('landstar-removal-results', { detail: cloudRemovals }));
+        // ...and its Assign Capacity results (Book Load -> "Landstar: Assigned ..." on the load).
+        takeNewAssignResults(cloud?.assigns).forEach(result => {
+          window.dispatchEvent(new CustomEvent('landstar-assign-result', { detail: result }));
+        });
       } finally {
         clearTimeout(timer);
       }
@@ -8857,6 +8863,14 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   // A tab that is hidden or closed saves typing that is still waiting (scheduleSave). Kept last
   // among the hooks: tests address the earlier effects by position.
+  // A teammate's Book Load reaches their bot through the cloud when their browser cannot reach it
+  // (Daniel 2026-12-07: Jorge's bookings were never assigned on Landstar). Not for Daniel: his bot
+  // takes no cloud jobs, so his phone's bookings wait for his computer as before.
+  useEffect(() => {
+    setAssignCloudSender(userId && !isTmsOwner(userId) ? queue => sendJobThroughCloud('assign', { bookings: queue }) : null);
+    return () => setAssignCloudSender(null);
+  }, [userId]);
+
   // AMERI loads never keep a DAT rate (Daniel 2026-12-07: #1214BAT1 kept the $5,963 DAT rate it got
   // minutes before the 12/04 "$0 off the rate sheet" rule). The rate goes blank for him to type.
   useEffect(() => {

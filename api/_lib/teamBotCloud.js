@@ -18,7 +18,9 @@ export const REQUEST_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 export const REPORT_FRESH_MS = 5 * 60 * 1000;
 export const MAX_REQUESTS = 20;
 export const MAX_JOBS = 200;
-export const JOB_TYPES = ['unpost', 'mass-unpost'];
+// 'assign' (Daniel 2026-12-07): Book Load's Assign Capacity, for a teammate whose browser cannot
+// reach their own bot (Jorge's Chrome blocks 127.0.0.1).
+export const JOB_TYPES = ['unpost', 'mass-unpost', 'assign'];
 export const KEY_FORMAT = /^[\w-]{20,100}$/;
 
 const clean = (value, max) => String(value ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
@@ -47,8 +49,34 @@ export function makeReport(status, now = Date.now(), computer = '') {
     ...(() => { const raises = reportRaises(status?.rateRaises); return raises.length ? { raises } : {}; })(),
     // Its removal results (Daniel 2026-12-07): covered loads turn RMOV in the teammate's TMS.
     ...(() => { const removals = reportRemovals(status?.removalResults, now); return removals.length ? { removals } : {}; })(),
+    // Its Assign Capacity results (Book Load): "Landstar: Assigned ..." / "NOT assigned" on the load.
+    ...(() => { const assigns = reportAssigns(status?.assignResults, now); return assigns.length ? { assigns } : {}; })(),
     at: now
   };
+}
+
+// The newest Assign Capacity results of the last 2 days, with what the TMS shows on the load.
+export const MAX_REPORT_ASSIGNS = 30;
+export function reportAssigns(results, now = Date.now()) {
+  const posting = value => (value && typeof value === 'object' ? {
+    originZip: clean(value.originZip, 10), destZip: clean(value.destZip, 10), pickupThru: clean(value.pickupThru, 30),
+    deliveryThru: clean(value.deliveryThru, 30), weight: Number(value.weight) || 0
+  } : undefined);
+  return (Array.isArray(results) ? results : [])
+    .filter(result => result && result.customer && result.loadId && Number(result.at) > now - 2 * 24 * 60 * 60 * 1000)
+    .slice(-MAX_REPORT_ASSIGNS)
+    .map(result => ({
+      customer: clean(result.customer, 80),
+      loadId: clean(result.loadId, 40),
+      truck: clean(result.truck, 20),
+      ...(result.carrierMc ? { carrierMc: clean(result.carrierMc, 12) } : {}),
+      ok: Boolean(result.ok),
+      ...(result.unconfirmed ? { unconfirmed: true } : {}),
+      message: clean(result.message, 300),
+      landstarLoadId: clean(result.landstarLoadId, 20),
+      ...(result.posting ? { posting: posting(result.posting) } : {}),
+      at: Number(result.at)
+    }));
 }
 
 // The newest removal results of the last 2 days, only what the TMS uses (customer, load, state).
@@ -102,6 +130,7 @@ export function takeJobs(jobs, userId, acked = []) {
 export function addJob(jobs, userId, { type, payload }, id, now = Date.now()) {
   if (!JOB_TYPES.includes(type)) throw new Error('Unknown job.');
   if (type === 'unpost' && !Array.isArray(payload?.postings)) throw new Error('No postings.');
+  if (type === 'assign' && !Array.isArray(payload?.bookings)) throw new Error('No bookings.');
   if (type === 'mass-unpost' && !['AMERI', 'RXO'].includes(String(payload?.customer || '').toUpperCase())) throw new Error('Unknown customer.');
   if (JSON.stringify(payload || {}).length > 500000) throw new Error('Too big.');
   const mine = [...(jobs?.[userId] || []), { id, type, payload, at: now }].slice(-MAX_JOBS);

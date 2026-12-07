@@ -40,6 +40,10 @@ function applyJob(job, log) {
   } else if (job.type === 'mass-unpost') {
     require('./mass-unpost').requestMassUnpost(job.payload.customer);
     log(`  Cloud: Remove all ${job.payload.customer} requested from the TMS.`);
+  } else if (job.type === 'assign') {
+    // Book Load from the TMS website (2026-12-07): this bot assigns the truck on Landstar.
+    const queued = require('./status-server').enqueueAssign(job.payload.bookings || []);
+    log(`  Cloud: ${job.payload.bookings.length} booked load(s) to assign on Landstar (queue ${queued}).`);
   }
 }
 

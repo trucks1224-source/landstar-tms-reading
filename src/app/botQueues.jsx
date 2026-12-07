@@ -111,11 +111,23 @@ function readAssignQueue() {
 }
 
 // Hands booked loads to the bot; returns how many it accepted (0 if the bot is off).
+// A teammate's bookings the website cannot hand to their bot go through the cloud (Daniel
+// 2026-12-07: Jorge's Book Load never assigned on Landstar). App.jsx sets it for teammates only.
+let assignCloudSender = null;
+function setAssignCloudSender(send) { assignCloudSender = typeof send === 'function' ? send : null; }
+
 async function sendAssignQueueToBot() {
   const queue = readAssignQueue();
   if (!queue.length) return 0;
+  const markSent = () => {
+    const sent = new Set(queue.map(item => `${item.customer}|${item.loadId}|${item.truck}`));
+    const left = readAssignQueue().filter(item => !sent.has(`${item.customer}|${item.loadId}|${item.truck}`));
+    localStorage.setItem(assignQueueKey, JSON.stringify(left));
+    return queue.length;
+  };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
+  let direct = false;
   try {
     const response = await fetch(BOT_ASSIGN_URL, {
       method: 'POST',
@@ -123,16 +135,15 @@ async function sendAssignQueueToBot() {
       body: JSON.stringify({ bookings: queue }),
       signal: controller.signal
     });
-    if (!response.ok) return 0;
-    const sent = new Set(queue.map(item => `${item.customer}|${item.loadId}|${item.truck}`));
-    const left = readAssignQueue().filter(item => !sent.has(`${item.customer}|${item.loadId}|${item.truck}`));
-    localStorage.setItem(assignQueueKey, JSON.stringify(left));
-    return queue.length;
+    direct = response.ok;
   } catch {
-    return 0;
+    direct = false;
   } finally {
     clearTimeout(timer);
   }
+  if (direct) return markSent();
+  if (assignCloudSender && await assignCloudSender(queue).catch(() => false)) return markSent();
+  return 0;
 }
 
 // When the website cannot reach this computer's bot (Daniel 2026-12-04: Jorge's Chrome blocks
@@ -172,6 +183,7 @@ async function sendUnpostQueueToBot() {
 
 export {
   setUnpostCloudSender,
+  setAssignCloudSender,
   excelSerialToBoardTime,
   postingZip,
   buildLandstarPosting,

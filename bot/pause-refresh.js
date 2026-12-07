@@ -199,7 +199,9 @@ async function runPauseRefresh(context, { log = console.log, shouldYield, stateP
   const due = selectDue(postings, {
     ameriSignatures, ownCodes: OWN_POSTING_CODES, state: readState(statePath), onlyLoadId: settings.onlyLoadId
   });
-  if (!due.length) return { refreshed: 0, problems };
+  // How many of the board's postings are AMERI ones (status note, 2026-12-07).
+  const ameriPosted = selectDue(postings, { ameriSignatures, ownCodes: OWN_POSTING_CODES, state: {}, now: Infinity }).length;
+  if (!due.length) return { refreshed: 0, problems, ameriPosted };
   log(`  Pause refresh: ${due.length} posting(s) due (${due.filter(d => d.group === 'AMERI').length} AMERI, ${due.filter(d => d.group === 'HAZMAT').length} hazmat).`);
   let refreshed = 0;
   const done = new Set();
@@ -227,7 +229,7 @@ async function runPauseRefresh(context, { log = console.log, shouldYield, stateP
       log(`    ! #${loadId} ${group} ${lane}: ${error.message}`);
     }
   }
-  return { refreshed, problems };
+  return { refreshed, problems, ameriPosted };
 }
 
 module.exports = {

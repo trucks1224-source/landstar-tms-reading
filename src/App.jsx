@@ -114,7 +114,8 @@ import {
   isCityGridScreenshot,
   ocrStateLookalikes,
   readCityGridDates,
-  parseCityGridScreenshotText
+  parseCityGridScreenshotText,
+  isRedCityGridRow
 } from './app/cityGrid.js';
 import {
   zipDatabase,
@@ -4488,7 +4489,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (importMode === 'ai' && isAmeriCustomer(brokerName) && isCityGridScreenshot(lines.map(line => line.text))) {
         setScreenshotImportProgress('Reading cities and dates...');
         const zipModule = await import('./lib/zipcodesLite.js');
-        const cityGrid = parseCityGridScreenshotText(lines.map(line => line.text), zipModule.default || zipModule, brokerName);
+        // Rows painted red are pickups already past: left out, not counted as unreadable.
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        const gridLines = lines.filter(line => !isRedCityGridRow(pixels, canvas.width, canvas.height, line.bbox));
+        const cityGrid = parseCityGridScreenshotText(gridLines.map(line => line.text), zipModule.default || zipModule, brokerName);
         if (!cityGrid.loads.length) {
           throw new Error(`No rows could be read from this list. Existing loads were not changed.${cityGrid.skippedRows.length ? `\n${cityGrid.skippedRows.slice(0, 10).join('\n')}` : ''}`);
         }

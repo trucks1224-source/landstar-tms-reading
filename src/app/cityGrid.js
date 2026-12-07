@@ -208,7 +208,28 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
   return { loads, skippedRows };
 }
 
+// AMERI's list paints the date cells of pickups already past in red (Daniel 2026-12-07: 8 such rows
+// read as "date not readable" and kept every old load). -> true when the row's date area (right
+// part of the picture) is mostly red. pixels: RGBA bytes of the whole picture.
+function isRedCityGridRow(pixels, width, height, bbox) {
+  const top = Math.max(0, Math.floor(Number(bbox?.y0) || 0));
+  const bottom = Math.min(height - 1, Math.ceil(Number(bbox?.y1) || 0));
+  if (!(bottom > top) || !(width > 0)) return false;
+  let red = 0;
+  let total = 0;
+  for (let y = top; y <= bottom; y += 2) {
+    for (let x = Math.floor(width * 0.58); x < Math.floor(width * 0.98); x += 3) {
+      const offset = (y * width + x) * 4;
+      const [r, g, b] = [pixels[offset], pixels[offset + 1], pixels[offset + 2]];
+      total += 1;
+      if (r >= 170 && g <= 90 && b <= 90) red += 1;
+    }
+  }
+  return total > 0 && red / total >= 0.25;
+}
+
 export {
+  isRedCityGridRow,
   isCityGridScreenshot,
   ocrStateLookalikes,
   readCityGridDates,

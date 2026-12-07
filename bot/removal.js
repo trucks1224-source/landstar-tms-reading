@@ -49,6 +49,10 @@ async function main() {
     // Their posting bot starts this bot with TEAM_AUTO_UPDATE=1 (bot/team-removal.js).
     const teammateRefresh = process.env.TEAM_AUTO_UPDATE === '1';
     let pauseRefreshDueAt = Date.now() + 60 * 1000;
+    // The last AMERI refresh pass, shown in the bot's status (and a teammate's cloud report) so
+    // Daniel can see it working (2026-12-07: "ATZ loads are not pausing or unpausing").
+    let pauseNote = '';
+    const stamp = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     while (!closed) {
       try {
         if (!readBotControl()) {
@@ -72,8 +76,13 @@ async function main() {
           try {
             const refreshed = await require('./pause-refresh').runPauseRefresh(context, { log: console.log });
             (refreshed?.problems || []).forEach(problem => console.error(`  ! ${problem}`));
+            const problems = refreshed?.problems || [];
+            if (refreshed?.refreshed || problems.length || !pauseNote) {
+              pauseNote = `AMERI refresh ${stamp()}: ${refreshed?.refreshed || 0} paused/unpaused${refreshed?.ameriPosted !== undefined ? `, ${refreshed.ameriPosted} AMERI posting(s) found` : ''}${problems.length ? `, problem: ${problems[0]}` : ''}`;
+            }
           } catch (error) {
             console.error('AMERI pause refresh failed; it runs again in a minute:', error.message);
+            pauseNote = `AMERI refresh ${stamp()} failed: ${error.message}`;
           }
         }
         if (Date.now() >= errorDraftsDueAt) {
@@ -101,7 +110,7 @@ async function main() {
             console.error('Board snapshot failed; it runs again in 10 minutes:', error.message);
           }
         }
-        setStatus('logged-in', 'Waiting for queued removals');
+        setStatus('logged-in', pauseNote ? `Waiting for queued removals · ${pauseNote}` : 'Waiting for queued removals');
       } catch (error) {
         if (closed) break;
         console.error('Removal failed; queued loads will be retried:', error.message);

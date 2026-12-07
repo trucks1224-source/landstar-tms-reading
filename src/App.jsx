@@ -2098,9 +2098,6 @@ const paramountLatest = {};
 // A chat list is importing (Daniel 2026-11-30): the next list waits until it is saved. Lists for the
 // same account (lowes and $$ both go to SNB) imported side by side replaced each other's loads.
 const chatImportGuard = { running: false };
-// AMERI pictures sent one at a time count as one list for 15 minutes (see importScreenshotFile).
-const AMERI_PICTURE_SESSION_MS = 15 * 60 * 1000;
-const ameriPictureImports = new Map();
 // Bots on another computer (Daniel 2026-12-04): the TMS server there says so (/api/server-info,
 // TMS_SERVE_LAN=1), and exports are saved on it instead of downloaded here. Asked on every export
 // (cheap), so switching computers needs no reload. The website has no such server: false.
@@ -5011,11 +5008,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       const newLoads = mergedImportedLoads.filter(order => !existingIds.has(order.id));
       const mergedOrders = new Map(existingOrders.map(order => [order.id, order]));
       mergedImportedLoads.forEach(order => mergedOrders.set(order.id, order));
-      // AMERI lists longer than one screen (Daniel 2026-12-04: ATZ and AAQ "only one imports"): a
-      // picture imported within 15 minutes of the last one for the same AMERI account adds its
-      // loads to that list instead of replacing it, so pictures sent one at a time all stay.
-      const ameriFollowUp = importMode === 'ai' && isAmeriCustomer(brokerName)
-        && Date.now() - (ameriPictureImports.get(brokerName) || 0) < AMERI_PICTURE_SESSION_MS;
+      // AMERI pictures only add loads, never replace the list (Daniel 2026-12-07: "AMERI import should
+      // not replace any list that's already in my TMS, it should just be taking the loads that are not
+      // on that list"; lists come in pieces, e.g. a 5-load Vancouver/York/Alvin email next to the
+      // Colony list). Past pickups still leave by themselves; covered loads are removed by hand.
+      const ameriAddOnly = importMode === 'ai' && isAmeriCustomer(brokerName);
       // Read off the customer's list today: the past-pickup cleanup leaves it until tomorrow
       // (lib/pastPickupCleanup.js; AMERI lists show the early pickup day).
       if (importMode === 'ai') {
@@ -5026,7 +5023,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       // pictures can give two different loads the same id: the later one gets the next number.
       if (importMode === 'ai' && isAmeriCustomer(brokerName)) {
         const sameLoad = (a, b) => a.route === b.route && a.pickupTime === b.pickupTime;
-        const taken = new Map((ameriFollowUp ? existingOrders : []).map(order => [String(order.id), order]));
+        const taken = new Map(existingOrders.map(order => [String(order.id), order]));
         recognizedLoads = recognizedLoads.map(load => {
           const base = String(load.id).replace(/\d+$/, '');
           let id = String(load.id);
@@ -5036,16 +5033,14 @@ export default function App({ sharing = null, userId = null } = {}) {
           return id === load.id ? load : { ...load, id };
         });
       }
-      if (importMode === 'ai' && isAmeriCustomer(brokerName)) ameriPictureImports.set(brokerName, Date.now());
       const replacement = replaceImportedCustomerLoads(brokerName, isDatImport ? importedLoads : recognizedLoads, existingOrders,
         isDatImport ? { additive: true, allowGeneratedIds: true, reportDroppedPostings: false }
-          : gridSkippedRows.length || addOnly || smallPicture || ameriFollowUp
+          : gridSkippedRows.length || addOnly || smallPicture || ameriAddOnly
             ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false }
             : { keepManualEnt: true });
       queueDroppedPostings(replacement, existingOrders);
-      // Tells AMERI teammates the next picture adds to this list (Daniel 2026-12-04).
-      if (importMode === 'ai' && isAmeriCustomer(brokerName)) {
-        pushNotice(`📷 ${ameriFollowUp ? 'Added to the list' : 'New list started'}: ${recognizedLoads.length} load(s) from ${files.length} picture(s). More pictures of this list? Click Customer Screenshot again within 15 minutes; each one is added, nothing is removed.`, 'warn');
+      if (ameriAddOnly) {
+        pushNotice(`📷 ${brokerName}: ${recognizedLoads.length} load(s) read from ${files.length} picture(s). New loads were added; loads already in the list stay as they are and nothing is removed.`, 'info');
       }
       const finalLoads = replacement ? replacement.loads : Array.from(mergedOrders.values());
       // From the current accounts, not the copy from when this import started (2026-11-30).
@@ -5066,7 +5061,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       setFilter(replacement.usesScreenshotStatus ? 'ALL' : 'OPEN');
       // A picture with rows the TMS could not read only adds loads (a missing load and an unreadable
       // row look the same): say so, so old loads left in the list are not a surprise (2026-11-30).
-      if (smallPicture) {
+      if (smallPicture && !ameriAddOnly) {
         pushNotice(`⚠ ${brokerName}: this picture is too small to read every load number, so loads were only added, none removed. Open the picture full size in Google Chat (click it), then right-click → Copy image and paste it again.`, 'warn');
       }
       if (!isDatImport && gridSkippedRows.length) {

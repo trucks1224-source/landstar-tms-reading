@@ -115,7 +115,8 @@ import {
   ocrStateLookalikes,
   readCityGridDates,
   parseCityGridScreenshotText,
-  isRedCityGridRow
+  isRedCityGridRow,
+  applyEmailTableNotes
 } from './app/cityGrid.js';
 import {
   zipDatabase,
@@ -3190,8 +3191,25 @@ export default function App({ sharing = null, userId = null } = {}) {
   // load only needs a new order # and whatever differs.
   const handleCopyLoad = () => {
     if (!selectedOrder || !selectedBroker) return;
-    const id = String(window.prompt(`Order # of the new load, copied from #${selectedOrder.id} in ${selectedBroker}:`) || '').trim();
-    if (!id) return;
+    // The order # is optional (Daniel 2026-12-07: "sometimes I don't have no numbers"): blank + OK
+    // gives the copy its own number; AMERI loads have no order numbers, so AMERI never asks
+    // (1209LOV1 -> 1209LOV2, the next free one). Cancel still cancels.
+    const taken = new Set(orders.map(o => normalizeLoadId(o.id)));
+    const automaticId = () => {
+      const ameriBase = String(selectedOrder.id).match(/^(\d{4}[A-Z]{3})\d+$/i)?.[1];
+      if (ameriBase) {
+        for (let n = 1; n < 1000; n += 1) if (!taken.has(normalizeLoadId(`${ameriBase}${n}`))) return `${ameriBase}${n}`;
+      }
+      return createManualLoad().id;
+    };
+    let id;
+    if (isAmeriCustomer(selectedBroker)) {
+      id = automaticId();
+    } else {
+      const answer = window.prompt(`Order # of the new load, copied from #${selectedOrder.id} in ${selectedBroker}.\nNo order #? Leave it blank and press OK.`);
+      if (answer === null) return;
+      id = String(answer).trim() || automaticId();
+    }
     const existing = orders.find(o => normalizeLoadId(o.id) === normalizeLoadId(id));
     if (existing) {
       notify(`Load #${id} is already in ${selectedBroker}. Pick a different order #.`);
@@ -4434,9 +4452,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     await importScreenshotFile(importMode === 'ai' ? files : files[0], importMode);
   };
 
-  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false } = {}) => {
+  // textLines: an AMERI table copied out of an email as text (Daniel 2026-12-07: "they're not
+  // coming in as screenshots, they're just coming in as an email"), read by the same city reader.
+  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null } = {}) => {
     const files = (Array.isArray(fileInput) ? fileInput : [fileInput]).filter(Boolean);
-    if (!files.length) return;
+    if (!files.length && !textLines) return;
     const brokerName = customerOverride || selectedBroker;
     let worker;
     let imageUrl;
@@ -4453,9 +4473,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
 
       // ⚙ Rules say how to read this customer's screenshots: read by AI, no OCR engine needed.
-      const aiInstructions = importMode === 'ai' ? getCustomerRules(profile.customerRules, brokerName).screenshotInstructions : '';
+      const aiInstructions = importMode === 'ai' && !textLines ? getCustomerRules(profile.customerRules, brokerName).screenshotInstructions : '';
       let createWorker = null;
-      if (!aiInstructions) {
+      if (!aiInstructions && !textLines) {
         setScreenshotImportProgress('Loading OCR module...');
         const tesseractModule = await import('tesseract.js');
         createWorker = tesseractModule.createWorker || tesseractModule.default?.createWorker;
@@ -4787,6 +4807,19 @@ export default function App({ sharing = null, userId = null } = {}) {
         chSkipNote += picture.chSkipNote;
         canvas = picture.canvas;
       }
+      if (textLines) {
+        setScreenshotImportProgress('Reading the email table...');
+        const zipModule = await import('./lib/zipcodesLite.js');
+        // Only the table rows (two dates each); the notes and greetings around it are read separately.
+        const rows = textLines.filter(line => (String(line).match(/\d{1,2}\/\d{1,2}\/\d{2,4}/g) || []).length >= 2);
+        const table = parseCityGridScreenshotText(rows, zipModule.default || zipModule, brokerName);
+        if (!table.loads.length) {
+          throw new Error(`No loads could be read from the copied table. Existing loads were not changed.${table.skippedRows.length ? `\n${table.skippedRows.slice(0, 10).join('\n')}` : ''}`);
+        }
+        // The notes under the table ("WY to CA is a flatbed", "TX to WY is HAZMAT load").
+        recognizedLoads = applyEmailTableNotes(table.loads, textLines);
+        gridSkippedRows.push(...table.skippedRows);
+      }
       const isDatImport = importMode === 'dat';
       const isNtgImport = importMode === 'ntg';
       const isChImport = importMode === 'ch';
@@ -5044,7 +5077,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             : { keepManualEnt: true });
       queueDroppedPostings(replacement, existingOrders);
       if (ameriAddOnly) {
-        pushNotice(`📷 ${brokerName}: ${recognizedLoads.length} load(s) read from ${files.length} picture(s). New loads were added; loads already in the list stay as they are and nothing is removed.`, 'info');
+        pushNotice(`📷 ${brokerName}: ${recognizedLoads.length} load(s) read from ${textLines ? 'the email table' : `${files.length} picture(s)`}. New loads were added; loads already in the list stay as they are and nothing is removed.`, 'info');
       }
       const finalLoads = replacement ? replacement.loads : Array.from(mergedOrders.values());
       // From the current accounts, not the copy from when this import started (2026-11-30).
@@ -5146,7 +5179,20 @@ export default function App({ sharing = null, userId = null } = {}) {
   useEffect(() => {
     const handlePaste = event => {
       const image = getPastedImage(event);
-      if (!image) return;
+      if (!image) {
+        // An AMERI table copied out of an email (Daniel 2026-12-07): Ctrl+V with an AMERI account
+        // open imports it like a picture (only adds loads). Typing into a box is left alone.
+        const target = event.target;
+        if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+        const text = event.clipboardData?.getData('text/plain') || '';
+        if (!isAmeriCustomer(selectedBroker) || isImportingScreenshot) return;
+        const lines = text.split(/\r?\n/).map(line => line.replace(/\t+/g, ' | ').trim()).filter(Boolean);
+        const dated = lines.filter(line => (line.match(/\d{1,2}\/\d{1,2}\/\d{2,4}/g) || []).length >= 2);
+        if (!dated.length) return;
+        event.preventDefault();
+        void importScreenshotFile([], 'ai', selectedBroker, { textLines: lines });
+        return;
+      }
       event.preventDefault();
       if (isImportingScreenshot) return;
       // Para lists come from Heather in Google Chat: ask which account (or NTG cards).

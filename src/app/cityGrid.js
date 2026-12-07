@@ -228,7 +228,34 @@ function isRedCityGridRow(pixels, width, height, bbox) {
   return total > 0 && red / total >= 0.25;
 }
 
+// Notes written under an AMERI email table (Daniel 2026-12-07): "WY to CA is a flatbed",
+// "TX to WY is HAZMAT load". Each note names an origin and a destination state; the loads on that
+// lane become flatbed (eCode F, so the sheet's flatbed rate applies) or HAZMAT (commodity).
+function applyEmailTableNotes(loads, lineTexts) {
+  const notes = [];
+  (lineTexts || []).forEach(raw => {
+    const match = String(raw || '').match(/\b([A-Z]{2})\s+to\s+([A-Z]{2})\b(.*)$/i);
+    if (!match) return;
+    const rest = match[3];
+    const flatbed = /flat\s*-?\s*bed/i.test(rest);
+    const hazmat = /haz\s*-?\s*mat/i.test(rest);
+    if (flatbed || hazmat) notes.push({ from: match[1].toUpperCase(), to: match[2].toUpperCase(), flatbed, hazmat, text: String(raw).trim() });
+  });
+  if (!notes.length) return loads;
+  return loads.map(load => {
+    const lane = notes.filter(note => String(load.origSt || '').toUpperCase() === note.from && String(load.destSt || '').toUpperCase() === note.to);
+    if (!lane.length) return load;
+    const next = { ...load };
+    if (lane.some(note => note.flatbed)) next.eCode = 'F';
+    if (lane.some(note => note.hazmat)) next.commodity = 'HAZMAT';
+    const said = lane.map(note => `Email: "${note.text}"`).join('; ');
+    next.planningComment = next.planningComment ? `${next.planningComment}; ${said}` : said;
+    return next;
+  });
+}
+
 export {
+  applyEmailTableNotes,
   isRedCityGridRow,
   isCityGridScreenshot,
   ocrStateLookalikes,

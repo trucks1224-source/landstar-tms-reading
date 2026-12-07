@@ -52,7 +52,11 @@ if ($changed -contains 'bot/package.json') {
 
 $botFiles = @($changed | Where-Object { $_ -like 'bot/*' -and $_ -notlike '*.test.js' -and $_ -like '*.js' })
 $serverFiles = @($changed | Where-Object { $_ -in @('vite.config.js', 'package.json', 'index.html', 'TMS Server.bat') -or $_ -like 'api/*' -or $_ -like 'src/*' -or $_ -like 'public/*' })
-$botScripts = 'upload\.js|helper\.js|removal\.js|rates\.js|refresh-bot\.js|email-bot\.js|chat-bot\.js|watchdog\.js'
+$botScripts = 'upload\.js|helper\.js|removal\.js|rates\.js|refresh-bot\.js|email-bot\.js|chat-bot\.js'
+# The watchdog is only restarted when its own file changed (2026-12-07: an update stopped it with
+# the bots and the TMS server, and nothing came back for 11 minutes, until the keeper task). A running
+# watchdog starts the bots and the TMS server again by itself within about a minute.
+if ($changed -contains 'bot/watchdog.js') { $botScripts += '|watchdog\.js' }
 if ($botFiles.Count) {
   Say 'Bot files changed: restarting the bots (the watchdog starts them again in about a minute; they sign in by themselves).' 'Yellow'
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match $botScripts } |
@@ -71,8 +75,11 @@ if ($serverFiles.Count) {
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'vite' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
-if ($botFiles.Count -or $serverFiles.Count) {
-  # Starts the watchdog again if it was stopped too (it brings back the TMS and every bot).
-  Start-Process -FilePath (Join-Path $root 'Start At Sign-in.bat') -WorkingDirectory $root -WindowStyle Minimized
+# The watchdog brings back the TMS and every bot. Started here directly if it is not running
+# (not "Start At Sign-in.bat": that one also waits for the TMS and opens the TMS window).
+$watchdogRunning = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'watchdog\.js' }
+if (-not $watchdogRunning) {
+  Say 'Starting the watchdog (it starts the TMS server and the bots again).' 'Yellow'
+  Start-Process -FilePath (Join-Path $root 'Start Everything (watchdog).bat') -WorkingDirectory $root -WindowStyle Minimized
 }
 Say 'Done. Once the TMS server is back (about a minute), press F5 in the TMS to see the changes.' 'Green'

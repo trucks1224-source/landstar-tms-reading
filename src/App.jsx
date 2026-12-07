@@ -226,6 +226,7 @@ import TeamStatusPanel from './app/TeamStatusPanel.jsx';
 import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
+import DatRateCard from './app/DatRateCard.jsx';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
@@ -969,7 +970,8 @@ async function fetchDatRateForImport(order, selectedBroker, laneRates) {
     
     const data = await response.json();
     if (data && data.rate) {
-      return { rateInput: String(data.rate), rateSource: 'dat-api' };
+      // DAT's rate card details (rate type, area, range, reports, rate strength) go with the load.
+      return { rateInput: String(data.rate), rateSource: 'dat-api', ...(data.details ? { datRate: data.details } : {}) };
     }
     return { rateInput: '', rateSource: undefined, error: data?.error || `DAT rate request failed (${response.status}).` };
   } catch (error) {
@@ -1004,6 +1006,7 @@ async function applyDatRatesForImport(loads, selectedBroker, laneRates, setLaneR
         group.forEach(load => {
           load.rateInput = datRateInfo.rateInput;
           load.rateSource = datRateInfo.rateSource;
+          if (datRateInfo.datRate) load.datRate = datRateInfo.datRate;
         });
         setLaneRates(prev => rememberLaneRate(prev, selectedBroker, group[0], datRateInfo.rateInput, datRateInfo.rateSource));
       } else if (!rateError && datRateInfo.error) {
@@ -10887,6 +10890,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                         );
                       })()}
                     </div>
+                    {/* DAT's rate card, as DAT shows it (required for DAT production, Daniel 2026-12-07). */}
+                    {selectedOrder.rateSource === 'dat-api' && selectedOrder.datRate && <DatRateCard details={selectedOrder.datRate} />}
                     {(() => {
                       const pay = getTruckPay(selectedBroker, selectedOrder);
                       if (!pay) return null;

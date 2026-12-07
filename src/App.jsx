@@ -7255,8 +7255,15 @@ export default function App({ sharing = null, userId = null } = {}) {
     const notMexico = notSameCity.filter(o => !isMexicoLoad(o));
     const skippedMexicoCount = notSameCity.length - notMexico.length;
     // Intermodal ("INT") and oversized equipment is never posted.
-    const notSkippableEquipment = notMexico.filter(o => !isSkippableEquipment(o.eCode));
-    const skippedEquipmentExportCount = notMexico.length - notSkippableEquipment.length;
+    // RXO power-only loads are UPS loads and never post (Daniel 2026-12-03 "do not export any UPS
+    // loads"; 2026-12-07: a chat file labeled "panels" held 59 power-only loads and the Panels list
+    // auto-exported them), whichever RXO list they landed in.
+    const rxoAccount = /^RXO2429200/.test(accountKey(selectedBroker));
+    const isRxoPowerOnly = o => rxoAccount && getLandstarEquipmentCode(o.eCode) === 'POWR';
+    const notPowerOnly = notMexico.filter(o => !isRxoPowerOnly(o));
+    const skippedPowerOnlyCount = notMexico.length - notPowerOnly.length;
+    const notSkippableEquipment = notPowerOnly.filter(o => !isSkippableEquipment(o.eCode));
+    const skippedEquipmentExportCount = notPowerOnly.length - notSkippableEquipment.length;
     // AMERI (Daniel 2026-12-04): a lane not on the rate sheet stays at $0 and only goes out when you
     // check it and export it by hand. With nothing checked, $0 AMERI loads are left out.
     const ameriAccount = isAmeriCustomer(selectedBroker);
@@ -7271,8 +7278,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       return;
     }
     if (loadsToExport.length === 0) {
-      say(skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount
+      say(skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount || skippedPowerOnlyCount
         ? `Nothing to export: ${[
+          skippedPowerOnlyCount && `${skippedPowerOnlyCount} RXO power-only (UPS) load(s)`,
           skippedBookedCount && `${skippedBookedCount} booked load(s)`,
           skippedRxoVanCount && `${skippedRxoVanCount} RXO van load(s) picking up in WI, IN, OH, MI, MN, SD, ND, UT or ID`,
           skippedSameCityCount && `${skippedSameCityCount} RXO load(s) picking up and delivering in the same city`,
@@ -7968,6 +7976,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     if (skippedEquipmentExportCount) {
       skippedNotes.push(`Left out ${skippedEquipmentExportCount} intermodal (INT) or oversized load(s) (never posted).`);
+    }
+    if (skippedPowerOnlyCount) {
+      skippedNotes.push(`Left out ${skippedPowerOnlyCount} RXO power-only (UPS) load(s): UPS loads are never posted.`);
     }
     if (movedDeliveryEnds.length) {
       skippedNotes.push(`Moved the delivery end to 2 hours after the pickup end for ${movedDeliveryEnds.length} load(s) whose delivery ended no later than the pickup (Landstar rejects that).`);

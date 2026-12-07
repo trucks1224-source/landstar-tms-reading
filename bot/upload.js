@@ -362,6 +362,13 @@ async function uploadOne(page, filePath) {
       const request = response.request();
       if (request.method() === 'GET' || !/landstaronline\.com\/(loadboards|api)\//i.test(response.url())) return;
       const body = (await response.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 3000);
+      // Landstar's "post the batch" step failed (504/500 on slow days): keep the page's own call so
+      // the draft check can repeat it (bot/batch-post.js, Daniel 2026-12-07).
+      if (/createAvailableLoads\//i.test(response.url()) && response.status() >= 500) {
+        try {
+          require('./batch-post').recordFailedCreate({ url: response.url(), body: request.postData(), contentType: request.headers()['content-type'] });
+        } catch { /* the draft check still tries the batch without it */ }
+      }
       replies.push(`${request.method()} ${response.url().replace(/^https?:\/\/[^/]+/, '').split('?')[0]} -> ${response.status()}${body ? `: ${body}` : ''}`);
     } catch { /* never let recording break an upload */ }
   };

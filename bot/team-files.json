@@ -5,6 +5,7 @@
                   "agent-config.js",
                   "assign.js",
                   "automation-policy.json",
+                  "batch-post.js",
                   "board-snapshot.js",
                   "bot-postings.js",
                   "bounded.js",

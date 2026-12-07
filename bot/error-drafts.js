@@ -334,6 +334,18 @@ async function cleanErrorDrafts(context, { apply = true, log = console.log, repo
 
     const toPost = checks.filter(c => c.decision === 'post').map(c => c.described);
     const postedIds = new Set((await actOnDrafts(page, toPost.map(d => d.draftId), 'post', log)).map(String));
+    // The page's Post did not work: repeat Landstar's own "post the batch" step for batches whose
+    // drafts are ALL good loads to post (bot/batch-post.js, Daniel 2026-12-07).
+    const notPosted = toPost.filter(d => !postedIds.has(d.draftId));
+    if (notPosted.length) {
+      const batchPost = require('./batch-post');
+      const batches = batchPost.postableBatches(drafts, notPosted.map(d => d.draftId));
+      const results = batches.length ? await batchPost.postStuckBatches(page, batches, log) : [];
+      if (results.some(result => result.ok)) {
+        const left = new Set((await readErrorDrafts(page)).map(draft => String(draft.draftId)));
+        notPosted.filter(d => !left.has(d.draftId)).forEach(d => postedIds.add(d.draftId));
+      }
+    }
     toPost.filter(d => !postedIds.has(d.draftId)).forEach(d => log(`    ! draft #${d.draftId} is still a draft after Post; it will be tried again.`));
     const posted = toPost.filter(d => postedIds.has(d.draftId));
 

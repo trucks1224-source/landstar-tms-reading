@@ -29,7 +29,7 @@ const ameriColonyRates = [
   ['MOUNT PLEASANT', 'IA', 2600], ['SHELL ROCK', 'IA', 1900], ['PLANO', 'IL', 2300],
   ['GRANITE CITY', 'IL', 2150], ['SPRING VALLEY', 'IL', 2800], ['TERRE HAUTE', 'IN', 3000],
   ['SEYMOUR', 'IN', 3000, 'Got $3,800 approved on 11/18'], ['OTTAWA', 'KS', 2400], ['SAGINAW', 'MI', 3400],
-  ['SAINT JAMES', 'MO', 3000], ['SULLIVAN', 'MO', 2700], ['MCKENZIE', 'ND', 1000],
+  ['SAINT JAMES', 'MO', 2800 /* was 3000; Daniel 2026-12-07: "new rate is 2800" */], ['SULLIVAN', 'MO', 2700], ['MCKENZIE', 'ND', 1000],
   ['VALLEY', 'NE', 1600], ['WASHINGTON COURT HOUSE', 'OH', 3400], ['HOLIDAY CITY', 'OH', 2950],
   ['HERMISTON', 'OR', 3500, 'Got $4,100 approved on 11/16'], ['SEALY', 'TX', 3700], ['PALESTINE', 'TX', 4000, 'Got $4,300 approved on 11/18'],
   ['PLAINVIEW', 'TX', 2900], ['NEW BRAUNFELS', 'TX', 4000, 'Got $4,400 approved on 11/18'], ['SANGER', 'TX', 3500, 'Got $3,500 approved on 11/18'],

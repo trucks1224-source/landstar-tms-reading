@@ -4454,7 +4454,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       });
       setScreenshotImportProgress('Loading OCR engine...');
 
-      if (importMode === 'ai' && image.width < 900) smallPicture = true;
+      const narrowPicture = importMode === 'ai' && image.width < 900;
       const scale = Math.min(3, 5000 / Math.max(image.width, image.height));
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(image.width * scale);
@@ -4494,6 +4494,10 @@ export default function App({ sharing = null, userId = null } = {}) {
         }
         return { recognizedLoads: cityGrid.loads, gridSkippedRows: cityGrid.skippedRows, chSkipNote: '', canvas };
       }
+      // AMERI lists are not held to the width rule (Daniel 2026-12-07: they come by email at about
+      // 570 pixels wide, the picture's real size, and can only be downloaded): the city reader above
+      // lists every row it cannot read, and any such row still keeps old loads.
+      if (narrowPicture) smallPicture = true;
       const tableGrid = importMode === 'ai' ? detectScreenshotGrid(canvas) : null;
       let gridSkippedRows = [];
       if (tableGrid) {

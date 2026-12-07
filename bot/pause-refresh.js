@@ -30,6 +30,10 @@ const DETAIL_URL = loadId => `https://portal.landstaronline.com/agent/detail/POR
 // AMERI_18347, americo_18347. Each computer only sees its own uploads, so Daniel's bots refresh his
 // and a teammate's bot refreshes theirs.
 const AMERI_EXPORT = /^Landstar_Bulk_AMERI(?:CO)?_18347(?:__ATZ)?(?:_\d+of\d+)?(?:_{1,2}\d+)?(?: \(\d+\))?\.xlsx$/i;
+// Every AMERI load from Colony, WY posts with ZIP 82710 (Aladdin's post office), and nothing else we
+// post ships from there: such a posting is AMERI even when its export file is gone (2026-12-07:
+// the posting bot deletes uploaded files after a day, so Jorge's 34 Colony postings were never refreshed).
+const AMERI_ORIGIN_ZIPS = ['82710'];
 
 const clean = value => String(value ?? '').trim().toUpperCase();
 const postedAt = load => Number(String(load.OrderDate || '').match(/-?\d+/)?.[0] || 0);
@@ -62,7 +66,8 @@ function selectDue(postings, { ameriSignatures, ownCodes, state = {}, now = Date
     const loadId = String(posting.LoadId || '').trim();
     if (!loadId || clean(posting.SourceSystemID) !== 'PORTAL' || !own.has(clean(posting.Agency))) continue;
     if (onlyLoadId && loadId !== String(onlyLoadId).trim()) continue;
-    const group = ameriSignatures.has(postingSignature(posting)) ? 'AMERI' : '';
+    const group = ameriSignatures.has(postingSignature(posting))
+      || AMERI_ORIGIN_ZIPS.includes(String(posting.OriginZipCode || '').trim().slice(0, 5)) ? 'AMERI' : '';
     if (!group) continue;
     const every = group === 'AMERI' ? AMERI_REFRESH_MS : HAZMAT_REFRESH_MS;
     const last = Math.max(postedAt(posting), Number(state[loadId]?.refreshedAt) || 0);

@@ -186,6 +186,7 @@ const reviewFolder = path.join(sourceFolder, 'landstar-upload-review');
 // they pile up by the hundreds and are never needed again after the upload.
 const CLEANUP_FOLDERS = ['landstar-uploaded', 'landstar-skipped-atz'];
 const CLEANUP_AGE_MS = 24 * 60 * 60 * 1000;
+const AMERI_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
 function cleanOldExports(log = console.log) {
   let removed = 0;
   for (const name of CLEANUP_FOLDERS) {
@@ -196,7 +197,9 @@ function cleanOldExports(log = console.log) {
       const full = path.join(folder, file);
       try {
         const stat = fs.statSync(full);
-        if (stat.isFile() && Date.now() - stat.mtimeMs > CLEANUP_AGE_MS) { fs.unlinkSync(full); removed += 1; }
+        // AMERI exports stay 2 weeks: the refresh bot knows AMERI postings by them (bot/pause-refresh.js).
+        const keepMs = require('./pause-refresh').AMERI_EXPORT.test(file) ? AMERI_KEEP_MS : CLEANUP_AGE_MS;
+        if (stat.isFile() && Date.now() - stat.mtimeMs > keepMs) { fs.unlinkSync(full); removed += 1; }
       } catch { /* locked or already gone; next time */ }
     }
   }

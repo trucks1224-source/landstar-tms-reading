@@ -128,3 +128,10 @@ test('the refresh bot writes and reads its own status file', () => {
   const read = JSON.parse(execFileSync(process.execPath, ['-e', "console.log(JSON.stringify(require('./status-server').readRefreshStatus()))"], { cwd: __dirname, env }).toString());
   assert.equal(read.message, 'Refreshing AMERI and hazmat postings (pause/unpause)');
 });
+
+test('a Colony (82710) posting is AMERI even when its export file is gone (Jorge 2026-12-07)', () => {
+  const colony = posting('9', { OrderDate: '/Date(0)/' });
+  const due = selectDue([colony], { ameriSignatures: new Set(), ownCodes: ['ANQ'], now: Date.now() });
+  assert.equal(due.length, 1);
+  assert.equal(due[0].group, 'AMERI');
+});

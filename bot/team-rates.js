@@ -12,7 +12,9 @@ let nextStartAt = 0;
 
 function keepTeamRateWorker(now = Date.now(), { spawnWorker } = {}) {
   if (child || now < nextStartAt) return false;
-  child = (spawnWorker || (() => spawn(process.execPath, [path.join(__dirname, 'rates.js'), '--sweep-only'], { cwd: __dirname, stdio: 'ignore' })))();
+  // --assist (2026-12-07): it also rate-checks waiting exports from the back of the list while the
+  // posting bot uploads the front, so big exports post about twice as fast (rate-work.js).
+  child = (spawnWorker || (() => spawn(process.execPath, [path.join(__dirname, 'rates.js'), '--assist'], { cwd: __dirname, stdio: 'ignore' })))();
   const restartLater = () => { child = null; nextStartAt = Date.now() + RESTART_AFTER_MS; };
   child.on('exit', restartLater);
   child.on('error', restartLater);

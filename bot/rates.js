@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
 const { setStatus, readRatesStatus } = require('./status-server');
 const { openBoard, checkFiles } = require('./rate-check');
 const { checkHazmatRates } = require('./hazmat-watch');
-const { pendingRateFiles, prepareRateFile, dedicatedRatesReady, nextRateTask } = require('./rate-work');
+const { pendingRateFiles, assistRateFiles, prepareRateFile, dedicatedRatesReady, nextRateTask } = require('./rate-work');
 const { readBotControl } = require('./local-bot-control');
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -22,6 +22,11 @@ const pauseRefreshEnabled = process.argv.includes('--pause-refresh');
 // Teammates (bot/team-rates.js): only the 15-minute live-posting sweep. Their posting bot does its
 // own upload-time rate check, so this never prepares exports or waits for a helper bot.
 const sweepOnly = process.argv.includes('--sweep-only');
+// Teammates since 2026-12-07 (--assist, Daniel: "ANP exports are going really slow"): the sweep plus
+// rate-checking waiting exports from the back of the list while their posting bot uploads the front
+// (rate-work.js assistRateFiles). Their posting bot still checks its own files; no helper to wait for.
+const assist = process.argv.includes('--assist');
+const waitingFiles = folder => (sweepOnly ? [] : assist ? assistRateFiles(folder) : pendingRateFiles(folder));
 const PAUSE_REFRESH_CHECK_MS = 60 * 1000;
 
 async function main() {
@@ -60,7 +65,7 @@ async function main() {
           await sleep(5000);
           continue;
         }
-        if (!sweepOnly) {
+        if (!sweepOnly && !assist) {
           const response = await fetch('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(10000) });
           if (!response.ok || !dedicatedRatesReady(await response.json())) {
             setStatus('blocked', 'Waiting for posting and helper workers to restart in dedicated-rate mode');
@@ -68,7 +73,7 @@ async function main() {
             continue;
           }
         }
-        const files = sweepOnly ? [] : pendingRateFiles(sourceFolder);
+        const files = waitingFiles(sourceFolder);
         // New exports go first: the board-rate sweep can take 15+ minutes. It still runs if it
         // has been put off a whole extra interval, so a stuck export cannot hold it off forever.
         const task = nextRateTask({ files: files.length, hazmatEnabled, hazmatDueAt, intervalMs: HAZMAT_INTERVAL_MS, lastTask });
@@ -82,7 +87,7 @@ async function main() {
             const raises = await checkHazmatRates(context, {
               apply: true,
               progress: sweepProgress,
-              shouldYield: sweepOnly ? undefined : () => pendingRateFiles(sourceFolder).length > 0
+              shouldYield: sweepOnly ? undefined : () => waitingFiles(sourceFolder).length > 0
             });
             // Interrupted for new exports: it stays due (same due time, so the overdue limit still
             // counts) and runs again as soon as they are prepared.

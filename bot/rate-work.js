@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { claim, release, isPrechecked, markPrechecked } = require('./prechecked');
+const { claim, release, isPrechecked, markPrechecked, isLockedByHelper } = require('./prechecked');
 const { hotFirst } = require('./export-order');
 
 function dedicatedRatesReady(status) {
@@ -38,6 +38,28 @@ function pendingRateFiles(folder, now = Date.now()) {
         throw error;
       }
     }));
+}
+
+// Teammates' rate worker helps the posting bot (Daniel 2026-12-07: "ANP exports are going really
+// slow"): the posting bot rate-checks and uploads the first ASSIST_SKIP files of the list itself,
+// so the worker rate-checks from the back of the rest, newest-last first. The posting bot then
+// uploads those without checking them again; the two never claim the same file at once (prechecked.js).
+const ASSIST_SKIP = 5; // = upload.js WATCH_BATCH_FILES
+function assistRateFiles(folder, now = Date.now()) {
+  try { require('./desktop-exports').collectDesktopExports(folder, { now }); } catch { /* next check */ }
+  const all = hotFirst(fs.readdirSync(folder)
+    .filter(name => /^Landstar_Bulk_.*\.(xlsx|xls)$/i.test(name))
+    .map(name => path.join(folder, name))
+    .filter(file => {
+      try {
+        const stat = fs.statSync(file);
+        return stat.isFile() && stat.size > 0 && now - stat.mtimeMs >= 5000 && !isLockedByHelper(file);
+      } catch (error) {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      }
+    }));
+  return all.slice(ASSIST_SKIP).filter(file => !isPrechecked(file)).reverse();
 }
 
 async function prepareRateFile(file, { check, skippedFolder }) {
@@ -79,4 +101,4 @@ function nextRateTask({ files, hazmatEnabled, hazmatDueAt, intervalMs, now = Dat
   return due ? 'sweep' : 'idle';
 }
 
-module.exports = { pendingRateFiles, prepareRateFile, withExportOwnership, dedicatedRatesReady, nextRateTask };
+module.exports = { pendingRateFiles, assistRateFiles, ASSIST_SKIP, prepareRateFile, withExportOwnership, dedicatedRatesReady, nextRateTask };

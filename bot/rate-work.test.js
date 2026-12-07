@@ -210,3 +210,25 @@ test('waiting exports are prepared before the board-rate sweep, which waits its 
   assert.equal(nextRateTask({ ...base, files: 1, now: 1000 + 30 * 60 * 1000, lastTask: 'sweep-overdue' }), 'export', 'an overdue sweep takes turns with the exports');
   assert.equal(nextRateTask({ ...base, hazmatEnabled: false, files: 0, now: 2000 }), 'idle');
 });
+
+test("teammates' rate worker checks from the back, leaving the posting bot's first 5 files (2026-12-07)", t => {
+  const { assistRateFiles, ASSIST_SKIP } = require('./rate-work');
+  const { file, folder } = fileFor(t, 'Landstar_Bulk_R_X_O_2429200___ATZ_1of8.xlsx');
+  const old = new Date(Date.now() - 10000);
+  for (let n = 2; n <= 8; n += 1) {
+    const copy = path.join(folder, `Landstar_Bulk_R_X_O_2429200___ATZ_${n}of8.xlsx`);
+    fs.copyFileSync(file, copy);
+    fs.utimesSync(copy, old, old);
+  }
+  assert.equal(ASSIST_SKIP, 5);
+  assert.deepEqual(assistRateFiles(folder).map(name => path.basename(name)),
+    ['Landstar_Bulk_R_X_O_2429200___ATZ_8of8.xlsx', 'Landstar_Bulk_R_X_O_2429200___ATZ_7of8.xlsx', 'Landstar_Bulk_R_X_O_2429200___ATZ_6of8.xlsx']);
+  const eight = path.join(folder, 'Landstar_Bulk_R_X_O_2429200___ATZ_8of8.xlsx');
+  markPrechecked(eight);
+  assert.deepEqual(assistRateFiles(folder).map(name => path.basename(name)),
+    ['Landstar_Bulk_R_X_O_2429200___ATZ_7of8.xlsx', 'Landstar_Bulk_R_X_O_2429200___ATZ_6of8.xlsx'], 'a checked file is not checked again');
+  assert.ok(claim(path.join(folder, 'Landstar_Bulk_R_X_O_2429200___ATZ_1of8.xlsx')));
+  assert.deepEqual(assistRateFiles(folder).map(name => path.basename(name)),
+    ['Landstar_Bulk_R_X_O_2429200___ATZ_7of8.xlsx'], 'files the posting bot holds do not count');
+  release(path.join(folder, 'Landstar_Bulk_R_X_O_2429200___ATZ_1of8.xlsx'));
+});

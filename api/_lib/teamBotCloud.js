@@ -40,8 +40,35 @@ export function makeReport(status, now = Date.now(), computer = '') {
     removal: clean(status?.removal?.state || '', 30),
     rates: clean(status?.rates?.state || '', 30),
     computer: clean(computer, 60),
+    // The bot's rate raises on Landstar (Daniel 2026-12-07: "ATZ is not showing banners when the
+    // bots jack up the loads"): the teammate's TMS sets the load's rate and shows ⬆ RAISED.
+    ...(() => { const raises = reportRaises(status?.rateRaises); return raises.length ? { raises } : {}; })(),
     at: now
   };
+}
+
+// The newest raises, only the fields the TMS uses (it matches the load by its posting).
+export const MAX_REPORT_RAISES = 30;
+export function reportRaises(raises) {
+  const money = value => (Number.isFinite(Number(value)) ? Math.round(Number(value) * 100) / 100 : 0);
+  return (Array.isArray(raises) ? raises : [])
+    .filter(raise => raise && raise.posting && Number(raise.at) > 0 && Number(raise.to) > 0)
+    .slice(-MAX_REPORT_RAISES)
+    .map(raise => ({
+      landstarLoadId: clean(raise.landstarLoadId, 20),
+      posting: {
+        originZip: clean(raise.posting.originZip, 10),
+        destZip: clean(raise.posting.destZip, 10),
+        pickupThru: clean(raise.posting.pickupThru, 30),
+        weight: money(raise.posting.weight)
+      },
+      lane: clean(raise.lane, 80),
+      from: money(raise.from),
+      to: money(raise.to),
+      competitor: clean(raise.competitor, 10),
+      competitorRate: money(raise.competitorRate),
+      at: Number(raise.at)
+    }));
 }
 
 export const isFreshReport = (report, now = Date.now()) => Boolean(report?.at) && now - Number(report.at) < REPORT_FRESH_MS;

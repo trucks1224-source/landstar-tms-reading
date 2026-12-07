@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { processTeamBotRequest } from './_lib/teamBotRequest.js';
-import { approveRequest, isFreshReport } from './_lib/teamBotCloud.js';
+import { approveRequest, isFreshReport, makeReport, MAX_REPORT_RAISES } from './_lib/teamBotCloud.js';
 import { hashKey } from './_lib/teamBotKeys.js';
 
 // In-memory team_data and sign-in, like the Supabase client the endpoint uses.
@@ -60,4 +60,19 @@ test('refuses strangers: no sign-in, bad key, unknown jobs', async () => {
   assert.equal((await call({ action: 'job', type: 'unpost', payload: { postings: [] } }, { authorization: 'Bearer nope' })).status, 401);
   await assert.rejects(() => call({ action: 'request', key: 'short' }), /Not a bot key/);
   assert.equal((await processTeamBotRequest({ method: 'GET' }, { getClient: () => client })).status, 405);
+});
+
+test("a teammate bot's rate raises go in its cloud report (Daniel 2026-12-07: ATZ showed no ⬆ RAISED)", () => {
+  const raise = n => ({
+    landstarLoadId: String(193000000 + n), posting: { originZip: '55401', destZip: '72143', pickupThru: '12/07/26 08:00', weight: 42000 },
+    lane: 'Fridley, MN -> Searcy, AR', from: 2500, to: 2635 + n, competitor: 'NJP', competitorRate: 2625, hazmat: false, at: 1000 + n
+  });
+  const report = makeReport({ state: 'logged-in', message: 'Ready', rateRaises: Array.from({ length: 40 }, (_, n) => raise(n)) }, 5000, 'Bossman');
+  assert.equal(report.raises.length, MAX_REPORT_RAISES);
+  assert.deepEqual(report.raises.at(-1), {
+    landstarLoadId: '193000039', posting: { originZip: '55401', destZip: '72143', pickupThru: '12/07/26 08:00', weight: 42000 },
+    lane: 'Fridley, MN -> Searcy, AR', from: 2500, to: 2674, competitor: 'NJP', competitorRate: 2625, at: 1039
+  });
+  assert.equal('raises' in makeReport({ state: 'logged-in' }, 5000), false);
+  assert.equal(makeReport({ rateRaises: [{ to: 900, at: 1 }] }, 5000).raises, undefined, 'a raise without its posting is left out');
 });

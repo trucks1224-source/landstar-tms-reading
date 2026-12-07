@@ -822,7 +822,7 @@ async function readCloudBotStatus() {
     });
     const reply = await response.json().catch(() => ({}));
     cloudBotCache.value = response.ok && reply.fresh && reply.report
-      ? { state: reply.report.state, message: `${reply.report.message || 'Running'} (seen through the cloud)` }
+      ? { state: reply.report.state, message: `${reply.report.message || 'Running'} (seen through the cloud)`, raises: reply.report.raises || [] }
       : null;
   } catch {
     cloudBotCache.value = null;
@@ -2330,6 +2330,10 @@ export function BotStatusLight() {
         const response = await fetch(`${BOT_STATUS_URL}?removalsSince=${readRemovalSeenAt()}`, { cache: 'no-store', signal: controller.signal });
         const next = await response.json();
         if (!cancelled) setStatus(botStatusStyles[next.state] ? next : offStatus());
+        // Rates the bot raised on Landstar -> the load's rate and the ⬆ RAISED badge (one event per
+        // batch). A teammate's TMS too (Daniel 2026-12-07: ATZ showed no banners for raises).
+        const raises = takeNewRateRaises(next.rateRaises);
+        if (raises.length) window.dispatchEvent(new CustomEvent('landstar-rate-raises', { detail: raises }));
         if (showOnly) return;
         // Assign Capacity results for booked loads: the TMS adds them to the load's notes.
         takeNewAssignResults(next.assignResults).forEach(result => {
@@ -2338,9 +2342,6 @@ export function BotStatusLight() {
         // Removal results -> RMOV / NOT REMOVED on the loads.
         const removals = takeNewRemovalResults(next.removalResults);
         if (removals.length) window.dispatchEvent(new CustomEvent('landstar-removal-results', { detail: removals }));
-        // Rates the bot raised on Landstar -> the load's rate and a warning (one event per batch).
-        const raises = takeNewRateRaises(next.rateRaises);
-        if (raises.length) window.dispatchEvent(new CustomEvent('landstar-rate-raises', { detail: raises }));
         // Landstar's (PCMiler) miles the bot used for "Bill as Miles" -> the loads and the lane memory.
         const landstarMiles = takeNewLandstarMiles(next.landstarMiles);
         if (landstarMiles.length) window.dispatchEvent(new CustomEvent('landstar-miles', { detail: landstarMiles }));
@@ -2378,6 +2379,9 @@ export function BotStatusLight() {
         // Not reachable here: a teammate's bot may still report through the cloud.
         const cloud = showOnly ? await readCloudBotStatus() : null;
         if (!cancelled) setStatus(cloud && botStatusStyles[cloud.state] ? cloud : offStatus());
+        // The teammate bot's raises come with its cloud report (Jorge's Chrome blocks 127.0.0.1).
+        const cloudRaises = takeNewRateRaises(cloud?.raises);
+        if (cloudRaises.length) window.dispatchEvent(new CustomEvent('landstar-rate-raises', { detail: cloudRaises }));
       } finally {
         clearTimeout(timer);
       }

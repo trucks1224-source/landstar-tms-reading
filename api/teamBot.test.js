@@ -62,6 +62,17 @@ test('refuses strangers: no sign-in, bad key, unknown jobs', async () => {
   assert.equal((await processTeamBotRequest({ method: 'GET' }, { getClient: () => client })).status, 405);
 });
 
+test("a teammate's offer on their own load goes into Daniel's chat queue once (Olga 2026-12-07)", async () => {
+  const client = fakeClient({ 'olga-token': { id: 'olga', email: 'olga@example.com' } });
+  const call = (body, extra = {}) => processTeamBotRequest({ method: 'POST', body, ...extra }, { getClient: () => client, now: 2000 });
+  const offer = { action: 'offer', kind: 'rxo', text: 'ANP (Olga): Offer on 24900001 $1,500', key: 'offer|R X O 2429200 - ATZ|24900001|1' };
+  assert.equal((await call(offer)).status, 401, 'signed in only');
+  assert.deepEqual((await call(offer, { authorization: 'Bearer olga-token' })).body, { ok: true });
+  await call(offer, { authorization: 'Bearer olga-token' });
+  assert.deepEqual(JSON.parse(client.rows.chatOutbox), [{ kind: 'rxo', text: offer.text, key: offer.key, at: 2000, by: 'olga' }]);
+  assert.equal((await call({ ...offer, kind: 'email' }, { authorization: 'Bearer olga-token' })).status, 400);
+});
+
 test("a teammate bot's rate raises go in its cloud report (Daniel 2026-12-07: ATZ showed no ⬆ RAISED)", () => {
   const raise = n => ({
     landstarLoadId: String(193000000 + n), posting: { originZip: '55401', destZip: '72143', pickupThru: '12/07/26 08:00', weight: 42000 },

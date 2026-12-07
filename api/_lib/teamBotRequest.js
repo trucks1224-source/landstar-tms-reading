@@ -11,6 +11,7 @@ import {
 //   report   (bot, X-Team-Key)  { status, ack: [jobId], computer }  -> { jobs } (401 until approved)
 //   mine     (teammate's TMS, Authorization: Bearer <Supabase token>) -> { report, fresh }
 //   job      (teammate's TMS, Bearer)  { type: 'unpost'|'mass-unpost', payload } -> { ok, id }
+//   offer    (teammate's TMS, Bearer)  { kind: 'rxo'|'para', text, key } -> { ok } (Daniel's chat bot posts it)
 async function readValue(client, key) {
   const { data, error } = await client.from('team_data').select('value').eq('key', key).maybeSingle();
   if (error) throw error;
@@ -52,6 +53,23 @@ export async function processTeamBotRequest({ method, body, teamKey, authorizati
     const { jobs, give } = takeJobs(jobsBefore, owner.userId, request.ack);
     if (JSON.stringify(jobs) !== JSON.stringify(jobsBefore)) await writeValue(client, TEAM_BOT_JOBS, jobs);
     return { status: 200, body: { ok: true, jobs: give } };
+  }
+  // A teammate's driver offer on one of their own loads (Daniel 2026-12-07: "when ANP sends an offer
+  // from her system it does not come up on the Google chat"). Teammates cannot write team_data, so the
+  // server adds it to 'chatOutbox', the queue Daniel's computer hands to his chat bot every 30 seconds.
+  if (action === 'offer') {
+    const user = await signedInUser(client, authorization);
+    if (!user) return { status: 401, body: { error: 'Sign in to the TMS first.' } };
+    const kind = String(request.kind || '');
+    const text = String(request.text || '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').trim().slice(0, 1500);
+    const key = String(request.key || '').slice(0, 200);
+    if (!['rxo', 'para'].includes(kind) || !text || !key) return { status: 400, body: { error: 'Not an offer.' } };
+    const value = await readValue(client, 'chatOutbox');
+    const list = Array.isArray(value) ? value : [];
+    if (!list.some(item => item?.key === key)) {
+      await writeValue(client, 'chatOutbox', [...list, { kind, text, key, at: now, by: user.id }].slice(-30));
+    }
+    return { status: 200, body: { ok: true } };
   }
   if (action === 'mine' || action === 'job') {
     const user = await signedInUser(client, authorization);

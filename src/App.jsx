@@ -5822,6 +5822,26 @@ export default function App({ sharing = null, userId = null } = {}) {
     }));
     if (!offer.kind) { pushNotice(`💬 Offer saved on load ${load.id} ($${offer.rate}); ${customer} has no watched chat.`, 'info'); return; }
     if (teammate) {
+      // A load Daniel's TMS cannot see (the teammate's own account, not shared with them by Daniel):
+      // the website's server puts the offer in his chat queue (Daniel 2026-12-07: Olga's ANP offers
+      // never reached the chat; the 'relay' state only works on loads Daniel shares).
+      const shareInfo = sharedCustomers?.[customer];
+      const sharedByDaniel = Boolean(shareInfo) && !shareInfo.isOwner && shareInfo.ownerId === TMS_OWNER_ID;
+      if (!sharedByDaniel) {
+        try {
+          const response = await fetch('/api/team-key', {
+            method: 'POST', headers: await signedInJsonHeaders(),
+            body: JSON.stringify({ action: 'offer', kind: offer.kind, text: teammateText, key }), signal: AbortSignal.timeout(15000)
+          });
+          const reply = await response.json().catch(() => ({}));
+          if (!response.ok || !reply.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+          patchParamountLoad(customer, load.id, current => (current.offer?.key === key ? { ...current, offer: { ...current.offer, sendState: 'queued' } } : current));
+        } catch (error) {
+          patchParamountLoad(customer, load.id, current => (current.offer?.key === key ? { ...current, offer: { ...current.offer, sendState: 'failed' } } : current));
+          pushNotice(`💬 Offer on load ${load.id} was saved but not sent to the chat: ${error.message}`, 'warn');
+          return;
+        }
+      }
       pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) saved; Daniel's computer posts it in the chat within a minute.`, 'auto');
       return;
     }

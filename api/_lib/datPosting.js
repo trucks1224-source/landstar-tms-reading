@@ -16,7 +16,7 @@
 // Auth is the same two-step org/user token the rate lookup uses (api/dat-rate.js).
 import fs from 'node:fs';
 import path from 'node:path';
-import { getDatConfig, getOrgToken, getUserToken, datPartnerHeaders } from '../dat-rate.js';
+import { getDatConfig, getOrgToken, getUserToken, datPartnerHeaders, clearDatTokens } from '../dat-rate.js';
 
 export const DAT_REPOST_MINUTES = 5;
 const defaultFreightBase = 'https://freight.api.staging.dat.com';
@@ -102,6 +102,8 @@ export function createDatRequest(config, fetchImpl = fetch) {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userToken}`, ...datPartnerHeaders() },
       body: body === undefined ? undefined : JSON.stringify(body)
     });
+    // A token DAT refuses is dropped; the next call signs in once (one sign-in shared by all calls).
+    if (response.status === 401) clearDatTokens();
     const raw = await response.text().catch(() => '');
     let result = {};
     try { result = raw ? JSON.parse(raw) : {}; } catch { result = { message: raw.slice(0, 200) }; }

@@ -35,10 +35,10 @@ const ameriColonyRates = [
   ['PLAINVIEW', 'TX', 2900], ['NEW BRAUNFELS', 'TX', 4000, 'Got $4,400 approved on 11/18'], ['SANGER', 'TX', 3500, 'Got $3,500 approved on 11/18'],
   ['GRANTSVILLE', 'UT', 2700, 'Got $3,000 approved on 11/23'], ['EAU CLAIRE', 'WI', 1650], ['IRON RIDGE', 'WI', 2300],
   ['MENOMONIE', 'WI', 1900], ['BEAVER DAM', 'WI', 2500], ['SEATTLE', 'WA', 2400],
-  ['FIFE', 'WA', 2500], ['LOVELL', 'WY', 1200],
+  ['FIFE', 'WA', 2500], ['LOVELL', 'WY', 1500 /* was 1200; Daniel 2026-12-08: "this lane pays 1500 not 1200" */],
   // Flatbed lanes (Daniel 2026-12-04: the sheet's Equipment column, "Tacoma WA should be a flatbed").
   // Tacoma is flatbed only, so its loads import as flatbed; Lovell has both, and a load the list
-  // shows without equipment stays van/reefer at $1,200.
+  // shows without equipment stays van/reefer at $1,500.
   ['TACOMA', 'WA', 2800, null, 'F'], ['LOVELL', 'WY', 1400, null, 'F']
 ].map(([destCity, destSt, rate, approved, equipment]) => ({
   customer: 'AMERI 18347- ATZ', origCity: 'COLONY', origSt: 'WY', destCity, destSt, rate: String(rate),

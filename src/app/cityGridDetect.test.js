@@ -20,7 +20,7 @@ test('AMERI flatbed lanes from the sheet: Tacoma is flatbed at $2,800; Lovell $1
     assert.equal(fixedLaneEquipment(customer, lane('TACOMA', 'WA')), 'F', customer);
     assert.equal(getFixedLaneRate(customer, lane('TACOMA', 'WA', 'F')), '2800', customer);
     assert.equal(fixedLaneEquipment(customer, lane('LOVELL', 'WY')), '', 'Lovell has both: no forced equipment');
-    assert.equal(getFixedLaneRate(customer, lane('LOVELL', 'WY', 'VR')), '1200');
+    assert.equal(getFixedLaneRate(customer, lane('LOVELL', 'WY', 'VR')), '1500'); // was 1200 (Daniel 2026-12-08)
     assert.equal(getFixedLaneRate(customer, lane('LOVELL', 'WY', 'F')), '1400');
     assert.equal(getFixedLaneRate(customer, lane('OTTAWA', 'KS', 'VR')), '2400');
     assert.equal(fixedLaneEquipment(customer, lane('OTTAWA', 'KS')), '');

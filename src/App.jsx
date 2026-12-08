@@ -5107,11 +5107,16 @@ export default function App({ sharing = null, userId = null } = {}) {
           return id === load.id ? load : { ...load, id };
         });
       }
+      // A skipped row whose load number was read (only its equipment was not; Daniel 2026-12-08: an
+      // RE row on Para HAZ stopped every removal) is still on the list: that load is kept, and the rest
+      // of the list still removes loads that dropped off. Only rows without a load number block removals.
+      const skippedLoadIds = gridSkippedRows.map(row => (String(row).match(/equipment unreadable for load (\d{7})\b/) || [])[1]).filter(Boolean);
+      const unreadLoadRows = gridSkippedRows.filter(row => !/equipment unreadable for load \d{7}\b/.test(String(row)));
       const replacement = replaceImportedCustomerLoads(brokerName, isDatImport ? importedLoads : recognizedLoads, existingOrders,
         isDatImport ? { additive: true, allowGeneratedIds: true, reportDroppedPostings: false }
-          : gridSkippedRows.length || addOnly || smallPicture || ameriAddOnly
+          : unreadLoadRows.length || addOnly || smallPicture || ameriAddOnly
             ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false }
-            : { keepManualEnt: true });
+            : { keepManualEnt: true, keepLoadIds: skippedLoadIds });
       queueDroppedPostings(replacement, existingOrders);
       if (ameriAddOnly) {
         pushNotice(`📷 ${brokerName}: ${recognizedLoads.length} load(s) read from ${textLines ? 'the email table' : `${files.length} picture(s)`}. New loads were added; loads already in the list stay as they are and nothing is removed.`, 'info');
@@ -5138,8 +5143,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (smallPicture && !ameriAddOnly) {
         pushNotice(`⚠ ${brokerName}: this picture is too small to read every load number, so loads were only added, none removed. Open the picture full size in Google Chat (click it), then right-click → Copy image and paste it again.`, 'warn');
       }
-      if (!isDatImport && gridSkippedRows.length) {
-        pushNotice(`⚠ ${brokerName}: ${gridSkippedRows.length} row(s) of the picture could not be read, so loads missing from it were NOT removed. Check: ${gridSkippedRows.slice(0, 3).join(' · ')}${gridSkippedRows.length > 3 ? ' …' : ''}`, 'warn');
+      if (!isDatImport && unreadLoadRows.length) {
+        pushNotice(`⚠ ${brokerName}: ${unreadLoadRows.length} row(s) of the picture could not be read, so loads missing from it were NOT removed. Check: ${gridSkippedRows.slice(0, 3).join(' · ')}${gridSkippedRows.length > 3 ? ' …' : ''}`, 'warn');
       }
 
       const unreadableIds = isChImport ? 0 : importedLoads.filter(order => order.notes).length;

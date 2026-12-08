@@ -202,7 +202,10 @@ function getImportedLoadKey(load) {
 function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
   additive = !preservesImportedLoadStatus(customer), allowGeneratedIds = additive, now = Date.now(), keepManualEnt = false,
   // false for partial lists (DAT rate screenshots, screenshots with unreadable rows)
-  reportDroppedPostings = true
+  reportDroppedPostings = true,
+  // Load numbers read off rows that were skipped for another reason (e.g. equipment unreadable):
+  // still on the list, so an existing load with one of these numbers is kept as it is.
+  keepLoadIds = []
 } = {}) {
   if (!importedLoads.length) {
     throw new Error('The imported load list is empty. Existing loads were not deleted.');
@@ -341,8 +344,10 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     mergedLoads.push(assignImportedLoadIdentity(merged, reservedLoads, mergedLoads));
   }
   const rawImportedIds = new Set(importedLoads.map(load => normalizeLoadId(getBaseLoadId(load))).filter(Boolean));
+  const stillListedIds = new Set(keepLoadIds.map(id => normalizeLoadId(id)).filter(Boolean));
   const retained = existingLoads.filter(load => {
     if (matchedIds.has(String(load.id))) return false;
+    if (stillListedIds.has(normalizeLoadId(getBaseLoadId(load)))) return true;
     // Booked loads are covered; keep them even when the customer drops them from the list.
     if (load.status === 'BOOKED') return true;
     // A load being worked (truck, driver, offer, assignment or tracking) that is genuinely

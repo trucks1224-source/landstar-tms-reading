@@ -877,6 +877,16 @@ test('Idaho to Florida lane always pays the fixed $11,000 rate', () => {
   assert.equal(policy.getSavedLaneRate({}, customers[0], { ...idFl, destSt: 'TX' }), '');
 });
 
+test('a Para picture row skipped only for equipment keeps its load; loads gone from the list still leave (2026-12-08)', () => {
+  const p = id => ({ ...load, id, origCity: 'City' + id, pickupTime: '12/20/2026 0800 - 12/20/2026 1400' });
+  const existing = [p('2295531'), p('2292116'), p('2295000')];
+  const result = policy.replaceImportedCustomerLoads('Para 1522166 - HAZ', [p('2295000')], existing, { keepManualEnt: true, keepLoadIds: ['2295531'] });
+  const ids = result.loads.map(order => String(order.id)).sort();
+  assert.ok(ids.includes('2295531'), 'the skipped row is still on the list');
+  assert.ok(ids.includes('2295000'));
+  assert.ok(!ids.includes('2292116'), 'dropped off the list: removed');
+});
+
 test('fixed Idaho-Florida rate corrects misread existing rates but respects manual rates', () => {
   const idFl = { ...load, origCity: 'Boise', origSt: 'ID', destCity: 'Miami', destSt: 'FL' };
   const imported = [{ ...idFl, rateInput: '11000', rateSource: 'user-entered' }];

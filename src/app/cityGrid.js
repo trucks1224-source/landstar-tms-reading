@@ -33,7 +33,7 @@ function readCityGridDates(text) {
   while ((match = pattern.exec(text))) {
     const [, month, day, year, time] = match;
     if (Number(day) < 1 || Number(day) > 31) continue;
-    dates.push({ month: Number(month), day: Number(day), year: Number(year), time: time || '', index: match.index });
+    dates.push({ month: Number(month), day: Number(day), year: Number(year), time: time || '', index: match.index, end: match.index + match[0].length });
   }
   return dates;
 }
@@ -111,7 +111,11 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
     const text = String(rawText || '').replace(/[[\]{}~_¥—–“”"'’`]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!text || /origin\s*c/i.test(text)) return;
     let dates = readCityGridDates(text);
-    if (!/^[A-Za-z|]/.test(text)) return;
+    // AMERI's second layout (Daniel 2026-12-08: "just a different way the screen shot gets sent"):
+    // Early P/U dt | Early del dt | Order | Brokerage (AVAIL) | Carrier name | Origin city | O | Dest city | D | Dist.
+    // The row starts with the dates; the places come after them.
+    const datesFirst = /^\d/.test(text) && dates.length >= 2 && dates[0].index <= 2;
+    if (!datesFirst && !/^[A-Za-z|]/.test(text)) return;
     if (dates.length < 2) {
       skippedRows.push(`${text} (pickup or delivery date not readable)`);
       return;
@@ -126,7 +130,14 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
       skippedRows.push(`${text} (date not readable)`);
       return;
     }
-    const words = text.slice(0, pickup.index).replace(/[|]/g, ' ').split(/\s+/).filter(token => /[A-Za-z]/.test(token));
+    // Order number (AMERI's own, 7 digits) and the place part of the row.
+    const afterDates = datesFirst ? text.slice(dates[1].end) : '';
+    const orderNumber = datesFirst ? (afterDates.match(/\b(\d{6,8})\b/) || [])[1] || '' : '';
+    const placeText = datesFirst
+      // Brokerage words (AVAIL) and the order/distance numbers are not places.
+      ? afterDates.replace(/\b\d+(?:\.\d+)?\b/g, ' ').replace(/\bAVA\w*\b/gi, ' ')
+      : text.slice(0, pickup.index);
+    const words = placeText.replace(/[|]/g, ' ').split(/\s+/).filter(token => /[A-Za-z]/.test(token));
     // A state is a short token; a border read in front of it can add a letter ("liz" = AZ).
     const isStateToken = token => !/\.\./.test(token)
       && (letters(token).length <= 2 || letters(token).length === 3 && /^[LIJ|]/i.test(token));
@@ -195,7 +206,7 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
       destSt: destination.state,
       destZip: '',
       miles: '',
-      planningComment: '',
+      planningComment: orderNumber ? `AMERI order ${orderNumber}` : '',
       carrier: '',
       driver: '',
       truck: '',
@@ -215,17 +226,22 @@ function isRedCityGridRow(pixels, width, height, bbox) {
   const top = Math.max(0, Math.floor(Number(bbox?.y0) || 0));
   const bottom = Math.min(height - 1, Math.ceil(Number(bbox?.y1) || 0));
   if (!(bottom > top) || !(width > 0)) return false;
-  let red = 0;
-  let total = 0;
-  for (let y = top; y <= bottom; y += 2) {
-    for (let x = Math.floor(width * 0.58); x < Math.floor(width * 0.98); x += 3) {
-      const offset = (y * width + x) * 4;
-      const [r, g, b] = [pixels[offset], pixels[offset + 1], pixels[offset + 2]];
-      total += 1;
-      if (r >= 170 && g <= 90 && b <= 90) red += 1;
+  const redShare = (from, to) => {
+    let red = 0;
+    let total = 0;
+    for (let y = top; y <= bottom; y += 2) {
+      for (let x = Math.floor(width * from); x < Math.floor(width * to); x += 3) {
+        const offset = (y * width + x) * 4;
+        const [r, g, b] = [pixels[offset], pixels[offset + 1], pixels[offset + 2]];
+        total += 1;
+        if (r >= 170 && g <= 90 && b <= 90) red += 1;
+      }
     }
-  }
-  return total > 0 && red / total >= 0.25;
+    return total > 0 ? red / total : 0;
+  };
+  // Usual layout: the dates are on the right. Second layout (dates first, Daniel 2026-12-08): the
+  // pickup date is the first column, so a red left edge means the same.
+  return redShare(0.58, 0.98) >= 0.25 || redShare(0.01, 0.15) >= 0.5;
 }
 
 // Notes written under an AMERI email table (Daniel 2026-12-07): "WY to CA is a flatbed",

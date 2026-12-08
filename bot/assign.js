@@ -51,6 +51,22 @@ function attemptedSince(sinceMs) {
   return names.some(name => fs.statSync(path.join(directory, name)).mtimeMs >= sinceMs - 2000);
 }
 
+// One more Assign on the SAME Landstar load, only once ever (Daniel 2026-12-08: Ivan's truck 570736
+// on #193253442 got a 504 and stayed unassigned). Used only when Landstar still lists that very load
+// as Available after an unconfirmed click, so the truck cannot end up on another copy of it.
+function reserveSecondTry(landstarLoadId) {
+  if (!/^\d+$/.test(String(landstarLoadId))) return false;
+  const directory = `${ASSIGN_QUEUE_FILE}.attempts`;
+  fs.mkdirSync(directory, { recursive: true });
+  try {
+    fs.writeFileSync(path.join(directory, `${landstarLoadId}.second-try.json`), JSON.stringify({ landstarLoadId, at: new Date().toISOString() }), { flag: 'wx' });
+    return true;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    return false;
+  }
+}
+
 // Never clear automatically: a timeout or crash after Assign may still create a freight bill.
 function reserveAssignment(landstarLoadId, truck, loadId) {
   if (!/^\d+$/.test(String(landstarLoadId))) throw new Error('Invalid Landstar posting number.');
@@ -149,11 +165,19 @@ async function readPostingRecord(page, landstarLoadId) {
   return check;
 }
 
-// Turns an unconfirmed Assign into a result after checking Landstar (never retries the click).
-async function checkUnconfirmedAssign(page, landstarLoadId, truck, choice, log, fallbackMessage, wait = 20000) {
-  await page.waitForTimeout(wait).catch(() => {});
-  const verdict = judgeAssignCheck(await readPostingRecord(page, landstarLoadId), truck);
-  log('  Assign not confirmed by Landstar; checked load #' + landstarLoadId + ': ' + verdict.detail);
+// Turns an unconfirmed Assign into a result after checking Landstar. It never clicks: when Landstar
+// still lists the load as Available the result asks the caller for its one extra try (tryAgainOnce).
+// While Landstar cannot answer (504s on a slow day) it looks again for about 5 minutes
+// (Daniel 2026-12-08: the single check 20 seconds after the click also got a 504).
+const UNCONFIRMED_CHECK_WAITS = [20000, 60000, 60000, 90000, 90000];
+async function checkUnconfirmedAssign(page, landstarLoadId, truck, choice, log, fallbackMessage, waits = UNCONFIRMED_CHECK_WAITS) {
+  let verdict = { state: 'unknown', detail: 'not checked' };
+  for (const wait of [].concat(waits)) {
+    await page.waitForTimeout(wait).catch(() => {});
+    verdict = judgeAssignCheck(await readPostingRecord(page, landstarLoadId), truck);
+    log('  Assign not confirmed by Landstar; checked load #' + landstarLoadId + ': ' + verdict.detail);
+    if (verdict.state !== 'unknown') break;
+  }
   if (verdict.state === 'assigned') {
     return { ok: true, message: 'Assigned ' + (choice || 'truck ' + truck) + ' to Landstar load #' + landstarLoadId + ' (confirmed on the board: ' + verdict.detail + ')' };
   }
@@ -161,13 +185,28 @@ async function checkUnconfirmedAssign(page, landstarLoadId, truck, choice, log, 
     return { ok: false, retry: false, unconfirmed: true, message: 'Truck ' + truck + ' was probably assigned to Landstar load #' + landstarLoadId + ': ' + verdict.detail + '. Check its freight bill; do not assign it again' };
   }
   if (verdict.state === 'available') {
-    return { ok: false, retry: false, unconfirmed: true, message: 'Landstar did not take the assignment of truck ' + truck + ' to load #' + landstarLoadId + ' (' + verdict.detail + '). Check that load on Landstar, then assign it by hand' };
+    return { ok: false, retry: false, unconfirmed: true, tryAgainOnce: true, message: 'Landstar did not take the assignment of truck ' + truck + ' to load #' + landstarLoadId + ' (' + verdict.detail + '). Check that load on Landstar, then assign it by hand' };
   }
   return { ok: false, retry: false, unconfirmed: true, message: fallbackMessage + ' (' + verdict.detail + ')' };
 }
 
-// Fills Landstar's Assign Capacity form for one posting. Returns { ok, message, retry }.
-async function assignOnLandstar(context, landstarLoadId, truck, log, loadId) {
+// Fills Landstar's Assign Capacity form for one posting. Returns { ok, message, retry }. When the
+// click was not confirmed and Landstar still lists that same load as Available, it tries once more.
+async function assignOnLandstar(context, landstarLoadId, truck, log, loadId, { assignOnce = assignOnLandstarOnce, secondTry = reserveSecondTry } = {}) {
+  const first = await assignOnce(context, landstarLoadId, truck, log, loadId);
+  if (!first.tryAgainOnce) return first;
+  if (!secondTry(landstarLoadId)) {
+    const { tryAgainOnce, ...result } = first;
+    return result;
+  }
+  log(`  Landstar still lists load #${landstarLoadId} as Available: trying the assignment of truck ${truck} once more.`);
+  const second = await assignOnce(context, landstarLoadId, truck, log, loadId, { secondTry: true });
+  const { tryAgainOnce, ...result } = second;
+  if (tryAgainOnce) result.message += ' (tried twice)';
+  return result;
+}
+
+async function assignOnLandstarOnce(context, landstarLoadId, truck, log, loadId, { secondTry = false } = {}) {
   const page = await context.newPage();
   // Once Assign is clicked, Landstar may have assigned the truck even if it never confirms:
   // from then on the bot never retries (a retry would assign the truck to another copy of the
@@ -209,7 +248,8 @@ async function assignOnLandstar(context, landstarLoadId, truck, log, loadId) {
       return button && !button.disabled;
     }, null, { timeout: 15000 });
 
-    if (!reserveAssignment(landstarLoadId, truck, loadId)) {
+    // The extra try was reserved by assignOnLandstar (reserveSecondTry); the first try reserves here.
+    if (!secondTry && !reserveAssignment(landstarLoadId, truck, loadId)) {
       return { ok: false, retry: false, unconfirmed: true, message: `An assignment was already attempted for Landstar load #${landstarLoadId}. Check its freight bill before any manual retry.` };
     }
     const assigned = page.waitForResponse(r => /assign-capacity(\?|$)/.test(r.url()) && r.request().method() === 'POST', { timeout: 45000 })
@@ -227,6 +267,11 @@ async function assignOnLandstar(context, landstarLoadId, truck, log, loadId) {
     if (outcome.kind !== 'response') {
       return await checkUnconfirmedAssign(page, landstarLoadId, truck, choice, log,
         `Landstar did not confirm the assignment of truck ${truck} to load #${landstarLoadId}. It may have gone through: check that load on Landstar before assigning it again`);
+    }
+    // 502/503/504: Landstar's gateway gave up waiting; the assignment may still have gone through.
+    if ([502, 503, 504].includes(outcome.status)) {
+      return await checkUnconfirmedAssign(page, landstarLoadId, truck, choice, log,
+        `Landstar did not confirm the assignment of truck ${truck} to load #${landstarLoadId} (HTTP ${outcome.status}). It may have gone through: check that load on Landstar before assigning it again`);
     }
     if (outcome.status >= 400) {
       const body = clean(await outcome.body);
@@ -410,7 +455,7 @@ function reconcileAssignQueue(queue, done) {
   });
 }
 
-module.exports = { processAssignQueue, assignOnLandstar, assignCarrierOnLandstar, pickCarrierOption, isTractorOption, findTractorOption, pickPosting, claimAssignQueue, reserveAssignment, reconcileAssignQueue, judgeAssignCheck, checkUnconfirmedAssign };
+module.exports = { processAssignQueue, assignOnLandstar, assignOnLandstarOnce, reserveSecondTry, assignCarrierOnLandstar, pickCarrierOption, isTractorOption, findTractorOption, pickPosting, claimAssignQueue, reserveAssignment, reconcileAssignQueue, judgeAssignCheck, checkUnconfirmedAssign };
 
 if (require.main === module) {
   const { chromium } = require('playwright');

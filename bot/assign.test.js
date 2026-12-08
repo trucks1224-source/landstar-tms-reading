@@ -132,3 +132,46 @@ test('approved carrier (MC #): only one Qualified carrier in the search is ever 
   assert.match(pickCarrierOption(['CP*1 - X, NC\nY LLC - Not Qualified']).reason, /not Qualified/);
   assert.match(pickCarrierOption(['CP*1 - X, NC\nY LLC']).reason, /not Qualified/, 'no Qualified label');
 });
+
+// Daniel 2026-12-08: Ivan's truck 570736 on #193253442 got a 504 on Assign and the one check 20
+// seconds later also got a 504, so the load stayed unassigned with "check it yourself".
+test('an unconfirmed Assign keeps checking while Landstar cannot answer, then asks for one more try if still Available', async () => {
+  const answers = [{ httpStatus: 504, body: '' }, { httpStatus: 504, body: '' }, { httpStatus: 200, body: JSON.stringify({ status: 'Available' }) }];
+  let reads = 0;
+  const page = { waitForTimeout: async () => {}, evaluate: async () => answers[Math.min(reads++, answers.length - 1)] };
+  const result = await checkUnconfirmedAssign(page, '193253442', '570736', '', () => {}, 'fallback', [0, 0, 0, 0, 0]);
+  assert.equal(reads, 3, 'stops checking once Landstar answers');
+  assert.equal(result.tryAgainOnce, true);
+  assert.equal(result.ok, false);
+  const stillDown = await checkUnconfirmedAssign({ waitForTimeout: async () => {}, evaluate: async () => ({ httpStatus: 504, body: '' }) },
+    '193253442', '570736', '', () => {}, 'fallback', [0, 0]);
+  assert.equal(stillDown.tryAgainOnce, undefined, 'no answer at all: never a second click');
+  assert.match(stillDown.message, /^fallback/);
+  fs.rmSync(path.join(__dirname, 'logs', 'assign-check-193253442.json'), { force: true });
+});
+
+test('the extra Assign happens once per Landstar load, and only when Landstar still lists it Available', async () => {
+  const { assignOnLandstar, reserveSecondTry } = require('./assign');
+  const calls = [];
+  const available = { ok: false, retry: false, unconfirmed: true, tryAgainOnce: true, message: 'Landstar did not take it' };
+  const once = results => async (context, id, truck, log, loadId, options = {}) => { calls.push(options.secondTry ? 'second' : 'first'); return results.shift(); };
+  // Still Available, then the second click works.
+  let result = await assignOnLandstar({}, '900000001', '570736', () => {}, 'X1', { assignOnce: once([available, { ok: true, message: 'Assigned' }]) });
+  assert.deepEqual(calls, ['first', 'second']);
+  assert.equal(result.ok, true);
+  // The same load never gets a third click.
+  calls.length = 0;
+  result = await assignOnLandstar({}, '900000001', '570736', () => {}, 'X1', { assignOnce: once([{ ...available }]) });
+  assert.deepEqual(calls, ['first']);
+  assert.equal(result.tryAgainOnce, undefined);
+  assert.equal(reserveSecondTry('900000001'), false);
+  // Second click also not taken: a person checks it.
+  calls.length = 0;
+  result = await assignOnLandstar({}, '900000002', '570736', () => {}, 'X2', { assignOnce: once([{ ...available }, { ...available }]) });
+  assert.deepEqual(calls, ['first', 'second']);
+  assert.match(result.message, /tried twice/);
+  // Anything other than "still Available" (assigned, probably assigned, no answer): no second click.
+  calls.length = 0;
+  result = await assignOnLandstar({}, '900000003', '570736', () => {}, 'X3', { assignOnce: once([{ ok: false, retry: false, unconfirmed: true, message: 'probably assigned' }]) });
+  assert.deepEqual(calls, ['first']);
+});

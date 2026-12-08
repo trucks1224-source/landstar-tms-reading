@@ -105,7 +105,10 @@ function buildDatPosting(customer, ord) {
   const timeZone = datStateTimezones[String(ord.origSt || '').trim().toUpperCase()] || 'America/New_York';
   const quotedRate = Number(String(ord.rateInput || '').replace(/[$,]/g, ''));
   const rate = quotedRate - getRxoAtzDatVanDiscount(customer, ord, quotedRate);
-  const comments = [isHazmatLoad(ord) && 'HAZMAT', isTeamLoad(ord) && 'TEAM REQUIRED'].filter(Boolean);
+  const flags = [isHazmatLoad(ord) && 'HAZMAT', isTeamLoad(ord) && 'TEAM REQUIRED'].filter(Boolean);
+  // The DAT Comment typed on the load card (Daniel 2026-12-08: "a comment box so I can put comments on DAT").
+  const datComment = String(ord.datComment || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+  const comments = [flags.join(' - '), datComment].filter(Boolean);
   return { posting: {
     customer: String(customer || ''),
     referenceId: String(ord.id || ''),
@@ -128,7 +131,7 @@ function buildDatPosting(customer, ord) {
       return { dropOffHours: datHoursText(dlFrom, dlThru, dlZone) };
     })(),
     rateUsd: isAmeriCustomer(customer) || !(rate > 0) ? 0 : Math.round(rate),
-    comments: comments.length ? [comments.join(' - ')] : []
+    comments
   } };
 }
 

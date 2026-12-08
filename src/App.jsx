@@ -471,7 +471,7 @@ function applyLocationInput(load, field, value, zipData) {
 const LOAD_COPY_FIELDS = [
   'eCode', 'route', 'puDate', 'delDate', 'pickupTime', 'origCity', 'origSt', 'origZip',
   'weight', 'deliveryTime', 'destCity', 'destSt', 'destZip', 'miles', 'rateInput',
-  'rateSource', 'brokerable', 'postingCode', 'landstarComment', 'planningComment',
+  'rateSource', 'brokerable', 'postingCode', 'landstarComment', 'datComment', 'planningComment',
   'notes', 'team', 'hazmat', 'tanker', 'commodity', 'equipment2', 'equipment3'
 ];
 function copyLoadDetails(load, newId) {
@@ -11124,6 +11124,20 @@ export default function App({ sharing = null, userId = null } = {}) {
                     <datalist id="landstar-comment-options">
                       {landstarCommentOptions.map(option => <option key={option} value={option} />)}
                     </datalist>
+                    <label htmlFor="dat-comment" className="text-xs text-gray-400 block mt-2 mb-1">
+                      DAT Comment <span className="text-[10px] text-gray-500">(shows on the DAT posting, 70 characters; Post to DAT again to update it)</span>
+                    </label>
+                    <input
+                      id="dat-comment"
+                      type="text"
+                      autoComplete="off"
+                      maxLength={70}
+                      value={selectedOrder.datComment || ''}
+                      onChange={(e) => handleFieldChange('datComment', e.target.value)}
+                      placeholder="e.g. Drop trailer available, quick load"
+                      className="w-full bg-[#0b132b] border border-[#1c2541] rounded p-2 text-sm text-white"
+                      style={{ minHeight: 38 }}
+                    />
                     {String(selectedOrder.landstarComment || '').trim() && !getLandstarExportComment(selectedOrder) && (
                       <p className="text-[11px] text-amber-300 mt-1" id="landstar-comment-warning">
                         ⚠ Not a Landstar comment code, so it will not be exported (Landstar rejects the whole posting otherwise). Pick one from the list.

@@ -184,6 +184,25 @@ export function createDatPostingService({ request, storePath, now = () => Date.n
     // Posting a load again replaces its earlier DAT posting (same customer + load #).
     const customer = text(posting?.customer, 80);
     const earlier = Object.values(load()).filter(record => referenceId && record.referenceId === referenceId && record.customer === customer);
+    // Edits use DAT's PATCH (DAT 2026-12-08: "if I use any edits I need to use the PATCH"): same
+    // load, same lane, still on DAT -> that posting is updated in place.
+    const sameLane = record => !record.offBoard && JSON.stringify(record.body?.lane) === JSON.stringify(body.lane);
+    const editable = earlier.length === 1 && sameLane(earlier[0]) ? earlier[0] : null;
+    if (editable) {
+      const patch = { exposure: body.exposure, freight: body.freight };
+      const patched = await request('PATCH', `/posting/v2/loads/${encodeURIComponent(editable.postingId)}`, patch);
+      if (patched.ok) {
+        const store = load();
+        store[editable.postingId] = {
+          ...store[editable.postingId],
+          latestAvailabilityWhen: takeDownAfter || body.exposure.latestAvailabilityWhen,
+          editedAt: new Date(now()).toISOString(), body, lastError: undefined
+        };
+        save(store);
+        return { referenceId, ok: true, postingId: editable.postingId, postedAt: store[editable.postingId].postedAt, edited: true };
+      }
+      // 404: DAT no longer has it; anything else: post it fresh below (the old one is removed first).
+    }
     for (const record of earlier) await remove(record.postingId);
 
     const { ok, status, result, location } = await request('POST', '/posting/v2/loads', body);

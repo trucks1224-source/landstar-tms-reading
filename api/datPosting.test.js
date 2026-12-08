@@ -138,11 +138,11 @@ test('repost failures: old posting kept if DAT will not delete it; a failed new 
   assert.equal(record.lastError, undefined);
 });
 
-test('posting a load again replaces its DAT posting; each account keeps its own', async () => {
+test('posting a load again with a new lane replaces its DAT posting; each account keeps its own', async () => {
   const dat = fakeDat();
   const service = createDatPostingService({ request: dat.request, storePath: tempStore(), now: () => Date.parse('2026-11-30T05:00:00Z') });
   await service.post(posting);
-  const again = await service.post(posting);
+  const again = await service.post({ ...posting, destination: { city: 'Redding', state: 'CA', zip: '' } });
   assert.equal(again.postingId, 'XS002');
   assert.ok(dat.calls.some(call => call.method === 'DELETE' && call.apiPath === '/posting/v2/loads/XS001'));
   assert.deepEqual(service.list().map(record => record.postingId), ['XS002']);
@@ -194,4 +194,36 @@ test('DAT gets the pickup date as Pacific reads it, the hours as text, and the r
   assert.equal(datHoursText(serial(2026, 12, 9, 0), serial(2026, 12, 9, 23, 59), 'America/Chicago'), 'Dec 9 @ any time');
   assert.equal(datHoursText(serial(2026, 12, 9, 8), serial(2026, 12, 10, 16), 'America/Chicago'), 'Dec 9 8am - Dec 10 4pm CT');
   assert.equal(datHoursText(serial(2026, 12, 9, 13, 30), serial(2026, 12, 9, 13, 30), 'America/New_York'), 'Dec 9 @ 1:30pm ET');
+});
+
+test('an edit of a load already on DAT is a PATCH of that posting; if DAT no longer has it, it is posted fresh (2026-12-08)', async () => {
+  const dat = fakeDat();
+  const service = createDatPostingService({ request: dat.request, storePath: tempStore(), now: () => Date.parse('2026-11-30T05:00:00Z') });
+  await service.post(posting);
+  const edited = await service.post({ ...posting, rateUsd: 1800, comments: ['Drop trailer available'] });
+  assert.equal(edited.edited, true);
+  assert.equal(edited.postingId, 'XS001', 'the same posting');
+  const patch = dat.calls.find(call => call.method === 'PATCH');
+  assert.equal(patch.apiPath, '/posting/v2/loads/XS001');
+  assert.deepEqual(Object.keys(patch.body).sort(), ['exposure', 'freight'], 'no lane in a PATCH');
+  assert.equal(patch.body.exposure.audience.loadBoard.transactionDetails.loadOfferRateUsd, 1800);
+  assert.deepEqual(patch.body.freight.comments, [{ comment: 'Drop trailer available' }]);
+  assert.equal(dat.calls.filter(call => call.method === 'DELETE').length, 0);
+  assert.equal(service.list()[0].postingId, 'XS001', 'still one posting');
+  // DAT lost it: PATCH answers 404, so it is taken down here and posted fresh.
+  const lost = fakeDat();
+  const service2 = createDatPostingService({ request: async (method, apiPath, body) => (method === 'PATCH' ? { ok: false, status: 404, result: {} } : lost.request(method, apiPath, body)), storePath: tempStore(), now: () => 0 });
+  await service2.post(posting);
+  const fresh = await service2.post({ ...posting, rateUsd: 1800 });
+  assert.equal(fresh.postingId, 'XS002');
+  assert.equal(fresh.edited, undefined);
+});
+
+test('the DAT Comment from the load card goes on the posting with HAZMAT / TEAM (2026-12-08)', async () => {
+  const { buildDatPosting } = await import('../src/app/datPosting.js');
+  const { posting: built } = buildDatPosting('R X O 2429200 - VAN', {
+    eCode: 'VZ', id: 'T2', origCity: 'ALBANY', origSt: 'NY', destCity: 'DENVER', destSt: 'CO', weight: '40000', rateInput: '1000',
+    pickupTime: '12/09/2026 0800 - 12/09/2026 1200', datComment: '  Quick load,   drop trailer  '
+  });
+  assert.deepEqual(built.comments, ['HAZMAT', 'Quick load, drop trailer']);
 });

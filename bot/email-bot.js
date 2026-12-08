@@ -49,17 +49,22 @@ function planDueEmails(lib, map, trackingResults, now = Date.now()) {
     for (const kind of lib.getDueParamountEmails(updated, info, now).filter(item => item !== 'location')) {
       due.push({
         key: lib.trackingEmailId(info.customer, load.id, kind, now), type: 'customer', kind, customer: info.customer, loadId: String(load.id),
-        waitsForSend: Boolean(lib.getTrackingEmailWarning(kind, info)) || lib.paramountAlwaysAskKinds.has(kind)
+        waitsForSend: Boolean(lib.getTrackingEmailWarning(kind, info, updated)) || lib.paramountAlwaysAskKinds.has(kind)
       });
     }
   }
   // Driver emails and the daily customer update, for every booked load.
+  // The check time saved on a load only moves when something changed: the daily update goes by
+  // the bot's latest Clarity result for it (as the TMS does).
+  const checkedAt = new Map(trackingResults.filter(info => info?.ok && info.at)
+    .map(info => [`${info.customer}|${info.loadId}`, Number(info.at)]));
   for (const { customer, load } of lib.getBookedLoads(map)) {
     const tracking = load.paramountTracking || {};
     for (const driverKind of lib.getDueDriverEmails(load, tracking, now)) {
       due.push({ key: lib.driverEmailId(customer, load, driverKind, now), type: 'driver', kind: driverKind, customer, loadId: String(load.id), waitsForSend: false });
     }
-    if (lib.isDailyCustomerUpdateDue(load, tracking, now)) {
+    const latest = checkedAt.get(`${customer}|${load.id}`);
+    if (lib.isDailyCustomerUpdateDue(load, latest ? { ...tracking, checkedAt: Math.max(latest, Number(tracking.checkedAt) || 0) } : tracking, now)) {
       due.push({ key: lib.dailyCustomerEmailId(customer, load.id, now), type: 'daily', kind: 'dailyCustomer', customer, loadId: String(load.id), waitsForSend: false });
     }
   }

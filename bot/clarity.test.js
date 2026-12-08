@@ -153,3 +153,17 @@ test('a delivery time before the receiver check-in becomes done; a completed che
   assert.equal(summarizeClarityLoad({ stops: [pickup, { ...delivery, isComplete: false, statusUpdates: [] }] }, {}).leftShipperAt, null);
   assert.equal(summarizeClarityLoad({ stops: [pickup, delivery] }, {}).deliveredAt, 'done');
 });
+
+test('the stop marked complete at check-in is not a delivered status (2026-12-08)', () => {
+  const pickup = { id: 'p', stopTypeCode: 'Pickup', isComplete: true, statusUpdates: [] };
+  const arrived = { description: 'Arrived at Delivery Location', mulesoftStatusUpdate: { status: { code: 'X1' }, statusDateTime: '2026-12-08T16:04:00Z' } };
+  const delivery = { id: 'd', stopTypeCode: 'Delivery', isComplete: true, statusUpdates: [arrived] };
+  let summary = summarizeClarityLoad({ stops: [pickup, delivery] }, {});
+  assert.equal(summary.arrivedReceiverAt, '2026-12-08T16:04:00Z');
+  assert.equal(summary.deliveredAt, 'done');
+  assert.equal(summary.deliveredStatus, false, 'only the stop is complete: the TMS treats it as at the receiver');
+  delivery.statusUpdates.push({ description: 'Delivered', mulesoftStatusUpdate: { status: { code: 'D1' }, statusDateTime: '2026-12-08T18:10:00Z' } });
+  summary = summarizeClarityLoad({ stops: [pickup, delivery] }, {});
+  assert.equal(summary.deliveredAt, '2026-12-08T18:10:00Z');
+  assert.equal(summary.deliveredStatus, true);
+});

@@ -142,3 +142,189 @@ test('gone by GPS minutes after check-in, with no departure time: asks before "l
   assert.equal(getLoadedTimeWarning({ ...quick, lastLocationAt: '2026-12-08T13:40:00Z' }), '', '30 minutes: a real load');
   assert.equal(getLoadedTimeWarning({ ...quick, truckPoint: milesFromDallas(0.3) }), '', 'still at the shipper: nothing to ask');
 });
+
+// ---------- Daily location update, delivered only when it's true, drafts, pickup ETA (2026-12-08) ----------
+import {
+  toTime, isDailyCustomerUpdateDue, hasReachedReceiver, isDeliveryConfirmed, isDeliveryConfirmationOverdue, getUnloadedWarning,
+  markParamountEmail, confirmDelivered, snoozeDeliveryQuestion, isTrackingDraftStale, cleanPickupEta, buildRxoUpdateEmail, getDeliveredAt
+} from './trackingEmails.js';
+
+const local = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+const iso = (day, hour, minute = 0) => new Date(local(day, hour, minute)).toISOString();
+const receiver = { lat: 33.4355, lng: -112.1743 };
+const milesFromReceiver = miles => ({ lat: receiver.lat + miles / 69, lng: receiver.lng });
+// Picked up 12/04, delivers 12/07 (window 08:00 - 14:00).
+const rollingLoad = {
+  id: '2292460', status: 'BOOKED', truck: '584134', driver: 'MARIA LOPEZ', origCity: 'DALLAS', origSt: 'TX', destCity: 'PHOENIX', destSt: 'AZ',
+  pickupTime: '12/04/2026 0800 - 1500', deliveryTime: '12/07/2026 0800 - 1400', trackingStage: 'Loaded',
+  paramountTracking: { freightBill: '6213743', emails: { initial: { at: iso(3, 10) }, departed: { at: iso(4, 14) } } },
+  driverEmails: { dispatch: { at: iso(3, 10) }, pickedUp: { at: iso(4, 14) }, deliveryMorning: { at: iso(7, 7) } }
+};
+const onTheRoad = {
+  ok: true, customer, loadId: '2292460', freightBill: '6213743', trackingLink: 'https://t', deliveryCity: 'Phoenix, AZ', deliveryTimezone: 'America/Phoenix',
+  pickupScheduled: iso(4, 8), arrivedShipperAt: iso(4, 9), leftShipperAt: iso(4, 13), deliveryPoint: receiver,
+  lastLocation: 'Tucumcari, NM', lastLocationAt: iso(5, 8, 50), truckPoint: milesFromReceiver(600)
+};
+
+test('daily location update: the check time the bot saves is a number', () => {
+  assert.equal(toTime(1796733745608), 1796733745608);
+  assert.equal(toTime('2026-12-08T12:42:25.608Z'), 1796733745608);
+  const now = local(5, 9, 5);
+  // As saved on every load in production: checkedAt = Date.now() from the bot. It never counted before.
+  assert.equal(isDailyCustomerUpdateDue(rollingLoad, { ...onTheRoad, checkedAt: now - 4 * 60000 }, now), true);
+  assert.equal(isDailyCustomerUpdateDue(rollingLoad, { ...onTheRoad, checkedAt: new Date(now - 4 * 60000).toISOString() }, now), true);
+  assert.equal(isDailyCustomerUpdateDue(rollingLoad, { ...onTheRoad, checkedAt: now - 31 * 60000 }, now), false, 'check older than 30 minutes');
+  assert.equal(isDailyCustomerUpdateDue(rollingLoad, { ...onTheRoad, checkedAt: now - 60000 }, local(5, 8, 59)), false, 'before 9 AM');
+  const sentToday = markParamountEmail(rollingLoad, 'location', { at: new Date(now).toISOString() });
+  assert.equal(isDailyCustomerUpdateDue(sentToday, { ...onTheRoad, checkedAt: local(5, 15) }, local(5, 15)), false, 'once a day');
+  assert.equal(isDailyCustomerUpdateDue(sentToday, { ...onTheRoad, checkedAt: local(6, 9, 1) }, local(6, 9, 2)), true, 'the next day again');
+  assert.equal(isDailyCustomerUpdateDue(rollingLoad, { ...onTheRoad, checkedAt: now, arrivedReceiverAt: iso(5, 9) }, now), false, 'at the receiver: not rolling');
+  assert.equal(isDailyCustomerUpdateDue({ ...rollingLoad, trackingStage: 'Delivered' }, { ...onTheRoad, checkedAt: now }, now), false);
+});
+
+const checkedInAtReceiver = {
+  ...onTheRoad, arrivedReceiverAt: iso(7, 9, 57), deliveredAt: 'done', deliveredStatus: false, deliveryScheduled: iso(7, 8),
+  lastLocation: 'Phoenix, AZ', lastLocationAt: iso(7, 9, 57), truckPoint: milesFromReceiver(0.05)
+};
+
+test('checked in at the receiver is not delivered: the customer gets "arrived", the driver no POD request', () => {
+  const now = local(7, 10, 5);
+  assert.equal(hasReachedReceiver(checkedInAtReceiver), true);
+  assert.equal(isDeliveryConfirmed(rollingLoad, checkedInAtReceiver), false);
+  assert.deepEqual(getDueParamountEmails(rollingLoad, checkedInAtReceiver, now), ['arrivedDelivery']);
+  const saved = applyParamountTrackingInfo(rollingLoad, { ...checkedInAtReceiver, at: now });
+  assert.equal(saved.trackingStage, 'At Delivery');
+  assert.equal(saved.paramountTracking.deliveryDoneSeenAt, new Date(now).toISOString());
+  assert.deepEqual(getDueDriverEmails(saved, saved.paramountTracking, now), [], 'no "thank you for delivering, send the POD" yet');
+  assert.match(buildParamountEmail('arrivedDelivery', rollingLoad, checkedInAtReceiver),
+    /Maria Lopez has arrived at the receiver in Phoenix, AZ \(12\/07 at .*\)\. We'll let you know as soon as the truck is unloaded\./);
+  const told = markParamountEmail(saved, 'arrivedDelivery');
+  assert.deepEqual(getDueParamountEmails(told, checkedInAtReceiver, now), [], 'then nothing until the delivery is confirmed');
+  assert.equal(told.trackingStage, 'At Delivery');
+  // The truck reached the receiver with "left the shipper" never sent: that update is out of date.
+  const neverToldLoaded = { ...rollingLoad, paramountTracking: { emails: { initial: { at: iso(3, 10) } } } };
+  assert.deepEqual(getDueParamountEmails(neverToldLoaded, checkedInAtReceiver, now), ['arrivedDelivery']);
+  assert.ok(markParamountEmail(neverToldLoaded, 'arrivedDelivery').paramountTracking.emails.departed.skipped);
+});
+
+test('delivered once Clarity has the delivery time: email with the time, stage, POD request', () => {
+  const now = local(7, 12, 20);
+  const told = markParamountEmail(applyParamountTrackingInfo(rollingLoad, { ...checkedInAtReceiver, at: local(7, 10, 5) }), 'arrivedDelivery');
+  const delivered = { ...checkedInAtReceiver, deliveredAt: iso(7, 12, 14), deliveredStatus: true };
+  assert.equal(isDeliveryConfirmed(told, delivered), true);
+  assert.deepEqual(getDueParamountEmails(told, delivered, now), ['delivered']);
+  assert.equal(getTrackingEmailWarning('delivered', delivered, told), '', 'sends itself');
+  assert.match(buildParamountEmail('delivered', told, delivered), /has been delivered in Phoenix, AZ \(12\/07 at .*\)/);
+  const saved = applyParamountTrackingInfo(told, { ...delivered, at: now });
+  assert.equal(saved.trackingStage, 'Delivered');
+  assert.deepEqual(getDueDriverEmails(saved, saved.paramountTracking, now), ['pod']);
+  const done = markParamountEmail(saved, 'delivered');
+  assert.deepEqual(getDueParamountEmails(done, delivered, now), []);
+});
+
+test('a delivered status stamped with the appointment: delivered (no time) only after the check-in', () => {
+  const now = local(7, 12, 20);
+  const stamped = { ...checkedInAtReceiver, deliveredAt: iso(7, 8), deliveredStatus: true };
+  const cleaned = cleanTrackingInfo(stamped);
+  assert.equal(cleaned.deliveredAt, 'done', 'the appointment time is not when it delivered');
+  assert.equal(cleaned.deliveredStatus, true);
+  assert.equal(isDeliveryConfirmed(rollingLoad, cleaned), true);
+  assert.deepEqual(getDueParamountEmails(rollingLoad, stamped, now), ['delivered']);
+  assert.doesNotMatch(buildParamountEmail('delivered', rollingLoad, cleaned), /\(/, 'no time in the email');
+  // Same status with no check-in and the truck 45 miles out (seen 2026-12-02): not there yet.
+  const early = cleanTrackingInfo({ ...onTheRoad, deliveredAt: iso(7, 8), deliveryScheduled: iso(7, 8), truckPoint: milesFromReceiver(45), lastLocationAt: iso(7, 9, 40),
+    deliveryEta: iso(7, 10, 35) });
+  assert.equal(hasReachedReceiver(early), false);
+  // Far away with no arrival estimate left (delivered and gone, no check-in on record): as Clarity
+  // says, and the 10-mile rule asks about it.
+  const gone = { ...early, deliveryEta: null };
+  assert.equal(hasReachedReceiver(gone), true);
+  assert.deepEqual(getDueParamountEmails(rollingLoad, gone, now), ['arrivedDelivery']);
+  assert.match(getTrackingEmailWarning('arrivedDelivery', gone, rollingLoad), /mi from the receiver.*Is this check-in correct\?/);
+  assert.equal(isDeliveryConfirmed(rollingLoad, early), false);
+  assert.deepEqual(getDueParamountEmails(rollingLoad, early, now), []);
+  assert.equal(applyParamountTrackingInfo(rollingLoad, { ...early, at: now }).trackingStage, 'Loaded');
+  assert.deepEqual(getDueDriverEmails(rollingLoad, early, now), [], 'no POD request to a driver still on the road');
+});
+
+test('at the receiver for hours with no confirmation: "is the truck unloaded?" waits for Send', () => {
+  const told = markParamountEmail(applyParamountTrackingInfo(rollingLoad, { ...checkedInAtReceiver, at: local(7, 10, 5) }), 'arrivedDelivery');
+  assert.equal(isDeliveryConfirmationOverdue(told, checkedInAtReceiver, local(7, 12, 50)), false, 'under 3 hours since check-in');
+  assert.equal(isDeliveryConfirmationOverdue(told, checkedInAtReceiver, local(7, 13)), true);
+  assert.deepEqual(getDueParamountEmails(told, checkedInAtReceiver, local(7, 13)), ['delivered']);
+  const arrivalWaiting = applyParamountTrackingInfo(rollingLoad, { ...checkedInAtReceiver, at: local(7, 10, 5) });
+  assert.deepEqual(getDueParamountEmails(arrivalWaiting, checkedInAtReceiver, local(7, 13)), ['arrivedDelivery', 'delivered'], 'the arrival update still waiting for Send stays');
+  assert.match(getTrackingEmailWarning('delivered', checkedInAtReceiver, told), /Clarity marked the delivery done at check-in \(12\/07 at .*\) and has no delivery time\. Is the truck unloaded\?/);
+  assert.match(getUnloadedWarning(checkedInAtReceiver, told), /Is the truck unloaded\?/);
+  // Checked in the evening before a morning appointment: asked 3 hours after the appointment starts.
+  const nightBefore = { ...checkedInAtReceiver, arrivedReceiverAt: iso(6, 20), lastLocationAt: iso(6, 20) };
+  assert.equal(isDeliveryConfirmationOverdue(told, nightBefore, local(7, 9)), false);
+  assert.equal(isDeliveryConfirmationOverdue(told, nightBefore, local(7, 11, 1)), true);
+  // "Don't send" = not unloaded yet: asked again two hours later, nothing is settled.
+  const notYet = snoozeDeliveryQuestion(told, local(7, 13, 5));
+  assert.equal(notYet.paramountTracking.emails.delivered, undefined);
+  assert.deepEqual(getDueParamountEmails(notYet, checkedInAtReceiver, local(7, 14)), []);
+  assert.deepEqual(getDueParamountEmails(notYet, checkedInAtReceiver, local(7, 15, 6)), ['delivered']);
+  // Send = yes: the load is delivered, and the driver is asked for the POD.
+  const yes = markParamountEmail(told, 'delivered', { at: iso(7, 13, 10) });
+  assert.equal(yes.trackingStage, 'Delivered');
+  assert.equal(yes.paramountTracking.deliveryConfirmedAt, iso(7, 13, 10));
+  assert.equal(getDeliveredAt(yes), local(7, 13, 10));
+  assert.deepEqual(getDueDriverEmails(yes, yes.paramountTracking, local(7, 13, 11)), ['pod']);
+  assert.equal(markParamountEmail(told, 'delivered', { skipped: true }).trackingStage, 'At Delivery', 'a skipped email confirms nothing');
+});
+
+test('other confirmations: the POD after the check-in, the driver, Landstar\'s payment', () => {
+  const atReceiver = applyParamountTrackingInfo(rollingLoad, { ...checkedInAtReceiver, at: local(7, 10, 5) });
+  assert.equal(isDeliveryConfirmed({ ...atReceiver, paperworkReceivedAt: iso(7, 11, 30) }, checkedInAtReceiver), true, 'POD received after the check-in');
+  assert.equal(isDeliveryConfirmed({ ...atReceiver, paperworkReceivedAt: iso(4, 13, 30) }, checkedInAtReceiver), false, 'a file from pickup day (the BOL) is not a POD');
+  assert.equal(isDeliveryConfirmed({ ...atReceiver, settlementPaid: true }, checkedInAtReceiver), true);
+  assert.equal(isDeliveryConfirmed({ ...rollingLoad, paperworkReceivedAt: iso(5, 9) }, onTheRoad), false, 'still on the road');
+  const byDriver = confirmDelivered(atReceiver, iso(7, 12));
+  assert.equal(byDriver.trackingStage, 'Delivered');
+  assert.equal(isDeliveryConfirmed(byDriver, checkedInAtReceiver), true);
+  assert.equal(getUnloadedWarning(checkedInAtReceiver, byDriver), '');
+});
+
+test('a drafted update that a later one replaced is out of date', () => {
+  const emails = sent => ({ ...rollingLoad, paramountTracking: { emails: { initial: { at: 'x' }, ...sent } } });
+  assert.equal(isTrackingDraftStale(emails({}), 'arrived', ['arrived']), false, 'still the current update');
+  assert.equal(isTrackingDraftStale(emails({}), 'arrived', ['departed']), true, 'the truck left: "left the shipper" is due');
+  // 2026-12-08, load 2292669: "left the shipper" went out, then the "arrived" draft was sent 22 minutes later.
+  const departedSent = markParamountEmail(emails({}), 'departed');
+  assert.equal(isTrackingDraftStale(departedSent, 'arrived'), true);
+  assert.equal(isTrackingDraftStale(departedSent, 'pickupEta'), true);
+  assert.equal(isTrackingDraftStale(emails({}), 'arrivedDelivery', ['delivered'], { deliveredAt: iso(7, 12) }), true, 'delivered is confirmed and due');
+  assert.equal(isTrackingDraftStale(emails({}), 'arrivedDelivery', ['arrivedDelivery', 'delivered'], checkedInAtReceiver), false,
+    '"is the truck unloaded?" is only a question: the arrival update can still go');
+  assert.equal(isTrackingDraftStale(emails({}), 'delivered', ['delivered']), false);
+  assert.equal(isTrackingDraftStale(emails({ arrivedDelivery: { at: 'x', skipped: true } }), 'departed'), false, 'a later update that was only skipped');
+  assert.equal(isTrackingDraftStale(emails({}), 'driver', ['delivered']), false, 'only customer tracking updates');
+});
+
+test('pickup ETA in emails: the time from what was typed or dictated, nothing when there is none', () => {
+  // Values from the Pickup ETA box in production.
+  assert.equal(cleanPickupEta('ETA is 11:00 AM'), '11:00 AM');
+  assert.equal(cleanPickupEta('ETA to pick US 10:00 AM'), '10:00 AM');
+  assert.equal(cleanPickupEta('ATA to pick up at 4:00 PM'), '4:00 PM');
+  assert.equal(cleanPickupEta('ETA is 1:00 PM Hmm'), '1:00 PM');
+  assert.equal(cleanPickupEta('ETA to pick up noon'), '12:00 PM');
+  assert.equal(cleanPickupEta('ETA will be 12:30'), '12:30');
+  assert.equal(cleanPickupEta('ETA for pickup is'), '');
+  assert.equal(cleanPickupEta('Oh my God this is putting'), '');
+  assert.equal(cleanPickupEta('ETA 12/9 at 8am'), '12/9 at 8:00 AM');
+  // A plain date / time (the box's own format) stays as typed.
+  assert.equal(cleanPickupEta('11/06/2026 09:00'), '11/06/2026 09:00');
+  assert.equal(cleanPickupEta(' 12/1 1:00pm '), '12/1 1:00pm');
+  assert.equal(cleanPickupEta(''), '');
+  const before = { ok: true, trackingLink: 'https://t', pickupCity: 'Dallas, TX' };
+  const booked = { ...rollingLoad, trackingStage: 'Booked', pickupEta: 'ETA to pick US 10:00 AM', paramountTracking: { emails: {} } };
+  assert.match(buildParamountEmail('initial', booked, before), /scheduled to pick up in Dallas, TX, with an estimated arrival of 10:00 AM\./);
+  assert.match(buildParamountEmail('pickupEta', booked, before), /today, with an estimated arrival at the shipper of 10:00 AM\. We'll confirm/);
+  const noTime = { ...booked, pickupEta: 'ETA for pickup is', paramountTracking: { emails: { initial: { at: 'x' } } } };
+  assert.match(buildParamountEmail('initial', noTime, before), /scheduled to pick up in Dallas, TX\./);
+  assert.deepEqual(getDueParamountEmails(noTime, before, local(4, 7, 30)), [], 'no morning ETA email without a time');
+  assert.deepEqual(getDueParamountEmails({ ...noTime, pickupEta: 'ETA is 11:00 AM' }, before, local(4, 7, 30)), ['pickupEta']);
+  assert.match(buildRxoUpdateEmail({ ...booked, id: '24816336' }, { freightBill: '1', trackingLink: 'https://t', lastLocation: 'Waco, TX' }).text, /Pickup ETA: 10:00 AM\n/);
+  assert.equal(buildRxoUpdateEmail({ ...noTime, id: '24816336' }, { freightBill: '1', trackingLink: 'https://t', lastLocation: 'Waco, TX' }).complete, false, 'no ETA to give: waits for Daniel');
+});

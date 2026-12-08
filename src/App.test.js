@@ -4679,11 +4679,20 @@ test('driver emails: 7 AM on pickup day, after pickup, 7 AM on delivery day, POD
   assert.match(policy.buildDriverEmail('deliveryMorning', booked, loaded), /Load 4574648 delivers today in Jacksonville, FL/);
   sent = policy.markDriverEmail(sent, 'deliveryMorning');
   assert.deepEqual(due(sent, loaded, at(9, 9)), []);
-  assert.deepEqual(due(sent, { ...loaded, deliveredAt: 'done' }, at(9, 12)), ['pod']);
+  // Clarity marks the delivery stop done when the driver checks in: no POD request until
+  // something confirms the delivery (review 2026-12-08: it went out minutes after check-in).
+  assert.deepEqual(due(sent, { ...loaded, deliveredAt: 'done' }, at(9, 12)), [], 'checked in at the receiver: not delivered yet');
+  assert.deepEqual(due(sent, { ...loaded, arrivedReceiverAt: new Date(at(9, 10)).toISOString(), deliveredAt: 'done' }, at(9, 12)), []);
+  assert.deepEqual(due(policy.markDriverEmail(booked, 'pickupMorning'), { ...loaded, deliveredAt: 'done' }, at(9, 12)), [], 'at the receiver: no late "picked up" email');
+  assert.deepEqual(due(sent, { ...loaded, deliveredAt: new Date(at(9, 11, 30)).toISOString() }, at(9, 12)), ['pod'], 'Clarity has the delivery time');
+  assert.deepEqual(due(sent, { ...loaded, arrivedReceiverAt: new Date(at(9, 10)).toISOString(), deliveredAt: 'done', deliveredStatus: true }, at(9, 12)), ['pod'],
+    'a delivered status after the check-in, without a usable time');
+  assert.deepEqual(due({ ...sent, paperworkReceivedAt: new Date(at(9, 11)).toISOString() }, { ...loaded, arrivedReceiverAt: new Date(at(9, 10)).toISOString(), deliveredAt: 'done' }, at(9, 12)), [],
+    'the POD came in after the check-in: delivered, nothing left to ask');
   assert.deepEqual(due({ ...sent, trackingStage: 'Delivered' }, loaded, at(9, 12)), ['pod'], 'marked delivered by hand');
   assert.match(policy.buildDriverEmail('pod', booked, loaded), /send the signed POD/);
   sent = policy.markDriverEmail(sent, 'pod');
-  assert.deepEqual(due(sent, { ...loaded, deliveredAt: 'done' }, at(9, 13)), []);
+  assert.deepEqual(due({ ...sent, trackingStage: 'Delivered' }, { ...loaded, deliveredAt: 'done' }, at(9, 13)), []);
   assert.match(sent.notes, /Driver email sent: Delivered: send the POD/);
 
   const sameDay = { ...booked, deliveryTime: '11/06/2026 1700 - 1800' };
@@ -4694,7 +4703,10 @@ test('driver emails: 7 AM on pickup day, after pickup, 7 AM on delivery day, POD
     'Para 1522166 - ATZ': [booked], 'R X O 2429200 - ATZ': [{ ...booked, id: '2' }], 'Nolan 965974': [{ ...booked, id: '3' }, { ...booked, id: '4', status: 'OPEN' }]
   }, at(6, 8));
   assert.deepEqual([...watch.map(item => `${item.loadId}|${item.billTo}`)], ['2283600|paramount', '2|rxo', '3|any']);
-  assert.equal(policy.applyParamountTrackingInfo(booked, { ok: true, deliveredAt: 'done', leftShipperAt: 'done' }).trackingStage, 'Delivered');
+  const atReceiver = policy.applyParamountTrackingInfo(booked, { ok: true, at: at(9, 10), deliveredAt: 'done', leftShipperAt: 'done' });
+  assert.equal(atReceiver.trackingStage, 'At Delivery', 'the stop marked done is the check-in, not the delivery');
+  assert.equal(atReceiver.paramountTracking.deliveryDoneSeenAt, new Date(at(9, 10)).toISOString());
+  assert.equal(policy.applyParamountTrackingInfo(atReceiver, { ok: true, at: at(9, 12), deliveredAt: new Date(at(9, 11, 30)).toISOString(), leftShipperAt: 'done' }).trackingStage, 'Delivered');
 });
 
 test('driver emails tell the driver to turn on the customer\'s tracking app, at the top', () => {
@@ -4819,7 +4831,8 @@ test('rolling loads get one customer location email a day from 9 AM', () => {
   const updated = policy.markParamountEmail(departed, 'location', { at: new Date(at(8, 9)).toISOString() });
   assert.deepEqual(due(updated, info, at(8, 16)), [], 'once a day');
   assert.deepEqual(due(updated, info, at(9, 9, 5)), ['location'], 'next day again');
-  assert.deepEqual(due(updated, { ...info, deliveredAt: 'x' }, at(9, 10)), ['delivered'], 'delivered: the delivered email, no more location emails');
+  assert.deepEqual(due(updated, { ...info, deliveredAt: new Date(at(9, 9, 30)).toISOString() }, at(9, 10)), ['delivered'], 'delivered: the delivered email, no more location emails');
+  assert.deepEqual(due(updated, { ...info, deliveredAt: 'done' }, at(9, 10)), ['arrivedDelivery'], 'stop marked done at check-in: at the receiver, not delivered; no location email');
   assert.deepEqual(due(updated, { ...info, lastLocation: ', ' }, at(9, 10)), [], 'no location from Clarity');
   const text = policy.buildParamountEmail('location', { ...load, id: '2282980' }, info, { greetingName: 'Heather' });
   assert.match(text, /^Hi Heather and team,\n\nDaily update on order 2282980: the truck is in Ashland, VA \(as of .*\), on the way to Knightdale, NC\./);

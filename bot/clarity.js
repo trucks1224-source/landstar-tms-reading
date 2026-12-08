@@ -119,6 +119,10 @@ function summarizeClarityLoad(detail, listItem = {}) {
     // Done with no departure time recorded: 'done' (the TMS shows no time for it).
     leftShipperAt: pickupDone || deliveryDone ? (statusTime(departed) || 'done') : null,
     deliveredAt: deliveryDone ? (deliveredTime(statusTime(delivered), [statusTime(arrivedReceiver), statusTime(departed), statusTime(arrived)]) || 'done') : null,
+    // Clarity has a delivered status (EDI D1 / CD), not only the stop marked complete: the stop
+    // is marked complete when the driver checks in at the receiver, hours before he is unloaded,
+    // so the TMS counts "done" alone as at the receiver, not delivered (2026-12-08).
+    deliveredStatus: Boolean(delivered),
     lastLocation: lastPing ? [lastPing.city, typeof lastPing.state === 'string' ? lastPing.state : lastPing.state?.code].filter(Boolean).join(', ') : '',
     lastLocationAt: lastPing ? lastPing.actualDate || lastPing.timestamp || null : null,
     // Arrived at the receiver (delivery check-in); deliveredAt is the check-out.

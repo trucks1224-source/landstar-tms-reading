@@ -79,3 +79,31 @@ test('workspace: shared customers\' loads join the personal list, shared copy wi
   assert.deepEqual(merged.Shared.map(load => `${load.id}:${load.status || ''}`), ['5:BOOKED', '6:']);
   assert.equal(merged.Other, undefined);
 });
+
+test('daily location update: planned with the bot\'s numeric check time, by the latest Clarity result', () => {
+  const at9 = new Date(2026, 10, 24, 9, 5).getTime();
+  const tracking = {
+    freightBill: '4431900', emails: { initial: { at: 'x' }, departed: { at: new Date(at9 - 20 * 3600000).toISOString() } },
+    leftShipperAt: new Date(at9 - 20 * 3600000).toISOString(), lastLocation: 'Florence, SC',
+    checkedAt: at9 - 3 * 3600000 // saved as a number; hours old because the truck was parked and nothing changed
+  };
+  const load = bookedLoad({ trackingStage: 'Loaded', paramountTracking: tracking, driverEmails: { dispatch: { at: 'x' }, pickedUp: { at: 'x' } } });
+  const result = { ok: true, customer: PARA, loadId: '2283600', trackingLink: 'https://t', freightBill: '4431900',
+    leftShipperAt: tracking.leftShipperAt, lastLocation: 'Florence, SC', at: at9 - 2 * 60000 };
+  const daily = items => items.filter(item => item.type === 'daily').map(item => item.key);
+  assert.deepEqual(daily(planDueEmails(lib, { [PARA]: [load] }, [result], at9)), [`dailyCustomer|${PARA}|2283600|2026-11-24`]);
+  assert.deepEqual(daily(planDueEmails(lib, { [PARA]: [load] }, [], at9)), [], 'no Clarity check in the last 30 minutes');
+  const freshLoad = bookedLoad({ ...load, paramountTracking: { ...tracking, checkedAt: at9 - 60000 } });
+  assert.deepEqual(daily(planDueEmails(lib, { [PARA]: [freshLoad] }, [], at9)), [`dailyCustomer|${PARA}|2283600|2026-11-24`]);
+});
+
+test('checked in at the receiver: the bot plans "arrived at the receiver", not "delivered" or a POD request', () => {
+  const load = bookedLoad({ trackingStage: 'Loaded', paramountTracking: { freightBill: '4431900', emails: { initial: { at: 'x' }, departed: { at: 'x' } } },
+    driverEmails: { dispatch: { at: 'x' }, pickedUp: { at: 'x' } } });
+  const info = { ok: true, customer: PARA, loadId: '2283600', trackingLink: 'https://t', freightBill: '4431900',
+    leftShipperAt: new Date(now - 20 * 3600000).toISOString(), arrivedReceiverAt: new Date(now - 10 * 60000).toISOString(), deliveredAt: 'done', deliveredStatus: false };
+  const kinds = planDueEmails(lib, { [PARA]: [load] }, [info], now).map(item => item.kind);
+  assert.deepEqual(kinds, ['arrivedDelivery']);
+  const delivered = { ...info, deliveredAt: new Date(now - 60000).toISOString(), deliveredStatus: true };
+  assert.deepEqual(planDueEmails(lib, { [PARA]: [load] }, [delivered], now).map(item => item.kind), ['delivered']);
+});

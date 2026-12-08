@@ -90,6 +90,10 @@ export const MIN_LOADING_MINUTES = 15;
 
 const isTime = value => Number.isFinite(Date.parse(value));
 
+// Times the bot saves are numbers (Date.now()); Clarity's and typed ones are ISO text.
+// Date.parse(number) is NaN, which kept the daily location update from ever being due (2026-12-08).
+export const toTime = value => (typeof value === 'number' ? value : Date.parse(value));
+
 // Clarity can mark the pickup stop complete as soon as the driver checks in, long before he is
 // loaded: leftShipperAt is then 'done' with no time. Review 2026-12-08: 21 of 30 "left the
 // shipper" emails went out 15-200 minutes before the truck really left, most within 10 minutes
@@ -118,13 +122,15 @@ export function hasLeftShipper(tracking = {}) {
 }
 
 // Clarity's results checked against themselves (review 2026-12-08): a delivery time before the
-// truck reached the receiver or left the shipper is not a real one (Clarity sometimes gives the
-// appointment time), so it becomes 'done' (delivered, time unknown).
+// truck reached the receiver or left the shipper, or exactly the appointment time, is not a real
+// one (Clarity fills in the appointment when a load is closed without the driver's time). It
+// becomes 'done' (no time), with deliveredStatus kept: Clarity does have a delivered status.
 export function cleanTrackingInfo(info) {
   if (!info?.ok || !isTime(info.deliveredAt)) return info;
   const delivered = Date.parse(info.deliveredAt);
-  const before = [info.arrivedReceiverAt, info.leftShipperAt, info.arrivedShipperAt].map(Date.parse).filter(Number.isFinite);
-  return before.some(time => delivered < time) ? { ...info, deliveredAt: 'done' } : info;
+  const before = [info.arrivedReceiverAt, info.leftShipperAt, info.arrivedShipperAt].map(time => Date.parse(time)).filter(Number.isFinite);
+  return before.some(time => delivered < time) || delivered === Date.parse(info.deliveryScheduled)
+    ? { ...info, deliveredAt: 'done', deliveredStatus: true } : info;
 }
 
 // Tracking found for a load must be for its pickup: Clarity's scheduled pickup within
@@ -210,9 +216,119 @@ export function getNearStopWarning(kind, info = {}) {
   return `The truck's last GPS ping is ${miles.toFixed(1)} mi from the ${stop === 'pickup' ? 'shipper' : 'receiver'}${place ? ` in ${place}` : ''}${asOf}. Is this ${kind === 'arrived' || kind === 'arrivedDelivery' ? 'check-in' : 'check-out'} correct?`;
 }
 
-// Every reason a check-in / check-out email must wait for Daniel's Send.
-export function getTrackingEmailWarning(kind, info = {}) {
-  return [kind === 'departed' ? getLoadedTimeWarning(info) : '', getNearStopWarning(kind, info)].filter(Boolean).join(' ');
+// ---------- Delivered ----------
+// Clarity marks the delivery stop complete when the driver checks in at the receiver
+// (deliveredAt 'done', no time), the same way as at the shipper. Review 2026-12-08: 17 of 26
+// "delivered" emails, and the driver's "thank you for delivering, send the POD", went out within
+// 23 minutes of check-in with the truck still at the receiver; the two real delivery times on
+// record came 2 and 4 hours after check-in. Clarity also stops reporting the truck's GPS there,
+// so nothing shows it leaving. A load is delivered only once something confirms it:
+//   - Clarity has a delivery time, or a delivered status and the receiver check-in
+//   - the driver's paperwork came in after he reached the receiver (a file from before that, such
+//     as the BOL at pickup, doesn't count)
+//   - Landstar paid it, the stage was set to Delivered, the driver reported it, or Daniel sent
+//     the delivered email
+// Until then the load is At Delivery and the customer gets "arrived at the receiver". After
+// DELIVERY_ASK_HOURS there with no confirmation the delivered email is drafted and waits for
+// Daniel's Send; "Don't send" (not unloaded yet) asks again DELIVERY_ASK_AGAIN_HOURS later.
+export const DELIVERY_ASK_HOURS = 3;
+
+export const DELIVERY_ASK_AGAIN_HOURS = 2;
+
+// At the receiver: Clarity has the check-in, or shows the delivery stop done. Not there yet: no
+// check-in, the truck's GPS far from the receiver, and Clarity still estimating its arrival
+// later than that ping (seen 2026-12-02: "delivered" 45 miles and 50 minutes out). Far away with
+// no estimate left counts as Clarity says; the 10-mile rule then asks Daniel about it.
+export function hasReachedReceiver(tracking = {}) {
+  if (tracking?.arrivedReceiverAt) return true;
+  if (!tracking?.deliveredAt) return false;
+  const miles = milesBetween(tracking.truckPoint, tracking.deliveryPoint);
+  if (miles === null || miles <= NEAR_STOP_HOLD_MILES) return true;
+  const eta = Date.parse(tracking.deliveryEta);
+  return !(Number.isFinite(eta) && eta > (Date.parse(tracking.lastLocationAt) || 0));
+}
+
+// When the truck got to the receiver: Clarity's check-in, else when the TMS first saw the stop done.
+function atReceiverSince(load, tracking = {}) {
+  return [tracking.arrivedReceiverAt, tracking.deliveryDoneSeenAt, load?.paramountTracking?.deliveryDoneSeenAt]
+    .map(time => Date.parse(time)).find(Number.isFinite) ?? null;
+}
+
+export function isDeliveryConfirmed(load, tracking = load?.paramountTracking || {}) {
+  const saved = load?.paramountTracking || {};
+  if ((load?.trackingStage || '') === 'Delivered' || saved.deliveryConfirmedAt || tracking.deliveryConfirmedAt) return true;
+  if (!tracking.deliveredAt) return false;
+  if (isTime(tracking.deliveredAt) || load?.settlementPaid) return true;
+  if (tracking.deliveredStatus && tracking.arrivedReceiverAt) return true;
+  const since = atReceiverSince(load, tracking);
+  return since !== null && Date.parse(load?.paperworkReceivedAt) >= since;
+}
+
+// The delivery appointment's start: Clarity's (in the receiver's own time zone) when it is the
+// same appointment as the load's, else the load's (read in this computer's time zone).
+function deliveryWindowStart(load, tracking = {}) {
+  const typed = parseScheduleStart(load?.deliveryTime);
+  const clarity = Date.parse(tracking.deliveryScheduled);
+  if (Number.isFinite(clarity) && (!Number.isFinite(typed) || Math.abs(clarity - typed) <= 12 * 3600000)) return clarity;
+  return typed;
+}
+
+// At the receiver long enough that the truck is very likely unloaded, with nothing confirming it.
+export function isDeliveryConfirmationOverdue(load, tracking = {}, now = Date.now()) {
+  if (!tracking?.deliveredAt || !hasReachedReceiver(tracking) || isDeliveryConfirmed(load, tracking)) return false;
+  if (toTime(load?.paramountTracking?.deliveryAskAfter) > now) return false;
+  const since = atReceiverSince(load, tracking);
+  if (since === null) return false;
+  const windowStart = deliveryWindowStart(load, tracking);
+  return now - Math.max(since, Number.isFinite(windowStart) ? windowStart : since) >= DELIVERY_ASK_HOURS * 3600000;
+}
+
+export function getUnloadedWarning(info = {}, load = null) {
+  if (!info.deliveredAt || isDeliveryConfirmed(load, info)) return '';
+  const checkedIn = formatParamountTime(info.arrivedReceiverAt, info.deliveryTimezone);
+  return `Clarity marked the delivery done at check-in${checkedIn ? ` (${checkedIn})` : ''} and has no delivery time. Is the truck unloaded?`;
+}
+
+// Marks the load delivered: the stage, and when it was confirmed.
+export function confirmDelivered(load, at = new Date().toISOString()) {
+  const tracking = load.paramountTracking || {};
+  return { ...load, trackingStage: 'Delivered', paramountTracking: { ...tracking, deliveryConfirmedAt: tracking.deliveryConfirmedAt || at } };
+}
+
+// "Don't send" on the "is the truck unloaded?" draft: not yet, ask again later.
+export function snoozeDeliveryQuestion(load, now = Date.now()) {
+  const line = 'Delivered email not sent: not unloaded yet (asking again later)';
+  return {
+    ...load,
+    paramountTracking: { ...(load.paramountTracking || {}), deliveryAskAfter: new Date(now + DELIVERY_ASK_AGAIN_HOURS * 3600000).toISOString() },
+    notes: load.notes ? `${load.notes}\n${line}` : line
+  };
+}
+
+// Every reason a check-in / check-out email must wait for Daniel's Send. load: the booked load,
+// for the delivered email (its paperwork and stage can confirm a delivery Clarity has no time for).
+export function getTrackingEmailWarning(kind, info = {}, load = null) {
+  return [
+    kind === 'departed' ? getLoadedTimeWarning(info) : '', kind === 'delivered' ? getUnloadedWarning(info, load) : '',
+    getNearStopWarning(kind, info)
+  ].filter(Boolean).join(' ');
+}
+
+// The customer updates in the order they happen.
+export const trackingEmailOrder = ['initial', 'pickupEta', 'arrived', 'departed', 'arrivedDelivery', 'delivered'];
+
+// A drafted update is out of date once it is settled on the load (sent, skipped, or covered by a
+// later one), or a later update is due or went out: it must not be sent any more. Review
+// 2026-12-08: an "arrived at the shipper" draft was sent 22 minutes after "left the shipper".
+// due / info: what getDueParamountEmails says now, and the Clarity result it was asked with. The
+// "is the truck unloaded?" delivered draft is only a question: it replaces nothing.
+export function isTrackingDraftStale(load, kind, due = [], info = load?.paramountTracking || {}) {
+  const position = trackingEmailOrder.indexOf(kind);
+  if (position < 0) return false;
+  const sent = load?.paramountTracking?.emails || {};
+  if (sent[kind]) return true;
+  const replacing = due.filter(later => later !== 'delivered' || isDeliveryConfirmed(load, info));
+  return trackingEmailOrder.slice(position + 1).some(later => replacing.includes(later) || (sent[later] && !sent[later].skipped));
 }
 
 // Daily location update to the customer while the load is rolling (rule 2026-11-07).
@@ -293,8 +409,9 @@ export function buildParamountEmail(kind, load, info = {}, { greetingName = '', 
   const driver = titleCase(info.driver || load.driver || '') || 'our driver';
   const pickupPlace = info.pickupCity || [titleCase(load.origCity), load.origSt].filter(Boolean).join(', ');
   const deliveryPlace = info.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ');
-  // Pickup ETA: only what Daniel typed in the load's Pickup ETA box, never Clarity's (often wrong).
-  const pickupEta = String(load.pickupEta || '').trim();
+  // Pickup ETA: only what Daniel typed in the load's Pickup ETA box, never Clarity's (often wrong),
+  // and only the time in it (cleanPickupEta).
+  const pickupEta = cleanPickupEta(load.pickupEta);
   const deliveryEta = formatParamountTime(info.deliveryEta || info.deliveryScheduled, info.deliveryTimezone);
   const link = info.trackingLink ? `\n\nHere is the live tracking link for this load, so you can follow the truck at any time:\n${info.trackingLink}` : '';
   const sign = `\n\n${paramountSignature(phone)}`;
@@ -381,8 +498,9 @@ export function buildManualUpdateEmail(kind, load, { time = '', phone = '' } = {
 // Which tracking emails are due for a load, given the bot's latest Clarity result.
 // The first email needs the tracking link; once the truck has left the shipper, a
 // not-yet-sent "arrived" email is skipped (the "left" one covers it).
-export function getDueParamountEmails(load, info, now = Date.now()) {
-  if (!info?.ok || !isTrackingForLoad(load, info)) return [];
+export function getDueParamountEmails(load, rawInfo, now = Date.now()) {
+  if (!rawInfo?.ok || !isTrackingForLoad(load, rawInfo)) return [];
+  const info = cleanTrackingInfo(rawInfo);
   const sent = load.paramountTracking?.emails || {};
   const due = [];
   if (!sent.initial) {
@@ -390,16 +508,21 @@ export function getDueParamountEmails(load, info, now = Date.now()) {
     return due;
   }
   if (!hasPickupDayStarted(load, now)) return [];
-  // Delivered (check-out at the receiver) covers any update not sent yet: Clarity stops
-  // reporting once the load is delivered, so it has to be the last email.
-  if (info.deliveredAt) return sent.delivered ? [] : ['delivered'];
+  // Delivered covers any update not sent yet, so it is the last email. It needs a confirmation
+  // (isDeliveryConfirmed): Clarity marks the stop done when the driver only checks in.
+  if (info.deliveredAt && isDeliveryConfirmed(load, info)) return sent.delivered ? [] : ['delivered'];
+  // At the receiver: the check-in email (it settles the pickup ones). With nothing confirming
+  // the delivery after DELIVERY_ASK_HOURS, the delivered email is drafted for Daniel's Send.
+  if (hasReachedReceiver(info)) {
+    const atReceiver = sent.arrivedDelivery ? [] : ['arrivedDelivery'];
+    return !sent.delivered && isDeliveryConfirmationOverdue(load, info, now) ? [...atReceiver, 'delivered'] : atReceiver;
+  }
   if (hasLeftShipper(info) && !sent.departed) return ['departed'];
-  if (info.arrivedReceiverAt && !sent.arrivedDelivery) return ['arrivedDelivery'];
   if (isDailyCustomerUpdateDue(load, info, now)) return ['location'];
   // Morning of pickup: confirm the driver's ETA to the shipper before the truck is there, only once
   // the driver confirmed (his ETA is in the load's Pickup ETA box, from his reply or typed by Daniel).
   // Daniel 2026-11-29: it asked to send while the driver never confirmed he was on his way.
-  if (!sent.pickupEta && !info.arrivedShipperAt && !info.leftShipperAt && String(load.pickupEta || '').trim()) {
+  if (!sent.pickupEta && !info.arrivedShipperAt && !info.leftShipperAt && cleanPickupEta(load.pickupEta)) {
     const pickupAt = parseScheduleStart(load.pickupTime);
     if (Number.isFinite(pickupAt) && sameLocalDay(pickupAt, now) && now >= atHourOf(now, PICKUP_ETA_EMAIL_HOUR)) due.push('pickupEta');
   }
@@ -409,10 +532,12 @@ export function getDueParamountEmails(load, info, now = Date.now()) {
 
 export function isDailyCustomerUpdateDue(load, tracking, now = Date.now()) {
   if (!hasPickupDayStarted(load, now)) return false;
-  if (load.status !== 'BOOKED' || load.trackingStage === 'Delivered' || tracking.deliveredAt) return false;
+  // Rolling: picked up, and not at the receiver or delivered.
+  if (load.status !== 'BOOKED' || isDeliveryConfirmed(load, tracking) || hasReachedReceiver(tracking)) return false;
   if (!hasLeftShipper(tracking) && !['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage)) return false;
   if (!String(tracking.lastLocation || '').replace(/[\s,]/g, '')) return false;
-  const checkedAt = Date.parse(tracking.checkedAt);
+  // The bot saves the check time as a number (toTime).
+  const checkedAt = toTime(tracking.checkedAt);
   if (!Number.isFinite(checkedAt) || now < checkedAt || now - checkedAt > 30 * 60 * 1000) return false;
   const sent = load.paramountTracking?.emails || {};
   // A "left the shipper" email counts as today's update only when the truck actually left
@@ -431,6 +556,10 @@ export function markParamountEmail(load, kind, { at = new Date().toISOString(), 
   const emails = { ...(tracking.emails || {}), [kind]: { at, ...(skipped ? { skipped: true } : {}) } };
   // Sending "left the shipper" also settles the "arrived" email.
   if (kind === 'departed' && !emails.arrived) emails.arrived = { at, skipped: true };
+  // Arrived at the receiver settles the pickup updates (a late "left the shipper" is out of date).
+  if (kind === 'arrivedDelivery') {
+    for (const earlier of ['arrived', 'departed']) emails[earlier] = emails[earlier] || { at, skipped: true };
+  }
   // Delivered settles every earlier pickup / delivery update.
   if (kind === 'delivered') {
     for (const earlier of ['arrived', 'departed', 'arrivedDelivery']) emails[earlier] = emails[earlier] || { at, skipped: true };
@@ -441,7 +570,10 @@ export function markParamountEmail(load, kind, { at = new Date().toISOString(), 
   }
   const label = { initial: 'tracking link + pickup ETA', pickupEta: 'morning pickup ETA', arrived: 'arrived at shipper', departed: 'left shipper + delivery ETA', arrivedDelivery: 'arrived at receiver', delivered: 'delivered', location: 'daily location update' }[kind];
   const line = `Paramount email ${skipped ? 'skipped' : 'sent'}: ${label}`;
-  return { ...load, paramountTracking: { ...tracking, emails }, notes: load.notes ? `${load.notes}\n${line}` : line };
+  const marked = { ...load, paramountTracking: { ...tracking, emails }, notes: load.notes ? `${load.notes}\n${line}` : line };
+  // The delivered email went out (Clarity confirmed it, or Daniel answered "is it unloaded?" with
+  // Send, or wrote it himself): the load is delivered.
+  return kind === 'delivered' && !skipped ? confirmDelivered(marked, at) : marked;
 }
 
 // Saves the bot's Clarity result on the load and moves its tracking stage forward.
@@ -450,9 +582,15 @@ export function applyParamountTrackingInfo(load, rawInfo) {
   if (!rawInfo?.ok || !isTrackingForLoad(load, rawInfo)) return load;
   const info = cleanTrackingInfo(rawInfo);
   const { key, customer, loadId, ok, at, ...rest } = info;
-  const next = { ...load, paramountTracking: { ...(load.paramountTracking || {}), ...rest, checkedAt: at || Date.now() } };
+  const saved = load.paramountTracking || {};
+  const next = { ...load, paramountTracking: { ...saved, ...rest, checkedAt: at || Date.now() } };
+  const delivered = Boolean(info.deliveredAt) && isDeliveryConfirmed(next, info);
+  // When the TMS first saw the delivery stop done with nothing confirming it (for "is it unloaded?").
+  if (info.deliveredAt && !delivered && hasReachedReceiver(info) && !saved.deliveryDoneSeenAt) {
+    next.paramountTracking.deliveryDoneSeenAt = new Date(toTime(at) || Date.now()).toISOString();
+  }
   const order = trackingStages.indexOf(load.trackingStage || 'Booked');
-  const target = info.deliveredAt ? 'Delivered' : info.arrivedReceiverAt ? 'At Delivery' : hasLeftShipper(info) ? 'Loaded'
+  const target = delivered ? 'Delivered' : hasReachedReceiver(info) ? 'At Delivery' : hasLeftShipper(info) ? 'Loaded'
     : info.arrivedShipperAt || info.leftShipperAt ? 'At Pickup' : null;
   if (target && trackingStages.indexOf(target) > order) next.trackingStage = target;
   return next;
@@ -484,6 +622,9 @@ export function getDeliveredAt(load, tracking = load?.paramountTracking || {}) {
   const call = [...(Array.isArray(load?.checkCalls) ? load.checkCalls : [])].reverse().find(item => item.stage === 'Delivered');
   const at = Date.parse(call?.at);
   if (Number.isFinite(at)) return at;
+  // Confirmed without a delivery time (Daniel's Send, the driver's report).
+  const confirmedAt = Date.parse(tracking.deliveryConfirmedAt);
+  if (Number.isFinite(confirmedAt)) return confirmedAt;
   // Delivered without any recorded time: when the TMS asked for the POD, else the
   // scheduled delivery - so the paperwork check still picks the load up.
   const podAt = Date.parse(load?.driverEmails?.pod?.at);
@@ -528,10 +669,15 @@ export function getDueDriverEmails(load, tracking = {}, now = Date.now()) {
   if (load.status !== 'BOOKED' || !tracking.freightBill) return [];
   const sent = load.driverEmails || {};
   const stage = load.trackingStage || 'Booked';
-  const delivered = Boolean(tracking.deliveredAt) || stage === 'Delivered';
-  const pickedUp = hasLeftShipper(tracking) || ['Loaded', 'In Transit', 'At Delivery'].includes(stage);
+  // Delivered needs a confirmation (isDeliveryConfirmed): at check-in the truck is not unloaded,
+  // and "thank you for delivering, send the POD" went out hours early (review 2026-12-08).
+  const delivered = isDeliveryConfirmed(load, tracking);
+  const atReceiver = !delivered && (stage === 'At Delivery' || hasReachedReceiver(tracking));
+  const pickedUp = atReceiver || hasLeftShipper(tracking) || ['Loaded', 'In Transit'].includes(stage);
   if (!delivered && !pickedUp && !sent.dispatch && !sent.pickupMorning) return ['dispatch'];
   if (!hasPickupDayStarted(load, now)) return [];
+  // Waiting to be unloaded: nothing to ask the driver by email.
+  if (atReceiver) return [];
   if (delivered) {
     // Paperwork is in (Daniel 2026-12-07: drivers were asked again after sending it): received
     // by email, sent on to the customer, marked done, the driver wrote that it is sent (e.g. to
@@ -731,6 +877,24 @@ export function findDriverEta(text) {
   return '';
 }
 
+// The Pickup ETA box holds whatever was typed or dictated ("ETA is 11:00 AM", "ETA to pick US
+// 10:00 AM", "ETA for pickup is"), and it went into customer emails word for word (review
+// 2026-12-08). A plain date / time ("11/06/2026 09:00", "1:30 PM") is kept as typed; from anything
+// with words in it emails get only the time ("11:00 AM", "12/1 at 1:00 PM"), or nothing when it
+// has no time.
+export function cleanPickupEta(value) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const plain = text.replace(/(?<![a-z])(?:a\.?m\.?|p\.?m\.?|to|at)(?![a-z])/gi, '');
+  if (/\d/.test(plain) && /^[\d/:.,\s-]+$/.test(plain)) return text;
+  const date = text.match(/\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?(?=[\s,]|$)/);
+  const rest = date ? text.replace(date[0], ' ') : text;
+  const time = findDriverEta(/\beta\b/i.test(rest) ? rest : `ETA ${rest}`)
+    || (/\bnoon\b/i.test(rest) ? '12:00 PM' : /\bmidnight\b/i.test(rest) ? '12:00 AM' : '');
+  if (!time) return '';
+  return date ? `${Number(date[1])}/${Number(date[2])} at ${time}` : time;
+}
+
 // The email to Paramount's thread with the ETA the driver gave (pickup, or delivery once loaded).
 export function buildParamountEtaEmail(load, tracking = {}, eta, { greetingName = '', phone = '' } = {}) {
   const hello = greetingName ? `Hi ${greetingName} and team,` : 'Hello team,';
@@ -828,8 +992,8 @@ export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', available
         const eta = formatParamountTime(tracking.deliveryEta, tracking.deliveryTimezone);
         lines.push(eta ? `Reported delivery ETA: ${eta}.` : 'Delivery ETA has not yet been confirmed.');
       } else {
-        lines.push(String(load.pickupEta || '').trim()
-          ? `Reported pickup ETA: ${String(load.pickupEta).trim()}.` : 'Pickup ETA has not yet been confirmed.');
+        lines.push(cleanPickupEta(load.pickupEta)
+          ? `Reported pickup ETA: ${cleanPickupEta(load.pickupEta)}.` : 'Pickup ETA has not yet been confirmed.');
       }
     }
     if (tracking.trackingLink) lines.push(`Live tracking: ${tracking.trackingLink}`);
@@ -844,7 +1008,7 @@ export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', available
   const deliveryPlace = tracking.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ');
   const loaded = hasLeftShipper(tracking) || ['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage);
   const atShipper = !loaded && (Boolean(tracking.arrivedShipperAt) || load.trackingStage === 'At Pickup');
-  const typedEta = String(load.pickupEta || '').trim();
+  const typedEta = cleanPickupEta(load.pickupEta);
   const lines = [];
   if (loaded) lines.push(`The truck is loaded and on the way to ${deliveryPlace}.`);
   else if (atShipper) lines.push(`The driver is at the shipper in ${pickupPlace}.`);

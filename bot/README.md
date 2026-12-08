@@ -160,6 +160,35 @@ Updates reply-all on an existing exact-order customer chain, never a new email.
 Generic customers also require a customer-name match and a single unambiguous
 thread. Missing chains and Gmail failures appear in the email panel. Gmail
 message headers and saved sent dates prevent repeating a daily update after reload.
+Until 2026-12-08 no daily update ever went out: the bot saves the check time as a
+number and the rule read it as text, so the check always looked too old. The
+30-minute rule now goes by the bot's latest Clarity check of the load (the time
+saved on the load only moves when something changed, e.g. not for a parked truck).
+A load whose update cannot be sent no longer stops the loads after it; it is
+retried every 30 minutes. A load at the receiver is not "rolling": no daily update.
+
+Tracking email accuracy (2026-12-08). Clarity marks a stop complete when the
+driver checks in, not when he leaves, so the stop being complete proves nothing:
+- "Left the shipper" needs a departure time, a GPS ping since check-in more than
+  2 miles from the shipper, or the load at the receiver. No time and no GPS:
+  drafted, waits for Send. The 10-mile rule holds it only when the truck could not
+  have driven that far since it left.
+- "Delivered" needs a confirmation: a delivery time from Clarity (not the
+  appointment time, not before the check-in), a delivered status after the
+  receiver check-in, the driver's POD received after the check-in, the driver's
+  "delivered" reply, Landstar's payment, the stage set to Delivered by hand, or
+  Daniel's Send. Until then the load is At Delivery, the customer gets "arrived at
+  the receiver", the bot keeps reading the load in Clarity and the driver is not
+  asked for the POD. Three hours after the check-in (or after the appointment
+  starts, if later) with nothing confirming it, the delivered email is drafted
+  with "Is the truck unloaded?" and waits for Send; "Don't send" means not yet and
+  asks again two hours later.
+- Tracking found for another shipment of the same truck (pickup more than 2 days
+  from the load's) is ignored.
+- Drafts waiting for Send follow the latest Clarity result (text Daniel edited is
+  kept). A draft that a later update replaced is removed and cannot be sent.
+- Emails use only the time from the Pickup ETA box ("ETA is 11:00 AM" -> "11:00
+  AM"); a box with words and no time adds no ETA and sends no morning ETA email.
 The initial Paramount broker tracking-link introduction may be prepared before
 pickup day when a verified link is available, subject to existing approval rules.
 The initial driver paperwork-receipt confirmation can send before pickup day

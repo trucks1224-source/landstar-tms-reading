@@ -166,7 +166,15 @@ function formatSchedulePickerParts(from, to) {
   return fromText && toText ? `${fromText} - ${toText}` : fromText || toText;
 }
 
+// A single appointment time goes to Landstar as a one-minute window: Landstar rejects start == end,
+// and one hour (the old widening) showed as an extra hour on the appointment (Daniel 2026-12-08).
+// Rounded to the whole minute so the Excel time never reads back as the start time.
+function oneMinuteAfter(serial) {
+  return Math.round((serial + 1 / 1440) * 1440) / 1440;
+}
+
 export {
+  oneMinuteAfter,
   formatRxoExcelDateTime,
   toExcelDateTime,
   parseSchedulePickerParts,

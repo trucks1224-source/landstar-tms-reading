@@ -205,6 +205,7 @@ import {
 import {
   formatRxoExcelDateTime,
   toExcelDateTime,
+  oneMinuteAfter,
   parseSchedulePickerParts,
   formatSchedulePickerParts
 } from './app/dates.js';
@@ -7573,9 +7574,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       const pickupWindow = adjustPickupWindow(upsTimes ? upsTimes.pickupFrom : toExcelDateTime(puParts[0]), pickupThru, earliestPickupSerial);
       const pickupFrom = pickupWindow.from;
       // A single pickup time (no range) makes start == end, a zero-width window Landstar
-      // rejects. Widen it to one hour so the posting is accepted.
+      // rejects. Widen it by one minute so the posting is accepted (was one hour; Daniel 2026-12-08:
+      // "every time you assign a driver Landstar always adds an hour to the appointment time").
       if (pickupFrom !== null && pickupThru !== null && pickupThru <= pickupFrom) {
-        pickupThru = pickupFrom + (1 / 24);
+        pickupThru = oneMinuteAfter(pickupFrom);
       }
       if (pickupWindow.moved) movedPickupStarts.push(ord.id);
       upsTimes = upsDeliveryAfterPickup(upsTimes, pickupFrom);
@@ -7583,9 +7585,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       let deliveryThru = upsTimes ? upsTimes.deliveryThru : toExcelDateTime(delParts[1] || delParts[0], delParts[0]);
       const sameTimeDelivery = upsTimes ? { moved: false } : adjustSameTimeDelivery(toExcelDateTime(puParts[0]), pickupThru, deliveryFrom, deliveryThru, normalizeMilesValue(ord.miles));
       if (sameTimeDelivery.moved) { deliveryFrom = sameTimeDelivery.from; deliveryThru = sameTimeDelivery.thru; movedDeliveryEnds.push(ord.id); }
-      // Same zero-width guard on the delivery side.
+      // Same zero-width guard on the delivery side (one minute: the appointment time stays as is).
       if (deliveryFrom !== null && deliveryThru !== null && deliveryThru <= deliveryFrom) {
-        deliveryThru = deliveryFrom + (1 / 24);
+        deliveryThru = oneMinuteAfter(deliveryFrom);
       }
       // Landstar needs the delivery to end after the pickup ends (2026-11-27 rejected load).
       const deliveryEnd = adjustDeliveryEnd(pickupThru, deliveryThru);

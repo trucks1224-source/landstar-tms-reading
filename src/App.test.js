@@ -4424,7 +4424,8 @@ test('booking sends the truck and the exported posting to the bot for Landstar A
     ...booked, landstarPosting: undefined, origZip: '07032', destZip: '32207', weight: '38,000',
     pickupTime: '11/06/2026 1400', deliveryTime: '11/09/2026 1000'
   });
-  assert.deepEqual({ ...singleTime.item.posting }, posting, 'single-time windows match the export widening rules');
+  // A single time is widened by one minute, like the export (Daniel 2026-12-08: the old hour showed on the appointment).
+  assert.deepEqual({ ...singleTime.item.posting }, { ...posting, pickupThru: '11/06/26 14:01', deliveryThru: '11/09/26 10:01' }, 'single-time windows match the export widening rules');
   // Load 24780780 (Linden, NJ): the ZIP was saved as 7036, Landstar has 07036.
   const lostZero = policy.buildAssignRequest('RXO', {
     ...booked, landstarPosting: undefined, origZip: '7032', destZip: '32207', weight: '38,000',

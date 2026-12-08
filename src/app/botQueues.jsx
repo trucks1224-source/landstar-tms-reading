@@ -2,7 +2,7 @@
 // everything here, so it is used exactly as before.
 import { splitScheduleRange } from '../lib/trackingEmails.js';
 import { parseWeightPounds } from './screenshotParsers.js';
-import { toExcelDateTime } from './dates.js';
+import { toExcelDateTime, oneMinuteAfter } from './dates.js';
 
 // Excel serial (local clock) -> "MM/DD/YY HH:MM", the way the Landstar board shows times.
 function excelSerialToBoardTime(serial) {
@@ -76,8 +76,9 @@ function buildAssignRequest(customer, load) {
     let thru = toExcelDateTime(pickup[1] || pickup[0], pickup[0]);
     const deliveryFrom = toExcelDateTime(delivery[0]);
     let deliveryThru = toExcelDateTime(delivery[1] || delivery[0], delivery[0]);
-    if (from !== null && thru !== null && thru <= from) thru = from + 1 / 24;
-    if (deliveryFrom !== null && deliveryThru !== null && deliveryThru <= deliveryFrom) deliveryThru = deliveryFrom + 1 / 24;
+    // Same one-minute widening as the export (src/app/dates.js oneMinuteAfter).
+    if (from !== null && thru !== null && thru <= from) thru = oneMinuteAfter(from);
+    if (deliveryFrom !== null && deliveryThru !== null && deliveryThru <= deliveryFrom) deliveryThru = oneMinuteAfter(deliveryFrom);
     if (!load.origZip || !load.destZip || thru === null || deliveryThru === null || !(parseWeightPounds(load.weight) > 0)) {
       return { reason: 'Saved posting details are missing, and ZIPs, pickup/delivery times and weight are required to safely recover the bot-uploaded posting.' };
     }

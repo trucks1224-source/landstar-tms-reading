@@ -7314,19 +7314,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // the Landstar board, hand-posted too (protected loads stay); waiting RXO exports are set aside.
   // The removal bot does it (bot/mass-unpost.js) and the result shows as a notice.
   const [massUnpostBusy, setMassUnpostBusy] = useState(false);
-  // 🧹 Mass unpost VAN (Daniel 2026-11-30: "that is the only list I'm gonna be able to mass unpost
-  // and resume, only for the RXO van loads"): every posted load of the VAN account goes to the
-  // removal queue (the bot matches each by its posting details and takes it down), VAN is paused so
-  // nothing exports or reposts by itself, and the loads lose their posted marks.
-  const handleMassUnpostAccount = account => {
-    const posted = (customerOrdersMap[account] || []).filter(load => load?.landstarPosting?.originZip && String(load.status || '').toUpperCase() !== 'BOOKED');
-    if (!window.confirm(`Take all ${posted.length} posted ${account} load(s) off the Landstar board?\n\n${account} is paused: its loads do not export or repost by themselves until you press Resume. Other RXO lists keep posting. This cannot be undone.`)) return;
-    savePausedPostingAccounts([...pausedPostingAccounts, account]);
-    addToUnpostQueue(posted.map(load => ({ customer: account, loadId: String(load.id), posting: load.landstarPosting })));
-    void sendUnpostQueueToBot();
-    setCustomerOrdersMap(prev => clearPostedMarks(prev, name => name === account).orders);
-    pushNotice(`🧹 ${posted.length} ${account} load(s) are being taken off Landstar; posting is paused until you press Resume.`, 'auto');
-  };
+  // (Mass unpost VAN was removed 2026-12-08: the 🚪 Leaving office button replaced it.)
 
   // 🧹 Remove all from Landstar, AMERI accounts (Daniel 2026-12-04: "a Remove all button for ATZ
   // Americo"): every posted load of the account goes to this computer's bot, which finds each
@@ -10170,17 +10158,6 @@ export default function App({ sharing = null, userId = null } = {}) {
                 style={{ minHeight: 38 }}
               >
                 ⏸ Paused · ▶ Resume posting
-              </button>
-            )}
-            {canStartBotHere() && isRxoVanAccount(selectedBroker) && !pausedPostingAccounts.includes(selectedBroker) && (
-              <button
-                type="button"
-                onClick={() => handleMassUnpostAccount(selectedBroker)}
-                title="Take all your RXO VAN postings off the Landstar board and pause VAN until you press Resume. Other RXO lists keep posting. Asks first."
-                className="bg-red-800 hover:bg-red-700 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
-                style={{ minHeight: 38 }}
-              >
-                🧹 Mass unpost VAN
               </button>
             )}
             {isAmeriCustomer(selectedBroker) && (

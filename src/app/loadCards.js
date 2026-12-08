@@ -77,6 +77,7 @@ function getRatePerMile(rate, miles) {
 function getDisplayEquipmentCode(value) {
   const code = String(value || '').trim().toUpperCase();
   if (code === 'VE') return 'VAN';
+  if (code === 'RE') return 'R';
   return isTeamEquipment(code) ? 'V' : value;
 }
 

@@ -92,7 +92,7 @@ function getLandstarCommodity(value) {
   if (['VZ', 'RZ', 'FV'].includes(equipmentCode)) {
     return 'HAZMAT';
   }
-  if (equipmentCode === 'VE') {
+  if (equipmentCode === 'VE' || equipmentCode === 'RE') {
     return 'CHEM';
   }
   return 'CGAPP';

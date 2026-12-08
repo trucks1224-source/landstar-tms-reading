@@ -655,7 +655,7 @@ function isFlatbedLoad(load) {
 
 const equipmentOptions = [
   ['V', 'Van'], ['VZ', 'Van - hazmat'], ['VE', 'Van - non-hazardous chemicals'],
-  ['R', 'Reefer'], ['RZ', 'Reefer - hazmat'], ['F', 'Flatbed'],
+  ['R', 'Reefer'], ['RZ', 'Reefer - hazmat'], ['RE', 'Reefer - non-hazardous chemicals'], ['F', 'Flatbed'],
   ['FV', 'Flatbed - hazmat'], ['SD', 'Step deck'], ['FH', 'Flatbed hotshot'],
   ['FLCS', 'Conestoga'], ['D-ST', 'Straight truck'], ['D-LG', 'Straight truck - liftgate required'],
   ['D-RF', 'Straight truck - reefer'],

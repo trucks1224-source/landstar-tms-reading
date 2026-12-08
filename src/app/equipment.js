@@ -13,6 +13,8 @@ function getEquipmentDescription(eCode) {
     case 'V,R': return 'VAN:VAN, REFR:REFR';
     case 'R': return 'REFR:REFR';
     case 'RZ': return 'REFR:REFR';
+    // RE: Para's reefer, non-hazardous chemicals (like VE for vans; Daniel 2026-12-08, load 2295531).
+    case 'RE': return 'REFR:REFR';
     case 'F': return '48FL, 53FL, FLAT';
     case 'F,SD': return '48FL, 53FL, FLAT, STEP:SD';
     case 'FH': return '48FL, 53FL, FLAT, STEP:SD';
@@ -90,6 +92,7 @@ function getLandstarEquipmentCode(value) {
     'V,R': 'VAN',
     R: 'REFR',
     RZ: 'REFR',
+    RE: 'REFR',
     F: 'FLAT',
     'F,SD': 'FLAT',
     FH: 'FH',

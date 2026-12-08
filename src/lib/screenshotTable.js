@@ -61,7 +61,7 @@ export async function recognizeScreenshotEquipment(worker, canvas) {
     // The tiny colored cell confuses look-alike glyphs. "FV" (flatbed/stepdeck hazmat)
     // is read as "FZ"/"E" (V->Z, and the F dropped); map those back. V53 is a van.
     const code = { V53: 'V', FZ: 'FV', E: 'FV' }[raw] || raw;
-    return { code: /^(VZ|VE|VR|VT|VM|RZ|R|F|FV|FH|SD|VAN|V)$/.test(code) ? code : '', raw };
+    return { code: /^(VZ|VE|RE|VR|VT|VM|RZ|R|F|FV|FH|SD|VAN|V)$/.test(code) ? code : '', raw };
   };
   await worker.setParameters({
     tessedit_pageseg_mode: '8',
@@ -224,9 +224,9 @@ export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourc
         .map(word => word.text).join(' ')
         .toUpperCase().replace(/[\s.]/g, '');
       const fromText = { V53: 'V', FZ: 'FV', E: 'FV' }[cellText] || cellText;
-      if (/^(VZ|VE|VR|VT|VM|RZ|R|F|FV|FH|SD|VAN|V)$/.test(fromText)) equipmentCode = fromText;
+      if (/^(VZ|VE|RE|VR|VT|VM|RZ|R|F|FV|FH|SD|VAN|V)$/.test(fromText)) equipmentCode = fromText;
     }
-    if (!/^(VZ|VE|VR|VT|VM|RZ|R|F|FV|FH|SD|VAN|V)$/.test(equipmentCode)) {
+    if (!/^(VZ|VE|RE|VR|VT|VM|RZ|R|F|FV|FH|SD|VAN|V)$/.test(equipmentCode)) {
       const saw = recognizeScreenshotEquipment.lastRead ? ` (OCR saw "${recognizeScreenshotEquipment.lastRead}")` : '';
       skippedRows.push(`Row ${index + 1}: equipment unreadable for load ${digits}${saw}`);
       continue;

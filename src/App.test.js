@@ -993,6 +993,13 @@ test('NTG aliases resolve to Nolan without duplicating customers or losing saved
   assert.equal(orders[customers[2]][0].id, load.id);
 });
 
+test('RE loads (Para reefer, non-haz chemicals) use REFR equipment and CHEM commodity (2026-12-08)', () => {
+  assert.equal(policy.getEquipmentDescription('RE'), 'REFR:REFR');
+  assert.equal(policy.getLandstarEquipmentCode('RE'), 'REFR');
+  assert.equal(policy.getLandstarCommodity('RE'), 'CHEM');
+  assert.equal(policy.isHazmatLoad({ eCode: 'RE' }), false);
+});
+
 test('all VE loads use VAN equipment and CHEM commodity without losing the source code', () => {
   for (const code of ['VE', 've', ' VE ']) {
     assert.equal(policy.getEquipmentDescription(code), 'VAN:VAN');

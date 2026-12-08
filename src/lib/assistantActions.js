@@ -135,7 +135,7 @@ function hasEquipment(load, kind) {
   const tokens = equipmentTokens(load);
   const text = tokens.join(' ');
   if (kind === 'hazmat') return isHazmatLoadForSearch(load);
-  if (kind === 'reefer') return tokens.some(code => ['R', 'RZ', 'VR'].includes(code));
+  if (kind === 'reefer') return tokens.some(code => ['R', 'RZ', 'RE', 'VR'].includes(code));
   if (kind === 'flatbed') return tokens.some(code => ['F', 'SD', 'FLCS', 'FV', 'FH'].includes(code));
   if (kind === 'van') return tokens.some(code => ['V', 'VZ', 'VE', 'VR', 'VAN', 'VT'].includes(code));
   if (kind === 'power only') return /POWER/.test(text);

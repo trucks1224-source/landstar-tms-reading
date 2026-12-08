@@ -44,6 +44,10 @@ function applyJob(job, log) {
     // Book Load from the TMS website (2026-12-07): this bot assigns the truck on Landstar.
     const queued = require('./status-server').enqueueAssign(job.payload.bookings || []);
     log(`  Cloud: ${job.payload.bookings.length} booked load(s) to assign on Landstar (queue ${queued}).`);
+  } else if (job.type === 'tracking') {
+    // Booked loads from the TMS website (2026-12-08): this bot looks them up in Clarity.
+    const watching = require('./status-server').setTrackingWatch(job.payload.loads || []);
+    log(`  Cloud: ${watching} booked load(s) to track in Clarity.`);
   }
 }
 

@@ -828,7 +828,7 @@ async function readCloudBotStatus() {
     });
     const reply = await response.json().catch(() => ({}));
     cloudBotCache.value = response.ok && reply.fresh && reply.report
-      ? { state: reply.report.state, message: `${reply.report.message || 'Running'} (seen through the cloud)`, raises: reply.report.raises || [], removals: reply.report.removals || [], assigns: reply.report.assigns || [] }
+      ? { state: reply.report.state, message: `${reply.report.message || 'Running'} (seen through the cloud)`, raises: reply.report.raises || [], removals: reply.report.removals || [], assigns: reply.report.assigns || [], tracking: reply.report.tracking || [] }
       : null;
   } catch {
     cloudBotCache.value = null;
@@ -2423,6 +2423,12 @@ export function BotStatusLight() {
         // ...and its Assign Capacity results (Book Load -> "Landstar: Assigned ..." on the load).
         takeNewAssignResults(cloud?.assigns).forEach(result => {
           window.dispatchEvent(new CustomEvent('landstar-assign-result', { detail: result }));
+        });
+        // ...and its Clarity results for the teammate's booked loads (tracking step 1, 2026-12-08).
+        (Array.isArray(cloud?.tracking) ? cloud.tracking : []).forEach(result => {
+          if (paramountResultSeen.get(result.key) === result.at) return;
+          paramountResultSeen.set(result.key, result.at);
+          window.dispatchEvent(new CustomEvent('landstar-tracking-result', { detail: result }));
         });
       } finally {
         clearTimeout(timer);
@@ -6277,6 +6283,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   useEffect(() => {
     let cancelled = false;
     let emailWorker;
+    let teammateWatchTimer = null;
     let maintenanceError = '';
     let maintenanceFailures = 0;
     const syncPostingMaintenance = async () => {
@@ -7066,6 +7073,21 @@ export default function App({ sharing = null, userId = null } = {}) {
       emailWorker.start();
     } else {
       emailWorkerStatusStore.set({ state: 'view-only', message: 'Email worker: local TMS only', issues: [] });
+      // A teammate's TMS on the website (tracking step 1, Daniel 2026-12-08): their booked loads go to
+      // their own bot through the cloud, which looks them up in Clarity under their Landstar sign-in;
+      // the results come back with its report and update the load cards. No emails yet.
+      if (isTeammate) {
+        const pushTeammateWatchList = async () => {
+          const loads = getTrackingWatchList(paramountLatest.map);
+          const listed = JSON.stringify(loads);
+          // Only when the list changed, or every 30 minutes (the bot keeps the last list).
+          if (listed === teammateWatch.sent && Date.now() - teammateWatch.at < 30 * 60 * 1000) return;
+          if (await sendJobThroughCloud('tracking', { loads })) Object.assign(teammateWatch, { sent: listed, at: Date.now() });
+        };
+        const teammateWatch = { sent: '', at: 0 };
+        teammateWatchTimer = setInterval(() => { void pushTeammateWatchList(); }, 5 * 60 * 1000);
+        setTimeout(() => { if (!cancelled) void pushTeammateWatchList(); }, 20000);
+      }
     }
     window.addEventListener('landstar-tracking-result', onTrackingResult);
     const onMercuryGateResult = event => {
@@ -7087,6 +7109,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       emailWorker?.stop();
       clearInterval(maintenanceTimer);
       clearInterval(confirmationsTimer);
+      clearInterval(teammateWatchTimer);
       window.removeEventListener('landstar-refresh-issue', onRefreshIssue);
       window.removeEventListener('landstar-tracking-result', onTrackingResult);
     };

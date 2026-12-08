@@ -111,3 +111,17 @@ test("a teammate bot's rate raises go in its cloud report (Daniel 2026-12-07: AT
   assert.equal('raises' in makeReport({ state: 'logged-in' }, 5000), false);
   assert.equal(makeReport({ rateRaises: [{ to: 900, at: 1 }] }, 5000).raises, undefined, 'a raise without its posting is left out');
 });
+
+test("tracking: the teammate's newest booked-load list replaces an older one, and Clarity results come back in the report (2026-12-08)", async () => {
+  const { addJob, reportTracking } = await import('./_lib/teamBotCloud.js');
+  let jobs = addJob({}, 'ivan', { type: 'tracking', payload: { loads: [{ loadId: '1' }] } }, 'a', 1);
+  jobs = addJob(jobs, 'ivan', { type: 'unpost', payload: { postings: [] } }, 'b', 2);
+  jobs = addJob(jobs, 'ivan', { type: 'tracking', payload: { loads: [{ loadId: '2' }] } }, 'c', 3);
+  assert.deepEqual(jobs.ivan.map(job => job.id), ['b', 'c'], 'only the newest tracking list waits');
+  assert.throws(() => addJob({}, 'ivan', { type: 'tracking', payload: {} }, 'd', 4), /No loads/);
+  const now = 3 * 24 * 60 * 60 * 1000;
+  const fresh = { key: 'X|1', customer: 'R X O 2429200 - SNB', loadId: '1', ok: true, stage: 'Loaded', at: now - 1000 };
+  const old = { ...fresh, key: 'X|2', loadId: '2', at: 1 };
+  assert.deepEqual(reportTracking([fresh, old, null, { at: now }], now), [fresh]);
+  assert.deepEqual(makeReport({ state: 'logged-in', trackingResults: [fresh] }, now).tracking, [fresh]);
+});

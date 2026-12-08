@@ -20,7 +20,9 @@ export const MAX_REQUESTS = 20;
 export const MAX_JOBS = 200;
 // 'assign' (Daniel 2026-12-07): Book Load's Assign Capacity, for a teammate whose browser cannot
 // reach their own bot (Jorge's Chrome blocks 127.0.0.1).
-export const JOB_TYPES = ['unpost', 'mass-unpost', 'assign'];
+// 'tracking' (Daniel 2026-12-08, teammate tracking step 1): the teammate's booked loads for their bot
+// to look up in Clarity under their own Landstar sign-in. Only the newest list is kept.
+export const JOB_TYPES = ['unpost', 'mass-unpost', 'assign', 'tracking'];
 export const KEY_FORMAT = /^[\w-]{20,100}$/;
 
 const clean = (value, max) => String(value ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
@@ -51,6 +53,8 @@ export function makeReport(status, now = Date.now(), computer = '') {
     ...(() => { const removals = reportRemovals(status?.removalResults, now); return removals.length ? { removals } : {}; })(),
     // Its Assign Capacity results (Book Load): "Landstar: Assigned ..." / "NOT assigned" on the load.
     ...(() => { const assigns = reportAssigns(status?.assignResults, now); return assigns.length ? { assigns } : {}; })(),
+    // Its Clarity results for the teammate's booked loads (tracking stage, ETA, stops on the load card).
+    ...(() => { const tracking = reportTracking(status?.trackingResults, now); return tracking.length ? { tracking } : {}; })(),
     at: now
   };
 }
@@ -117,6 +121,18 @@ export function reportRaises(raises) {
     }));
 }
 
+// The bot's Clarity results of the last 2 days (one per load, as GET /status gives them). Each is
+// kept as the bot wrote it (the TMS reads many of its fields), within a size limit.
+export const MAX_REPORT_TRACKING = 50;
+export function reportTracking(results, now = Date.now()) {
+  return (Array.isArray(results) ? results : [])
+    .filter(result => result && typeof result === 'object' && result.key && result.customer && result.loadId
+      && Number(result.at) > now - 2 * 24 * 60 * 60 * 1000)
+    .slice(-MAX_REPORT_TRACKING)
+    .map(result => JSON.parse(JSON.stringify(result)))
+    .filter(result => JSON.stringify(result).length <= 6000);
+}
+
 export const isFreshReport = (report, now = Date.now()) => Boolean(report?.at) && now - Number(report.at) < REPORT_FRESH_MS;
 
 // The bot's waiting work, after removing what it confirmed. -> { jobs (left), give (to send now) }
@@ -132,8 +148,11 @@ export function addJob(jobs, userId, { type, payload }, id, now = Date.now()) {
   if (type === 'unpost' && !Array.isArray(payload?.postings)) throw new Error('No postings.');
   if (type === 'assign' && !Array.isArray(payload?.bookings)) throw new Error('No bookings.');
   if (type === 'mass-unpost' && !['AMERI', 'RXO'].includes(String(payload?.customer || '').toUpperCase())) throw new Error('Unknown customer.');
+  if (type === 'tracking' && !Array.isArray(payload?.loads)) throw new Error('No loads.');
   if (JSON.stringify(payload || {}).length > 500000) throw new Error('Too big.');
-  const mine = [...(jobs?.[userId] || []), { id, type, payload, at: now }].slice(-MAX_JOBS);
+  // A new tracking list replaces one the bot has not picked up yet.
+  const kept = (jobs?.[userId] || []).filter(job => type !== 'tracking' || job.type !== 'tracking');
+  const mine = [...kept, { id, type, payload: type === 'tracking' ? { loads: payload.loads.slice(0, 50) } : payload, at: now }].slice(-MAX_JOBS);
   return { ...(jobs || {}), [userId]: mine };
 }
 

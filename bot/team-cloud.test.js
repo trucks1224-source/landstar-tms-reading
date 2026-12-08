@@ -38,3 +38,24 @@ test('asks to connect until approved, then reports and does the work it picks up
     resetTeamCloud();
   }
 });
+
+test("a tracking job from the teammate's TMS becomes this bot's Clarity watch list (2026-12-08)", async () => {
+  const { syncTeamCloud, resetTeamCloud } = require('./team-cloud');
+  resetTeamCloud();
+  const keyStore = { readTeamKey: () => ({ key: 'k'.repeat(43) }), saveTeamKey: () => {} };
+  const loads = [{ key: 'R X O 2429200 - SNB|24900001', customer: 'R X O 2429200 - SNB', loadId: '24900001', truck: '570736', billTo: 'rxo' }];
+  const fetchImpl = async url => (url.includes('127.0.0.1')
+    ? { ok: true, json: async () => ({ state: 'logged-in' }) }
+    : { status: 200, json: async () => ({ jobs: [{ id: 't1', type: 'tracking', payload: { loads } }] }) });
+  const statusServer = require('./status-server');
+  const original = statusServer.setTrackingWatch;
+  const watched = [];
+  statusServer.setTrackingWatch = list => { watched.push(list); return list.length; };
+  try {
+    assert.equal(await syncTeamCloud({ fetchImpl, keyStore, now: 1, log: () => {} }), 'connected');
+    assert.deepEqual(watched, [loads]);
+  } finally {
+    statusServer.setTrackingWatch = original;
+    resetTeamCloud();
+  }
+});

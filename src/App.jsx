@@ -7349,6 +7349,32 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
   };
 
+  // 🧹 Remove all from DAT (Daniel 2026-12-08: "a mass unpost button for DAT"): every live DAT posting,
+  // all accounts, comes off the DAT board. Removed postings are not reposted; Post to DAT puts loads
+  // back. Landstar postings are not touched.
+  const handleRemoveAllFromDat = async () => {
+    if (datBusy) return;
+    const ids = datPostings.map(posting => posting.postingId).filter(Boolean);
+    if (!ids.length) { notify('Nothing is on DAT right now.'); return; }
+    if (!window.confirm(`Take ALL ${ids.length} load(s) off the DAT load board?\n\nThey stop reposting. Your Landstar postings are not touched. Use Post to DAT to put loads back.`)) return;
+    setDatBusy(true);
+    let removed = 0;
+    const failed = [];
+    try {
+      for (let start = 0; start < ids.length; start += 25) {
+        // eslint-disable-next-line no-await-in-loop
+        const results = await callDat({ action: 'remove', postingIds: ids.slice(start, start + 25) });
+        results.forEach(result => { if (result.ok) removed += 1; else failed.push(`${result.postingId}: ${result.error}`); });
+      }
+      pushNotice(`🧹 Removed ${removed} of ${ids.length} load(s) from DAT.${failed.length ? ` Not removed: ${failed.slice(0, 3).join(' · ')}${failed.length > 3 ? ' …' : ''}` : ''}`, failed.length ? 'warn' : 'auto');
+    } catch (error) {
+      notify(`Could not remove from DAT: ${error.message}`);
+    } finally {
+      setDatBusy(false);
+      loadDatPostings();
+    }
+  };
+
   // Export button: a second click while an export is running is ignored, and another export
   // within 15 seconds asks first (2026-11-23: a double click exported RXO ATZ V twice, 34+34 files).
   const handleExportToLandstar = async () => {
@@ -10233,10 +10259,22 @@ export default function App({ sharing = null, userId = null } = {}) {
                 type="button"
                 onClick={handlePostToDat}
                 disabled={datBusy}
-                title="Post the selected (or shown) loads to the DAT load board. The TMS server reposts them every 5 minutes and takes them down when booked, covered or past pickup."
+                title="Post the selected (or shown) loads to the DAT load board. The TMS server reposts them every 15 minutes and takes them down when booked, covered or past pickup."
                 className="bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
               >
                 📡 {datBusy ? 'Posting…' : 'Post to DAT'}{datPostings.length ? ` (${datPostings.length} live)` : ''}
+              </button>
+            )}
+            {datAvailable && datPostings.length > 0 && (
+              <button
+                type="button"
+                onClick={handleRemoveAllFromDat}
+                disabled={datBusy}
+                title="Take every load off the DAT load board (all accounts). Landstar postings stay. Asks first."
+                className="bg-red-800 hover:bg-red-700 disabled:opacity-50 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
+                style={{ minHeight: 38 }}
+              >
+                🧹 Remove all from DAT
               </button>
             )}
             {pastedImage && (

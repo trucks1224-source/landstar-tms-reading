@@ -45,7 +45,7 @@ async function main() {
     // Live board snapshot for the TMS (bot/board-snapshot.js): the first one a minute after start.
     let boardSnapshotDueAt = Date.now() + 60 * 1000;
     // Teammates have no refresh bot: their removal bot pauses and unpauses their AMERI postings every
-    // 5 minutes so they show fresh on DAT (bot/pause-refresh.js; Daniel 2026-12-04, Jorge's ATZ loads).
+    // 10 minutes (5 until 2026-12-08) so they show fresh on DAT (bot/pause-refresh.js; Daniel 2026-12-04, Jorge's ATZ loads).
     // Their posting bot starts this bot with TEAM_AUTO_UPDATE=1 (bot/team-removal.js).
     const teammateRefresh = process.env.TEAM_AUTO_UPDATE === '1';
     let pauseRefreshDueAt = Date.now() + 60 * 1000;

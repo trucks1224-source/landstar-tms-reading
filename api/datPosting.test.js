@@ -69,7 +69,7 @@ test('DAT posting id comes from the reply or its Location header', () => {
 });
 
 test(`DAT loads are reposted every ${DAT_REPOST_MINUTES} minutes: old posting deleted, then posted again`, async () => {
-  assert.equal(DAT_REPOST_MINUTES, 5);
+  assert.equal(DAT_REPOST_MINUTES, 15, "every 15 minutes (2026-12-08)");
   let now = Date.parse('2026-11-30T05:00:00Z');
   const dat = fakeDat();
   const service = createDatPostingService({ request: dat.request, storePath: tempStore(), now: () => now });
@@ -77,8 +77,8 @@ test(`DAT loads are reposted every ${DAT_REPOST_MINUTES} minutes: old posting de
   assert.equal(posted.postingId, 'XS001');
   assert.equal(service.list()[0].body, undefined, 'the list leaves out the request body');
 
-  now += 4 * 60_000;
-  assert.deepEqual(await service.repostDue(), { reposted: 0, removed: 0, failed: [] }, 'not yet 5 minutes');
+  now += 14 * 60_000;
+  assert.deepEqual(await service.repostDue(), { reposted: 0, removed: 0, failed: [] }, 'not yet 15 minutes');
   now += 60_000;
   assert.deepEqual(await service.repostDue(), { reposted: 1, removed: 0, failed: [] });
   const [del, create] = dat.calls.slice(-2);
@@ -91,10 +91,10 @@ test(`DAT loads are reposted every ${DAT_REPOST_MINUTES} minutes: old posting de
   assert.equal(live.postingId, 'XS002');
   assert.equal(live.referenceId, '5001');
   assert.equal(live.firstPostedAt, '2026-11-30T05:00:00.000Z');
-  assert.equal(live.postedAt, '2026-11-30T05:05:00.000Z');
+  assert.equal(live.postedAt, '2026-11-30T05:15:00.000Z');
   assert.equal(service.list().length, 1);
 
-  now += 3 * 60_000;
+  now += 13 * 60_000;
   assert.equal((await service.repostDue()).reposted, 0, 'counts from the last repost');
   now += 2 * 60_000;
   assert.equal((await service.repostDue()).reposted, 1);
@@ -112,7 +112,7 @@ test('repost failures: old posting kept if DAT will not delete it; a failed new 
   const service = createDatPostingService({ request: dat.request, storePath: tempStore(), now: () => now });
   await service.post(posting);
 
-  now += 5 * 60_000;
+  now += DAT_REPOST_MINUTES * 60_000;
   dat.fail.delete = 500;
   const kept = await service.repostDue();
   assert.equal(kept.reposted, 0);
@@ -226,4 +226,26 @@ test('the DAT Comment from the load card goes on the posting with HAZMAT / TEAM 
     pickupTime: '12/09/2026 0800 - 12/09/2026 1200', datComment: '  Quick load,   drop trailer  '
   });
   assert.deepEqual(built.comments, ['HAZMAT', 'Quick load, drop trailer']);
+});
+
+test('hand-added loads get an AMERI-style DAT reference; a new reference posts fresh, not a PATCH (2026-12-08)', async () => {
+  const { datReferenceFor, buildDatPosting } = await import('../src/app/datPosting.js');
+  const serial = (y, m, d, h) => (Date.UTC(y, m - 1, d, h) - Date.UTC(1899, 11, 30)) / 86400000;
+  const base = { origCity: 'VANCOUVER', destCity: 'LOVELL', destSt: 'WY' };
+  assert.equal(datReferenceFor({ ...base, id: '1', manualEntry: true }, serial(2026, 12, 8, 8)), '1208VANL');
+  assert.equal(datReferenceFor({ ...base, id: 'MANUAL-1796666401805-98yvlt57', origCity: 'Alvin' }, serial(2026, 12, 9, 8)), '1209ALVL');
+  assert.equal(datReferenceFor({ ...base, id: '85' }, serial(2026, 12, 8, 8)), '1208VANL');
+  assert.equal(datReferenceFor({ ...base, id: '1209MEN1' }, serial(2026, 12, 9, 8)), '1209MEN1', 'regular AMERI ids stay');
+  assert.equal(datReferenceFor({ ...base, id: '2293384' }, serial(2026, 12, 9, 8)), '2293384', 'Para / RXO load numbers stay');
+  const { posting: built } = buildDatPosting('AMERI 18347- ATZ', { ...base, id: '1', manualEntry: true, origSt: 'WA', eCode: 'V', weight: '40000', rateInput: '5000', pickupTime: '12/08/2026 0800 - 12/08/2026 1500' });
+  assert.equal(built.referenceId, '1', 'the TMS still matches the posting to load 1');
+  assert.equal(built.datReferenceId, '1208VANL');
+  // An old posting under reference "1": the next post takes it down and posts the new reference.
+  const dat = fakeDat();
+  const service = createDatPostingService({ request: dat.request, storePath: tempStore(), now: () => Date.parse('2026-11-30T05:00:00Z') });
+  await service.post({ ...posting, referenceId: '1' });
+  const again = await service.post({ ...posting, referenceId: '1', datReferenceId: '1208VANL' });
+  assert.equal(again.edited, undefined);
+  assert.ok(dat.calls.some(call => call.method === 'DELETE'));
+  assert.equal(dat.calls.filter(call => call.method === 'POST').pop().body.referenceId, '1208VANL');
 });

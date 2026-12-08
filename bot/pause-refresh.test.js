@@ -15,14 +15,14 @@ const posting = (id, extra = {}) => ({
   OrderDate: `/Date(${NOW - 60 * 60 * 1000})/`, ...extra
 });
 
-test('only AMERI postings are paused and unpaused, every 5 minutes (hazmat no longer, 2026-11-27)', () => {
-  assert.equal(AMERI_REFRESH_MS, 5 * 60 * 1000);
+test('only AMERI postings are paused and unpaused, every 10 minutes since 2026-12-08 (hazmat no longer, 2026-11-27)', () => {
+  assert.equal(AMERI_REFRESH_MS, 10 * 60 * 1000);
   assert.equal(HAZMAT_REFRESH_MS, 30 * 60 * 1000);
   const ameri = posting('1');
   const hazmat = posting('2', { OriginZipCode: '45401', CommodityCode: 'HAZMAT' });
   const plain = posting('3', { OriginZipCode: '30301' });
   const ameriSignatures = new Set([postingSignature(ameri)]);
-  const state = { 1: { refreshedAt: NOW - 4 * 60 * 1000 }, 2: { refreshedAt: NOW - 29 * 60 * 1000 } };
+  const state = { 1: { refreshedAt: NOW - 9 * 60 * 1000 }, 2: { refreshedAt: NOW - 29 * 60 * 1000 } };
   const ownCodes = ['ANQ', 'SNB', 'QNX'];
   assert.deepEqual(selectDue([ameri, hazmat, plain], { ameriSignatures, ownCodes, state, now: NOW }), [], 'not yet');
   const later = selectDue([ameri, hazmat, plain], { ameriSignatures, ownCodes, state, now: NOW + 60 * 1000 });
@@ -30,7 +30,7 @@ test('only AMERI postings are paused and unpaused, every 5 minutes (hazmat no lo
   // A fresh posting counts from when it was posted.
   const fresh = posting('4', { OrderDate: `/Date(${NOW - 2 * 60 * 1000})/` });
   assert.deepEqual(selectDue([fresh], { ameriSignatures: new Set([postingSignature(fresh)]), ownCodes, now: NOW }), []);
-  // AMERI hazmat loads use the AMERI 5 minutes.
+  // AMERI hazmat loads use the AMERI 10 minutes.
   const ameriHazmat = posting('5', { CommodityCode: 'HAZMAT' });
   assert.equal(selectDue([ameriHazmat], { ameriSignatures, ownCodes, now: NOW })[0].group, 'AMERI');
   // Other agencies' postings and test mode.

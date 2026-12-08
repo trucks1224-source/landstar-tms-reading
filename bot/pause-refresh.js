@@ -3,7 +3,7 @@
 // Landstar sends brokerable postings to DAT. Pausing a posting (PAUSE -> CONFIRM on its detail
 // page) and unpausing it (UNPAUSE) makes it show as fresh there, with the same Landstar load #:
 // nothing is reposted or cancelled.
-//   - AMERI 18347- ATZ postings: every 5 minutes
+//   - AMERI 18347- ATZ postings: every 10 minutes (was 5 until 2026-12-08)
 //   (Hazmat postings were refreshed every 30 minutes too until 2026-11-27: Daniel wants it for
 //   AMERI only. Hazmat loads instead get the top-rate check in hazmat-watch.js.)
 // Run by the rate worker between export checks (new exports always go first).
@@ -19,7 +19,8 @@ const fs = require('fs');
 const path = require('path');
 const { uploadedSignatures, postingSignature, UPLOADED_FOLDER } = require('./bot-postings');
 
-const AMERI_REFRESH_MS = 5 * 60 * 1000;
+// Every 10 minutes (Daniel 2026-12-08: "Landstar every 10 minutes"; was 5).
+const AMERI_REFRESH_MS = 10 * 60 * 1000;
 const HAZMAT_REFRESH_MS = 30 * 60 * 1000; // was 10; Daniel, 2026-11-25
 const STATE_FILE = process.env.PAUSE_REFRESH_STATE_FILE || path.join(__dirname, 'pause-refresh-state.json');
 const SETTINGS_FILE = process.env.PAUSE_REFRESH_SETTINGS_FILE || path.join(__dirname, 'pause-refresh-settings.json');

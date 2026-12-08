@@ -20,7 +20,8 @@ import {
   getDatConfig, getDatUserToken, forgetDatUserToken, getDatPostingUserToken, forgetDatPostingUserToken, datPartnerHeaders
 } from '../dat-rate.js';
 
-export const DAT_REPOST_MINUTES = 5;
+// Every 15 minutes (Daniel 2026-12-08: "DAT every 15 minutes"; was 5).
+export const DAT_REPOST_MINUTES = 15;
 const defaultFreightBase = 'https://freight.api.dat.com';
 const datEquipmentTypes = new Set(['V', 'R', 'F', 'SD', 'VR']);
 
@@ -86,7 +87,8 @@ export function buildDatLoadBody(posting) {
   };
   // DAT takes at most 8 characters here (staging 422, 2026-11-25); the TMS keeps the full
   // load # in its own posting record.
-  const referenceId = String(posting?.referenceId ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
+  // What DAT shows: the TMS's datReferenceId (hand-added loads get "1208VANL"-style ones), else the load #.
+  const referenceId = String(posting?.datReferenceId || posting?.referenceId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
   if (referenceId) body.referenceId = referenceId;
   return { body, takeDownAfter: new Date(latest).toISOString() };
 }
@@ -186,7 +188,9 @@ export function createDatPostingService({ request, storePath, now = () => Date.n
     const earlier = Object.values(load()).filter(record => referenceId && record.referenceId === referenceId && record.customer === customer);
     // Edits use DAT's PATCH (DAT 2026-12-08: "if I use any edits I need to use the PATCH"): same
     // load, same lane, still on DAT -> that posting is updated in place.
-    const sameLane = record => !record.offBoard && JSON.stringify(record.body?.lane) === JSON.stringify(body.lane);
+    // A PATCH cannot change the reference DAT shows, so a new reference is posted fresh too.
+    const sameLane = record => !record.offBoard && JSON.stringify(record.body?.lane) === JSON.stringify(body.lane)
+      && (record.body?.referenceId || '') === (body.referenceId || '');
     const editable = earlier.length === 1 && sameLane(earlier[0]) ? earlier[0] : null;
     if (editable) {
       const patch = { exposure: body.exposure, freight: body.freight };

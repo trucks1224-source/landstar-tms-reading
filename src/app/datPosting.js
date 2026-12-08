@@ -80,6 +80,18 @@ function datHoursText(fromSerial, thruSerial, timeZone) {
 }
 const datDate = serial => `${serialParts(serial).date}T20:00:00.000Z`;
 
+// The reference DAT shows carriers (8 letters/digits). Loads added by hand have ids like "1", "85"
+// or "MANUAL-1796666401805-…" (Daniel 2026-12-08: those showed on DAT as 1, 85, MANUAL17): they get
+// the AMERI style instead, pickup day + origin + destination, e.g. "1208VANL" (Vancouver -> Lovell).
+function datReferenceFor(ord, fromSerial) {
+  const raw = String(ord.id || '').replace(/[^A-Za-z0-9]/g, '');
+  const odd = ord.manualEntry || /^MANUAL/i.test(String(ord.id || '')) || /^\d{1,4}$/.test(raw);
+  if (!odd && raw) return raw.slice(0, 8);
+  const day = serialParts(fromSerial).date.slice(5).replace('-', '');
+  const letters = value => String(value || '').toUpperCase().replace(/[^A-Z]/g, '');
+  return `${day}${letters(ord.origCity).slice(0, 3)}${letters(ord.destCity).slice(0, 1)}`.slice(0, 8);
+}
+
 function getDatEquipment(eCode) {
   const raw = String(eCode || '').trim().toUpperCase().replace(/\s/g, '');
   if (raw === 'VR' || raw === 'V,R') return { equipmentType: 'VR', lengthFeet: 53 };
@@ -112,6 +124,7 @@ function buildDatPosting(customer, ord) {
   return { posting: {
     customer: String(customer || ''),
     referenceId: String(ord.id || ''),
+    datReferenceId: datReferenceFor(ord, from),
     origin: { city: ord.origCity, state: ord.origSt, zip: ord.origZip },
     destination: { city: ord.destCity, state: ord.destSt, zip: ord.destZip },
     ...equipment,
@@ -136,6 +149,7 @@ function buildDatPosting(customer, ord) {
 }
 
 export {
+  datReferenceFor,
   datHoursText,
   datStateTimezones,
   excelSerialToZonedIso,

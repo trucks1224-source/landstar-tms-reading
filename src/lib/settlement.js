@@ -10,10 +10,12 @@
 
 export const OWN_CODES = ['ANQ', 'QNX'];
 // Agents Daniel gets a share of: code -> share of that code's commission revenue.
-export const SHARE_OF_REVENUE = { SNB: 0.01 };
+// AHP: a new agent replacing the old one on that code (Daniel 2026-12-08: "1%, like SNB").
+export const SHARE_OF_REVENUE = { SNB: 0.01, AHP: 0.01 };
 // Agents on hold (Daniel 2026-11-28: "just leave them alone"): their trips are not shown or shared.
 // The settlements still keep them, so taking a code off this list brings them back.
-export const ON_HOLD_CODES = ['AHP', 'HJK', 'ANP'];
+// AHP came off hold 2026-12-08 (new agent on that code).
+export const ON_HOLD_CODES = ['HJK', 'ANP'];
 const isOnHold = code => ON_HOLD_CODES.includes(String(code || '').toUpperCase());
 
 const num = text => Number(String(text || '').replace(/[$,]/g, '')) || 0;

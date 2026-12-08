@@ -4,7 +4,8 @@
 // raises a rate to beat it. Each bot's own codes still come from agent-config.json.
 //
 // Daniel: ANQ, QNX. Ivan: SNB. Olga: ANP. Jorge: ATZ. Also on the team: ATK, AAQ.
-const TEAM_POSTING_CODES = ['ANQ', 'QNX', 'SNB', 'ANP', 'ATZ', 'ATK', 'AAQ'];
+// AHP: new agent on that code (Daniel 2026-12-08).
+const TEAM_POSTING_CODES = ['ANQ', 'QNX', 'SNB', 'ANP', 'ATZ', 'ATK', 'AAQ', 'AHP'];
 
 const isTeamCode = agency => TEAM_POSTING_CODES.includes(String(agency || '').trim().toUpperCase());
 

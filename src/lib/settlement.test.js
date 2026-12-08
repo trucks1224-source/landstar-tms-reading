@@ -233,7 +233,8 @@ test("a teammate's part of Daniel's settlements: only their code, never ANQ/QNX 
   const { sharedSettlements, sharedCode } = await import('./settlement.js');
   assert.equal(sharedCode('snb'), 'SNB');
   assert.equal(sharedCode('ANQ'), '', "Daniel's own code (Olga's too) is never shared");
-  assert.equal(sharedCode('AHP'), '', 'on hold');
+  assert.equal(sharedCode('HJK'), '', 'on hold');
+  assert.equal(sharedCode('AHP'), 'AHP', 'new AHP agent (2026-12-08)');
   const settlements = [{ date: '2026-11-28', totals: { ANQ: { commission: 131.46 }, SNB: { commission: 315.57, commissionRevenue: 5260 } },
     paid: [{ code: 'ANQ', freightBill: '1' }, { code: 'SNB', freightBill: '2' }], unbilled: [{ code: 'SNB', freightBill: '3' }, { code: 'ANQ', freightBill: '4' }] }];
   const weeks = [{ date: '2026-11-14', totals: { ANQ: { commission: 1152.08 }, SNB: { commission: 689.88 } } }, { date: '2026-11-07', totals: { ANQ: { commission: 1 } } }];

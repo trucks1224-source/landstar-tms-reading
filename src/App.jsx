@@ -241,7 +241,7 @@ import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetai
 import { applyCounters } from './lib/rxoCounters.js';
 import { pruneExportedRegistry } from './lib/exportHistory.js';
 import { mergeStaleOrders, mergeStaleBrokers } from './lib/staleMerge.js';
-import { clearPostedMarks, countOpenLoads } from './lib/rxoPosting.js';
+import { clearPostedMarks, countOpenLoads, officeAwayAccounts, officePostedLoads, markAwayRepost, backInOfficeIds, clearAwayRepost } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
 import { fillFromClarity } from './lib/clarityFill.js';
@@ -1678,7 +1678,9 @@ function getUserProfile() {
       ...(typeof saved.rxoPostingStopped === 'boolean' ? { rxoPostingStopped: saved.rxoPostingStopped } : {}),
       // Accounts whose posting is paused (Daniel 2026-11-30: "remove all my RXO van loads off
       // Landstar for right now"): they never export or repost by themselves until resumed.
-      pausedPostingAccounts: Array.isArray(saved.pausedPostingAccounts) ? saved.pausedPostingAccounts.map(String) : []
+      pausedPostingAccounts: Array.isArray(saved.pausedPostingAccounts) ? saved.pausedPostingAccounts.map(String) : [],
+      // 🚪 Leaving office: when it was pressed and which accounts it paused (Back in office resumes them).
+      ...(saved.awayFromOffice && typeof saved.awayFromOffice === 'object' ? { awayFromOffice: saved.awayFromOffice } : {})
     };
   } catch (error) {
     console.error('Could not load My Settings:', error);
@@ -7356,6 +7358,71 @@ export default function App({ sharing = null, userId = null } = {}) {
         : `🧹 The Landstar bot is not running, so nothing came off yet. Start it (Start Landstar Bot), then press Remove all again.`, 'warn');
   };
 
+  // 🚪 Leaving office / Back in office (Daniel 2026-12-08: "a button I can push when I leave the office
+  // and when I come back"). Leaving: every account except Para (stays up) and SNB (Ivan's, his own code)
+  // comes off the Landstar board and is paused; the loads that were up are remembered (awayRepost).
+  // Back: those accounts resume and the remembered loads still OPEN export again.
+  const [officeBusy, setOfficeBusy] = useState(false);
+  const runBotMassUnpost = async customer => {
+    // The bot runs one mass unpost at a time: wait for a running one, then for this one's result.
+    for (let check = 0; check < 160; check += 1) {
+      const reply = await fetch('http://127.0.0.1:47615/mass-unpost', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ customer }), signal: AbortSignal.timeout(5000)
+      }).then(r => r.json()).catch(() => null);
+      if (!reply?.ok && !reply?.queued && !reply?.pending) return { error: 'the Landstar bot is not running' };
+      if (reply.queued) {
+        for (let wait = 0; wait < 120; wait += 1) {
+          await new Promise(resolve => setTimeout(resolve, 15000));
+          const status = await fetch(BOT_STATUS_URL, { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+          const result = status?.massUnpost?.result;
+          if (result && Number(result.requestedAt) === Number(reply.job?.requestedAt)) return result;
+        }
+        return { error: 'no result after 30 minutes' };
+      }
+      await new Promise(resolve => setTimeout(resolve, 15000));
+    }
+    return { error: 'another removal kept the bot busy' };
+  };
+  const handleLeaveOffice = async () => {
+    if (officeBusy) return;
+    const accounts = officeAwayAccounts(brokers);
+    const posted = officePostedLoads(customerOrdersMap, accounts);
+    if (!window.confirm(`🚪 Leaving the office?\n\nEvery load comes off the Landstar board except Para (${posted.length} tracked posting(s), plus any other RXO or AMERI posting under your codes). Those accounts are paused, so nothing exports or reposts by itself. SNB keeps going to Ivan.\n\nPress Back in office when you return: the same loads post again.`)) return;
+    setOfficeBusy(true);
+    try {
+      const nextProfile = { ...profile, rxoPostingStopped: true, awayFromOffice: { at: new Date().toISOString(), accounts },
+        pausedPostingAccounts: [...new Set([...pausedPostingAccounts, ...accounts])] };
+      if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+      if (posted.length) {
+        addToUnpostQueue(posted);
+        void sendUnpostQueueToBot();
+      }
+      setCustomerOrdersMap(prev => markAwayRepost(prev, accounts).orders);
+      pushNotice(`🚪 Leaving the office: ${posted.length} load(s) are coming off Landstar (Para stays up). The bot also clears any other RXO and AMERI posting under your codes.`, 'auto');
+      // Postings the TMS does not track (hand-posted, older ones) come off too.
+      const results = [];
+      for (const customer of ['RXO', 'AMERI']) results.push([customer, await runBotMassUnpost(customer)]);
+      pushNotice(`🚪 Leaving the office, cleanup done: ${results.map(([customer, result]) => result.error ? `${customer}: ${result.error}` : `${customer} ${result.removed} removed${result.stillUp ? `, ${result.stillUp} still up` : ''}`).join(' · ')}.`, results.some(([, result]) => result.error || result.stillUp) ? 'warn' : 'auto');
+    } catch (error) {
+      pushNotice(`🚪 Leaving the office did not finish: ${error.message}`, 'warn');
+    } finally {
+      setOfficeBusy(false);
+    }
+  };
+  const handleBackInOffice = () => {
+    const away = profile.awayFromOffice;
+    const accounts = away?.accounts?.length ? away.accounts.filter(name => brokers.includes(name)) : officeAwayAccounts(brokers);
+    const ids = backInOfficeIds(customerOrdersMap, accounts);
+    const total = Object.values(ids).reduce((sum, list) => sum + list.length, 0);
+    if (!window.confirm(`🏢 Back in the office?\n\n${Object.entries(ids).map(([account, list]) => `${account}: ${list.length} load(s)`).join('\n') || 'No loads to post again.'}\n\nThese ${total} load(s) were up when you left and post again now, one list at a time. Posting turns back on for every paused account.`)) return;
+    const nextProfile = { ...profile, rxoPostingStopped: false, pausedPostingAccounts: pausedPostingAccounts.filter(name => !accounts.includes(name)) };
+    delete nextProfile.awayFromOffice;
+    if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+    setCustomerOrdersMap(prev => clearAwayRepost(prev, ids));
+    Object.entries(ids).forEach(([account, list]) => queueAutoExport(account, { force: true, ids: list }));
+    pushNotice(`🏢 Back in the office: ${total} load(s) in ${Object.keys(ids).length} account(s) are posting again.`, 'auto');
+  };
+
   const handleMassUnpostRxo = async () => {
     if (massUnpostBusy) return;
     if (!window.confirm('Take ALL your RXO loads off the Landstar board?\n\nHand-posted RXO loads come off too; protected loads stay. Waiting RXO export files are set aside so nothing reposts. This cannot be undone.')) return;
@@ -10080,6 +10147,20 @@ export default function App({ sharing = null, userId = null } = {}) {
             >
               🚀 Export to Landstar
             </button>
+            {!isTeammate && (
+              <button
+                type="button"
+                onClick={profile.awayFromOffice ? handleBackInOffice : handleLeaveOffice}
+                disabled={officeBusy}
+                title={profile.awayFromOffice
+                  ? 'Back in the office: post again the loads that were up when you left, and turn posting back on'
+                  : 'Leaving the office: take every load off Landstar except Para, and pause posting (SNB keeps going to Ivan)'}
+                className={`${profile.awayFromOffice ? 'bg-emerald-700 hover:bg-emerald-600' : 'bg-slate-700 hover:bg-slate-600'} text-white text-sm px-3 py-1 rounded font-medium cursor-pointer normal-case tracking-normal disabled:opacity-60`}
+                style={{ minHeight: 38 }}
+              >
+                {officeBusy ? '🚪 Taking loads off…' : profile.awayFromOffice ? '🏢 Back in office' : '🚪 Leaving office'}
+              </button>
+            )}
             {pausedPostingAccounts.includes(selectedBroker) && (
               <button
                 type="button"

@@ -22,3 +22,33 @@ test('after a mass unpost the RXO loads lose their posted marks; booked loads an
 test('open loads per account for the resume question', () => {
   assert.deepEqual(countOpenLoads({ A: [{ status: 'OPEN' }, { status: 'ENT' }], B: [] }, ['A', 'B']), [{ account: 'A', open: 1 }, { account: 'B', open: 0 }]);
 });
+
+test('Leaving office: every account but Para and SNB comes off; Back posts the same loads again (2026-12-08)', async () => {
+  const { officeAwayAccounts, officePostedLoads, markAwayRepost, backInOfficeIds, clearAwayRepost } = await import('./rxoPosting.js');
+  const brokers = ['Para 1522166 - HAZ', 'Para 1522166 - ATZ', 'R X O 2429200 - REEFER', 'R X O 2429200 - SNB', 'Square 2570577- ATZ', 'AMERI 18347- ATZ'];
+  const accounts = officeAwayAccounts(brokers);
+  assert.deepEqual(accounts, ['R X O 2429200 - REEFER', 'Square 2570577- ATZ', 'AMERI 18347- ATZ']);
+  const posting = { originZip: '30301' };
+  const map = {
+    'Para 1522166 - HAZ': [{ id: 'P1', status: 'OPEN', landstarExportedAt: 'x', landstarPosting: posting }],
+    'R X O 2429200 - REEFER': [
+      { id: 'R1', status: 'OPEN', landstarExportedAt: 'x', landstarPosting: posting },
+      { id: 'R2', status: 'OPEN' },
+      { id: 'R3', status: 'BOOKED', landstarExportedAt: 'x', landstarPosting: posting }
+    ],
+    'R X O 2429200 - SNB': [{ id: 'S1', status: 'OPEN', landstarExportedAt: 'x', landstarPosting: posting }]
+  };
+  assert.deepEqual(officePostedLoads(map, accounts).map(item => item.loadId), ['R1']);
+  const { orders, marked } = markAwayRepost(map, accounts);
+  assert.equal(marked, 1);
+  assert.equal(orders['R X O 2429200 - REEFER'][0].awayRepost, true);
+  assert.equal(orders['R X O 2429200 - REEFER'][0].landstarPosting, undefined);
+  assert.equal(orders['R X O 2429200 - REEFER'][2].landstarPosting, posting, 'booked load untouched');
+  assert.equal(orders['Para 1522166 - HAZ'][0].landstarPosting, posting, 'Para stays posted');
+  const ids = backInOfficeIds(orders, accounts);
+  assert.deepEqual(ids, { 'R X O 2429200 - REEFER': ['R1'] }, 'only what was up; not R2, never booked');
+  const back = clearAwayRepost(orders, ids);
+  assert.equal(back['R X O 2429200 - REEFER'][0].awayRepost, undefined);
+  // Posted marks left from a removal done another way also count.
+  assert.deepEqual(backInOfficeIds(map, accounts), { 'R X O 2429200 - REEFER': ['R1'] });
+});

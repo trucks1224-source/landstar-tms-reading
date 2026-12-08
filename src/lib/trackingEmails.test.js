@@ -102,3 +102,43 @@ test('a delivery time before the receiver check-in is not a real one', () => {
     { ...info, pickupScheduled: '2026-12-01T12:30:00Z' });
   assert.equal(stored.paramountTracking.deliveredAt, 'done');
 });
+
+// ---------- "Left the shipper" and the 10-mile rule (2026-12-08) ----------
+import { getNearStopWarning } from './trackingEmails.js';
+
+const dallas = { lat: 32.7722, lng: -96.893 };
+const milesFromDallas = miles => ({ lat: dallas.lat + miles / 69, lng: dallas.lng });
+const rolling = {
+  ok: true, pickupPoint: dallas, pickupCity: 'Dallas, TX', pickupTimezone: 'America/Chicago',
+  arrivedShipperAt: '2026-12-08T13:10:00Z', leftShipperAt: '2026-12-08T16:32:00Z',
+  truckPoint: milesFromDallas(14), lastLocationAt: '2026-12-08T16:47:00Z'
+};
+
+test('left the shipper: a truck that drove off is not held by the 10-mile rule', () => {
+  assert.equal(getTrackingEmailWarning('departed', rolling), '', '14 miles away 15 minutes after leaving: sends itself');
+  assert.equal(getNearStopWarning('departed', { ...rolling, truckPoint: milesFromDallas(400), lastLocationAt: '2026-12-09T00:30:00Z' }), '',
+    'found hours later (TMS was closed): still sends itself');
+  assert.equal(getNearStopWarning('departed', { ...rolling, leftShipperAt: 'done', truckPoint: milesFromDallas(30), lastLocationAt: '2026-12-08T14:10:00Z' }), '',
+    'no departure time: counted from check-in');
+});
+
+test('left the shipper: still waits for Send when the GPS does not fit', () => {
+  assert.match(getNearStopWarning('departed', { ...rolling, truckPoint: milesFromDallas(40), lastLocationAt: '2026-12-08T16:35:00Z' }),
+    /4\d\.\d mi from the shipper in Dallas, TX.*Is this check-out correct\?/, '40 miles in 3 minutes is not possible');
+  assert.match(getNearStopWarning('departed', { ...rolling, lastLocationAt: '2026-12-08T16:00:00Z' }), /check-out correct/,
+    'pinged 14 miles away before it left');
+  assert.match(getNearStopWarning('departed', { ...rolling, lastLocationAt: null }), /check-out correct/, 'no ping time: as before');
+  assert.match(getNearStopWarning('departed', { pickupPoint: dallas, truckPoint: milesFromDallas(14), lastLocationAt: '2026-12-08T16:47:00Z' }),
+    /check-out correct/, 'no check-in or departure time: as before');
+  assert.match(getNearStopWarning('arrived', rolling), /Is this check-in correct\?/, 'check-ins: unchanged');
+  assert.match(getNearStopWarning('delivered', { ...rolling, deliveryPoint: dallas, arrivedReceiverAt: '2026-12-08T13:10:00Z', deliveredAt: '2026-12-08T16:32:00Z' }),
+    /check-out correct/, 'delivered: unchanged');
+});
+
+test('gone by GPS minutes after check-in, with no departure time: asks before "loaded"', () => {
+  const quick = { ...rolling, leftShipperAt: 'done', truckPoint: milesFromDallas(5), lastLocationAt: '2026-12-08T13:18:00Z' };
+  assert.equal(hasLeftShipper(quick), true);
+  assert.match(getLoadedTimeWarning(quick), /[45]\.\d mi from the shipper only 8 min after check-in \(12\/08 at 07:10 CST\)\. Is the truck really loaded\?/);
+  assert.equal(getLoadedTimeWarning({ ...quick, lastLocationAt: '2026-12-08T13:40:00Z' }), '', '30 minutes: a real load');
+  assert.equal(getLoadedTimeWarning({ ...quick, truckPoint: milesFromDallas(0.3) }), '', 'still at the shipper: nothing to ask');
+});

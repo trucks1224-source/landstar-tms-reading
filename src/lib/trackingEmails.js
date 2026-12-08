@@ -142,9 +142,17 @@ export function isTrackingForLoad(load, tracking = {}) {
 export function getLoadedTimeWarning(info = {}) {
   const left = Date.parse(info.leftShipperAt);
   const arrived = Date.parse(info.arrivedShipperAt);
-  if (info.leftShipperAt && !Number.isFinite(left) && !info.arrivedReceiverAt && !info.deliveredAt
-    && milesFromShipperSinceCheckIn(info) === null) {
-    return 'Clarity marked the pickup done with no departure time and has no GPS ping since check-in. Is the truck really loaded and gone?';
+  if (info.leftShipperAt && !Number.isFinite(left) && !info.arrivedReceiverAt && !info.deliveredAt) {
+    const miles = milesFromShipperSinceCheckIn(info);
+    if (miles === null) {
+      return 'Clarity marked the pickup done with no departure time and has no GPS ping since check-in. Is the truck really loaded and gone?';
+    }
+    // Gone by GPS alone, minutes after check-in: the same doubt as a short loaded time (the
+    // driver may have been sent to wait elsewhere).
+    const minutes = Math.round((Date.parse(info.lastLocationAt) - arrived) / 60000);
+    if (miles > DEPARTED_MOVED_MILES && Number.isFinite(minutes) && minutes < MIN_LOADING_MINUTES) {
+      return `Clarity has no departure time, and the truck's GPS was ${miles.toFixed(1)} mi from the shipper only ${minutes} min after check-in (${formatParamountTime(info.arrivedShipperAt, info.pickupTimezone)}). Is the truck really loaded?`;
+    }
   }
   if (!Number.isFinite(left)) return '';
   if (!Number.isFinite(arrived)) return 'Clarity has no arrival time at the shipper. Is this really the loaded time?';
@@ -159,6 +167,20 @@ export function getLoadedTimeWarning(info = {}) {
 // changed 2026-11-24; it was "under 10 miles" on 2026-11-23). No GPS from Clarity: the usual
 // rules apply.
 export const NEAR_STOP_HOLD_MILES = 10;
+
+// "Left the shipper": the truck drives away afterwards. Since that email waits for a real
+// departure (2026-12-08) and Clarity's GPS pings can come 15+ minutes apart, the last ping is
+// often past 10 miles by the time the email is due, and those would all wait for Send. It waits only
+// when the truck could not have driven that far since it left (straight-line miles at
+// CHECK_OUT_MPH), or when there are no times to tell. Delivered is unchanged: Clarity stops
+// reporting the truck's GPS once it checks in at the receiver.
+export const CHECK_OUT_MPH = 70;
+
+// When the truck left the shipper: the departure time, else its check-in there (the earliest it
+// could have left). null without either.
+function leftShipperSince(info) {
+  return [info.leftShipperAt, info.arrivedShipperAt].map(time => Date.parse(time)).find(Number.isFinite) ?? null;
+}
 
 export const checkInOutStops = { arrived: 'pickup', departed: 'pickup', arrivedDelivery: 'delivery', delivered: 'delivery' };
 
@@ -177,6 +199,12 @@ export function getNearStopWarning(kind, info = {}) {
   if (!stop) return '';
   const miles = milesBetween(info.truckPoint, stop === 'pickup' ? info.pickupPoint : info.deliveryPoint);
   if (miles === null || miles <= NEAR_STOP_HOLD_MILES) return '';
+  if (kind === 'departed') {
+    const since = leftShipperSince(info);
+    const pingAt = Date.parse(info.lastLocationAt);
+    if (since !== null && Number.isFinite(pingAt) && pingAt > since
+      && miles <= NEAR_STOP_HOLD_MILES + CHECK_OUT_MPH * ((pingAt - since) / 3600000)) return '';
+  }
   const place = stop === 'pickup' ? info.pickupCity : info.deliveryCity;
   const asOf = info.lastLocationAt ? ` (as of ${formatParamountTime(info.lastLocationAt, stop === 'pickup' ? info.pickupTimezone : info.deliveryTimezone)})` : '';
   return `The truck's last GPS ping is ${miles.toFixed(1)} mi from the ${stop === 'pickup' ? 'shipper' : 'receiver'}${place ? ` in ${place}` : ''}${asOf}. Is this ${kind === 'arrived' || kind === 'arrivedDelivery' ? 'check-in' : 'check-out'} correct?`;

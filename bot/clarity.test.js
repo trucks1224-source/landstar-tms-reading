@@ -133,3 +133,23 @@ test('a dispatched freight bill opened directly matches by its tractor and bill-
   assert.equal(billMatchesWatched(info, { truck: '579800', billTo: 'rxo' }), false);
   assert.equal(billMatchesWatched(info, { truck: '420371', billTo: 'paramount' }), false);
 });
+
+test('another shipment of the same truck days from the pickup is not matched (review 2026-12-08)', () => {
+  const list = [listItem('7', '581481', 'Paramount', 'Estill', '2026-12-01T13:00:00Z')];
+  assert.equal(matchClarityLoad(list, { truck: '581481', pickupAt: '2026-12-07T13:00:00Z' }), null);
+  assert.equal(matchClarityLoad(list, { truck: '581481', pickupAt: '2026-12-02T13:00:00Z' }).orderId, '7', 'a day off: rescheduled, same load');
+  assert.equal(matchClarityLoad(list, { truck: '581481' }).orderId, '7', 'no pickup date from the TMS: as before');
+});
+
+test('a delivery time before the receiver check-in becomes done; a completed check-in is not a departure', () => {
+  const pickup = { id: 'p', stopTypeCode: 'Pickup', isComplete: false, statusUpdates: [
+    { description: 'Arrived at Pickup Location', mulesoftStatusUpdate: { status: { code: 'X3' }, statusDateTime: '2026-12-01T12:00:00Z' } },
+    { description: 'Check-in completed', mulesoftStatusUpdate: { status: { code: 'ZZ' }, statusDateTime: '2026-12-01T12:05:00Z' } }
+  ] };
+  const delivery = { id: 'd', stopTypeCode: 'Delivery', isComplete: true, statusUpdates: [
+    { description: 'Arrived at Delivery Location', mulesoftStatusUpdate: { status: { code: 'X1' }, statusDateTime: '2026-12-03T22:29:00Z' } },
+    { description: 'Delivered', mulesoftStatusUpdate: { status: { code: 'D1' }, statusDateTime: '2026-12-03T14:00:00Z' } }
+  ] };
+  assert.equal(summarizeClarityLoad({ stops: [pickup, { ...delivery, isComplete: false, statusUpdates: [] }] }, {}).leftShipperAt, null);
+  assert.equal(summarizeClarityLoad({ stops: [pickup, delivery] }, {}).deliveredAt, 'done');
+});

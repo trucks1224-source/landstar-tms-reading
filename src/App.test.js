@@ -4444,7 +4444,8 @@ test('booking sends the truck and the exported posting to the bot for Landstar A
 
 test('Paramount tracking emails: both Para accounts, the right emails at the right time', () => {
   const now = Date.parse('2026-11-06T12:00:00Z');
-  const booked = { ...load, id: '2283600', status: 'BOOKED', truck: '420371', driver: 'DAVID CARTER', origCity: 'KEARNY', origSt: 'NJ', destCity: 'JACKSONVILLE', destSt: 'FL', bookedAt: '2026-11-06T10:00:00Z', notes: '' };
+  // Pickup the same day as Clarity's (pickupScheduled below): tracking for another date isn't this load's.
+  const booked = { ...load, id: '2283600', status: 'BOOKED', truck: '420371', driver: 'DAVID CARTER', origCity: 'KEARNY', origSt: 'NJ', destCity: 'JACKSONVILLE', destSt: 'FL', pickupTime: '11/06/2026 0800 - 1200', deliveryTime: '11/08/2026 0800 - 1600', bookedAt: '2026-11-06T10:00:00Z', notes: '' };
   const watch = policy.getParamountWatchList({
     'Para 1522166 - ATZ': [booked, { ...booked, id: '1', status: 'OPEN' }, { ...booked, id: '2', truck: '' }],
     'Para 1522166 - ATZ H': [{ ...booked, id: '3' }, { ...booked, id: '4', trackingStage: 'Delivered' },

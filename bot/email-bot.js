@@ -40,7 +40,8 @@ function planDueEmails(lib, map, trackingResults, now = Date.now()) {
   const due = [];
   const findLoad = (customer, loadId) => (map[customer] || []).find(load => String(load.id) === String(loadId));
   // Customer tracking emails (Paramount and RXO threads), from the latest Clarity result.
-  for (const info of trackingResults) {
+  for (const raw of trackingResults) {
+    const info = lib.cleanTrackingInfo ? lib.cleanTrackingInfo(raw) : raw;
     if (!info?.ok || !lib.getTrackingEmailBroker(info.customer)) continue;
     const load = findLoad(info.customer, info.loadId);
     if (!load || load.status !== 'BOOKED') continue;

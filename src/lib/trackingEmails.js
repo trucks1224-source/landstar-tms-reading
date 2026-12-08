@@ -88,9 +88,64 @@ export const paramountAlwaysAskKinds = new Set(['arrived']);
 // asked whether it really is the loaded time.
 export const MIN_LOADING_MINUTES = 15;
 
+const isTime = value => Number.isFinite(Date.parse(value));
+
+// Clarity can mark the pickup stop complete as soon as the driver checks in, long before he is
+// loaded: leftShipperAt is then 'done' with no time. Review 2026-12-08: 21 of 30 "left the
+// shipper" emails went out 15-200 minutes before the truck really left, most within 10 minutes
+// of check-in. Without a departure time, the truck counts as gone only once the load reached
+// the receiver or a GPS ping taken since check-in is more than DEPARTED_MOVED_MILES from the
+// shipper.
+export const DEPARTED_MOVED_MILES = 2;
+
+// Miles from the shipper of the truck's last ping, or null when there is no ping taken since
+// check-in (an older ping says nothing about whether the truck left).
+export function milesFromShipperSinceCheckIn(tracking = {}) {
+  const pingAt = Date.parse(tracking.lastLocationAt);
+  const arrivedAt = Date.parse(tracking.arrivedShipperAt);
+  if (Number.isFinite(pingAt) && Number.isFinite(arrivedAt) && pingAt < arrivedAt) return null;
+  return milesBetween(tracking.truckPoint, tracking.pickupPoint);
+}
+
+// True when the truck has really left the shipper (see DEPARTED_MOVED_MILES). A pickup marked
+// done with no departure time and no GPS still counts, as before, but its email waits for
+// Daniel's Send (getLoadedTimeWarning).
+export function hasLeftShipper(tracking = {}) {
+  if (!tracking?.leftShipperAt) return false;
+  if (isTime(tracking.leftShipperAt) || tracking.arrivedReceiverAt || tracking.deliveredAt) return true;
+  const miles = milesFromShipperSinceCheckIn(tracking);
+  return miles === null || miles > DEPARTED_MOVED_MILES;
+}
+
+// Clarity's results checked against themselves (review 2026-12-08): a delivery time before the
+// truck reached the receiver or left the shipper is not a real one (Clarity sometimes gives the
+// appointment time), so it becomes 'done' (delivered, time unknown).
+export function cleanTrackingInfo(info) {
+  if (!info?.ok || !isTime(info.deliveredAt)) return info;
+  const delivered = Date.parse(info.deliveredAt);
+  const before = [info.arrivedReceiverAt, info.leftShipperAt, info.arrivedShipperAt].map(Date.parse).filter(Number.isFinite);
+  return before.some(time => delivered < time) ? { ...info, deliveredAt: 'done' } : info;
+}
+
+// Tracking found for a load must be for its pickup: Clarity's scheduled pickup within
+// TRACKING_DATE_TOLERANCE_DAYS of the load's. Review 2026-12-08: load 2294588 (pickup 12/07) got
+// a 12/01 freight bill of the same truck, so its customer saw last week's pickup and delivery.
+export const TRACKING_DATE_TOLERANCE_DAYS = 2;
+
+export function isTrackingForLoad(load, tracking = {}) {
+  const ours = parseScheduleStart(load?.pickupTime);
+  const theirs = Date.parse(tracking?.pickupScheduled);
+  if (!Number.isFinite(ours) || !Number.isFinite(theirs)) return true;
+  return Math.abs(ours - theirs) <= TRACKING_DATE_TOLERANCE_DAYS * 86400000;
+}
+
 export function getLoadedTimeWarning(info = {}) {
   const left = Date.parse(info.leftShipperAt);
   const arrived = Date.parse(info.arrivedShipperAt);
+  if (info.leftShipperAt && !Number.isFinite(left) && !info.arrivedReceiverAt && !info.deliveredAt
+    && milesFromShipperSinceCheckIn(info) === null) {
+    return 'Clarity marked the pickup done with no departure time and has no GPS ping since check-in. Is the truck really loaded and gone?';
+  }
   if (!Number.isFinite(left)) return '';
   if (!Number.isFinite(arrived)) return 'Clarity has no arrival time at the shipper. Is this really the loaded time?';
   const minutes = Math.round((left - arrived) / 60000);
@@ -159,11 +214,18 @@ export function isTrackedBookedLoad(load, now = Date.now()) {
 
 // One Clarity watch entry; the freight bill already found lets the bot open it directly when the
 // truck no longer shows in Clarity's freight list.
-export const trackingWatchEntry = (customer, load, billTo) => ({
-  key: `${customer}|${load.id}`, customer, loadId: String(load.id), truck: String(load.truck).trim(),
-  pickupCity: load.origCity || '', pickupState: load.origSt || '', billTo,
-  ...(load.paramountTracking?.freightBill ? { freightBill: String(load.paramountTracking.freightBill) } : {})
-});
+// pickupAt lets the bot skip another shipment of the same truck days away from this pickup, and a
+// freight bill saved from such a shipment (before that check) isn't handed back.
+export const trackingWatchEntry = (customer, load, billTo) => {
+  const pickupAt = parseScheduleStart(load.pickupTime);
+  const savedBill = load.paramountTracking?.freightBill && isTrackingForLoad(load, load.paramountTracking);
+  return {
+    key: `${customer}|${load.id}`, customer, loadId: String(load.id), truck: String(load.truck).trim(),
+    pickupCity: load.origCity || '', pickupState: load.origSt || '', billTo,
+    ...(Number.isFinite(pickupAt) ? { pickupAt: new Date(pickupAt).toISOString() } : {}),
+    ...(savedBill ? { freightBill: String(load.paramountTracking.freightBill) } : {})
+  };
+};
 
 // Booked Paramount loads with a truck, not delivered yet.
 export function getParamountWatchList(customerOrdersMap, now = Date.now()) {
@@ -209,10 +271,10 @@ export function buildParamountEmail(kind, load, info = {}, { greetingName = '', 
   const link = info.trackingLink ? `\n\nHere is the live tracking link for this load, so you can follow the truck at any time:\n${info.trackingLink}` : '';
   const sign = `\n\n${paramountSignature(phone)}`;
   if (kind === 'initial') {
-    const pickupTimes = info.leftShipperAt
+    const pickupTimes = isTime(info.leftShipperAt)
       ? ` (${info.arrivedShipperAt ? `checked in ${formatParamountTime(info.arrivedShipperAt, info.pickupTimezone)}, ` : ''}loaded and left ${formatParamountTime(info.leftShipperAt, info.pickupTimezone)})`
       : '';
-    const status = info.leftShipperAt
+    const status = hasLeftShipper(info)
       ? `Our driver, ${driver}, has already picked up in ${pickupPlace}${pickupTimes} and is on the way to ${deliveryPlace}${deliveryEta ? `, with an estimated arrival of ${deliveryEta}` : ''}.`
       : `Our driver, ${driver}, is scheduled to pick up in ${pickupPlace}${pickupEta ? `, with an estimated arrival of ${pickupEta}` : ''}.`;
     return `${hello}\n\nThank you so much for trusting us with order ${order}! We truly appreciate the business.${link}\n\n${status}\n\n`
@@ -252,7 +314,7 @@ export function buildParamountEmail(kind, load, info = {}, { greetingName = '', 
       + `${info.trackingLink ? `\n\nLive tracking: ${info.trackingLink}` : ''}\n\nThank you!${sign}`;
   }
   return `${hello}\n\nGreat news on order ${order}: the truck is loaded and has left the shipper in ${pickupPlace}`
-    + `${info.leftShipperAt ? ` (${formatParamountTime(info.leftShipperAt, info.pickupTimezone)})` : ''}, heading to ${deliveryPlace}.`
+    + `${isTime(info.leftShipperAt) ? ` (${formatParamountTime(info.leftShipperAt, info.pickupTimezone)})` : ''}, heading to ${deliveryPlace}.`
     + `${deliveryEta ? ` The estimated arrival at delivery is ${deliveryEta}.` : ''}`
     + `${info.trackingLink ? `\n\nLive tracking: ${info.trackingLink}` : ''}\n\nThank you for working with us, and please reach out if you need anything!${sign}`;
 }
@@ -292,7 +354,7 @@ export function buildManualUpdateEmail(kind, load, { time = '', phone = '' } = {
 // The first email needs the tracking link; once the truck has left the shipper, a
 // not-yet-sent "arrived" email is skipped (the "left" one covers it).
 export function getDueParamountEmails(load, info, now = Date.now()) {
-  if (!info?.ok) return [];
+  if (!info?.ok || !isTrackingForLoad(load, info)) return [];
   const sent = load.paramountTracking?.emails || {};
   const due = [];
   if (!sent.initial) {
@@ -303,7 +365,7 @@ export function getDueParamountEmails(load, info, now = Date.now()) {
   // Delivered (check-out at the receiver) covers any update not sent yet: Clarity stops
   // reporting once the load is delivered, so it has to be the last email.
   if (info.deliveredAt) return sent.delivered ? [] : ['delivered'];
-  if (info.leftShipperAt && !sent.departed) return ['departed'];
+  if (hasLeftShipper(info) && !sent.departed) return ['departed'];
   if (info.arrivedReceiverAt && !sent.arrivedDelivery) return ['arrivedDelivery'];
   if (isDailyCustomerUpdateDue(load, info, now)) return ['location'];
   // Morning of pickup: confirm the driver's ETA to the shipper before the truck is there, only once
@@ -313,14 +375,14 @@ export function getDueParamountEmails(load, info, now = Date.now()) {
     const pickupAt = parseScheduleStart(load.pickupTime);
     if (Number.isFinite(pickupAt) && sameLocalDay(pickupAt, now) && now >= atHourOf(now, PICKUP_ETA_EMAIL_HOUR)) due.push('pickupEta');
   }
-  if (info.arrivedShipperAt && !sent.arrived && !info.leftShipperAt) due.push('arrived');
+  if (info.arrivedShipperAt && !sent.arrived && !hasLeftShipper(info)) due.push('arrived');
   return due;
 }
 
 export function isDailyCustomerUpdateDue(load, tracking, now = Date.now()) {
   if (!hasPickupDayStarted(load, now)) return false;
   if (load.status !== 'BOOKED' || load.trackingStage === 'Delivered' || tracking.deliveredAt) return false;
-  if (!tracking.leftShipperAt && !['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage)) return false;
+  if (!hasLeftShipper(tracking) && !['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage)) return false;
   if (!String(tracking.lastLocation || '').replace(/[\s,]/g, '')) return false;
   const checkedAt = Date.parse(tracking.checkedAt);
   if (!Number.isFinite(checkedAt) || now < checkedAt || now - checkedAt > 30 * 60 * 1000) return false;
@@ -345,7 +407,7 @@ export function markParamountEmail(load, kind, { at = new Date().toISOString(), 
   if (kind === 'delivered') {
     for (const earlier of ['arrived', 'departed', 'arrivedDelivery']) emails[earlier] = emails[earlier] || { at, skipped: true };
   }
-  if (kind === 'initial' && !skipped && tracking.leftShipperAt) {
+  if (kind === 'initial' && !skipped && hasLeftShipper(tracking)) {
     emails.arrived = emails.arrived || { at, skipped: true };
     emails.departed = emails.departed || { at, skipped: true };
   }
@@ -355,12 +417,15 @@ export function markParamountEmail(load, kind, { at = new Date().toISOString(), 
 }
 
 // Saves the bot's Clarity result on the load and moves its tracking stage forward.
-export function applyParamountTrackingInfo(load, info) {
-  if (!info?.ok) return load;
+export function applyParamountTrackingInfo(load, rawInfo) {
+  // Another shipment of the same truck (pickup days away from this load's): not saved.
+  if (!rawInfo?.ok || !isTrackingForLoad(load, rawInfo)) return load;
+  const info = cleanTrackingInfo(rawInfo);
   const { key, customer, loadId, ok, at, ...rest } = info;
   const next = { ...load, paramountTracking: { ...(load.paramountTracking || {}), ...rest, checkedAt: at || Date.now() } };
   const order = trackingStages.indexOf(load.trackingStage || 'Booked');
-  const target = info.deliveredAt ? 'Delivered' : info.arrivedReceiverAt ? 'At Delivery' : info.leftShipperAt ? 'Loaded' : info.arrivedShipperAt ? 'At Pickup' : null;
+  const target = info.deliveredAt ? 'Delivered' : info.arrivedReceiverAt ? 'At Delivery' : hasLeftShipper(info) ? 'Loaded'
+    : info.arrivedShipperAt || info.leftShipperAt ? 'At Pickup' : null;
   if (target && trackingStages.indexOf(target) > order) next.trackingStage = target;
   return next;
 }
@@ -436,7 +501,7 @@ export function getDueDriverEmails(load, tracking = {}, now = Date.now()) {
   const sent = load.driverEmails || {};
   const stage = load.trackingStage || 'Booked';
   const delivered = Boolean(tracking.deliveredAt) || stage === 'Delivered';
-  const pickedUp = Boolean(tracking.leftShipperAt) || ['Loaded', 'In Transit', 'At Delivery'].includes(stage);
+  const pickedUp = hasLeftShipper(tracking) || ['Loaded', 'In Transit', 'At Delivery'].includes(stage);
   if (!delivered && !pickedUp && !sent.dispatch && !sent.pickupMorning) return ['dispatch'];
   if (!hasPickupDayStarted(load, now)) return [];
   if (delivered) {
@@ -641,7 +706,7 @@ export function findDriverEta(text) {
 // The email to Paramount's thread with the ETA the driver gave (pickup, or delivery once loaded).
 export function buildParamountEtaEmail(load, tracking = {}, eta, { greetingName = '', phone = '' } = {}) {
   const hello = greetingName ? `Hi ${greetingName} and team,` : 'Hello team,';
-  const loaded = Boolean(tracking.leftShipperAt) || ['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage);
+  const loaded = hasLeftShipper(tracking) || ['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage);
   const place = loaded
     ? tracking.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ')
     : tracking.pickupCity || [titleCase(load.origCity), load.origSt].filter(Boolean).join(', ');
@@ -719,7 +784,7 @@ export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', available
   if (availableOnly) {
     const lines = [];
     const delivered = Boolean(load.deliveredAt) || load.trackingStage === 'Delivered';
-    const departed = Boolean(tracking.leftShipperAt) || ['In Transit', 'At Delivery'].includes(load.trackingStage);
+    const departed = hasLeftShipper(tracking) || ['In Transit', 'At Delivery'].includes(load.trackingStage);
     if (delivered) lines.push('The load is marked delivered.');
     else if (load.trackingStage === 'At Delivery') lines.push('The driver is at the receiver.');
     else if (departed) lines.push('The driver has left the shipper and is in transit.');
@@ -749,7 +814,7 @@ export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', available
   const known = Boolean(tracking.freightBill);
   const pickupPlace = tracking.pickupCity || [titleCase(load.origCity), load.origSt].filter(Boolean).join(', ');
   const deliveryPlace = tracking.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ');
-  const loaded = Boolean(tracking.leftShipperAt) || ['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage);
+  const loaded = hasLeftShipper(tracking) || ['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage);
   const atShipper = !loaded && (Boolean(tracking.arrivedShipperAt) || load.trackingStage === 'At Pickup');
   const typedEta = String(load.pickupEta || '').trim();
   const lines = [];

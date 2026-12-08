@@ -33,3 +33,72 @@ test('customer update written by hand uses the typed time', () => {
   assert.match(buildManualUpdateEmail('custom', load), /Quick update on order 2287775: \n/);
   assert.deepEqual(manualUpdateKinds.map(([kind]) => kind), ['departed', 'arrived', 'arrivedDelivery', 'delivered', 'correction', 'custom']);
 });
+
+// ---------- Tracking accuracy (review 2026-12-08) ----------
+import {
+  hasLeftShipper, getDueParamountEmails, getLoadedTimeWarning, getTrackingEmailWarning, applyParamountTrackingInfo,
+  cleanTrackingInfo, isTrackingForLoad, trackingWatchEntry, getDueDriverEmails, buildParamountEmail
+} from './trackingEmails.js';
+
+const shipper = { lat: 39.8097, lng: -86.1366 };
+const milesNorth = miles => ({ lat: shipper.lat + miles / 69, lng: shipper.lng });
+const accuracyLoad = {
+  id: '2293047', status: 'BOOKED', truck: '581481', driver: 'TIMOTHY', origCity: 'INDIANAPOLIS', origSt: 'IN',
+  destCity: 'PHOENIX', destSt: 'AZ', pickupTime: '12/04/2026 1100 - 1400', deliveryTime: '12/07/2026 0100 - 1730',
+  paramountTracking: { emails: { initial: { at: '2026-12-03T17:55:00Z' } } }
+};
+const checkedIn = {
+  ok: true, customer, loadId: '2293047', freightBill: '6259114', pickupCity: 'Indianapolis, IN', pickupTimezone: 'America/Indiana/Indianapolis',
+  pickupScheduled: '2026-12-04T16:00:00Z', pickupPoint: shipper,
+  arrivedShipperAt: '2026-12-04T15:57:00Z', leftShipperAt: 'done', truckPoint: milesNorth(0.2), lastLocationAt: '2026-12-04T16:05:00Z'
+};
+const atNoon = Date.parse('2026-12-04T16:06:00Z');
+
+test('pickup marked done at check-in: the truck is still at the shipper, no "left the shipper" yet', () => {
+  assert.equal(hasLeftShipper(checkedIn), false);
+  assert.deepEqual(getDueParamountEmails(accuracyLoad, checkedIn, atNoon), ['arrived'], 'the check-in email instead');
+  assert.equal(applyParamountTrackingInfo(accuracyLoad, checkedIn).trackingStage, 'At Pickup');
+  assert.deepEqual(getDueDriverEmails(accuracyLoad, checkedIn, atNoon).includes('pickedUp'), false, 'no "thanks for picking up" to the driver');
+});
+
+test('pickup done and the truck moved off: left the shipper, sent without a warning', () => {
+  const moved = { ...checkedIn, truckPoint: milesNorth(5), lastLocationAt: '2026-12-04T17:00:00Z' };
+  assert.equal(hasLeftShipper(moved), true);
+  assert.deepEqual(getDueParamountEmails(accuracyLoad, moved, atNoon), ['departed']);
+  assert.equal(getTrackingEmailWarning('departed', moved), '');
+  assert.equal(applyParamountTrackingInfo(accuracyLoad, moved).trackingStage, 'Loaded');
+  assert.doesNotMatch(buildParamountEmail('departed', accuracyLoad, moved), /\(\)/, 'no empty time in brackets');
+});
+
+test('a real departure time counts at once; a stale GPS ping or no GPS waits for Send', () => {
+  assert.equal(hasLeftShipper({ ...checkedIn, leftShipperAt: '2026-12-04T16:55:00Z' }), true);
+  const stalePing = { ...checkedIn, lastLocationAt: '2026-12-04T15:00:00Z' };
+  assert.equal(hasLeftShipper(stalePing), true, 'a ping from before check-in says nothing: as before');
+  assert.match(getLoadedTimeWarning(stalePing), /no departure time/);
+  const noGps = { ...checkedIn, truckPoint: null };
+  assert.deepEqual(getDueParamountEmails(accuracyLoad, noGps, atNoon), ['departed']);
+  assert.match(getTrackingEmailWarning('departed', noGps), /Is the truck really loaded/);
+  assert.equal(getLoadedTimeWarning({ ...noGps, arrivedReceiverAt: '2026-12-08T00:20:00Z' }), '', 'reached the receiver: it left');
+});
+
+test('tracking of another shipment of the same truck is ignored', () => {
+  const lastWeek = { ...checkedIn, pickupScheduled: '2026-11-28T16:00:00Z', deliveredAt: '2026-11-29T13:02:00Z' };
+  assert.equal(isTrackingForLoad(accuracyLoad, lastWeek), false);
+  assert.equal(isTrackingForLoad(accuracyLoad, { ...checkedIn, pickupScheduled: '2026-12-03T20:00:00Z' }), true, 'a day off (rescheduled): same load');
+  assert.equal(applyParamountTrackingInfo(accuracyLoad, lastWeek), accuracyLoad);
+  assert.deepEqual(getDueParamountEmails(accuracyLoad, lastWeek, atNoon), []);
+  const saved = { ...accuracyLoad, paramountTracking: { freightBill: '111', pickupScheduled: '2026-11-28T16:00:00Z' } };
+  const entry = trackingWatchEntry(customer, saved, 'paramount');
+  assert.equal(entry.freightBill, undefined, 'the wrong freight bill is not handed back to the bot');
+  assert.ok(Date.parse(entry.pickupAt));
+});
+
+test('a delivery time before the receiver check-in is not a real one', () => {
+  const info = { ok: true, arrivedReceiverAt: '2026-12-03T22:29:53Z', deliveredAt: '2026-12-03T14:00:00Z' };
+  assert.equal(cleanTrackingInfo(info).deliveredAt, 'done');
+  const good = { ok: true, arrivedReceiverAt: '2026-12-08T00:20:00Z', deliveredAt: '2026-12-08T04:27:00Z' };
+  assert.equal(cleanTrackingInfo(good), good);
+  const stored = applyParamountTrackingInfo({ ...accuracyLoad, pickupTime: '12/01/2026 0730 - 1100' },
+    { ...info, pickupScheduled: '2026-12-01T12:30:00Z' });
+  assert.equal(stored.paramountTracking.deliveredAt, 'done');
+});

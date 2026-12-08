@@ -22,12 +22,22 @@ const BILL_TO = { paramount: /paramount/i, rxo: /\br\s*x\s*o\b/i, any: /[\s\S]*/
 // The freight bill in Clarity's list for a booked TMS load: same tractor number and the
 // customer's bill-to (Paramount unless the TMS says RXO or any). With several, the one
 // picking up in the load's pickup city wins.
+// Another shipment of the same truck days away from the TMS load's pickup is not this load
+// (review 2026-12-08: a 12/07 load took the same truck's 12/01 freight bill).
+const PICKUP_TOLERANCE_MS = 2 * 86400000;
+function pickupDateMatches(scheduledStart, watched) {
+  const ours = Date.parse(watched?.pickupAt);
+  const theirs = Date.parse(scheduledStart);
+  return !Number.isFinite(ours) || !Number.isFinite(theirs) || Math.abs(ours - theirs) <= PICKUP_TOLERANCE_MS;
+}
+
 function matchClarityLoad(list, watched) {
   const truck = digits(watched.truck);
   if (!truck) return null;
   const billTo = BILL_TO[watched.billTo] || BILL_TO.paramount;
   const candidates = (list || []).filter(item => digits(item.tractorId) === truck
-    && billTo.test(item.freight?.billToCustomer || ''));
+    && billTo.test(item.freight?.billToCustomer || '')
+    && pickupDateMatches(item.origin?.scheduled?.start, watched));
   if (candidates.length <= 1) return candidates[0] || null;
   const city = lower(watched.pickupCity);
   const sameCity = candidates.filter(item => city && lower(item.origin?.location?.city) === city);
@@ -53,6 +63,14 @@ function statusTime(update) {
   return update?.mulesoftStatusUpdate?.statusDateTime || update?.timestamp || null;
 }
 
+// A delivery time before an earlier step of the same load (receiver check-in, leaving or
+// reaching the shipper) is not real: Clarity sometimes gives the appointment. null then.
+function deliveredTime(time, earlier) {
+  const at = Date.parse(time);
+  if (!Number.isFinite(at)) return null;
+  return earlier.map(Date.parse).some(before => Number.isFinite(before) && at < before) ? null : time;
+}
+
 // What the TMS needs from a freight bill: pickup ETA, arrived / left the shipper, delivery ETA.
 function summarizeClarityLoad(detail, listItem = {}) {
   const stops = Array.isArray(detail?.stops) ? detail.stops : [];
@@ -62,7 +80,8 @@ function summarizeClarityLoad(detail, listItem = {}) {
   const codeOf = update => String(update?.mulesoftStatusUpdate?.status?.code || '').toUpperCase();
   const textOf = update => `${update?.description || ''} ${update?.mulesoftStatusUpdate?.status?.description || ''}`;
   const arrived = updates.find(update => ARRIVED_CODES.has(codeOf(update)) || /\barriv/i.test(textOf(update)) && !/estimated/i.test(textOf(update)));
-  const departed = updates.find(update => DEPARTED_CODES.has(codeOf(update)) || /depart|picked up|loaded|completed/i.test(textOf(update)) && !/estimated/i.test(textOf(update)));
+  // A bare "completed" can be a completed check-in; only a completed loading counts.
+  const departed = updates.find(update => DEPARTED_CODES.has(codeOf(update)) || /depart|picked up|\bloaded\b|completed loading/i.test(textOf(update)) && !/estimated/i.test(textOf(update)));
   const nextStopId = String(listItem.nextStop?.id || detail?.nextStop?.id || '');
   const eta = listItem.eta?.estimate || null;
   const pickupDone = Boolean(pickup?.isComplete) || Boolean(departed);
@@ -99,7 +118,7 @@ function summarizeClarityLoad(detail, listItem = {}) {
     arrivedShipperAt: statusTime(arrived) || null,
     // Done with no departure time recorded: 'done' (the TMS shows no time for it).
     leftShipperAt: pickupDone || deliveryDone ? (statusTime(departed) || 'done') : null,
-    deliveredAt: deliveryDone ? (statusTime(delivered) || 'done') : null,
+    deliveredAt: deliveryDone ? (deliveredTime(statusTime(delivered), [statusTime(arrivedReceiver), statusTime(departed), statusTime(arrived)]) || 'done') : null,
     lastLocation: lastPing ? [lastPing.city, typeof lastPing.state === 'string' ? lastPing.state : lastPing.state?.code].filter(Boolean).join(', ') : '',
     lastLocationAt: lastPing ? lastPing.actualDate || lastPing.timestamp || null : null,
     // Arrived at the receiver (delivery check-in); deliveredAt is the check-out.
@@ -189,7 +208,9 @@ async function checkTracking(context, watchList, { log = console.log, candidateB
         // open that freight bill directly, as long as it still carries this truck.
         const result = await openFreightBill(watched.freightBill);
         const info = openedBills.get(String(watched.freightBill));
-        if (result.detail && info && (!info.tractors.length || info.tractors.includes(digits(watched.truck)))) {
+        const pickupStop = (result.detail?.stops || []).find(stop => /pick/i.test(stop.stopTypeCode || ''));
+        if (result.detail && info && (!info.tractors.length || info.tractors.includes(digits(watched.truck)))
+          && pickupDateMatches(pickupStop?.scheduled?.start, watched)) {
           freightBill = String(watched.freightBill);
           opened = result;
         }
@@ -202,7 +223,8 @@ async function checkTracking(context, watchList, { log = console.log, candidateB
           if (known && Date.now() - known.at < 30 * 60 * 1000 && !billMatchesWatched(known, watched)) continue;
           const result = await openFreightBill(bill);
           const info = openedBills.get(bill);
-          if (result.detail && info && billMatchesWatched(info, watched)) {
+          const pickupStop = (result.detail?.stops || []).find(stop => /pick/i.test(stop.stopTypeCode || ''));
+          if (result.detail && info && billMatchesWatched(info, watched) && pickupDateMatches(pickupStop?.scheduled?.start, watched)) {
             freightBill = bill;
             opened = result;
             break;
@@ -230,7 +252,7 @@ async function checkTracking(context, watchList, { log = console.log, candidateB
   return results;
 }
 
-module.exports = { matchClarityLoad, summarizeClarityLoad, trackingLinkFromToken, checkTracking, tractorsOf, billMatchesWatched };
+module.exports = { pickupDateMatches, matchClarityLoad, summarizeClarityLoad, trackingLinkFromToken, checkTracking, tractorsOf, billMatchesWatched };
 
 if (require.main === module) {
   (async () => {

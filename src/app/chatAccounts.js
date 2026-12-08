@@ -141,8 +141,14 @@ function getChatInboxChoices(item, brokers = []) {
 
 // The Para choices under the names in the customer list ("Para 1522166 - N HAZ" for the old
 // "Para 1522166 - ATZ"), so a renamed account still gets its pictures.
-function getPasteImportChoices(brokers = []) {
-  return pasteImportChoices.map(choice => {
+// AMERI lists come as email tables (Daniel 2026-12-08: a screenshot of one can't be downloaded):
+// a screenshot pasted with Ctrl+V can go into AMERI (only adds loads). Not offered for Para
+// pictures from Google Chat.
+const ameriPasteChoice = { label: 'AMERI 18347- ATZ · AMERI list (only adds loads)', customer: 'AMERI 18347- ATZ', className: 'bg-amber-700 hover:bg-amber-600' };
+
+function getPasteImportChoices(brokers = [], { includeAmeri = false } = {}) {
+  const base = includeAmeri ? [...pasteImportChoices.slice(0, -1), ameriPasteChoice, ...pasteImportChoices.slice(-1)] : pasteImportChoices;
+  return base.map(choice => {
     const customer = choice.customer ? findListedAccount(choice.customer, brokers) || choice.customer : '';
     return customer === choice.customer ? choice : { ...choice, customer, label: `${customer} · ${choice.label.split(' · ').pop()}` };
   });

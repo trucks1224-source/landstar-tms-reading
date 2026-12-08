@@ -83,6 +83,17 @@ const ameriPickupHours = {
   'GRANITE CITY|IL': ['0800', '1530']
 };
 
+// Saturday hours where they differ (Daniel 2026-12-08: "colony loads on Saturday pick up anywhere
+// from 8 to noon").
+const ameriSaturdayPickupHours = { 'COLONY|WY': ['0800', '1200'] };
+
+function ameriSaturdayHours(city, state, pickupDate) {
+  const hours = ameriSaturdayPickupHours[ameriPlaceKey(city, state)];
+  const [month, day, year] = String(pickupDate || '').split('/').map(Number);
+  if (!hours || !month || !day || !year) return null;
+  return new Date(year, month - 1, day).getDay() === 6 ? hours : null;
+}
+
 const AMERI_MENARDS_WEIGHT = '43500 lbs';
 
 const AMERI_WEIGHT = '41500 lbs';
@@ -108,8 +119,8 @@ function applyAmeriLoadDefaults(customer, load) {
   if (lane && !String(load.planningComment || '').includes(lane.approved)) {
     next.planningComment = load.planningComment ? `${lane.approved}; ${load.planningComment}` : lane.approved;
   }
-  const hours = ameriPickupHours[ameriPlaceKey(load.origCity, load.origSt)];
   const pickupDate = dateOf(load.pickupTime);
+  const hours = ameriSaturdayHours(load.origCity, load.origSt, pickupDate) || ameriPickupHours[ameriPlaceKey(load.origCity, load.origSt)];
   if (hours && pickupDate) next.pickupTime = `${pickupDate} ${hours[0]} - ${hours[1]}`;
   const deliveryDate = dateOf(load.deliveryTime);
   if (menards && deliveryDate) next.deliveryTime = `${deliveryDate} 0700 - 2100`;

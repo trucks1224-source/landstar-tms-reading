@@ -67,3 +67,29 @@ test('"TMS Loads Upload Unsuccessful" is a rejection, reported at once and left 
   await assert.rejects(closeSuccessfulUploadConfirmation(page), /Landstar rejected the upload: TMS Loads Upload Unsuccessful We found issues with your 1 loads/);
   assert.equal(page.clicked, 0, 'Correct Posting Errors is not clicked');
 });
+
+// Daniel 2026-12-08: Landstar answered "validateBatch -> 500: Attempted to divide by zero" and the
+// bot still waited 12 minutes for a result window that never came.
+function refusedPage(refusedAgoMs, text = '') {
+  const dialog = { innerText: text, querySelectorAll: () => [] };
+  const document = { querySelector: () => null, querySelectorAll: () => text ? [dialog] : [] };
+  const window = { __tmsUploadRefused: Date.now() - refusedAgoMs };
+  return {
+    waitForFunction: async callback => {
+      const value = vm.runInNewContext(`(${callback.toString()})()`, { document, window, Date, Number });
+      if (!value) throw new Error('Timeout 180000ms exceeded.');
+      return { jsonValue: async () => value };
+    },
+    evaluate: async () => ''
+  };
+}
+
+test('a final Landstar refusal ends the wait instead of 12 minutes', async () => {
+  await assert.rejects(closeSuccessfulUploadConfirmation(refusedPage(30000)), /answered the upload with an error/);
+});
+
+test('a refusal gives Landstar 20 seconds to show its result window first', async () => {
+  await assert.rejects(closeSuccessfulUploadConfirmation(refusedPage(5000)), /never showed the upload result/);
+  const partial = refusedPage(30000, 'TMS Loads Upload Partially Complete\n24 of 25 Loads were successfully created');
+  assert.equal((await closeSuccessfulUploadConfirmation(partial)).state, 'partial');
+});

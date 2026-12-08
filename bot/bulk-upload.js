@@ -5,6 +5,16 @@ const fs = require('fs');
 const path = require('path');
 const { closeSuccessfulUploadConfirmation } = require('./upload-completion');
 
+// Landstar's check (validateBatch) or post (createAvailableLoads) step answered with a final error,
+// e.g. "500: Attempted to divide by zero" (2026-12-08): no result window will follow. Gateway
+// errors (502/503/504) and timeouts are NOT final: Landstar sometimes finishes those later, so the
+// bot keeps waiting for them as before.
+function isFinalRefusal(url, status, body = '') {
+  if (!/bulkUpload\/(validateBatch|createAvailableLoads)\//i.test(String(url || ''))) return false;
+  if (!(status >= 400) || [502, 503, 504].includes(status)) return false;
+  return !/time\s*-?\s*out|timed out|gateway/i.test(String(body || ''));
+}
+
 function assertPostingEnabled() {
   const policy = JSON.parse(fs.readFileSync(path.join(__dirname, 'automation-policy.json'), 'utf8'));
   if (policy.automaticPostingEnabled === false) throw new Error('Automatic posting is paused by request. No loads will be uploaded or refreshed.');
@@ -168,9 +178,16 @@ async function uploadOne(page, filePath) {
         } catch { /* the draft check still tries the batch without it */ }
       }
       replies.push(`${request.method()} ${response.url().replace(/^https?:\/\/[^/]+/, '').split('?')[0]} -> ${response.status()}${body ? `: ${body}` : ''}`);
+      // A final "no" from Landstar's check or post step: stop waiting for a result window that
+      // will not come (upload-completion.js; Daniel 2026-12-08).
+      if (isFinalRefusal(response.url(), response.status(), body)) {
+        await page.evaluate(() => { window.__tmsUploadRefused = window.__tmsUploadRefused || Date.now(); }).catch(() => {});
+      }
     } catch { /* never let recording break an upload */ }
   };
   page.on('response', onResponse);
+  // A refusal recorded for the previous file must not end this file's wait.
+  await page.evaluate(() => { window.__tmsUploadRefused = 0; }).catch(() => {});
   try {
 
   // Attach the file.
@@ -212,5 +229,5 @@ async function uploadOne(page, filePath) {
 
 module.exports = {
   BULK_POSTINGS_URL, assertPostingEnabled, uploadSpreadsheetButton, bulkPostingsLoading,
-  waitForBulkPostingsReady, describeUploadButtons, waitForUploadToFinish, closeLeftoverDialogs, uploadOne
+  waitForBulkPostingsReady, describeUploadButtons, waitForUploadToFinish, closeLeftoverDialogs, uploadOne, isFinalRefusal
 };

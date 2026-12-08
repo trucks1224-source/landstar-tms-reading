@@ -227,6 +227,7 @@ import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
 import DatRateCard from './app/DatRateCard.jsx';
+import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
@@ -5217,6 +5218,12 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       event.preventDefault();
       if (isImportingScreenshot) return;
+      // A screenshot pasted while an AMERI account is open goes straight into it (Daniel
+      // 2026-12-08: AMERI lists are email tables; a screenshot of one can't be downloaded).
+      if (isAmeriCustomer(selectedBroker)) {
+        void importScreenshotFile(image, 'ai', selectedBroker);
+        return;
+      }
       // Para lists come from Heather in Google Chat: ask which account (or NTG cards).
       setPastedImage(image);
     };
@@ -7739,8 +7746,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         throw new Error(`Template download returned HTTP ${templateResponse.status}.`);
       }
       const templateBytes = await templateResponse.arrayBuffer();
-      for (let chunkStart = 0; chunkStart < exportData.length; chunkStart += landstarExportChunkSize) {
-      const chunkData = exportData.slice(chunkStart, chunkStart + landstarExportChunkSize);
+      // Same-ZIP loads go in a file by themselves (src/app/exportChunks.js).
+      for (const chunkData of landstarExportChunks(exportData, landstarExportChunkSize)) {
       const workbook = XLSX.read(templateBytes, { type: 'array' });
       const worksheet = workbook.Sheets.Loads;
       if (!worksheet) throw new Error('The Landstar template does not contain its required Loads sheet.');
@@ -10005,7 +10012,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                   {chatItem && chatWaitingCount > 0 && <p className="text-xs text-amber-200 mb-1">{chatWaitingCount} more waiting for you after this one. Lists with a known name keep importing meanwhile.</p>}
                   <p className="text-xs text-gray-300 mb-3">The picture is imported into the account you pick.</p>
                   <div className="flex flex-col gap-2">
-                    {(chatItem ? getChatInboxChoices(chatItem, brokers) : getPasteImportChoices(brokers)).map(choice => (
+                    {(chatItem ? getChatInboxChoices(chatItem, brokers) : getPasteImportChoices(brokers, { includeAmeri: true })).map(choice => (
                       <button
                         key={choice.label}
                         type="button"

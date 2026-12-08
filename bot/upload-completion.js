@@ -33,6 +33,12 @@ async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOU
         button.click();
         return { state: 'confirmed', created: Number(match[1]) };
       }
+      // Landstar already answered the upload with an error (bulk-upload.js uploadOne): after 20
+      // seconds with no result window, none will come, so stop waiting (Daniel 2026-12-08: a
+      // "divide by zero" refusal kept the bot waiting 12 minutes while the export sat behind it).
+      // The 20 seconds leave room for a Partially Complete window that still posts the good loads.
+      const refusedAt = typeof window === 'undefined' ? 0 : Number(window.__tmsUploadRefused) || 0;
+      if (refusedAt && Date.now() - refusedAt > 20000) return { state: 'refused' };
       return false;
     }, null, { timeout });
   } catch (error) {
@@ -43,6 +49,9 @@ async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOU
     throw new Error(`Landstar never showed the upload result (Complete / Partially Complete) within ${Math.round(timeout / 1000)} seconds; its loads may still be unposted drafts.${shown ? ` Landstar showed: ${shown}` : ' No Landstar message was on screen.'}`);
   }
   const outcome = await result.jsonValue();
+  if (outcome.state === 'refused') {
+    throw new Error('Landstar answered the upload with an error, so no result window will come; the bot stopped waiting.');
+  }
   if (outcome.state === 'unsuccessful') {
     // The window stays open (its only button opens Landstar's correction page) so it can be read.
     throw new Error(`Landstar rejected the upload: ${outcome.text}`);

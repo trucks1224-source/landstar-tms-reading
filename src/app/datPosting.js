@@ -107,7 +107,13 @@ function getDatEquipment(eCode) {
 // Builds what the local server sends to DAT for one load: { posting } or { error }.
 // The posted rate is the load's rate (like the Landstar Carrier Amt); AMERI 18347- ATZ
 // posts with no rate, the same as its $0 Carrier Amt.
+// AMERI loads picking up in York, PA are not brokerable: Landstar only, never DAT
+// (Daniel 2026-12-08: "leave those just for Landstar").
+const isLandstarOnlyLoad = (customer, ord) => isAmeriCustomer(customer)
+  && String(ord?.origCity || '').trim().toUpperCase() === 'YORK' && String(ord?.origSt || '').trim().toUpperCase() === 'PA';
+
 function buildDatPosting(customer, ord) {
+  if (isLandstarOnlyLoad(customer, ord)) return { error: 'York, PA AMERI loads are not brokerable: they stay on Landstar only, not DAT' };
   const equipment = getDatEquipment(ord.eCode);
   if (!equipment) return { error: `DAT posting needs van, reefer, flatbed or step deck equipment (this load is "${ord.eCode || 'blank'}")` };
   const puParts = splitScheduleRange(ord.pickupTime);
@@ -149,6 +155,7 @@ function buildDatPosting(customer, ord) {
 }
 
 export {
+  isLandstarOnlyLoad,
   datReferenceFor,
   datHoursText,
   datStateTimezones,

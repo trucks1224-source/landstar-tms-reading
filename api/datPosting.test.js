@@ -249,3 +249,11 @@ test('hand-added loads get an AMERI-style DAT reference; a new reference posts f
   assert.ok(dat.calls.some(call => call.method === 'DELETE'));
   assert.equal(dat.calls.filter(call => call.method === 'POST').pop().body.referenceId, '1208VANL');
 });
+
+test('AMERI loads picking up in York, PA never go to DAT (Landstar only, 2026-12-08)', async () => {
+  const { buildDatPosting } = await import('../src/app/datPosting.js');
+  const york = { eCode: 'V', id: '1209ATL1', origCity: 'York', origSt: 'PA', destCity: 'ATLANTA', destSt: 'GA', weight: '40000', rateInput: '2000', pickupTime: '12/09/2026 0600 - 12/09/2026 2000' };
+  assert.match(buildDatPosting('AMERI 18347- ATZ', york).error, /York, PA.*not brokerable/);
+  assert.ok(buildDatPosting('R X O 2429200 - VAN', york).posting, 'other customers from York still post');
+  assert.ok(buildDatPosting('AMERI 18347- ATZ', { ...york, origCity: 'COLONY', origSt: 'WY' }).posting, 'other AMERI origins still post');
+});

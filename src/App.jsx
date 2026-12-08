@@ -321,7 +321,8 @@ import {
   datStateTimezones,
   excelSerialToZonedIso,
   getDatEquipment,
-  buildDatPosting
+  buildDatPosting,
+  isLandstarOnlyLoad
 } from './app/datPosting.js';
 import {
   sameZip,
@@ -1191,6 +1192,8 @@ function applyPastPickupEntStatus(importedLoad, existingLoads) {
 const AMERI_BROKERABLE = 'Y';
 
 function getLandstarBrokerable(customer, ord) {
+  // York, PA AMERI loads are not brokerable (Daniel 2026-12-08: Landstar only, never DAT).
+  if (isLandstarOnlyLoad(customer, ord)) return 'N';
   if (isAmeriCustomer(customer)) return AMERI_BROKERABLE;
   return ['true', 'y'].includes(String(ord?.brokerable || '').trim().toLowerCase()) ? 'Y' : 'N';
 }

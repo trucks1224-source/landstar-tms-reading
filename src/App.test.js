@@ -707,6 +707,7 @@ test('AMERI 18347- ATZ: Colony and York lanes are priced, brokerable, blank Carr
   assert.equal(policy.isAmeriCustomer('AMERI 18347 - ATZ'), true);
   assert.equal(policy.isAmeriCustomer('AMERI 18347- ATZ P'), false);
   assert.equal(policy.getLandstarBrokerable(ameri, { brokerable: 'false' }), 'Y', 'AMERI: always brokerable');
+  assert.equal(policy.getLandstarBrokerable(ameri, { brokerable: 'true', origCity: 'York', origSt: 'PA' }), 'N', 'AMERI from York, PA: never brokerable (2026-12-08)');
   assert.equal(policy.getLandstarCarrierAmount(ameri, 4800), undefined, 'AMERI: blank Carrier Amt, so no rate on DAT');
   assert.equal(policy.getLandstarCarrierAmount('R X O 2429200 - VAN', 2500), undefined, 'every customer: blank (Daniel 2026-12-05)');
   assert.equal(policy.getLandstarCarrierAmount(ameri, 0), undefined, 'no rate: empty cell');

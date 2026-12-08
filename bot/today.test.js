@@ -59,7 +59,8 @@ test('waiting for the Landstar sign-in is a problem right away', () => {
 
 test('reviews, bots that are down and the Chat bot sign-in are problems', () => {
   const problems = findProblems({
-    reviews: [{ file: 'Landstar_Bulk_R_X_O_2429200___ATZ_P_1of2.xlsx', account: accountFromFile('Landstar_Bulk_R_X_O_2429200___ATZ_P_1of2.xlsx') }],
+    reviews: [{ file: 'Landstar_Bulk_R_X_O_2429200___ATZ_P_1of2.xlsx', retried: true, account: accountFromFile('Landstar_Bulk_R_X_O_2429200___ATZ_P_1of2.xlsx') },
+      { file: 'Landstar_Bulk_Para_new.xlsx', account: accountFromFile('Landstar_Bulk_Para_new.xlsx') }],
     health: { rows: [{ id: 'helper', label: 'Helper bot', level: 'bad', detail: 'Not running', fix: 'Start the watchdog' }, { id: 'tms', label: 'TMS server', level: 'ok', detail: 'Running' }, { id: 'restart', label: 'PC restart', level: 'info', detail: 'x' }] },
     chatBot: { state: 'signing-in', pid: 1, message: 'Waiting for Google sign-in' }
   });

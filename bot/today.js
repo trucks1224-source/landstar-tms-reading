@@ -129,11 +129,14 @@ function findProblems({ uploads = [], reviews = [], health = null, chatBot = nul
       });
     }
   }
+  // Only uploads the bot already sent once more and that still did not post are Daniel's to check
+  // (bot/review-settle.js settles the rest; Daniel 2026-12-08: "only alarms that really need my attention").
+  reviews = reviews.filter(item => item.retried);
   if (reviews.length) {
     problems.push({
       key: `reviews-${reviews.map(item => item.file).sort().join('|')}`, level: 'warn',
       title: `${reviews.length} upload${reviews.length === 1 ? '' : 's'} to check on Landstar`,
-      detail: `Landstar never confirmed these; check Bulk Postings, then delete them from Downloads\\landstar-upload-review: ${reviews.map(item => item.account.name || item.file).join(', ')}`,
+      detail: `Landstar never confirmed these, even after the bot sent them a second time; check Bulk Postings, then delete them from Downloads\\landstar-upload-review: ${reviews.map(item => item.account.name || item.file).join(', ')}`,
       go: 'review-folder'
     });
   }
@@ -163,13 +166,13 @@ function readText(file) {
 }
 
 // Upload files waiting for review (the .xlsx files; their screenshots and replies sit beside them).
-function readReviews(dir = REVIEW_DIR) {
+function readReviews(dir = REVIEW_DIR, retried = require('./review-settle').readRetried()) {
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return []; }
   return names.filter(name => /\.xlsx$/i.test(name)).map(name => {
     let at = 0;
     try { at = fs.statSync(path.join(dir, name)).mtimeMs; } catch { /* unknown */ }
-    return { file: name, at, account: accountFromFile(name) };
+    return { file: name, at, account: accountFromFile(name), retried: retried.has(name) };
   }).sort((a, b) => a.at - b.at);
 }
 

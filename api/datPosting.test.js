@@ -50,6 +50,7 @@ test('DAT body: lane, equipment, dates; no rate block when the rate is 0; rate a
   assert.deepEqual(body.freight, { equipmentType: 'V', fullPartial: 'FULL', lengthFeet: 53, weightPounds: 42000 });
   assert.deepEqual(body.exposure.audience, { loadBoard: { includesExtendedNetwork: false } });
   assert.equal(body.exposure.earliestAvailabilityWhen, '2026-11-30T13:00:00.000Z');
+  assert.equal(body.exposure.preferredContactMethod, 'EMAIL', 'carriers contact by email, not phone (2026-12-08)');
   assert.equal(body.referenceId, '5001');
   assert.equal(buildDatLoadBody({ ...posting, referenceId: '2274611-ALTA' }).body.referenceId, '2274611A', 'DAT allows 8 characters');
   const priced = buildDatLoadBody({ ...posting, rateUsd: 4800, comments: ['HAZMAT'] }).body;

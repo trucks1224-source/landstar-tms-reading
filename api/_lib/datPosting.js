@@ -65,7 +65,9 @@ export function buildDatLoadBody(posting) {
       audience: { loadBoard },
       earliestAvailabilityWhen: new Date(earliest).toISOString(),
       latestAvailabilityWhen: new Date(latest).toISOString(),
-      preferredContactMethod: 'PRIMARY_PHONE'
+      // Email only, not the phone (Daniel 2026-12-08: "I only want them to use the email").
+      // 'EMAIL' is one of DAT's contact methods (with PRIMARY_PHONE / ALTERNATE_PHONE) in its Postman examples.
+      preferredContactMethod: 'EMAIL'
     },
     freight,
     lane: { origin, destination }

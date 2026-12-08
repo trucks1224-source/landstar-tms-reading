@@ -5107,6 +5107,17 @@ export default function App({ sharing = null, userId = null } = {}) {
           return id === load.id ? load : { ...load, id };
         });
       }
+      // Full-list accounts (Para, RXO, Nolan) need a load number on every row. A row whose number was
+      // not read is skipped like an unreadable row (Daniel 2026-12-08: one such row failed the whole
+      // Para picture with "An imported load has no readable load number"); it still blocks removals.
+      if (!isDatImport && preservesImportedLoadStatus(brokerName)) {
+        const noNumber = load => !String(load?.id || '').trim() || /^(?:IMG|IMP|NTG|DAT)-\d+-\d+$/i.test(String(load.id));
+        const unnumbered = recognizedLoads.filter(noNumber);
+        if (unnumbered.length && unnumbered.length < recognizedLoads.length) {
+          recognizedLoads = recognizedLoads.filter(load => !noNumber(load));
+          unnumbered.forEach(load => gridSkippedRows.push(`Load number not readable: ${[load.origCity, load.origSt].filter(Boolean).join(', ') || '?'} → ${[load.destCity, load.destSt].filter(Boolean).join(', ') || '?'}${load.pickupTime ? ` (${String(load.pickupTime).slice(0, 10)})` : ''}`));
+        }
+      }
       // A skipped row whose load number was read (only its equipment was not; Daniel 2026-12-08: an
       // RE row on Para HAZ stopped every removal) is still on the list: that load is kept, and the rest
       // of the list still removes loads that dropped off. Only rows without a load number block removals.

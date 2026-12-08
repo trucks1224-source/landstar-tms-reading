@@ -21,7 +21,7 @@ import {
 } from '../dat-rate.js';
 
 export const DAT_REPOST_MINUTES = 5;
-const defaultFreightBase = 'https://freight.api.staging.dat.com';
+const defaultFreightBase = 'https://freight.api.dat.com';
 const datEquipmentTypes = new Set(['V', 'R', 'F', 'SD', 'VR']);
 
 export function getDatPostingConfig(env = process.env) {

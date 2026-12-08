@@ -465,7 +465,10 @@ const boardPickupDate = load => {
 // ATZ skip and the competitor rules already compare delivery state/city themselves. A search
 // that hits the MAX_ROWS limit could miss postings, so that lane is searched narrowly instead.
 // Results are kept for BOARD_CACHE_MS across batches of the same export.
-const BOARD_CACHE_MS = 15 * 60 * 1000;
+// 60 minutes (was 15; Daniel 2026-12-08: "make my imports and exports faster"): a 26-file Reefer
+// list takes 30-45 minutes, so with 15 the later files searched the same pickup states again. The
+// board-wide rate check (about every 25 minutes) still raises any load a newer posting outbids.
+const BOARD_CACHE_MS = 60 * 60 * 1000;
 const boardCache = new Map(); // key -> { at, loads }
 let wideSearchOk = null; // null = not checked yet this run; false = use per-lane searches
 

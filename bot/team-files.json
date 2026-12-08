@@ -9,6 +9,7 @@
                   "board-snapshot.js",
                   "bot-postings.js",
                   "bounded.js",
+                  "bulk-upload.js",
                   "chat-bot.js",
                   "chat-inbox.js",
                   "chat-outbox.js",

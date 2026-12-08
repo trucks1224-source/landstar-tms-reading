@@ -4,6 +4,7 @@ require('./file-log')('helper'); // also writes this bot's output to bot/logs
 //   - Assign Capacity for loads booked in the TMS (assign.js)
 //   - Clarity checks for the tracking emails (clarity.js)
 //   - MercuryGate for booked Paramount loads (mercurygate-job.js)
+//   - long export lists: posts files from the back of the list (helper-upload.js) or rate-checks them
 // The TMS still talks only to the main bot's address (127.0.0.1:47615); the two bots share the
 // queue and result files in this folder, and the helper's light comes from helper-status.json.
 // While the helper runs, the main bot leaves these tasks to it.
@@ -25,6 +26,7 @@ const { openMercuryGate, findRoutes } = require('./mercurygate');
 const { checkFiles } = require('./rate-check');
 const { isPrechecked, markPrechecked, isLockedByHelper, claim, release } = require('./prechecked');
 const { hotFirst } = require('./export-order');
+const helperUpload = require('./helper-upload');
 const os = require('os');
 
 // ---------- Helping with big exports ----------
@@ -211,6 +213,15 @@ const off = () => {
         setStatus('working', 'Checking MercuryGate for duplicated freight bills');
         console.log(`\n[${timeNow()}] MercuryGate: checking recent freight bills for duplicates...`);
         await checkDuplicateBills(context, line => console.log(line));
+        lastActivity = Date.now();
+      // Long export lists (8+ files waiting, already rate-checked): the helper posts files from the
+      // back while the posting bot posts from the front (bot/helper-upload.js; Daniel 2026-12-08:
+      // "make my imports and exports faster"). When none are rate-checked yet it helps check them.
+      } else if (helperUpload.nextHelperUpload()) {
+        setStatus('working', 'Posting an export file');
+        console.log(`\n[${timeNow()}] Posting a waiting export file for the posting bot...`);
+        const line = await helperUpload.uploadForPostingBot(context, text => console.log(text));
+        if (line) console.log(`[${timeNow()}] ${line}`);
         lastActivity = Date.now();
       // Long export lines (6+ files): the helper rate-checks from the back while the rate worker
       // works from the front, so a 34-file export takes about half the time (Daniel 2026-11-28:

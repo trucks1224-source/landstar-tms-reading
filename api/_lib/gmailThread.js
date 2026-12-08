@@ -1200,9 +1200,18 @@ export async function handleParamountEmail(request = {}) {
   if (action === 'settlements') return listSettlements(request);
   if (action === 'settlementSend') return sendSettlementToIvan(request);
   if (action === 'truckerToolsStarts') return listTruckerToolsStarts();
+  return handleTrackingOrderEmail(request);
+}
+
+// Tracking emails on the load's rate-confirmation thread: 'thread' (who to reply to, new replies),
+// 'send' (reply-all) and 'rateConPdf'. connectGmail says whose Gmail: Daniel's by default; a
+// teammate's own through api/prospect-email.js (teammate tracking step 2, 2026-12-08), so the thread
+// is found in, and the reply sent from, the signed-in person's own mailbox only.
+export async function handleTrackingOrderEmail(request = {}, { connectGmail = connect } = {}) {
+  const { action, orderNumber, since, text } = request;
   const order = String(orderNumber || '').trim();
   if (!/^\d{4,}$/.test(order)) return { status: 400, body: { error: 'A Paramount order number is needed.' } };
-  const { accessToken, myEmail } = await connect();
+  const { accessToken, myEmail } = await connectGmail();
   // RXO loads: the tracking emails go on RXO's "RXO - Rate Confirmation - Load <order>" email.
   const rxo = request.broker === 'rxo';
   const found = rxo

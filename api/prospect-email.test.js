@@ -81,3 +81,32 @@ test('connect links are signed, tied to one user, and expire', () => {
   assert.equal(readUserState(state, SECRET, now + 16 * 60 * 1000), null, 'expired after 15 minutes');
   assert.equal(readUserState('anything', SECRET, now), null);
 });
+
+test("tracking emails go through the signed-in teammate's own Gmail, with only the tracking fields (2026-12-08)", async () => {
+  const tracked = [];
+  const claims = [];
+  const { handler, calls } = handlerWith({
+    trackingEmail: async (request, { connectGmail }) => { tracked.push({ request, gmail: await connectGmail() }); return { status: 200, body: { ok: true } }; },
+    sendOnce: async (client, userId, key, meta, send) => { claims.push([userId, key]); return send(); }
+  });
+  const unsigned = await call(handler, { body: { action: 'trackingSend', orderNumber: '24900001', text: 'Loaded' } });
+  assert.equal(unsigned.statusCode, 401);
+  assert.equal(tracked.length, 0);
+  const res = await call(handler, { headers: { authorization: 'Bearer good' },
+    body: { action: 'trackingSend', emailKey: 'R X O 2429200 - SNB|24900001|departed', orderNumber: '24900001', broker: 'rxo', text: 'Loaded', postingCode: 'SNB', to: 'someone@else.com' } });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(calls.connected, [USER.id], 'the Gmail of the signed-in user');
+  assert.deepEqual(tracked[0].request, { action: 'send', orderNumber: '24900001', broker: 'rxo', text: 'Loaded' }, 'no posting-code copies, no recipients from the page');
+  assert.deepEqual(claims, [[USER.id, 'R X O 2429200 - SNB|24900001|departed']], 'sent under the email record of the signed-in user');
+  await call(handler, { headers: { authorization: 'Bearer good' }, body: { action: 'trackingThread', orderNumber: '2293384' } });
+  assert.deepEqual(tracked[1].request, { action: 'thread', orderNumber: '2293384' });
+});
+
+  
+test('a teammate tracking send without its email record key is refused (2026-12-08)', async () => {
+  let sent = 0;
+  const { handler } = handlerWith({ trackingEmail: async () => { sent += 1; return { status: 200, body: { ok: true } }; } });
+  const res = await call(handler, { headers: { authorization: 'Bearer good' }, body: { action: 'trackingSend', orderNumber: '24900001', text: 'Loaded' } });
+  assert.equal(res.statusCode, 400);
+  assert.equal(sent, 0);
+});

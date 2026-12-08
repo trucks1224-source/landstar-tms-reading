@@ -5,14 +5,21 @@
 //   { action: 'disconnect' }             -> { ok }
 //   { action: 'prospectSend' | 'prospectReplies' | 'prospectThreadReply', ... }  (same as the local TMS)
 //   { action: 'settlements', days, max } -> { settlements } (the settlements Jorge emailed this user)
+//   { action: 'trackingThread' | 'trackingSend', orderNumber, broker: 'rxo'?, since?, text? }
+//        -> tracking emails on the load's rate-confirmation thread in this user's own Gmail (teammate
+//           tracking step 2, Daniel 2026-12-08); same answers as the local TMS 'thread' / 'send'.
+//           trackingSend needs emailKey: it is sent at most once (user_email_record, step 3).
+//   { action: 'trackingSkip', emailKey } -> { ok }  ("Don't send": never sent by itself later)
 // Nobody can send from someone else's Gmail: the user comes from their own sign-in token.
 import { getServiceClient } from './_lib/server.js';
-import { handleProspectEmail, handleSettlementEmail } from './_lib/gmailThread.js';
+import { handleProspectEmail, handleSettlementEmail, handleTrackingOrderEmail } from './_lib/gmailThread.js';
 import {
   connectUserGmail, createUserState, googleConnectUrl, readUserGmail, removeUserGmail, userFromRequest
 } from './_lib/userGmail.js';
+import { sendOnceForUser, markUserEmailSkipped } from './_lib/userEmailRecord.js';
 
 const EMAIL_ACTIONS = new Set(['prospectSend', 'prospectReplies', 'prospectThreadReply']);
+const TRACKING_ACTIONS = { trackingThread: 'thread', trackingSend: 'send' };
 
 function readBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
@@ -22,7 +29,8 @@ function readBody(req) {
 // Dependencies are injectable so tests can run without a real database or Gmail.
 export function createProspectEmailHandler({
   getClient = getServiceClient, getUser = userFromRequest, readGmail = readUserGmail, removeGmail = removeUserGmail,
-  connectGmail = connectUserGmail, sendProspect = handleProspectEmail, readSettlements = handleSettlementEmail, env = process.env
+  connectGmail = connectUserGmail, sendProspect = handleProspectEmail, readSettlements = handleSettlementEmail,
+  trackingEmail = handleTrackingOrderEmail, sendOnce = sendOnceForUser, skipEmail = markUserEmailSkipped, env = process.env
 } = {}) {
   return async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store');
@@ -49,6 +57,30 @@ export function createProspectEmailHandler({
       if (body.action === 'settlements') {
         const result = await readSettlements(body, { connectGmail: () => connectGmail(user.id, supabase) });
         return res.status(result.status).json(result.body);
+      }
+      if (TRACKING_ACTIONS[body.action]) {
+        // Only the fields a tracking email needs; never Daniel's posting-code copies (Ivan's cc).
+        const request = {
+          action: TRACKING_ACTIONS[body.action], orderNumber: String(body.orderNumber || ''),
+          ...(body.broker === 'rxo' ? { broker: 'rxo' } : {}),
+          ...(body.since ? { since: String(body.since) } : {}),
+          ...(body.action === 'trackingSend' ? { text: String(body.text || '') } : {})
+        };
+        const run = () => trackingEmail(request, { connectGmail: () => connectGmail(user.id, supabase) });
+        if (request.action !== 'send') {
+          const result = await run();
+          return res.status(result.status).json(result.body);
+        }
+        // A send without its record key could go out twice: refused.
+        const emailKey = String(body.emailKey || '').slice(0, 200);
+        if (emailKey.length < 3) return res.status(400).json({ error: 'An email record key is required.' });
+        const meta = { orderNumber: request.orderNumber, ...(request.broker ? { broker: request.broker } : {}) };
+        const result = await sendOnce(supabase, user.id, emailKey, meta, run);
+        return res.status(result.status).json(result.body);
+      }
+      if (body.action === 'trackingSkip') {
+        await skipEmail(supabase, user.id, String(body.emailKey || '').slice(0, 200), { skippedBy: 'teammate' });
+        return res.status(200).json({ ok: true });
       }
       if (!EMAIL_ACTIONS.has(body.action)) return res.status(400).json({ error: 'Unknown action.' });
       const result = await sendProspect(body, { connectGmail: () => connectGmail(user.id, supabase) });

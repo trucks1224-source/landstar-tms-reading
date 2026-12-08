@@ -11,9 +11,10 @@
 // Without a database (no SUPABASE_SERVICE_ROLE_KEY) it signs in by itself, as before.
 import crypto from 'node:crypto';
 
-const ROW_ID = 'dat';
-
+// Rate lookups use row 'dat'; postings, made as the posting user (Daniel 2026-12-08: postings show
+// daniel.gomez@landstarmail.com), use row 'dat-post', so each user has its own single sign-in.
 export function createSharedDatToken({
+  rowId: ROW_ID = 'dat',
   getDb,
   signIn,
   now = () => Date.now(),
@@ -40,7 +41,9 @@ export function createSharedDatToken({
     for (;;) {
       const row = await readRow(db);
       if (good(row)) return row;
-      const { data: claimed, error } = await db.rpc('claim_dat_signin', { p_owner: owner, p_lease_seconds: leaseSeconds });
+      const { data: claimed, error } = ROW_ID === 'dat'
+        ? await db.rpc('claim_dat_signin', { p_owner: owner, p_lease_seconds: leaseSeconds })
+        : await db.rpc('claim_dat_signin_row', { p_id: ROW_ID, p_owner: owner, p_lease_seconds: leaseSeconds });
       if (error) throw error;
       if (claimed === true) {
         try {

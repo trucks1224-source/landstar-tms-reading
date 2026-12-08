@@ -151,3 +151,22 @@ test('posting a load again replaces its DAT posting; each account keeps its own'
   assert.equal((await service.remove('XS002')).ok, true);
   assert.deepEqual(service.list().map(record => record.postingId), ['XS003']);
 });
+
+test('postings sign in as the posting user; if DAT refuses that user, the rate user posts and it retries later (2026-12-08)', async () => {
+  const { postingToken, resetPostingUserRefusal } = await import('./_lib/datPosting.js');
+  resetPostingUserRefusal();
+  const config = { postingUserUsername: 'daniel.gomez@landstarmail.com' };
+  const logs = [];
+  const ok = await postingToken(config, { getPosting: async () => 'post-token', getRate: async () => 'rate-token', now: 1000 });
+  assert.deepEqual(ok, { token: 'post-token', posting: true });
+  const refused = async () => { throw Object.assign(new Error('DAT user authentication failed (403).'), { datSignIn: true }); };
+  const fallback = await postingToken(config, { getPosting: refused, getRate: async () => 'rate-token', now: 2000, log: line => logs.push(line) });
+  assert.deepEqual(fallback, { token: 'rate-token', posting: false });
+  assert.match(logs[0], /daniel\.gomez@landstarmail\.com/);
+  let tried = 0;
+  await postingToken(config, { getPosting: async () => { tried += 1; return 'post-token'; }, getRate: async () => 'rate-token', now: 2000 + 60 * 1000 });
+  assert.equal(tried, 0, 'not asked again right away');
+  const later = await postingToken(config, { getPosting: async () => 'post-token', getRate: async () => 'rate-token', now: 2000 + 31 * 60 * 1000 });
+  assert.equal(later.posting, true, 'tried again after 30 minutes');
+  await assert.rejects(postingToken(config, { getPosting: async () => { throw new Error('network down'); }, getRate: async () => 'rate-token', now: 9e9 }), /network down/);
+});

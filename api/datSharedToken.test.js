@@ -115,3 +115,19 @@ test('without the database each server signs in by itself, as before', async () 
   await Promise.all([copy.get(), copy.get(), copy.get()]);
   assert.equal(calls, 1);
 });
+
+test("the posting user's token has its own row and claim (2026-12-08)", async () => {
+  const { createSharedDatToken } = await import('./_lib/datSharedToken.js');
+  const calls = [];
+  const db = {
+    from: () => {
+      const q = { select: () => q, update: () => q, eq: (field, value) => { calls.push(['eq', field, value]); return q; }, maybeSingle: async () => ({ data: null, error: null }), then: resolve => resolve({ error: null }) };
+      return q;
+    },
+    rpc: async (name, args) => { calls.push(['rpc', name, args.p_id]); return { data: true, error: null }; }
+  };
+  const shared = createSharedDatToken({ rowId: 'dat-post', getDb: () => db, signIn: async () => ({ token: 't', expiresAt: Date.now() + 3600000 }), log: () => {} });
+  assert.equal(await shared.get(), 't');
+  assert.ok(calls.some(call => call[0] === 'rpc' && call[1] === 'claim_dat_signin_row' && call[2] === 'dat-post'));
+  assert.ok(calls.some(call => call[0] === 'eq' && call[1] === 'id' && call[2] === 'dat-post'));
+});

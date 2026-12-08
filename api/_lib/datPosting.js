@@ -16,7 +16,9 @@
 // Auth is the same two-step org/user token the rate lookup uses (api/dat-rate.js).
 import fs from 'node:fs';
 import path from 'node:path';
-import { getDatConfig, getDatUserToken, forgetDatUserToken, datPartnerHeaders } from '../dat-rate.js';
+import {
+  getDatConfig, getDatUserToken, forgetDatUserToken, getDatPostingUserToken, forgetDatPostingUserToken, datPartnerHeaders
+} from '../dat-rate.js';
 
 export const DAT_REPOST_MINUTES = 5;
 const defaultFreightBase = 'https://freight.api.staging.dat.com';
@@ -94,17 +96,37 @@ function errorMessage(result, status, fallback) {
   return result?.message || result?.error || `${fallback} (${status})`;
 }
 
+// The token postings are made with: the posting user's (DAT shows its email), or the rate user's
+// when DAT will not sign that user in (not in the DAT account, no seat). Retried every 30 minutes.
+const POSTING_USER_RETRY_MS = 30 * 60 * 1000;
+let postingUserRefusedAt = 0;
+export async function postingToken(config, {
+  getPosting = getDatPostingUserToken, getRate = getDatUserToken, now = Date.now(), log = console.warn
+} = {}) {
+  if (config.postingUserUsername && !(postingUserRefusedAt && now - postingUserRefusedAt < POSTING_USER_RETRY_MS)) {
+    try {
+      return { token: await getPosting(config), posting: true };
+    } catch (error) {
+      if (!error?.datSignIn && !/authentication failed/i.test(error?.message || '')) throw error;
+      postingUserRefusedAt = now;
+      log(`DAT would not sign in ${config.postingUserUsername} for postings (${error.message}); posting as the rate user for now.`);
+    }
+  }
+  return { token: await getRate(config), posting: false };
+}
+export function resetPostingUserRefusal() { postingUserRefusedAt = 0; }
+
 // Calls the DAT Freight API with a cached user token.
 export function createDatRequest(config, fetchImpl = fetch) {
   return async (method, apiPath, body) => {
-    const userToken = await getDatUserToken(config);
+    const { token: userToken, posting } = await postingToken(config);
     const response = await fetchImpl(`${config.freightBase}${apiPath}`, {
       method,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userToken}`, ...datPartnerHeaders() },
       body: body === undefined ? undefined : JSON.stringify(body)
     });
     // A token DAT refuses is dropped; the next call signs in once (one sign-in shared by all calls).
-    if (response.status === 401) await forgetDatUserToken(userToken);
+    if (response.status === 401) await (posting ? forgetDatPostingUserToken(userToken) : forgetDatUserToken(userToken));
     const raw = await response.text().catch(() => '');
     let result = {};
     try { result = raw ? JSON.parse(raw) : {}; } catch { result = { message: raw.slice(0, 200) }; }

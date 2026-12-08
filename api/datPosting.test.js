@@ -170,3 +170,28 @@ test('postings sign in as the posting user; if DAT refuses that user, the rate u
   assert.equal(later.posting, true, 'tried again after 30 minutes');
   await assert.rejects(postingToken(config, { getPosting: async () => { throw new Error('network down'); }, getRate: async () => 'rate-token', now: 9e9 }), /network down/);
 });
+
+test('DAT gets the pickup date as Pacific reads it, the hours as text, and the real end still takes it down (DAT support 2026-12-08)', async () => {
+  const { buildDatLoadBody } = await import('./_lib/datPosting.js');
+  const { buildDatPosting, datHoursText } = await import('../src/app/datPosting.js');
+  // Midnight-to-noon pickup in New York on 12/9: Pacific would read 05:00 UTC as 12/8.
+  const { posting } = buildDatPosting('R X O 2429200 - VAN', {
+    eCode: 'V', id: 'T1', origCity: 'ALBANY', origSt: 'NY', destCity: 'DENVER', destSt: 'CO', weight: '40000', rateInput: '1000',
+    pickupTime: '12/09/2026 0000 - 12/09/2026 1200', deliveryTime: '12/11/2026 0800 - 12/11/2026 0800'
+  });
+  assert.equal(posting.pickupHours, 'Dec 9 @ 12am-12pm ET');
+  assert.equal(posting.dropOffHours, 'Dec 11 @ 8am MT');
+  const { body, takeDownAfter } = buildDatLoadBody(posting);
+  assert.equal(body.exposure.earliestAvailabilityWhen, '2026-12-09T20:00:00.000Z', '12/9 in Pacific time');
+  assert.equal(body.exposure.latestAvailabilityWhen, '2026-12-09T20:00:00.000Z');
+  assert.equal(body.freight.pickupHours, 'Dec 9 @ 12am-12pm ET');
+  assert.equal(body.freight.dropOffHours, 'Dec 11 @ 8am MT');
+  assert.equal(takeDownAfter, '2026-12-09T17:00:00.000Z', 'comes down at noon Eastern, the real end');
+  // Noon pickups and the other shapes.
+  const serial = (y, m, d, h, min = 0) => (Date.UTC(y, m - 1, d, h, min) - Date.UTC(1899, 11, 30)) / 86400000;
+  assert.equal(datHoursText(serial(2026, 12, 9, 12), serial(2026, 12, 9, 12), 'America/Denver'), 'Dec 9 @ 12pm MT');
+  assert.equal(datHoursText(serial(2026, 12, 12, 8), serial(2026, 12, 12, 12), 'America/Denver'), 'Dec 12 @ 8am-12pm MT');
+  assert.equal(datHoursText(serial(2026, 12, 9, 0), serial(2026, 12, 9, 23, 59), 'America/Chicago'), 'Dec 9 @ any time');
+  assert.equal(datHoursText(serial(2026, 12, 9, 8), serial(2026, 12, 10, 16), 'America/Chicago'), 'Dec 9 8am - Dec 10 4pm CT');
+  assert.equal(datHoursText(serial(2026, 12, 9, 13, 30), serial(2026, 12, 9, 13, 30), 'America/New_York'), 'Dec 9 @ 1:30pm ET');
+});

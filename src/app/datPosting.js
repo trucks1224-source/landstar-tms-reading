@@ -42,6 +42,44 @@ function excelSerialToZonedIso(serial, timeZone) {
 
 // TMS equipment -> DAT equipment type and trailer length. Straight trucks and other
 // equipment DAT has no plain type for are not posted.
+// DAT shows only the pickup DATE, read in Pacific time, and pastes freight.pickupHours /
+// dropOffHours (70 characters) on the load as they are (DAT support, 2026-12-08). So the TMS sends
+// each date at 20:00 UTC (noon or 1 PM Pacific: the same calendar day) and the times as text.
+const ZONE_LABELS = {
+  'America/New_York': 'ET', 'America/Chicago': 'CT', 'America/Winnipeg': 'CT', 'America/Denver': 'MT', 'America/Boise': 'MT',
+  'America/Edmonton': 'MT', 'America/Phoenix': 'MT', 'America/Los_Angeles': 'PT', 'America/Vancouver': 'PT'
+};
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Excel serial (wall time, no zone) -> { date: 'YYYY-MM-DD', month, day, minutes }.
+function serialParts(serial) {
+  const wall = new Date(Math.round(serial * 1440) * 60000 + Date.UTC(1899, 11, 30));
+  return {
+    date: wall.toISOString().slice(0, 10), month: wall.getUTCMonth(), day: wall.getUTCDate(),
+    minutes: wall.getUTCHours() * 60 + wall.getUTCMinutes()
+  };
+}
+const clock = minutes => {
+  const hour = Math.floor(minutes / 60);
+  const minute = minutes % 60;
+  return `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, '0')}` : ''}${hour < 12 ? 'am' : 'pm'}`;
+};
+
+// "Dec 9 @ 12pm MT", "Dec 12 @ 8am-12pm MT", "Dec 9 @ any time", "Dec 9 8am - Dec 10 4pm CT".
+function datHoursText(fromSerial, thruSerial, timeZone) {
+  const from = serialParts(fromSerial);
+  const thru = serialParts(Math.max(thruSerial, fromSerial));
+  const zone = ZONE_LABELS[timeZone] ? ` ${ZONE_LABELS[timeZone]}` : '';
+  const day = parts => `${MONTHS[parts.month]} ${parts.day}`;
+  let text;
+  if (from.date !== thru.date) text = `${day(from)} ${clock(from.minutes)} - ${day(thru)} ${clock(thru.minutes)}${zone}`;
+  else if (from.minutes === 0 && thru.minutes >= 23 * 60 + 59) text = `${day(from)} @ any time`;
+  else if (from.minutes === thru.minutes) text = `${day(from)} @ ${clock(from.minutes)}${zone}`;
+  else text = `${day(from)} @ ${clock(from.minutes)}-${clock(thru.minutes)}${zone}`;
+  return text.slice(0, 70);
+}
+const datDate = serial => `${serialParts(serial).date}T20:00:00.000Z`;
+
 function getDatEquipment(eCode) {
   const raw = String(eCode || '').trim().toUpperCase().replace(/\s/g, '');
   if (raw === 'VR' || raw === 'V,R') return { equipmentType: 'VR', lengthFeet: 53 };
@@ -77,12 +115,25 @@ function buildDatPosting(customer, ord) {
     weightPounds: parseWeightPounds(ord.weight) || 0,
     earliestAvailabilityWhen: excelSerialToZonedIso(from, timeZone),
     latestAvailabilityWhen: excelSerialToZonedIso(Math.max(thru, from), timeZone),
+    // What DAT shows: the pickup dates (as Pacific reads them) and the hours as text.
+    datEarliestWhen: datDate(from),
+    datLatestWhen: datDate(Math.max(thru, from)),
+    pickupHours: datHoursText(from, thru, timeZone),
+    ...(() => {
+      const dlParts = splitScheduleRange(ord.deliveryTime);
+      const dlFrom = toExcelDateTime(dlParts[0]);
+      const dlThru = toExcelDateTime(dlParts[1] || dlParts[0], dlParts[0]);
+      if (dlFrom === null || dlThru === null) return {};
+      const dlZone = datStateTimezones[String(ord.destSt || '').trim().toUpperCase()] || 'America/New_York';
+      return { dropOffHours: datHoursText(dlFrom, dlThru, dlZone) };
+    })(),
     rateUsd: isAmeriCustomer(customer) || !(rate > 0) ? 0 : Math.round(rate),
     comments: comments.length ? [comments.join(' - ')] : []
   } };
 }
 
 export {
+  datHoursText,
   datStateTimezones,
   excelSerialToZonedIso,
   getDatEquipment,

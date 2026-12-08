@@ -30,6 +30,9 @@ export function getDatPostingConfig(env = process.env) {
 
 const text = (value, max) => String(value ?? '').trim().slice(0, max);
 
+// A "YYYY-MM-DDT20:00:00.000Z" date from the TMS, or ''.
+const datDay = value => (/^\d{4}-\d{2}-\d{2}T20:00:00\.000Z$/.test(String(value || '')) ? String(value) : '');
+
 function toDatPlace(place) {
   const city = text(place?.city, 60);
   const stateProv = text(place?.state, 2).toUpperCase();
@@ -59,14 +62,21 @@ export function buildDatLoadBody(posting) {
   const loadBoard = { includesExtendedNetwork: false };
   if (rateUsd > 0) loadBoard.transactionDetails = { loadOfferRateUsd: rateUsd, transactionType: 'NONBOOKABLE_OFFER_RATE' };
   const freight = { equipmentType, fullPartial: 'FULL' };
+  // Pasted on the load as is (70 characters; DAT support 2026-12-08), e.g. "Dec 9 @ 12pm MT".
+  const pickupHours = text(posting?.pickupHours, 70);
+  const dropOffHours = text(posting?.dropOffHours, 70);
+  if (pickupHours) freight.pickupHours = pickupHours;
+  if (dropOffHours) freight.dropOffHours = dropOffHours;
   if (lengthFeet > 0) freight.lengthFeet = lengthFeet;
   if (weightPounds > 0) freight.weightPounds = weightPounds;
   if (comments.length) freight.comments = comments.map(comment => ({ comment }));
   const body = {
     exposure: {
       audience: { loadBoard },
-      earliestAvailabilityWhen: new Date(earliest).toISOString(),
-      latestAvailabilityWhen: new Date(latest).toISOString(),
+      // DAT shows only the date, as Pacific time reads it: the TMS sends each date at 20:00 UTC
+      // (datEarliestWhen / datLatestWhen), so a midnight pickup in the East is not shown a day early.
+      earliestAvailabilityWhen: datDay(posting?.datEarliestWhen) || new Date(earliest).toISOString(),
+      latestAvailabilityWhen: datDay(posting?.datLatestWhen) || new Date(latest).toISOString(),
       // Email only, not the phone (Daniel 2026-12-08: "I only want them to use the email").
       // 'EMAIL' is one of DAT's contact methods (with PRIMARY_PHONE / ALTERNATE_PHONE) in its Postman examples.
       preferredContactMethod: 'EMAIL'
@@ -78,7 +88,7 @@ export function buildDatLoadBody(posting) {
   // load # in its own posting record.
   const referenceId = String(posting?.referenceId ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
   if (referenceId) body.referenceId = referenceId;
-  return { body };
+  return { body, takeDownAfter: new Date(latest).toISOString() };
 }
 
 // DAT answers a create with the new posting; the id field name is not in the Postman
@@ -168,7 +178,7 @@ export function createDatPostingService({ request, storePath, now = () => Date.n
   }
 
   async function post(posting) {
-    const { body, error } = buildDatLoadBody(posting);
+    const { body, error, takeDownAfter } = buildDatLoadBody(posting);
     const referenceId = text(posting?.referenceId, 30);
     if (error) return { referenceId, ok: false, error: `missing or invalid ${error}` };
     // Posting a load again replaces its earlier DAT posting (same customer + load #).
@@ -184,7 +194,8 @@ export function createDatPostingService({ request, storePath, now = () => Date.n
     const store = load();
     store[postingId] = {
       postingId, referenceId, customer,
-      latestAvailabilityWhen: body.exposure.latestAvailabilityWhen,
+      // The real end of the pickup window (not DAT's date): when the posting comes down.
+      latestAvailabilityWhen: takeDownAfter || body.exposure.latestAvailabilityWhen,
       firstPostedAt: at, postedAt: at, body
     };
     save(store);

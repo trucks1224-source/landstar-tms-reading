@@ -2229,7 +2229,30 @@ function readParamountApprovedCount() {
   try { return Number(localStorage.getItem(paramountApprovedKey)) || 0; } catch { return 0; }
 }
 
+// The website (a teammate's TMS, teammate tracking step 4, Daniel 2026-12-08): only the load's
+// tracking thread and reply, from the signed-in teammate's own Gmail; every other email action is
+// for the TMS computer only.
+const onTmsComputer = () => typeof window === 'undefined' || ['127.0.0.1', 'localhost'].includes(window.location?.hostname);
+const WEBSITE_TRACKING_ACTIONS = { thread: 'trackingThread', send: 'trackingSend' };
+async function callOwnGmailTracking(body) {
+  const action = WEBSITE_TRACKING_ACTIONS[body.action];
+  if (!action) throw new Error('This email is sent only from the TMS computer.');
+  const request = {
+    action, orderNumber: body.orderNumber, ...(body.broker === 'rxo' ? { broker: 'rxo' } : {}),
+    ...(body.since ? { since: body.since } : {}), ...(action === 'trackingSend' ? { text: body.text, emailKey: body.emailKey } : {})
+  };
+  const response = await fetch('/api/prospect-email', { method: 'POST', headers: await signedInJsonHeaders(), body: JSON.stringify(request) });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(result.error || `Email request failed (HTTP ${response.status}).`);
+    if (result.emailRecord) error.emailRecord = result.emailRecord;
+    throw error;
+  }
+  return result;
+}
+
 async function callParamountEmail(body) {
+  if (!onTmsComputer()) return callOwnGmailTracking(body);
   const response = await fetch(PARAMOUNT_EMAIL_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -2246,7 +2269,13 @@ const spacedEmailSend = createSendSpacer();
 
 // Tells the email record that Daniel chose "Don't send", so no sender sends it later.
 function recordSkippedEmail(draft) {
-  if (!canStartBotHere()) return;
+  if (!canStartBotHere()) {
+    // A teammate's "Don't send": their own email record on the server.
+    void signedInJsonHeaders().then(headers => fetch('/api/prospect-email', {
+      method: 'POST', headers, body: JSON.stringify({ action: 'trackingSkip', emailKey: draft.id })
+    })).catch(() => { /* the load itself still records the skip */ });
+    return;
+  }
   void fetch('/api/email-record', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'skip', key: draft.id, meta: emailRecordMeta(draft) })
@@ -6284,6 +6313,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     let cancelled = false;
     let emailWorker;
     let teammateWatchTimer = null;
+    let teammateEmailTimer = null;
     let maintenanceError = '';
     let maintenanceFailures = 0;
     const syncPostingMaintenance = async () => {
@@ -7086,6 +7116,9 @@ export default function App({ sharing = null, userId = null } = {}) {
         };
         const teammateWatch = { sent: '', at: 0 };
         teammateWatchTimer = setInterval(() => { void pushTeammateWatchList(); }, 5 * 60 * 1000);
+        // Tracking emails (step 4): the same drafts and rules as Daniel's (first ones wait for Send,
+        // pickup ETA only typed), sent from the teammate's own Gmail. Paramount and RXO loads only.
+        teammateEmailTimer = setInterval(() => { if (!cancelled) void checkTrackingEmails(); }, 2 * 60 * 1000);
         setTimeout(() => { if (!cancelled) void pushTeammateWatchList(); }, 20000);
       }
     }
@@ -7110,6 +7143,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       clearInterval(maintenanceTimer);
       clearInterval(confirmationsTimer);
       clearInterval(teammateWatchTimer);
+      clearInterval(teammateEmailTimer);
       window.removeEventListener('landstar-refresh-issue', onRefreshIssue);
       window.removeEventListener('landstar-tracking-result', onTrackingResult);
     };

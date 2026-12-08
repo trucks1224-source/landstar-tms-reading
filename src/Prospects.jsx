@@ -400,11 +400,18 @@ export default function Prospects() {
     // Automatic sends claim the prospect first: if another open TMS tab (or computer) already
     // touched it since this list was read, it is skipped, so nobody is emailed twice.
     if (auto && prospect.updated_at) {
-      const { data: claimed } = await supabase.from('prospects')
+      const { data: claimed, error: claimError } = await supabase.from('prospects')
         .update({ updated_at: new Date().toISOString() })
         .eq('id', prospect.id).eq('status', prospect.status).eq('updated_at', prospect.updated_at)
         .select('id');
-      if (!claimed?.length) return;
+      if (claimError) {
+        setStatus(`Could not send to ${prospect.email}: ${claimError.message}`);
+        return;
+      }
+      if (!claimed?.length) {
+        setStatus(`${prospect.email} was skipped: another TMS window already changed it. Press ↻ or reopen Prospects.`);
+        return;
+      }
     }
     setBusyId(prospect.id);
     try {
@@ -604,7 +611,17 @@ export default function Prospects() {
               </div>
             )}
             {gmail.connected && !settings.yourName.trim() && (
-              <p className="text-[11px] text-amber-300 mb-2">Add your name in ⚙ Settings (it signs your emails). Automatic emails wait until it is filled in.</p>
+              <div className="border border-amber-500 rounded p-2 mb-2 bg-amber-950/40">
+                <label className="text-sm font-bold text-amber-200 block mb-1" htmlFor="prospect-your-name">
+                  Type your name first: it signs your emails. Nothing is sent until it is filled in.
+                </label>
+                <input
+                  id="prospect-your-name" type="text" value={settings.yourName} placeholder="Your name"
+                  onChange={event => saveSettings({ ...settings, yourName: event.target.value })}
+                  className="w-full bg-[#0b132b] border border-amber-400 rounded px-3 text-base text-white"
+                  style={{ minHeight: 38 }}
+                />
+              </div>
             )}
             {status && <p className="text-xs text-gray-300 mb-2">{status}</p>}
 

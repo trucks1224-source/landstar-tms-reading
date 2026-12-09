@@ -65,3 +65,10 @@ export function buildOfferMessage(load, { rate, eta = '', empty = '' } = {}) {
   const pickup = clean(eta) ? ` Can pick up ${clean(eta)}.` : '';
   return `Offer on load #${clean(load?.id).replace(/-ALT[A-Z]+$/i, '')}${lane}: ${money(rate)}.${emptyText}${pickup}`;
 }
+
+// The chat bot marks a message "check" with "Sending..." while it types it, then "sent" once it
+// shows in the chat (bot/chat-bot.js). While it is still sending, the offer keeps waiting (Daniel
+// 2026-12-09: offers showed "check the chat" or "waiting" although they had gone out).
+export function offerSendState(item) {
+  return item?.state === 'check' && String(item?.detail || '') === 'Sending...' ? 'queued' : item?.state;
+}

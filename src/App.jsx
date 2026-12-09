@@ -237,7 +237,7 @@ import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPai
 import { applyAssistantAction, planLoadCopies, nextCopyId } from './lib/assistantActions.js';
 import CallsPanel, { dismissCallsFromPhone } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
-import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails } from './lib/offers.js';
+import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails, offerSendState } from './lib/offers.js';
 import { applyCounters } from './lib/rxoCounters.js';
 import { pruneExportedRegistry } from './lib/exportHistory.js';
 import { mergeStaleOrders, mergeStaleBrokers } from './lib/staleMerge.js';
@@ -8968,7 +8968,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     const readStates = async () => {
       if (local) {
         const { items = [] } = await fetch('/api/chat-outbox').then(response => response.json());
-        return items.map(item => [item.key, item.state]);
+        return items.map(item => [item.key, offerSendState(item)]);
       }
       const { data } = await supabase.from('team_data').select('value').eq('key', 'chatOutboxState').maybeSingle();
       let states = {};

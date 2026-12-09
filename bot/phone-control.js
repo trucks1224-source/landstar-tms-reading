@@ -49,7 +49,7 @@ async function checkPhoneControl({ supabaseUrl, serviceKey, readBotControl, writ
       }
     }
     const keys = new Set(phoneMessages.map(message => message.key));
-    outboxState = Object.fromEntries(outbox.listOutbox(now).filter(item => keys.has(item.key)).map(item => [item.key, item.state]));
+    outboxState = Object.fromEntries(outbox.listOutbox(now).filter(item => keys.has(item.key)).map(item => [item.key, item.state === 'check' && item.detail === 'Sending...' ? 'queued' : item.state]));
   }
   const applied = readJson(APPLIED_FILE, {});
   const decision = decide(remote, applied.at);

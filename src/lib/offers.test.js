@@ -52,3 +52,10 @@ test('the offer carries the previous empty location and pickup ETA when the load
     'Offer on load #24785031 ONTARIO, CA → PHOENIX, AZ: $1,900. Driver empty in Fontana, CA. Can pick up 11/30 18:30.');
   assert.deepEqual(offerDetails({ id: '1' }), { eta: '', empty: '' }, 'nothing added when the boxes are empty');
 });
+
+test('an offer the chat bot is still typing keeps waiting; a confirmed one is sent (12/09)', async () => {
+  const { offerSendState } = await import('./offers.js');
+  assert.equal(offerSendState({ state: 'check', detail: 'Sending...' }), 'queued');
+  assert.equal(offerSendState({ state: 'sent', detail: '' }), 'sent');
+  assert.equal(offerSendState({ state: 'check', detail: 'Sent, but it did not show in the chat; check the chat before sending again.' }), 'check');
+});

@@ -432,6 +432,18 @@ function readyFiles(failures) {
   });
 }
 
+// When this computer's bot code last changed (its newest bot file), shown at start instead of a fixed
+// version (Daniel 2026-12-09: a new agent's bot said "version 2026-11-30" right after updating).
+function botCodeUpdatedAt() {
+  try {
+    const newest = fs.readdirSync(__dirname).filter(name => /\.js$/.test(name))
+      .reduce((latest, name) => Math.max(latest, fs.statSync(path.join(__dirname, name)).mtimeMs), 0);
+    return newest ? new Date(newest).toLocaleString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 async function runOnce() {
   const done = alreadyUploaded();
   const toUpload = findPendingFiles().filter(f => !done.has(fileHash(f)));
@@ -492,7 +504,7 @@ async function runOnce() {
 async function runWatch() {
   // Which bot this is (Daniel 2026-11-30: an old copy kept skipping agent ATZ's own loads after he
   // installed the new one). The version changes with every update; the codes are this bot's own.
-  console.log(`Landstar bot: ON (watch mode) - version 2026-11-30 - posting code ${OWN_POSTING_CODES.join(', ')} (never skips its own loads)`);
+  console.log(`Landstar bot: ON (watch mode) - code updated ${botCodeUpdatedAt()} - posting code ${OWN_POSTING_CODES.join(', ')} (never skips its own loads)`);
   console.log(`Watching for new exports in:\n  ${sourceFolder}`);
   console.log(dedicatedRates
     ? 'Posting only: waiting for the dedicated rate worker to prepare each export.'

@@ -170,6 +170,11 @@ async function check() {
   void require('./alerts').checkAlerts({ log }).catch(() => {});
   const [tmsUp, posting] = await Promise.all([answers(TMS_URL), postingBotState()]);
   maybeRestart('tms', tmsUp, launchTms, 'The TMS server');
+  // Google Chat bot: only once it is turned on in bot/chat-bot-config.json. It keeps running even while
+  // the bots are paused (Daniel 2026-12-09): the big list still comes in and SNB gets its part.
+  if (readChatConfig().enabled) {
+    maybeRestart('chatbot', readChatStatus().state !== 'off', () => launch('Start Chat Bot.bat', 'Landstar Google Chat Bot'), 'The Google Chat bot');
+  }
   if (!readBotControl()) return;
   const postingEnabled = JSON.parse(fs.readFileSync(path.join(BOT_DIR, 'automation-policy.json'), 'utf8')).automaticPostingEnabled !== false;
   if (posting.heldBy) {
@@ -188,10 +193,6 @@ async function check() {
   maybeRestart('rates', rates.state !== 'off', () => launch('Start Rate Worker.bat', 'Landstar Rate Worker'), 'The rate worker');
   maybeRestart('refresh', readRefreshStatus().state !== 'off', () => launch('Start Refresh Bot.bat', 'Landstar Refresh Bot'), 'The refresh bot');
   maybeRestart('emailbot', readEmailBotStatus().state !== 'off', () => launch('Start Email Bot.bat', 'Landstar Email Bot'), 'The email bot');
-  // Google Chat bot: only once it is turned on in bot/chat-bot-config.json (off until the new laptop).
-  if (readChatConfig().enabled) {
-    maybeRestart('chatbot', readChatStatus().state !== 'off', () => launch('Start Chat Bot.bat', 'Landstar Google Chat Bot'), 'The Google Chat bot');
-  }
   await restartStuckBots(posting.status, rates);
   // GitHub has newer code: install it by itself when nothing here would be lost (bot/self-update.js).
   void require('./self-update').checkForUpdate({ log, busy: posting.status?.state === 'uploading' || isBusy(posting.status) }).catch(() => {});

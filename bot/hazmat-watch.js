@@ -85,8 +85,8 @@ function findCompetitors(mine, boardLoads, trailerGroup, ownCodes = OWN_POSTING_
 }
 
 // The raise for one posting, or null when it already pays the most on its lane.
-// The first time we beat an agent on a load the raise has no limit; when that same agent
-// bumps us back (`beatenBefore` says so), it stops at +$1,500 and is marked capped.
+// The first raise on a load has no limit; once it was raised before (`beatenBefore`), any later
+// bump, by any agency code, stops at +$1,500 and is marked capped (agencies use several codes).
 function planRaise(mine, competitors, outbidBy = OUTBID_BY, beatenBefore = () => false) {
   const top = competitors.reduce((best, b) => (!best || Number(b.TotalRevenue) > Number(best.TotalRevenue) ? b : best), null);
   if (!top || Number(top.TotalRevenue) < Number(mine.TotalRevenue)) return null;
@@ -232,10 +232,10 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
     if (!searches.has(key)) searches.set(key, await searchBoard(board, posting.OriginState, posting.DestinationState, date));
     const history = readHistory();
     const raise = planRaise(posting, findCompetitors(posting, searches.get(key), trailerGroup), OUTBID_BY,
-      (loadId, agency) => hasBeaten(history, loadId, agency));
+      loadId => hasBeaten(history, loadId));
     const lane = `${posting.OriginCityStateForDisplay} -> ${posting.DestinationCityStateForDisplay} ${posting.PickupFromDateForDisplay}`;
     if (!raise) continue;
-    log(`  #${raise.loadId} ${lane}${isHazmatPosting(posting) ? ' [HAZMAT]' : ''}: $${raise.from} -> $${raise.to} (${raise.top.Agency} pays $${raise.top.TotalRevenue}${raise.capped ? `; ${raise.top.Agency} bumped back, CAPPED at +$1,500, would have been $${raise.wanted}` : ''})`);
+    log(`  #${raise.loadId} ${lane}${isHazmatPosting(posting) ? ' [HAZMAT]' : ''}: $${raise.from} -> $${raise.to} (${raise.top.Agency} pays $${raise.top.TotalRevenue}${raise.capped ? `; bumped again after our first raise, CAPPED at +$1,500, would have been $${raise.wanted}` : ''})`);
     if (apply) {
       // One load that will not save must not stop the rest of the pass (hazmat first).
       try {

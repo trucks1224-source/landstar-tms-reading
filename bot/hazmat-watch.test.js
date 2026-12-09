@@ -223,21 +223,22 @@ test('every hazmat load is rate-checked, any customer, except fixed-rate AMERI a
   assert.equal(fixedRateExport('Landstar_Bulk_Nolan_965974___HAZ.xlsx'), false);
 });
 
-test('first time an agent is beaten there is no limit; when they bump back, +$1,500 max and capped', () => {
+test('the first raise on a load has no limit; any later bump (any agency code) is +$1,500 max and capped', () => {
   const { rateRaiseReport } = require('./hazmat-watch');
   const mine = posting(1);
   const rival = [posting(2, { Agency: 'XYZ', TotalRevenue: 5000 })];
   const first = planRaise(mine, rival);
   assert.equal(first.to, 5025, 'first time: their rate + $25, however high');
   assert.equal(first.capped, undefined);
-  const beaten = (loadId, agency) => loadId === 1 && agency === 'XYZ';
+  const beaten = loadId => loadId === 1;
   const back = planRaise(mine, rival, 25, beaten);
   assert.equal(back.to, 3025 + 1500);
   assert.equal(back.capped, true);
   assert.equal(back.wanted, 5025);
   assert.equal(rateRaiseReport(mine, back).capped, true);
   assert.equal(planRaise(mine, [posting(2, { Agency: 'XYZ', TotalRevenue: 4500 })], 25, beaten).to, 4525, 'exactly +$1,500 is allowed');
-  assert.equal(planRaise(mine, [posting(2, { Agency: 'OTHER', TotalRevenue: 5000 })], 25, beaten).to, 5025, 'a different agent is a first time');
+  assert.equal(planRaise(mine, [posting(2, { Agency: 'OTHER', TotalRevenue: 5000 })], 25, beaten).to, 4525, 'another code on the same load is held too');
+  assert.equal(planRaise(posting(5), rival, 25, beaten).to, 5025, 'a different load is a first time');
 });
 
 test('raise history remembers the agents beaten on each load', () => {
@@ -247,12 +248,13 @@ test('raise history remembers the agents beaten on each load', () => {
   const { capRaise, readHistory, hasBeaten, recordBeaten, MAX_RAISE } = require('./raise-history');
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'raise-')), 'raise-history.json');
   assert.equal(MAX_RAISE, 1500);
-  assert.equal(hasBeaten(readHistory(file), 7, 'xyz'), false);
+  assert.equal(hasBeaten(readHistory(file), 7), false);
   recordBeaten(7, 'xyz ', { file, now: 1000 });
-  assert.equal(hasBeaten(readHistory(file), 7, 'XYZ'), true);
-  assert.equal(hasBeaten(readHistory(file), 8, 'XYZ'), false);
+  assert.equal(hasBeaten(readHistory(file), 7), true, 'any code counts once the load was raised');
+  assert.equal(hasBeaten(readHistory(file), 8), false);
+  assert.equal(hasBeaten(readHistory(file), 70), false, 'load 70 is not load 7');
   recordBeaten(9, 'ABC', { file, now: 1000 + 22 * 86400000 });
-  assert.equal(hasBeaten(readHistory(file), 7, 'XYZ'), false, 'old entries are dropped');
+  assert.equal(hasBeaten(readHistory(file), 7), false, 'old entries are dropped');
   assert.deepEqual(capRaise(2000, 3600), { to: 3500, capped: true, wanted: 3600 });
   assert.deepEqual(capRaise(0, 2010), { to: 2010, capped: false });
 });

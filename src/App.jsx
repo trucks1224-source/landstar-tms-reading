@@ -5438,7 +5438,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       // A comeback raise held at +$1,500 is the exception: he wants to know (2026-12-08).
       raises.filter(raise => raise.capped).forEach(raise => {
         const money = value => `$${Math.round(Number(value) || 0).toLocaleString('en-US')}`;
-        pushNotice(`⚠ ${raise.competitor || 'An agent'} bumped you back on ${raise.lane || 'a load'} to ${money(raise.competitorRate)}. The bot raised you only ${money(raise.from)} → ${money(raise.to)} (+$1,500 max) instead of ${money(raise.wanted)}. Decide the rate yourself.`, 'warn');
+        pushNotice(`⚠ Bumped again after your first raise: ${raise.competitor || 'an agent'} is at ${money(raise.competitorRate)} on ${raise.lane || 'a load'}. The bot raised you only ${money(raise.from)} → ${money(raise.to)} (+$1,500 max) instead of ${money(raise.wanted)}. Decide the rate yourself.`, 'warn');
       });
     };
     window.addEventListener('landstar-rate-raises', onRateRaises);

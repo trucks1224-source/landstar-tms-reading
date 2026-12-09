@@ -109,7 +109,8 @@ export function authoredText(body) {
 }
 
 export function findMcNumber(text) {
-  return String(text || '').match(/\b(?:MC|M\.C\.)\s*(?:#|number|num|no\.?)?\s*[:#-]?\s*(\d{4,8})\b/i)?.[1] || '';
+  // Brackets, braces and stars around the number are skipped ("MC {{ 836389 }}", "MC *{{* 836389 *}}*").
+  return String(text || '').match(/\b(?:MC|M\.C\.)\s*(?:#|number|num|no\.?)?[\s:#*{}()[\]-]*(\d{4,8})\b/i)?.[1] || '';
 }
 
 // The rate a carrier asks for in their reply: "$2,100", "2100 all in", "can do it for 1900",

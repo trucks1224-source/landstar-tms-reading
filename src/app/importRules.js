@@ -169,6 +169,10 @@ function preservesImportedLoadStatus(name) {
 
 function normalizeLoadId(value) {
   const text = String(value || '').trim().replace(/-ALT[A-Z]+$/i, '');
+  // AMERI's made-up numbers (pickup day + 3 letters of the destination + a count, "1210LOV1") keep
+  // their letters: digits only made 1210LOV1 and 1210OTT1 both "12101", so an imported Ranchester ->
+  // Lovell load was merged into Colony -> Ottawa and took its Landstar posting (Daniel 2026-12-09).
+  if (/^\d{4}[A-Z]{3}\d{1,3}$/i.test(text)) return text.toUpperCase();
   const digits = text.replace(/\D/g, '');
   return digits || text.toUpperCase();
 }

@@ -90,3 +90,22 @@ test('Para: a covered load leaves the account at the next list once it is off La
   assert.deepEqual(keep({ customer: 'Para 1522166 - N HAZ' }), ['1', '4']);
   assert.deepEqual(keep({ customer: 'R X O 2429200 - REEFER' }), ['1', '2', '3', '4'], 'other customers keep covered loads 30 days');
 });
+
+test('AMERI numbers keep their letters: 1210LOV1 is not 1210OTT1 (12/09 Ranchester took Ottawa\'s posting)', async () => {
+  const { normalizeLoadId } = await import('./importRules.js');
+  assert.notEqual(normalizeLoadId('1210LOV1'), normalizeLoadId('1210OTT1'));
+  assert.equal(normalizeLoadId('1210lov1'), normalizeLoadId('1210LOV1'));
+  assert.equal(normalizeLoadId('#24822555'), '24822555', 'other customers still compare by digits');
+  const ottawa = { id: '1210OTT1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'OTTAWA', destSt: 'KS', eCode: 'VR',
+    pickupTime: futurePickup(1).replace(' 0900', ' 0600 - 2300'), rateInput: '2400', rateSource: 'user-entered',
+    landstarPosting: { originZip: '82710', destZip: '66067' }, landstarLoadId: '193574784', inquiryToken: 'ottawa-token' };
+  const ranchester = { id: '1210LOV1', status: 'OPEN', origCity: 'RANCHESTER', origSt: 'WY', destCity: 'LOVELL', destSt: 'WY', eCode: 'VR',
+    pickupTime: ottawa.pickupTime, rateInput: '' };
+  const result = replaceImportedCustomerLoads('AMERI 18347- ATZ', [ranchester], [ottawa], { additive: true }).loads;
+  const byId = Object.fromEntries(result.map(load => [load.id, load]));
+  assert.equal(byId['1210OTT1'].destCity, 'OTTAWA', 'Ottawa stays Ottawa');
+  assert.equal(byId['1210OTT1'].landstarLoadId, '193574784');
+  assert.equal(byId['1210LOV1'].destCity, 'LOVELL');
+  assert.equal(byId['1210LOV1'].landstarLoadId, undefined, 'Ranchester gets no Landstar link of Ottawa');
+  assert.equal(byId['1210LOV1'].inquiryToken, undefined);
+});

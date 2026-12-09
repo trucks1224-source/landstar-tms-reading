@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVAN_SETTLEMENT_EMAIL } from '../../src/lib/settlement.js';
 import { buildAlertHtml } from './alertEmailHtml.js';
 import { checkCarrierMc } from './fmcsa.js';
+import { pushTeamFuel } from './teamFuel.js';
 import { parseDatInquirySubject, isDatInquiry, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -1288,6 +1289,8 @@ export async function handleParamountEmail(request = {}) {
   if (action === 'driverThread' || action === 'driverSend') return handleDriverEmail(request);
   if (action === 'driverPaperwork' || action === 'sendPaperwork') return handlePaperwork(request);
   if (action === 'fuelRates') return findFuelEmail();
+  // Daniel's TMS computer only (this handler is not on the website): the week's fuel to every teammate.
+  if (action === 'teamFuel') return pushTeamFuel(request);
   if (action === 'bcoBills') return listBcoBills();
   if (action === 'settlements') return listSettlements(request);
   if (action === 'settlementSend') return sendSettlementToIvan(request);

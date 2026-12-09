@@ -2271,6 +2271,20 @@ async function callOwnGmailTracking(body) {
   return result;
 }
 
+// The week's fuel to every teammate (api/_lib/teamFuel.js through the TMS computer's server).
+const teamFuelSentKey = 'landstar_teamFuelSentFor';
+async function pushFuelToTeam(messageId, rates, date = '') {
+  try { if (localStorage.getItem(teamFuelSentKey) === messageId) return; } catch { /* send it */ }
+  try {
+    const result = await callParamountEmail({ action: 'teamFuel', rates });
+    if (result.failed?.length) throw new Error(`${result.failed.length} teammate(s) could not be updated; trying again at the next fuel check`);
+    try { localStorage.setItem(teamFuelSentKey, messageId); } catch { /* sent again next time: no change for anyone */ }
+    if (result.updated?.length) console.log(`Fuel ${date} sent to ${result.updated.length} teammate(s).`);
+  } catch (error) {
+    console.warn('Could not send the fuel to teammates:', error.message);
+  }
+}
+
 async function callParamountEmail(body) {
   if (!onTmsComputer()) return callOwnGmailTracking(body);
   const response = await fetch(PARAMOUNT_EMAIL_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -5653,6 +5667,9 @@ export default function App({ sharing = null, userId = null } = {}) {
   const applyFuelSurchargeEmail = found => {
     const parsed = parseFuelSurchargeEmail(found?.subject) || parseFuelSurchargeEmail(found?.text);
     if (!parsed || !found.messageId) return;
+    // The same week's fuel goes to every teammate's TMS (Daniel 2026-12-09), once per fuel email;
+    // a failure is tried again at the next hourly fuel check.
+    if (canStartBotHere()) void pushFuelToTeam(found.messageId, normalizeFuelSurchargeRates(parsed.rates), parsed.date);
     let seen = '';
     try { seen = localStorage.getItem(fuelEmailSeenKey) || ''; } catch { /* first time */ }
     if (seen === found.messageId) return;

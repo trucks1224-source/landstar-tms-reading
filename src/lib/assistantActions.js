@@ -1,3 +1,4 @@
+import { scheduledDelivery, DEFAULT_HOURS } from '../app/datSchedule.js';
 // 🎤 Talk to the TMS (Daniel 2026-11-28): the loads the assistant may see, and what it may do. The
 // assistant (api/assistant.js) only answers and suggests one action; the TMS does it, and anything
 // that changes a load waits for Daniel's tap (needsConfirm). Texts only open the phone's Messages
@@ -295,6 +296,17 @@ export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()
     });
     // "PU: Today" has no date to move (12/09 Memphis copies): write the copy's own day.
     if (!parseDay(fields.puDate)) fields.puDate = `PU: ${key}`;
+    // Delivery by the miles (Daniel 2026-12-09): under 700 next day, 700-1200 two days, 1200+ three;
+    // the weekend counts as transit, but a Saturday or Sunday delivery moves to Monday. The
+    // original delivery hours stay. Without miles the delivery moves with the pickup, as before.
+    const pickupDays = [...String(fields.pickupTime || '').matchAll(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g)].map(match => parseDay(match[0]));
+    const hoursText = String(load.deliveryTime || '').replace(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g, '').replace(/\s+/g, ' ').trim();
+    const hours = /^\d{4}( - \d{4})?$/.test(hoursText) ? hoursText : DEFAULT_HOURS;
+    const delivery = scheduledDelivery(pickupDays[pickupDays.length - 1] || date, load.miles, hours);
+    if (delivery) {
+      fields.deliveryTime = delivery.text;
+      fields.delDate = `DFL: ${delivery.day}`;
+    }
     copies.push({ date: key, fields });
   }
   return { copies, skipped };

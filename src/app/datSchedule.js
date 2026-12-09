@@ -1,6 +1,7 @@
 // Times a DAT screenshot leaves out (Daniel 2026-12-09): pickup with no hours is 0800 - 1600;
 // a missing delivery date comes from the miles - under 700 miles the next day, 700 to 1200 two
-// days, 1200 and over three days - counting business days only (weekends are closed), 0800 - 1600.
+// days, 1200 and over three days. Weekend days count as transit, but nothing delivers on a weekend:
+// a Saturday or Sunday delivery moves to Monday (Daniel 2026-12-09). Hours 0800 - 1600.
 // Tested in datSchedule.test.js.
 
 export const DEFAULT_HOURS = '0800 - 1600';
@@ -17,13 +18,11 @@ const DATE = /(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/;
 const pad = value => String(value).padStart(2, '0');
 const dayText = date => `${pad(date.getMonth() + 1)}/${pad(date.getDate())}/${date.getFullYear()}`;
 
-export function addBusinessDays(date, days) {
-  const next = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  let left = days;
-  while (left > 0) {
-    next.setDate(next.getDate() + 1);
-    if (next.getDay() !== 0 && next.getDay() !== 6) left -= 1;
-  }
+// Pickup day + transit days; a delivery that lands on Saturday or Sunday moves to Monday.
+export function deliveryDayFor(pickupDay, days) {
+  const next = new Date(pickupDay.getFullYear(), pickupDay.getMonth(), pickupDay.getDate() + days);
+  if (next.getDay() === 6) next.setDate(next.getDate() + 2);
+  if (next.getDay() === 0) next.setDate(next.getDate() + 1);
   return next;
 }
 
@@ -35,6 +34,14 @@ const parseDay = text => {
 };
 
 // The load with the default pickup hours and delivery date filled in where they are missing.
+// Delivery for a load picking up on pickupDay: { day, text } from its miles, or null (no miles).
+export function scheduledDelivery(pickupDay, miles, hours = DEFAULT_HOURS) {
+  const days = datTransitDays(miles);
+  if (!pickupDay || !days) return null;
+  const day = deliveryDayFor(pickupDay, days);
+  return { day: dayText(day), text: `${dayText(day)} ${hours}` };
+}
+
 export function applyDatScheduleDefaults(load) {
   if (!load) return load;
   const next = { ...load };
@@ -48,7 +55,7 @@ export function applyDatScheduleDefaults(load) {
     // The last pickup day counts (a two-day pickup window delivers after its second day).
     const allPickupDays = [...String(next.pickupTime).matchAll(new RegExp(DATE.source, 'g'))].map(match => parseDay(match[0]));
     const lastPickup = allPickupDays[allPickupDays.length - 1] || pickupDay;
-    const deliveryDay = addBusinessDays(lastPickup, days);
+    const deliveryDay = deliveryDayFor(lastPickup, days);
     const hours = deliveryText.match(/^\d{4}\s*-\s*\d{4}$/) ? deliveryText.replace(/\s*-\s*/, ' - ') : DEFAULT_HOURS;
     next.deliveryTime = `${dayText(deliveryDay)} ${hours}`;
     next.delDate = `DFL: ${dayText(deliveryDay)}`;

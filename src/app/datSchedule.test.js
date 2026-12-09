@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { datTransitDays, addBusinessDays, applyDatScheduleDefaults } from './datSchedule.js';
+import { datTransitDays, deliveryDayFor, applyDatScheduleDefaults } from './datSchedule.js';
 
 test('transit days by miles: under 700 one, 700-1200 two, 1200 and up three', () => {
   assert.equal(datTransitDays('996'), 2);
@@ -11,11 +11,13 @@ test('transit days by miles: under 700 one, 700-1200 two, 1200 and up three', ()
   assert.equal(datTransitDays(''), 0);
 });
 
-test('weekends are closed', () => {
+test('weekend days count as transit, but a weekend delivery moves to Monday (12/09)', () => {
   const friday = new Date(2026, 11, 11);
-  assert.equal(addBusinessDays(friday, 1).getDate(), 14, 'Friday + 1 = Monday');
-  assert.equal(addBusinessDays(friday, 3).getDate(), 16, 'Friday + 3 = Wednesday');
-  assert.equal(addBusinessDays(new Date(2026, 11, 9), 2).getDate(), 11, 'Wednesday + 2 = Friday');
+  assert.equal(deliveryDayFor(friday, 1).getDate(), 14, 'Friday + 1 = Saturday -> Monday');
+  assert.equal(deliveryDayFor(friday, 2).getDate(), 14, 'Friday + 2 = Sunday -> Monday');
+  assert.equal(deliveryDayFor(friday, 3).getDate(), 14, 'Friday + 3 = Monday');
+  assert.equal(deliveryDayFor(new Date(2026, 11, 10), 3).getDate(), 14, 'Thursday + 3 = Sunday -> Monday');
+  assert.equal(deliveryDayFor(new Date(2026, 11, 9), 2).getDate(), 11, 'Wednesday + 2 = Friday');
 });
 
 test('a DAT load gets 0800-1600 pickup and a delivery date from its miles (12/09 Thida -> Shippensburg, 996 mi)', () => {

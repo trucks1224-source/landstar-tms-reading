@@ -156,3 +156,17 @@ test('copy_load: a "PU: Today" label becomes the own pickup day of the copy', as
   assert.equal(copies[0].fields.puDate, 'PU: 12/14/2026');
   assert.equal(copies[0].fields.pickupTime, '12/14/2026 0800 - 12/15/2026 1600');
 });
+
+test('copy_load: delivery by miles, weekend counts as transit but never delivers (12/09)', async () => {
+  const { planLoadCopies } = await import('./assistantActions.js');
+  const load = { id: 'G-1', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX', miles: '508',
+    pickupTime: '12/10/2026 0000 - 12/10/2026 2359', deliveryTime: '12/11/2026 0001 - 12/11/2026 2359' };
+  const now = new Date(2026, 11, 9).getTime();
+  const { copies } = planLoadCopies({ C: [load] }, { customer: 'C', load }, ['12/14/2026', '12/18/2026'], now);
+  assert.equal(copies[0].fields.deliveryTime, '12/15/2026 0001 - 2359', 'Monday pickup, under 700 miles: Tuesday');
+  assert.equal(copies[1].fields.deliveryTime, '12/21/2026 0001 - 2359', 'Friday pickup: Saturday -> Monday');
+  assert.equal(copies[1].fields.delDate, 'DFL: 12/21/2026');
+  const far = { ...load, id: 'P-1', miles: '1300', deliveryTime: '12/13/2026 0700 - 1400' };
+  const farCopy = planLoadCopies({ C: [far] }, { customer: 'C', load: far }, ['12/16/2026'], now).copies[0];
+  assert.equal(farCopy.fields.deliveryTime, '12/21/2026 0700 - 1400', 'Wednesday + 3 = Saturday -> Monday');
+});

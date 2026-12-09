@@ -37,6 +37,7 @@ test('recipients: the carrier or driver, never Daniel; his Landstar address on C
 
 test('the notice text and the once-only key', () => {
   const text = buildDispatchNotice();
+  assert.match(text, /^\*\*\*\*WE CANNOT LOAD OR DELIVER EARLY OR THERE WILL BE A \$500 FINE\*\*\*\*\r?\n/);
   assert.match(text, /\$350 FINE/);
   assert.match(text, /DO NOT SPEAK DIRECTLY WITH FACILITIES/);
   assert.match(text, /trucks1224@gmail\.com 484-650-8300/);

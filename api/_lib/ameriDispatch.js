@@ -5,6 +5,8 @@
 // Only once per freight bill and recipients. The Gmail side is runAmeriDispatchNotices in gmailThread.js.
 
 export const AMERI_DISPATCH_NOTICE = [
+  '****WE CANNOT LOAD OR DELIVER EARLY OR THERE WILL BE A $500 FINE****',
+  '',
   '***IF YOU DON’T MAKE ON TIME DELIVERY THERE WILL BE A $350 FINE***',
   '',
   '***DO NOT SPEAK DIRECTLY WITH FACILITIES:',

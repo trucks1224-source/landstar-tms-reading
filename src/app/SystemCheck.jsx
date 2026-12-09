@@ -33,7 +33,7 @@ function mergeSystemCheck(report, emailStatus) {
   return { ...report, rows, worst };
 }
 
-function SystemCheck({ emailStore }) {
+function SystemCheck({ emailStore, onProblems }) {
   const [report, setReport] = useState(undefined);
   const [emailStatus, setEmailStatus] = useState(emailStore.get);
   const [open, setOpen] = useState(false);
@@ -85,6 +85,8 @@ function SystemCheck({ emailStore }) {
   }, [merged?.worst]);
   const worst = merged?.worst || 'info';
   const problems = merged ? merged.rows.filter(row => systemCheckRank[row.level] >= systemCheckRank.warn).length : 0;
+  // The ⚙ Status toolbar menu shows this count (Daniel 2026-12-09).
+  useEffect(() => { onProblems?.(problems); }, [problems, onProblems]);
   return (
     <div className="relative normal-case tracking-normal text-left text-xs">
       <button

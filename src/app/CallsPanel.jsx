@@ -30,7 +30,12 @@ export function callOrder(call) {
 
 // Daniel 2026-11-30: calls he already handled come off the list with "Done, remove". The removed
 // call ids are kept in team_data 'dismissedCalls' so the phone and the computer agree.
-const DISMISSED_KEY = 'dismissedCalls';
+export const DISMISSED_KEY = 'dismissedCalls';
+// 📞 Calls (N new): only finished calls not looked at and not removed from the list (Daniel 2026-12-09:
+// "9 new" were old calls that never finished or were already removed).
+export function countNewCalls(calls, dismissed = new Set()) {
+  return (calls || []).filter(call => !call.seen && call.status === 'done' && !dismissed.has(call.call_sid)).length;
+}
 export function readDismissed(value) {
   try {
     const list = JSON.parse(value || '[]');
@@ -86,7 +91,7 @@ function CallsPanelBody({ supabase, customerOrdersMap, margin = DEFAULT_OFFER_MA
       if (loadError) { setError(/does not exist|schema cache/i.test(loadError.message) ? 'The calls table is not set up yet.' : loadError.message); return; }
       setError('');
       setCalls((data || []).slice().sort((a, b) => callOrder(a) - callOrder(b)));
-      onCount?.((data || []).filter(call => !call.seen).length);
+      onCount?.(countNewCalls(data, removed?.error ? new Set() : new Set(readDismissed(removed?.data?.value))));
     };
     load();
     const timer = setInterval(load, 30000);

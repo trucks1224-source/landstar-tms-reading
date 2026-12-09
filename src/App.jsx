@@ -5587,6 +5587,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   // ---------- Paramount tracking emails ----------
   const [paramountDrafts, setParamountDrafts] = useState([]);
   const [carrierAnswers, setCarrierAnswers] = useState([]);
+  // Toolbar "Carrier emails" button: how many wait, and a click that opens them (Daniel 2026-12-09).
+  const [carrierOpenSignal, setCarrierOpenSignal] = useState(0);
   // AMERI carrier offers show in their own panel, not with the tracking emails on Booked Loads.
   const trackingDraftCount = paramountDrafts.filter(draft => draft.kind !== 'carrierOffer' && draft.kind !== 'ameriAvailability').length;
   const [ameriListContact, setAmeriListContactState] = useState(readAmeriListContact);
@@ -10339,6 +10341,23 @@ export default function App({ sharing = null, userId = null } = {}) {
             >
               📨 Inquiries{unseenInquiryCount ? ` (${unseenInquiryCount} new)` : ''}
             </button>
+            {(() => {
+              const waiting = paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability').length + carrierAnswers.length;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!waiting) { pushNotice('No AMERI carrier emails are waiting right now. New ones show here within about 2 minutes.', 'warn'); return; }
+                    setCarrierOpenSignal(count => count + 1);
+                    setTimeout(() => document.getElementById('ameri-carrier-emails')?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 50);
+                  }}
+                  title={waiting ? 'AMERI carrier emails waiting: offers to send and carrier answers. Click to open them.' : 'AMERI carrier emails: none waiting'}
+                  className={`text-xs px-2.5 py-1 rounded font-bold cursor-pointer normal-case tracking-normal ${waiting ? 'bg-amber-400 hover:bg-amber-300 text-black animate-pulse' : 'bg-slate-700 hover:bg-slate-600 text-white font-medium'}`}
+                >
+                  🚚 Carrier emails{waiting ? ` (${waiting})` : ''}
+                </button>
+              );
+            })()}
             {canSeeCalls && (
               <button
                 type="button"
@@ -10625,6 +10644,7 @@ export default function App({ sharing = null, userId = null } = {}) {
               onSend={draft => { void sendParamountDraft(draft); }}
               onSkip={skipParamountDraft}
               onDismissAnswer={answer => setCarrierAnswers(current => current.filter(item => item.id !== answer.id))}
+              openSignal={carrierOpenSignal}
             />
             {showInquiries && (
               <InquiriesPanel

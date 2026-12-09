@@ -36,8 +36,12 @@ function InquiriesPanel({ inquiries, onOpen, onSeen, onClose }) {
 
 // Tracking emails for one load (Paramount / RXO), shown inside its Booked Loads card:
 // a warning badge while an email waits for Send, which opens the email to review.
-function LoadEmailBox({ drafts = [], replies = [], onChangeText, onChangeManual, onChangeMcConfirmed, onSend, onSkip, onDismissReply }) {
+function LoadEmailBox({ drafts = [], replies = [], onChangeText, onChangeManual, onChangeMcConfirmed, onSend, onSkip, onDismissReply, openSignal = 0 }) {
   const [open, setOpen] = useState(false);
+  // The toolbar's "Carrier emails" button opens the waiting emails (Daniel 2026-12-09).
+  useEffect(() => {
+    if (openSignal) setOpen(true);
+  }, [openSignal]);
   // "✉ Customer update" opens its email right away.
   const manualCount = drafts.filter(draft => draft.kind === 'manualUpdate').length;
   useEffect(() => {
@@ -181,10 +185,10 @@ function CarrierCheckLine({ text, level }) {
 
 // AMERI carrier emails: offers waiting for Send, and what carriers answered (their rate + MC).
 // Sits at the bottom left of the main screen while there is something in it.
-function CarrierOffersPanel({ drafts, answers, onChangeText, onChangeMcConfirmed, onSend, onSkip, onDismissAnswer }) {
+function CarrierOffersPanel({ drafts, answers, onChangeText, onChangeMcConfirmed, onSend, onSkip, onDismissAnswer, openSignal = 0 }) {
   if (!drafts.length && !answers.length) return null;
   return (
-    <div className="fixed left-4 bottom-4 z-40 w-[30rem] max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-[#121829] border-2 border-emerald-500 rounded-lg shadow-2xl p-3 normal-case tracking-normal text-left text-sm text-white" role="region" aria-label="AMERI carrier emails">
+    <div id="ameri-carrier-emails" className="fixed left-4 bottom-4 z-40 w-[30rem] max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-[#121829] border-2 border-emerald-500 rounded-lg shadow-2xl p-3 normal-case tracking-normal text-left text-sm text-white" role="region" aria-label="AMERI carrier emails">
       <h2 className="font-bold text-emerald-200 mb-2">🚚 AMERI carrier emails</h2>
       {answers.map(answer => (
         <div key={answer.id} className="border-2 border-emerald-400 bg-emerald-950/40 rounded p-2 mb-2">
@@ -199,7 +203,7 @@ function CarrierOffersPanel({ drafts, answers, onChangeText, onChangeMcConfirmed
         </div>
       ))}
       {drafts.length > 0 && (
-        <LoadEmailBox drafts={drafts} replies={[]} onChangeText={onChangeText} onChangeMcConfirmed={onChangeMcConfirmed} onSend={onSend} onSkip={onSkip} onDismissReply={() => {}} />
+        <LoadEmailBox drafts={drafts} replies={[]} openSignal={openSignal} onChangeText={onChangeText} onChangeMcConfirmed={onChangeMcConfirmed} onSend={onSend} onSkip={onSkip} onDismissReply={() => {}} />
       )}
     </div>
   );

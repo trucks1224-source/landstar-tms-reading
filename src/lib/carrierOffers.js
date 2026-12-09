@@ -212,6 +212,13 @@ export function getCarrierOffer(load, postedRate) {
 }
 
 // The reply to the carrier: load information, the 78% offer, and a request for their MC number.
+// AMERI loads out of Colony WY (and its DAT names) and York PA are cat litter (Daniel 2026-12-09).
+const CAT_LITTER_ORIGINS = [...ORIGIN_GROUPS[0], 'YORK|PA'];
+export function carrierCommodity(load) {
+  return CAT_LITTER_ORIGINS.includes(placeKey(load?.origCity, load?.origSt)) ? 'Cat litter' : '';
+}
+
+// Daniel 2026-12-09: "Target rate" instead of "Rate: ... all in", and the commodity line.
 export function buildCarrierOfferEmail(load, offer, { mc = '', signature = CARRIER_OFFER_SIGNATURE } = {}) {
   const pickupPlace = `${titleCase(load.origCity)}, ${String(load.origSt || '').toUpperCase()}`;
   const deliveryPlace = `${titleCase(load.destCity)}, ${String(load.destSt || '').toUpperCase()}`;
@@ -225,12 +232,13 @@ export function buildCarrierOfferEmail(load, offer, { mc = '', signature = CARRI
     `Pick up: ${pickupPlace}${pickup ? ` - ${pickup}` : ''} (first come, first served)`,
     `Delivery: ${deliveryPlace}${delivery ? ` - ${delivery}` : ' - by appointment'}`,
     `Equipment: ${equipmentLabel(load)}`,
+    carrierCommodity(load) ? `Commodity: ${carrierCommodity(load)}` : null,
     load.weight ? `Weight: ${String(load.weight).replace(/^(\d{2})(\d{3})\b/, '$1,$2')}` : null,
     load.miles ? `Miles: ${load.miles}` : null,
     String(load.commodity || '').toUpperCase() === 'HAZMAT' ? 'HAZMAT: hazmat endorsement and placards required' : null,
     'One pick, one drop.',
     '',
-    `Rate: ${money(offer)} all in.`,
+    `Target rate: ${money(offer)}`,
     '',
     mc ? `I have your MC number as ${mc}. Please let me know if this works for you.`
       : 'Please send me your MC number and let me know if this works for you.',

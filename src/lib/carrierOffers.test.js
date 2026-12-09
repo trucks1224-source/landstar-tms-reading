@@ -78,7 +78,12 @@ test('the offer is 78% and the email asks for the MC number', () => {
   assert.match(text, /Pick up: Colony, WY - 12\/12, open 6:00 AM to 11:00 PM \(first come, first served\)/);
   assert.match(text, /Delivery: Bentonville, AR - by appointment/);
   assert.match(text, /Weight: 41,500 lbs/);
-  assert.match(text, /Rate: \$1,560 all in\./);
+  assert.match(text, /Target rate: \$1,560\r?\n/);
+  assert.doesNotMatch(text, /all in/);
+  assert.match(text, /Equipment: .*\r?\nCommodity: Cat litter\r?\n/);
+  assert.match(buildCarrierOfferEmail({ ...load, origCity: 'York', origSt: 'PA' }, 1560), /Commodity: Cat litter/);
+  assert.match(buildCarrierOfferEmail({ ...load, origCity: 'Belle Fourche', origSt: 'SD' }, 1560), /Commodity: Cat litter/);
+  assert.doesNotMatch(buildCarrierOfferEmail({ ...load, origCity: 'Lodi', origSt: 'CA' }, 1560), /Commodity/);
   assert.match(text, /Please send me your MC number/);
   assert.match(text, /Relationship over money!/);
   assert.match(buildCarrierOfferEmail(load, 1560, { mc: '441786' }), /I have your MC number as 441786/);

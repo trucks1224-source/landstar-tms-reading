@@ -32,3 +32,9 @@ test('a DAT load gets 0800-1600 pickup and a delivery date from its miles (12/09
   assert.deepEqual(applyDatScheduleDefaults(read), read, 'a delivery date the screenshot shows is kept');
   assert.equal(applyDatScheduleDefaults({ pickupTime: '12/10/2026', deliveryTime: '', miles: '' }).deliveryTime, '', 'no miles: nothing guessed');
 });
+
+test('a pickup over two days (DAT "12/9 - 12/11") is first day 0800 to last day 1600; delivery counts from the last day', () => {
+  const load = applyDatScheduleDefaults({ pickupTime: '12/09/2026 - 12/11/2026', deliveryTime: '', miles: '1224' });
+  assert.equal(load.pickupTime, '12/09/2026 0800 - 12/11/2026 1600');
+  assert.equal(load.deliveryTime, '12/14/2026 0800 - 1600', 'Friday 12/11 + 3 = Monday');
+});

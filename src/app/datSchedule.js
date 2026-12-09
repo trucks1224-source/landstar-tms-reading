@@ -47,8 +47,15 @@ export function applyDatScheduleDefaults(load) {
   const next = { ...load };
   const pickupText = String(next.pickupTime || '').trim();
   const pickupDay = parseDay(pickupText);
-  // "12/10/2026" alone (no hours): the default window.
-  if (pickupDay && !/\b\d{4}\b(?!\/)/.test(pickupText.replace(DATE, ''))) next.pickupTime = `${dayText(pickupDay)} ${DEFAULT_HOURS}`;
+  // "12/10/2026" alone (no hours): the default window. Two dates with no hours ("12/09/2026 -
+  // 12/11/2026": it can pick up any of those days, Daniel 2026-12-09): first day 0800 to last day 1600.
+  const pickupDates = [...pickupText.matchAll(new RegExp(DATE.source, 'g'))].map(match => parseDay(match[0]));
+  if (pickupDay && !/\b\d{4}\b(?!\/)/.test(pickupText.replace(new RegExp(DATE.source, 'g'), ''))) {
+    const last = pickupDates[pickupDates.length - 1];
+    next.pickupTime = last && dayText(last) !== dayText(pickupDay)
+      ? `${dayText(pickupDay)} 0800 - ${dayText(last)} 1600`
+      : `${dayText(pickupDay)} ${DEFAULT_HOURS}`;
+  }
   const deliveryText = String(next.deliveryTime || '').trim();
   const days = datTransitDays(next.miles);
   if (pickupDay && days && !parseDay(deliveryText)) {

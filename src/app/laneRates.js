@@ -28,6 +28,7 @@ const ameriColonyRates = [
   ['RED BLUFF', 'CA', 4500, 'Got $4,800 approved on 11/19'], ['PORTERVILLE', 'CA', 4500], ['LOVELAND', 'CO', 1800],
   ['MOUNT PLEASANT', 'IA', 2600], ['SHELL ROCK', 'IA', 1900], ['PLANO', 'IL', 2300],
   ['GRANITE CITY', 'IL', 2150], ['SPRING VALLEY', 'IL', 2800], ['TERRE HAUTE', 'IN', 3000],
+  ['HOPKINSVILLE', 'KY', 3200 /* Daniel 2026-12-09: "colony Wyoming to Hopkinsville KY pays 3200" */],
   ['SEYMOUR', 'IN', 3000, 'Got $3,800 approved on 11/18'], ['OTTAWA', 'KS', 2400], ['SAGINAW', 'MI', 3400],
   ['SAINT JAMES', 'MO', 2800 /* was 3000; Daniel 2026-12-07: "new rate is 2800" */], ['SULLIVAN', 'MO', 2700], ['MCKENZIE', 'ND', 1000],
   ['VALLEY', 'NE', 1600], ['WASHINGTON COURT HOUSE', 'OH', 3400], ['HOLIDAY CITY', 'OH', 2950],

@@ -301,6 +301,7 @@ import {
 } from './app/botQueues.jsx';
 import {
   getLoadCardRoute,
+  getLoadCopyText,
   getLoadCardDates,
   hasLoadRate,
   getLoadCardFacts,
@@ -8786,7 +8787,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     },
     copy() {
       if (!selectedOrder) return;
-      void copyToClipboard(`${selectedOrder.id} ${getLoadCardRoute(selectedOrder)}`.trim(), 'Load number and route');
+      void copyToClipboard(getLoadCopyText(selectedOrder), 'Load number, route and dates');
       notify(`📋 Copied ${selectedOrder.id} ${getLoadCardRoute(selectedOrder)}`, 'info');
     },
     search() {
@@ -10246,8 +10247,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                           <div className="flex-1 min-w-0 text-[13px] font-bold text-white truncate" title={getLoadCardRoute(ord)}>{getLoadCardRoute(ord) || <span className="text-gray-500 font-normal">No cities yet</span>}</div>
                           <button
                             type="button"
-                            onClick={(e) => { e.stopPropagation(); copyToClipboard(`${ord.id} ${getLoadCardRoute(ord)}`.trim(), 'Load number and route'); }}
-                            title="Copy load number and pickup/delivery city/state"
+                            onClick={(e) => { e.stopPropagation(); copyToClipboard(getLoadCopyText(ord), 'Load number, route and dates'); }}
+                            title="Copy load number, pickup/delivery city/state and the pickup and delivery dates"
                             aria-label={`Copy route for load ${ord.id}`}
                             className="shrink-0 bg-slate-700 hover:bg-slate-600 text-white px-1 py-px rounded text-[10px] cursor-pointer"
                           >📋</button>

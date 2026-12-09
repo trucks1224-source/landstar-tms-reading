@@ -16,6 +16,17 @@ function getLoadCardRoute(load) {
   return origin || destination ? `${origin || '?'} → ${destination || '?'}` : '';
 }
 
+// 📋 on a load card (Daniel 2026-12-09: "also copy the dates"): order #, lane, pickup and delivery.
+function getLoadCopyText(load) {
+  const pickup = String(load?.pickupTime || '').trim() || String(load?.puDate || '').replace(/^PU:\s*/i, '').trim();
+  const delivery = String(load?.deliveryTime || '').trim() || String(load?.delDate || '').replace(/^(DFL|DEL):\s*/i, '').trim();
+  return [
+    `${load?.id || ''} ${getLoadCardRoute(load) || ''}`.trim(),
+    pickup && pickup !== 'Today' ? `PU: ${pickup}` : '',
+    delivery && delivery !== 'Upcoming' ? `DEL: ${delivery}` : ''
+  ].filter(Boolean).join(' | ');
+}
+
 function getLoadCardDates(load) {
   const dateOf = value => String(value || '').match(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/)?.[0] || '';
   const pickup = !load?.puDate || load.puDate === 'PU: Today' ? (dateOf(load?.pickupTime) ? `PU: ${dateOf(load.pickupTime)}` : load?.puDate || '') : load.puDate;
@@ -175,6 +186,7 @@ function hasOpenLandstarError(load) {
 
 export {
   getLoadCardRoute,
+  getLoadCopyText,
   getLoadCardDates,
   hasLoadRate,
   getLoadCardFacts,

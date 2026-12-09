@@ -63,6 +63,7 @@ bot/error-drafts-seen.json.*.tmp
 bot/removal-results.json
 bot/removal-results.json.*.tmp
 bot/dat-postings.json
+bot/ameri-dispatch-sent.json
 bot/dat-postings.json.*.tmp
 bot/pause-refresh-state.json
 bot/pause-refresh-state.json.*.tmp

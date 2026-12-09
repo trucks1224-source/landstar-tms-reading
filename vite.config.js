@@ -4,11 +4,12 @@ import { spawn } from 'node:child_process'
 import path from 'node:path'
 import os from 'node:os'
 import { createRequire } from 'node:module'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import { processRoadMilesRequest } from './api/road-miles.js'
 import { processDatRateRequest, getDatConfig } from './api/dat-rate.js'
 import { createDatPostingService, createDatRequest, getDatPostingConfig, DAT_REPOST_MINUTES } from './api/_lib/datPosting.js'
-import { handleParamountEmail } from './api/_lib/gmailThread.js'
+import { handleParamountEmail, runAmeriDispatchNotices } from './api/_lib/gmailThread.js'
 import { readScreenshotLoads } from './api/_lib/readScreenshot.js'
 import { getServiceClient } from './api/_lib/server.js'
 import { processInviteRequest } from './api/invite-user.js'
@@ -803,6 +804,65 @@ export default defineConfig(({ mode }) => {
               }
             }, 30_000)
           }
+          // 🚚 AMERI dispatch notice (Daniel 2026-12-09): every 2 minutes, Landstar's dispatch emails for
+          // AMERI loads (carrier rate confirmation / BCO load detail) get the on-time fine + POD notice
+          // in their thread (api/_lib/ameriDispatch.js). Sent list: bot/ameri-dispatch-sent.json.
+          const ameriDispatchFile = path.resolve(process.cwd(), 'bot', 'ameri-dispatch-sent.json')
+          const ameriDispatchStore = (() => {
+            let saved = { startedAt: Date.now(), keys: [] }
+            try { saved = { ...saved, ...JSON.parse(readFileSync(ameriDispatchFile, 'utf8')) } } catch { /* first run */ }
+            const keys = new Set(saved.keys || [])
+            const write = () => writeFileSync(ameriDispatchFile, JSON.stringify({ startedAt: saved.startedAt, keys: [...keys].slice(-2000) }, null, 2))
+            write()
+            return { startedAt: saved.startedAt, has: key => keys.has(key), add: key => { keys.add(key); write() } }
+          })()
+          const readPdfText = async buffer => {
+            const pdfjs = await import(pathToFileURL(path.resolve(process.cwd(), 'bot', 'node_modules', 'pdfjs-dist', 'legacy', 'build', 'pdf.mjs')).href)
+            const doc = await pdfjs.getDocument({ data: new Uint8Array(buffer), useSystemFonts: true }).promise
+            const pages = []
+            for (let number = 1; number <= Math.min(doc.numPages, 3); number += 1) {
+              const content = await (await doc.getPage(number)).getTextContent()
+              pages.push(content.items.map(item => item.str).join(' '))
+            }
+            return pages.join(' ')
+          }
+          const loadAmeriLoads = async () => {
+            const client = getServiceClient()
+            if (!client) return []
+            const { data } = await client.from('shared_loads').select('data').ilike('customer_name', 'AMERI%')
+            return (data || []).map(row => { try { return JSON.parse(row.data) } catch { return null } }).filter(Boolean)
+          }
+          const runAmeriDispatch = (dryRun = false) => runAmeriDispatchNotices({ store: ameriDispatchStore, readPdfText, loadAmeriLoads, dryRun })
+          if (globalThis.__ameriDispatchTimer) clearInterval(globalThis.__ameriDispatchTimer)
+          if (getServiceClient() && process.env.GOOGLE_CLIENT_ID) {
+            let checking = false
+            globalThis.__ameriDispatchTimer = setInterval(async () => {
+              if (checking) return
+              checking = true
+              try {
+                for (const item of await runAmeriDispatch()) {
+                  if (item.sent) console.log(`AMERI dispatch notice sent: ${item.freightBill} to ${item.to.join(', ')} (${item.pickup})`)
+                  else if (item.error) console.error(`AMERI dispatch notice ${item.freightBill}: ${item.error}`)
+                }
+              } catch (error) {
+                console.error('AMERI dispatch notice check failed:', error.message)
+              } finally {
+                checking = false
+              }
+            }, 120_000)
+          }
+          // Local check without sending: GET /api/ameri-dispatch?dry=1
+          server.middlewares.use('/api/ameri-dispatch', async (req, res) => {
+            res.setHeader('Content-Type', 'application/json')
+            const origin = req.headers.origin
+            if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) { res.statusCode = 403; return res.end('{}') }
+            try {
+              res.end(JSON.stringify({ startedAt: ameriDispatchStore.startedAt, results: await runAmeriDispatch(true) }))
+            } catch (error) {
+              res.statusCode = 500
+              res.end(JSON.stringify({ error: error.message }))
+            }
+          })
           server.middlewares.use('/api/dat-post', async (req, res) => {
             res.setHeader('Content-Type', 'application/json')
             res.setHeader('Cache-Control', 'no-store')

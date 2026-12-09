@@ -8,6 +8,7 @@ import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVA
 import { buildAlertHtml } from './alertEmailHtml.js';
 import { checkCarrierMc } from './fmcsa.js';
 import { pushTeamFuel } from './teamFuel.js';
+import { DISPATCH_QUERY, parseDispatchSubject, parseDispatchPdf, isAmeriDispatch, dispatchRecipients, buildDispatchNotice, sentKey, AMERI_DISPATCH_MARK } from './ameriDispatch.js';
 import { parseLaneSubject, isCarrierInquiry, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -1356,4 +1357,61 @@ export async function handleTrackingOrderEmail(request = {}, { connectGmail = co
     return { status: 200, body: { ok: true, id: sent.id, threadId, ...recipients } };
   }
   return { status: 400, body: { error: 'Unknown action.' } };
+}
+
+// ---------- AMERI dispatch notice (Daniel 2026-12-09) ----------
+// Landstar's dispatch emails of the last 2 days: for an AMERI load, reply in that thread to the
+// carrier / driver with the notice in api/_lib/ameriDispatch.js. Run by the TMS server every 2
+// minutes (vite.config.js). store: { startedAt, has(key), add(key) } so each goes out once and
+// nothing older than the day this was turned on is answered. readPdfText(buffer) -> text.
+// loadAmeriLoads() -> the AMERI loads' data. dryRun: report only, send nothing.
+export async function runAmeriDispatchNotices({ store, readPdfText, loadAmeriLoads, dryRun = false }, { connectGmail = connect } = {}) {
+  const { accessToken, myEmail } = await connectGmail();
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(DISPATCH_QUERY)}&maxResults=25`);
+  const results = [];
+  let ameriLoads = null;
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`);
+    const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+    const first = messages[0];
+    const dispatch = parseDispatchSubject(header(first, 'Subject'));
+    if (!first || !dispatch || !/@landstarmail\.com/i.test(emailOf(header(first, 'From')))) continue;
+    if (Number(first.internalDate) < Number(store.startedAt || 0)) continue;
+    const already = messages.some(message => emailOf(header(message, 'From')) === myEmail
+      && getMessageText(message.payload || {}).includes(AMERI_DISPATCH_MARK));
+    if (already) continue;
+    const recipients = dispatchRecipients({ to: header(first, 'To'), cc: header(first, 'Cc'), from: header(first, 'From') }, myEmail, LANDSTAR_CC);
+    if (!recipients.to.length) continue;
+    const key = sentKey(dispatch.freightBill, recipients.to);
+    if (store.has(key)) continue;
+    const parts = [];
+    const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+    walk(first.payload);
+    const pdf = parts.find(part => part.body?.attachmentId && /\.pdf$/i.test(part.filename || ''));
+    if (!pdf?.body?.attachmentId) continue;
+    const file = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(first.id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+    let info = null;
+    try {
+      info = parseDispatchPdf(await readPdfText(Buffer.from(String(file.data || ''), 'base64url')));
+    } catch (error) {
+      results.push({ freightBill: dispatch.freightBill, error: `Could not read the PDF: ${error.message}` });
+      continue;
+    }
+    if (ameriLoads === null) ameriLoads = await loadAmeriLoads();
+    if (!isAmeriDispatch(info, ameriLoads)) { store.add(key); continue; }
+    const result = { freightBill: dispatch.freightBill, kind: dispatch.kind, to: recipients.to, pickup: `${info.shipper}, ${info.city} ${info.state} ${info.pickupDate}` };
+    if (!dryRun) {
+      const raw = buildReplyMessage({
+        to: recipients.to, cc: recipients.cc, subject: header(first, 'Subject'),
+        inReplyTo: header(first, 'Message-ID'), references: header(first, 'References'), text: buildDispatchNotice()
+      });
+      await gmailJson(accessToken, `${GMAIL}/messages/send`, {
+        method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url'), threadId: thread.id })
+      });
+      store.add(key);
+      result.sent = true;
+    }
+    results.push(result);
+  }
+  return results;
 }

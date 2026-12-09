@@ -27,7 +27,8 @@ function applyRateRaise(load, raise) {
     rateRaise: {
       from: Number(raise.from) || 0, to: Number(raise.to) || 0,
       competitor: raise.competitor || '', competitorRate: Number(raise.competitorRate) || 0,
-      landstarLoadId: raise.landstarLoadId || '', at: Number(raise.at) || Date.now()
+      landstarLoadId: raise.landstarLoadId || '', at: Number(raise.at) || Date.now(),
+      ...(raise.capped ? { capped: true, wanted: Number(raise.wanted) || 0 } : {})
     }
   };
 }

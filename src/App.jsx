@@ -5435,6 +5435,11 @@ export default function App({ sharing = null, userId = null } = {}) {
         return raise ? applyRateRaise(current, raise) : current;
       });
       // No pop-up (Daniel, 2026-11-23): the ⬆ RAISED badge and the note by the rate box show it.
+      // A raise held at +$1,500 is the exception: he wants to know (2026-12-08).
+      raises.filter(raise => raise.capped).forEach(raise => {
+        const money = value => `$${Math.round(Number(value) || 0).toLocaleString('en-US')}`;
+        pushNotice(`⚠ Rate gap over $1,500: ${raise.lane || 'a load'}. ${raise.competitor || 'Another agent'} pays ${money(raise.competitorRate)}; the bot raised you only ${money(raise.from)} → ${money(raise.to)} (+$1,500 max) instead of ${money(raise.wanted)}. Decide the rate yourself.`, 'warn');
+      });
     };
     window.addEventListener('landstar-rate-raises', onRateRaises);
     // Landstar's own miles (PCMiler, Daniel 2026-12-05): the bot put them into "Bill as Miles";

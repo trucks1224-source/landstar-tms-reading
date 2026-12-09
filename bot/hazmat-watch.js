@@ -12,7 +12,7 @@
 const path = require('path');
 const { listPostings } = require('./dedupe');
 const {
-  openBoard, searchBoard, sameCity, getTrailerGroups, boardPickupDate, OWN_POSTING_CODES, OUTBID_BY, isSameLoadNearby
+  openBoard, searchBoard, sameCity, getTrailerGroups, boardPickupDate, OWN_POSTING_CODES, OUTBID_BY, isSameLoadNearby, capRaise
 } = require('./rate-check');
 const { TEAM_POSTING_CODES } = require('./team-codes');
 const { setStatus, reportRateRaise } = require('./status-server');
@@ -33,7 +33,8 @@ function rateRaiseReport(posting, raise) {
     to: raise.to,
     competitor: raise.top?.Agency || '',
     competitorRate: Number(raise.top?.TotalRevenue) || 0,
-    hazmat: isHazmatPosting(posting)
+    hazmat: isHazmatPosting(posting),
+    ...(raise.capped ? { capped: true, wanted: raise.wanted } : {})
   };
 }
 const { uploadedSignatures, postingSignature } = require('./bot-postings');
@@ -86,7 +87,9 @@ function findCompetitors(mine, boardLoads, trailerGroup, ownCodes = OWN_POSTING_
 function planRaise(mine, competitors, outbidBy = OUTBID_BY) {
   const top = competitors.reduce((best, b) => (!best || Number(b.TotalRevenue) > Number(best.TotalRevenue) ? b : best), null);
   if (!top || Number(top.TotalRevenue) < Number(mine.TotalRevenue)) return null;
-  return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to: Number(top.TotalRevenue) + outbidBy, top };
+  // Never more than +$1,500 over our rate; a held raise is marked capped (Daniel, 2026-12-08).
+  const { to, capped, wanted } = capRaise(mine.TotalRevenue, Number(top.TotalRevenue) + outbidBy);
+  return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to, top, ...(capped ? { capped, wanted } : {}) };
 }
 
 // "$8,275.00" -> 8275
@@ -226,7 +229,7 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
     const raise = planRaise(posting, findCompetitors(posting, searches.get(key), trailerGroup));
     const lane = `${posting.OriginCityStateForDisplay} -> ${posting.DestinationCityStateForDisplay} ${posting.PickupFromDateForDisplay}`;
     if (!raise) continue;
-    log(`  #${raise.loadId} ${lane}${isHazmatPosting(posting) ? ' [HAZMAT]' : ''}: $${raise.from} -> $${raise.to} (${raise.top.Agency} pays $${raise.top.TotalRevenue})`);
+    log(`  #${raise.loadId} ${lane}${isHazmatPosting(posting) ? ' [HAZMAT]' : ''}: $${raise.from} -> $${raise.to} (${raise.top.Agency} pays $${raise.top.TotalRevenue}${raise.capped ? `; CAPPED at +$1,500, would have been $${raise.wanted}` : ''})`);
     if (apply) {
       // One load that will not save must not stop the rest of the pass (hazmat first).
       try {

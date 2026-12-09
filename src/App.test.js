@@ -5498,3 +5498,12 @@ test('customer screenshot with ⚙ Rules instructions is read by the AI reader',
   assert.equal(saved[0].origCity, 'DALLAS');
   assert.equal(saved[0].rateInput, '1450');
 });
+
+test('a capped rate raise keeps what the bot wanted, for the warning', async () => {
+  const { applyRateRaise } = await import('./app/botResults.js');
+  const raised = applyRateRaise({ id: 1 }, { from: 2000, to: 3500, capped: true, wanted: 3600, competitor: 'XYZ', competitorRate: 3575, at: 5 });
+  assert.equal(raised.rateInput, '3500');
+  assert.equal(raised.rateRaise.capped, true);
+  assert.equal(raised.rateRaise.wanted, 3600);
+  assert.equal(applyRateRaise({ id: 1 }, { from: 1, to: 2, at: 5 }).rateRaise.capped, undefined);
+});

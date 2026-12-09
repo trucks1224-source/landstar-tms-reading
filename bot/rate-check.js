@@ -25,12 +25,22 @@ const os = require('os');
 const JSZip = require('jszip');
 const XLSX = require('xlsx');
 const zipcodes = require('zipcodes');
-const { setStatus } = require('./status-server');
+const { setStatus, reportRateRaise } = require('./status-server');
 const { raiseWindow } = require('./raise-window');
 
 const BOARD_URL = 'https://www.landstaronline.com/Loads/Load/SearchResults';
 const PROFILE_DIR = path.join(__dirname, 'browser-profile');
 const OUTBID_BY = 25;
+// Never raise a rate more than $1,500 over ours to beat another agent (Daniel, 2026-12-08: "if it's
+// more than $1500 gap please let me know, don't go more than that"). The raise stops at +$1,500
+// and is reported as capped so the TMS warns him.
+const MAX_RAISE = 1500;
+function capRaise(from, wanted) {
+  // A load with no rate yet ($0, e.g. CH with no BIN) is not a raise: it takes the board rate.
+  if (!(Number(from) > 0)) return { to: Number(wanted), capped: false };
+  const limit = Number(from) + MAX_RAISE;
+  return Number(wanted) > limit ? { to: limit, capped: true, wanted: Number(wanted) } : { to: Number(wanted), capped: false };
+}
 // Your own posting codes. Board postings under any of these are never treated
 // as competition (the load's own posting code is always skipped too).
 // This computer's own posting code(s), from bot/agent-config.json (Daniel: ANQ).
@@ -518,6 +528,19 @@ async function checkFiles(page, files, { apply, log = console.log }) {
     const changes = [];
     const warnings = [];
     const skips = [];
+    // Raises held at +$1,500: the new rate is returned and a TMS warning is queued.
+    const capped = [];
+    const noteCap = (load, lane, wanted, top) => {
+      const result = capRaise(load.rate, wanted);
+      if (!result.capped) return result.to;
+      capped.push({
+        landstarLoadId: '', upload: true, capped: true,
+        posting: null, // a warning only: the TMS rate is not changed by an upload-time raise
+        lane, from: load.rate, to: result.to, wanted: result.wanted,
+        competitor: top?.Agency || '', competitorRate: Number(top?.TotalRevenue) || 0, hazmat: false
+      });
+      return result.to;
+    };
 
     for (const load of loads) {
       const lane = `${load.originCity}, ${load.originState} -> ${load.destCity}, ${load.destState} on ${load.pickupDate}`;
@@ -562,8 +585,9 @@ async function checkFiles(page, files, { apply, log = console.log }) {
         // Nolan: only RPP's posting of the same load changes the rate (to exactly theirs).
         const rpp = competitors.find(b => String(b.Agency || '').trim().toUpperCase() === MATCH_AGENCY_FOR_NOLAN);
         if (rpp && Number(rpp.TotalRevenue) !== load.rate) {
-          changes.push({ rowNumber: load.rowNumber, newRate: Number(rpp.TotalRevenue) });
-          log(`  row ${load.rowNumber}: ${lane}  ${load.rate} -> ${rpp.TotalRevenue}  (Nolan: matching RPP)`);
+          const newRate = noteCap(load, lane, Number(rpp.TotalRevenue), rpp);
+          changes.push({ rowNumber: load.rowNumber, newRate });
+          log(`  row ${load.rowNumber}: ${lane}  ${load.rate} -> ${newRate}  (Nolan: matching RPP${newRate !== Number(rpp.TotalRevenue) ? `, capped at +$${MAX_RAISE}` : ''})`);
         } else {
           log(`  row ${load.rowNumber}: ${lane}  ${load.rate}  (Nolan: posting rate${rpp ? ', same as RPP' : ''})`);
         }
@@ -573,8 +597,9 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 
       const chRate = getChPostingRate(fileName, load, top);
       if (chRate !== null) {
-        if (chRate !== load.rate) changes.push({ rowNumber: load.rowNumber, newRate: chRate });
-        log(`  row ${load.rowNumber}: ${lane}  $${load.rate} -> $${chRate}  (CH: same-day competitor + $10, otherwise BIN)`);
+        const newRate = noteCap(load, lane, chRate, top);
+        if (newRate !== load.rate) changes.push({ rowNumber: load.rowNumber, newRate });
+        log(`  row ${load.rowNumber}: ${lane}  $${load.rate} -> $${newRate}  (CH: same-day competitor + $10, otherwise BIN${newRate !== chRate ? `; capped at +$${MAX_RAISE}` : ''})`);
         continue;
       }
 
@@ -582,15 +607,18 @@ async function checkFiles(page, files, { apply, log = console.log }) {
         log(`  row ${load.rowNumber}: ${lane}  $${load.rate}  (no other postings)`);
       } else if (Number(top.TotalRevenue) >= load.rate
         || (matchesTopCompetitor(fileName, load) && Number(top.TotalRevenue) + OUTBID_BY !== load.rate)) {
-        const newRate = Number(top.TotalRevenue) + OUTBID_BY;
+        const wanted = Number(top.TotalRevenue) + OUTBID_BY;
+        const newRate = noteCap(load, lane, wanted, top);
         changes.push({ rowNumber: load.rowNumber, newRate });
-        log(`  row ${load.rowNumber}: ${lane}  $${load.rate} -> $${newRate}  (top: ${top.Agency} $${top.TotalRevenue})`);
+        log(`  row ${load.rowNumber}: ${lane}  $${load.rate} -> $${newRate}  (top: ${top.Agency} $${top.TotalRevenue}${newRate !== wanted ? `; capped at +$${MAX_RAISE}, would have been $${wanted}` : ''})`);
       } else {
         log(`  row ${load.rowNumber}: ${lane}  $${load.rate}  (already highest; next ${top.Agency} $${top.TotalRevenue})`);
       }
     }
 
     warnings.forEach(w => log(`  ! ${w}`));
+    // Raises held at +$1,500 go to the TMS as a warning (only when the file is really changed).
+    if (apply) capped.forEach(report => reportRateRaise(report));
     if (changes.length && apply) {
       const fuelOf = new Map(loads.map(load => [load.rowNumber, load.fuel]));
       await writeRates(filePath, rateColumn, carrierAmtColumn, changes.map(change => ({ ...change, fuel: fuelOf.get(change.rowNumber) || 0 })));
@@ -612,7 +640,7 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 
 module.exports = {
   getWorkPage, openBoard, showLoggedIn, searchBoard, boardForLoad, checkFiles, sameCity, abbreviates, OWN_POSTING_CODES, isSameLoadNearby,
-  getTrailerGroups, boardPickupDate, OUTBID_BY, isSkipAgencyPosting, removeRowsFromSheetXml, SKIP_IF_POSTED_BY,
+  getTrailerGroups, boardPickupDate, OUTBID_BY, MAX_RAISE, capRaise, isSkipAgencyPosting, removeRowsFromSheetXml, SKIP_IF_POSTED_BY,
   isContractRateFile, POSTS_OVER_ATZ_CUSTOMER_NUMBERS,
   matchesTopCompetitor, isNolanFile, MATCH_AGENCY_FOR_NOLAN, getChPostingRate, readLoads, writeRates
 };

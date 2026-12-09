@@ -222,3 +222,27 @@ test('every hazmat load is rate-checked, any customer, except fixed-rate AMERI a
   assert.equal(fixedRateExport('Landstar_Bulk_AMERI_18347__ATZ.xlsx'), true);
   assert.equal(fixedRateExport('Landstar_Bulk_Nolan_965974___HAZ.xlsx'), false);
 });
+
+test('a raise never goes more than $1,500 over our rate; a held raise is marked capped', () => {
+  const { rateRaiseReport } = require('./hazmat-watch');
+  const mine = posting(1);
+  const big = planRaise(mine, [posting(2, { Agency: 'XYZ', TotalRevenue: 5000 })]);
+  assert.equal(big.to, 3025 + 1500);
+  assert.equal(big.capped, true);
+  assert.equal(big.wanted, 5025);
+  const report = rateRaiseReport(mine, big);
+  assert.equal(report.capped, true);
+  assert.equal(report.wanted, 5025);
+  const edge = planRaise(mine, [posting(2, { Agency: 'XYZ', TotalRevenue: 4500 })]);
+  assert.equal(edge.to, 4525, 'exactly +$1,500 is allowed');
+  assert.equal(edge.capped, undefined);
+  assert.equal(rateRaiseReport(mine, edge).capped, undefined);
+});
+
+test('capRaise: +$1,500 at most, nothing to cap from $0', () => {
+  const { capRaise, MAX_RAISE } = require('./rate-check');
+  assert.equal(MAX_RAISE, 1500);
+  assert.deepEqual(capRaise(2000, 3400), { to: 3400, capped: false });
+  assert.deepEqual(capRaise(2000, 3600), { to: 3500, capped: true, wanted: 3600 });
+  assert.deepEqual(capRaise(0, 2010), { to: 2010, capped: false });
+});

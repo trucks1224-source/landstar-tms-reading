@@ -4626,6 +4626,11 @@ export default function App({ sharing = null, userId = null } = {}) {
         image.onerror = () => reject(new Error('The selected image could not be opened.'));
         image.src = imageUrl;
       });
+      // An empty picture (Daniel 2026-12-09: "The source height is 0"): copying an email whose table
+      // is itself a picture, together with its text, puts an empty placeholder on the clipboard.
+      if (!image.width || !image.height) {
+        throw new Error('The picture on the clipboard is empty. Right-click the table in the email, choose "Copy image", then press Ctrl+V here again. Nothing was imported.');
+      }
       setScreenshotImportProgress('Loading OCR engine...');
 
       const narrowPicture = importMode === 'ai' && image.width < 900;

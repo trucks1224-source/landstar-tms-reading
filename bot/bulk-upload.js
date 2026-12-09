@@ -67,7 +67,7 @@ async function describeUploadButtons(page) {
     .join('; ')).catch(() => '') || 'no upload button on the page';
 }
 
-async function waitForUploadToFinish(page) {
+async function waitForUploadToFinish(page, { batchCheck = null } = {}) {
   // Landstar processes one file at a time. Wait for the upload to process and
   // the modal (and its close animation) to fully clear before the next file.
   // Landstar's result window is the sign the file is done, so the bot waits for it directly
@@ -78,7 +78,7 @@ async function waitForUploadToFinish(page) {
   // Wait for Landstar's result window: moving on or reloading before it shows leaves the
   // file's loads as unposted drafts. Success stays open until Done is clicked; a partial
   // result is closed here and its error drafts are filed by the draft check.
-  const outcome = await closeSuccessfulUploadConfirmation(page);
+  const outcome = await closeSuccessfulUploadConfirmation(page, { batchCheck });
   if (outcome.state === 'partial') await closeLeftoverDialogs(page);
   await page.waitForTimeout(1000);
 
@@ -165,6 +165,14 @@ async function uploadOne(page, filePath) {
   // Record Landstar's replies to the upload (its reasons for rejecting loads are in them; the
   // "Upload Unsuccessful" window gives none and leaves no error drafts - AMERI, 2026-11-25).
   const replies = [];
+  // Landstar's batch for this file (bot/upload-batch-watch.js): confirms the upload from Landstar's
+  // own data when its result window does not come (Daniel 2026-12-08).
+  const batchWatch = require('./upload-batch-watch');
+  const batch = batchWatch.newBatchTracker();
+  const onRequest = request => {
+    try { batchWatch.noteRequest(batch, request.url(), request.postData(), request.headers()['content-type']); } catch { /* never break an upload */ }
+  };
+  page.on('request', onRequest);
   const onResponse = async response => {
     try {
       const request = response.request();
@@ -177,6 +185,7 @@ async function uploadOne(page, filePath) {
           require('./batch-post').recordFailedCreate({ url: response.url(), body: request.postData(), contentType: request.headers()['content-type'] });
         } catch { /* the draft check still tries the batch without it */ }
       }
+      batchWatch.noteResponse(batch, request.method(), response.url(), response.status(), body);
       replies.push(`${request.method()} ${response.url().replace(/^https?:\/\/[^/]+/, '').split('?')[0]} -> ${response.status()}${body ? `: ${body}` : ''}`);
       // A final "no" from Landstar's check or post step: stop waiting for a result window that
       // will not come (upload-completion.js; Daniel 2026-12-08).
@@ -213,7 +222,7 @@ async function uploadOne(page, filePath) {
     }, { timeout: 8000 }).catch(() => {});
   }
 
-  await waitForUploadToFinish(page);
+  await waitForUploadToFinish(page, { batchCheck: () => batchWatch.checkBatch(page, batch) });
   console.log(`  Done: ${fileName}`);
   } catch (error) {
     if (replies.length) {
@@ -224,6 +233,7 @@ async function uploadOne(page, filePath) {
     throw error;
   } finally {
     page.off('response', onResponse);
+    page.off('request', onRequest);
   }
 }
 

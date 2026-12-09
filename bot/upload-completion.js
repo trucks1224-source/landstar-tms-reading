@@ -12,35 +12,30 @@
 // still finish in a minute or two; only a slow file waits longer.
 const RESULT_TIMEOUT_MS = 12 * 60 * 1000;
 
-async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOUT_MS } = {}) {
+// batchCheck (optional, bot/upload-batch-watch.js): called every BATCH_CHECK_MS while no window has
+// come; 'posted' or 'partial' from Landstar's own batch data ends the wait like the window would.
+const BATCH_CHECK_MS = 30 * 1000;
+
+async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOUT_MS, batchCheck = null, checkEvery = BATCH_CHECK_MS } = {}) {
   let result;
+  const deadline = Date.now() + timeout;
   try {
-    result = await page.waitForFunction(() => {
-      const dialogs = document.querySelectorAll('.cdk-overlay-pane, [role="dialog"]');
-      for (const dialog of dialogs) {
-        const text = dialog.innerText || '';
-        if (/TMS Loads Upload Partially Complete/i.test(text)) return { state: 'partial', text };
-        // Every load rejected: nothing was posted (AMERI, 2026-11-25).
-        if (/TMS Loads Upload Unsuccessful/i.test(text)) return { state: 'unsuccessful', text: text.replace(/\s+/g, ' ').trim() };
-        if (!/TMS Loads Upload Complete/i.test(text)) continue;
-        const match = text.match(/(\d+)\s+of\s+(\d+)\s+Loads were successfully created/i);
-        if (!match || Number(match[1]) === 0 || Number(match[1]) !== Number(match[2])) {
-          return { state: 'incomplete', text };
+    for (;;) {
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error('Timeout waiting for the result window');
+      try {
+        result = await page.waitForFunction(resultWindowState, null, { timeout: batchCheck ? Math.min(checkEvery, left) : left });
+        break;
+      } catch (error) {
+        if (!/timeout|timed out/i.test(error.message) || !batchCheck || Date.now() >= deadline) throw error;
+        const state = await batchCheck().catch(() => 'waiting');
+        if (state === 'posted') {
+          await closeOpenResult(page);
+          return { state: 'confirmed', byBatch: true };
         }
-        const button = Array.from(dialog.querySelectorAll('button'))
-          .find(item => item.innerText.trim().toLowerCase() === 'done' && !item.disabled);
-        if (!button) return { state: 'missing-button' };
-        button.click();
-        return { state: 'confirmed', created: Number(match[1]) };
+        if (state === 'partial') return { state: 'partial', byBatch: true };
       }
-      // Landstar already answered the upload with an error (bulk-upload.js uploadOne): after 20
-      // seconds with no result window, none will come, so stop waiting (Daniel 2026-12-08: a
-      // "divide by zero" refusal kept the bot waiting 12 minutes while the export sat behind it).
-      // The 20 seconds leave room for a Partially Complete window that still posts the good loads.
-      const refusedAt = typeof window === 'undefined' ? 0 : Number(window.__tmsUploadRefused) || 0;
-      if (refusedAt && Date.now() - refusedAt > 20000) return { state: 'refused' };
-      return false;
-    }, null, { timeout });
+    }
   } catch (error) {
     if (!/timeout|timed out/i.test(error.message)) throw error;
     // Say what Landstar did show (an error window or message), so the real reason is in the
@@ -48,7 +43,39 @@ async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOU
     const shown = await readShownMessages(page);
     throw new Error(`Landstar never showed the upload result (Complete / Partially Complete) within ${Math.round(timeout / 1000)} seconds; its loads may still be unposted drafts.${shown ? ` Landstar showed: ${shown}` : ' No Landstar message was on screen.'}`);
   }
-  const outcome = await result.jsonValue();
+  return finishOutcome(page, await result.jsonValue());
+}
+
+// Landstar's result window, read in the page (for waitForFunction): an outcome object, or false.
+function resultWindowState() {
+  const dialogs = document.querySelectorAll('.cdk-overlay-pane, [role="dialog"]');
+  for (const dialog of dialogs) {
+    const text = dialog.innerText || '';
+    if (/TMS Loads Upload Partially Complete/i.test(text)) return { state: 'partial', text };
+    // Every load rejected: nothing was posted (AMERI, 2026-11-25).
+    if (/TMS Loads Upload Unsuccessful/i.test(text)) return { state: 'unsuccessful', text: text.replace(/\s+/g, ' ').trim() };
+    if (!/TMS Loads Upload Complete/i.test(text)) continue;
+    const match = text.match(/(\d+)\s+of\s+(\d+)\s+Loads were successfully created/i);
+    if (!match || Number(match[1]) === 0 || Number(match[1]) !== Number(match[2])) {
+      return { state: 'incomplete', text };
+    }
+    const button = Array.from(dialog.querySelectorAll('button'))
+      .find(item => item.innerText.trim().toLowerCase() === 'done' && !item.disabled);
+    if (!button) return { state: 'missing-button' };
+    button.click();
+    return { state: 'confirmed', created: Number(match[1]) };
+  }
+  // Landstar already answered the upload with an error (bulk-upload.js uploadOne): after 20
+  // seconds with no result window, none will come, so stop waiting (Daniel 2026-12-08: a
+  // "divide by zero" refusal kept the bot waiting 12 minutes while the export sat behind it).
+  // The 20 seconds leave room for a Partially Complete window that still posts the good loads.
+  const refusedAt = typeof window === 'undefined' ? 0 : Number(window.__tmsUploadRefused) || 0;
+  if (refusedAt && Date.now() - refusedAt > 20000) return { state: 'refused' };
+  return false;
+}
+
+// What to do with the window's outcome (unchanged from before the batch check).
+async function finishOutcome(page, outcome) {
   if (outcome.state === 'refused') {
     throw new Error('Landstar answered the upload with an error, so no result window will come; the bot stopped waiting.');
   }
@@ -71,6 +98,20 @@ async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOU
   return outcome;
 }
 
+// The batch check confirmed the upload: close Landstar's window if one is open (its own Done /
+// Close / OK button; never Delete, Upload or Submit) so the next file can be uploaded.
+async function closeOpenResult(page) {
+  await page.evaluate(() => {
+    for (const pane of document.querySelectorAll('.cdk-overlay-pane, [role="dialog"]')) {
+      const button = Array.from(pane.querySelectorAll('button'))
+        .find(item => /^(done|close|ok)$/i.test((item.innerText || '').trim()) && !item.disabled);
+      if (button) button.click();
+    }
+  }).catch(() => {});
+  await page.waitForTimeout(1000).catch(() => {});
+  if (await page.$('.cdk-overlay-backdrop').catch(() => null)) await page.keyboard.press('Escape').catch(() => {});
+}
+
 // Text of the windows and messages Landstar has on screen (dialogs, alerts, snack bars, form errors).
 async function readShownMessages(page) {
   try {
@@ -83,4 +124,4 @@ async function readShownMessages(page) {
   }
 }
 
-module.exports = { closeSuccessfulUploadConfirmation, readShownMessages, RESULT_TIMEOUT_MS };
+module.exports = { closeSuccessfulUploadConfirmation, readShownMessages, RESULT_TIMEOUT_MS, BATCH_CHECK_MS, resultWindowState };

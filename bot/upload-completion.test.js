@@ -93,3 +93,53 @@ test('a refusal gives Landstar 20 seconds to show its result window first', asyn
   const partial = refusedPage(30000, 'TMS Loads Upload Partially Complete\n24 of 25 Loads were successfully created');
   assert.equal((await closeSuccessfulUploadConfirmation(partial)).state, 'partial');
 });
+
+test('no result window, but Landstar shows the batch has no drafts left: confirmed by the batch check', async () => {
+  const page = fakePage('');
+  page.$ = async () => null;
+  page.waitForTimeout = async () => {};
+  page.keyboard = { press: async () => {} };
+  let checks = 0;
+  const outcome = await closeSuccessfulUploadConfirmation(page, { timeout: 60000, checkEvery: 1, batchCheck: async () => (++checks >= 2 ? 'posted' : 'waiting') });
+  assert.deepEqual(outcome, { state: 'confirmed', byBatch: true });
+  assert.equal(checks, 2);
+});
+
+test('only error drafts left: partial by the batch check; nothing known by the deadline: same timeout error as before', async () => {
+  const page = fakePage('');
+  assert.deepEqual(await closeSuccessfulUploadConfirmation(page, { timeout: 60000, checkEvery: 1, batchCheck: async () => 'partial' }), { state: 'partial', byBatch: true });
+  await assert.rejects(closeSuccessfulUploadConfirmation(page, { timeout: 30, checkEvery: 1, batchCheck: async () => 'waiting' }), /never showed the upload result/);
+});
+
+test('decideBatch: posted, partial, waiting, and when the bot sends the post step itself', () => {
+  const { decideBatch, NUDGE_AFTER_MS } = require('./upload-batch-watch');
+  const startedAt = 0;
+  const clean = [{ draftId: '1', reasons: [] }];
+  const bad = [{ draftId: '2', reasons: ['Invalid Destination'] }];
+  assert.equal(decideBatch({ drafts: [], sawDrafts: true, startedAt, now: 1 }), 'posted');
+  assert.equal(decideBatch({ drafts: [], sawDrafts: false, createStatus: 200, startedAt, now: 1 }), 'posted');
+  assert.equal(decideBatch({ drafts: [], sawDrafts: false, startedAt, now: 1 }), 'waiting', 'drafts not created yet');
+  assert.equal(decideBatch({ drafts: bad, sawDrafts: true, startedAt, now: 1 }), 'partial');
+  assert.equal(decideBatch({ drafts: clean, startedAt, now: NUDGE_AFTER_MS - 1 }), 'waiting', 'too early');
+  assert.equal(decideBatch({ drafts: clean, startedAt, now: NUDGE_AFTER_MS }), 'nudge', 'page never sent the post step');
+  assert.equal(decideBatch({ drafts: clean, startedAt, createRequestedAt: 10, createStatus: 504, now: NUDGE_AFTER_MS }), 'nudge', 'post step failed');
+  assert.equal(decideBatch({ drafts: clean, startedAt, createRequestedAt: 10, now: NUDGE_AFTER_MS }), 'waiting', 'post step still running, not 4 minutes yet');
+  assert.equal(decideBatch({ drafts: clean, startedAt, createRequestedAt: 10, now: NUDGE_AFTER_MS + 10 }), 'nudge', 'post step hanging 4 minutes');
+  assert.equal(decideBatch({ drafts: clean, startedAt, createStatus: 200, now: NUDGE_AFTER_MS * 2 }), 'waiting', 'Landstar said OK: keep waiting');
+  assert.equal(decideBatch({ drafts: clean, startedAt, nudged: true, now: NUDGE_AFTER_MS * 2 }), 'waiting', 'sent once only');
+});
+
+test('the batch tracker reads Landstar replies', () => {
+  const { newBatchTracker, noteRequest, noteResponse } = require('./upload-batch-watch');
+  const batch = newBatchTracker(5);
+  noteResponse(batch, 'POST', 'https://portal.landstaronline.com/loadboards/v1/bulkUpload', 201, '{"batchId":369940,"count":19}');
+  assert.equal(batch.id, '369940');
+  assert.equal(batch.count, 19);
+  noteRequest(batch, 'https://portal.landstaronline.com/loadboards/v1/bulkUpload/createAvailableLoads/369940', '{"x":1}', 'application/json', 99);
+  assert.equal(batch.createRequestedAt, 99);
+  assert.equal(batch.createBody, '{"x":1}');
+  noteResponse(batch, 'POST', 'https://portal.landstaronline.com/loadboards/v1/bulkUpload/createAvailableLoads/369940', 504, '');
+  assert.equal(batch.createStatus, 504);
+  noteResponse(batch, 'PUT', 'https://portal.landstaronline.com/loadboards/v1/bulkUpload/validateBatch/369940', 200, '{"batchId":1}');
+  assert.equal(batch.id, '369940', 'only the upload reply sets the batch');
+});

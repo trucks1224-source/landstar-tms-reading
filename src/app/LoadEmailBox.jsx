@@ -131,6 +131,7 @@ function LoadEmailBox({ drafts = [], replies = [], onChangeText, onChangeManual,
           />
           {draft.error && <p className="text-red-300 mt-1">Not sent: {draft.error}</p>}
           {draft.sending && draft.retryNote && <p className="text-amber-300 mt-1">{draft.retryNote}</p>}
+          {['carrierOffer', 'ameriAvailability'].includes(draft.kind) && <CarrierCheckLine text={draft.carrierCheck} level={draft.carrierCheckLevel} />}
           {draft.kind === 'ameriAvailability' && (
             <label className="flex items-center gap-2 mt-1 min-h-[38px] cursor-pointer text-amber-100 font-semibold">
               <input type="checkbox" className="w-6 h-6" checked={Boolean(draft.mcConfirmed)} disabled={draft.sending}
@@ -170,6 +171,14 @@ const rxoApprovedKey = 'landstar_rxoApprovedSends';
 // AMERI carrier offers by email (2026-12-08): the first 3 wait for Send, then they go out alone.
 const carrierOfferApprovedKey = 'landstar_carrierOfferApprovedSends';
 
+function CarrierCheckLine({ text, level }) {
+  if (!text) return null;
+  const color = level === 'ok' ? 'border-emerald-400 bg-emerald-950/50 text-emerald-100'
+    : level === 'warn' ? 'border-amber-400 bg-amber-950/50 text-amber-100'
+      : level === 'bad' ? 'border-red-500 bg-red-950/60 text-red-100 font-bold' : 'border-slate-500 bg-slate-800 text-gray-200';
+  return <p role={level === 'bad' ? 'alert' : 'status'} className={`mt-1 border-2 rounded px-2 py-1 ${color}`}>{text}</p>;
+}
+
 // AMERI carrier emails: offers waiting for Send, and what carriers answered (their rate + MC).
 // Sits at the bottom left of the main screen while there is something in it.
 function CarrierOffersPanel({ drafts, answers, onChangeText, onChangeMcConfirmed, onSend, onSkip, onDismissAnswer }) {
@@ -181,6 +190,7 @@ function CarrierOffersPanel({ drafts, answers, onChangeText, onChangeMcConfirmed
         <div key={answer.id} className="border-2 border-emerald-400 bg-emerald-950/40 rounded p-2 mb-2">
           <p className="font-bold text-emerald-100">{answer.line}</p>
           <p className="text-gray-300">{answer.lane} · {formatCheckTime(answer.at)}</p>
+          <CarrierCheckLine text={answer.carrierCheck} level={answer.carrierCheckLevel} />
           {answer.text && <p className="text-gray-100 mt-1 whitespace-pre-wrap">“{answer.text.slice(0, 300)}”</p>}
           <div className="flex gap-2 mt-2">
             <a href={`https://mail.google.com/mail/u/0/#all/${answer.threadId}`} target="_blank" rel="noreferrer" className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 min-h-[38px] inline-flex items-center rounded font-semibold">Open in Gmail</a>

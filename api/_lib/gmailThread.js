@@ -6,6 +6,7 @@ import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/pro
 import JSZip from 'jszip';
 import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVAN_SETTLEMENT_EMAIL } from '../../src/lib/settlement.js';
 import { buildAlertHtml } from './alertEmailHtml.js';
+import { checkCarrierMc } from './fmcsa.js';
 import { parseDatInquirySubject, isDatInquiry, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -1281,6 +1282,7 @@ export async function handleParamountEmail(request = {}) {
   if (action === 'rxoRequests' || action === 'rxoSend' || action === 'rxoForward') return handleRxoEmail(request);
   if (action === 'carrierInquiries' || action === 'carrierOfferSend') return handleCarrierOffers(request);
   if (action === 'ameriAvailabilitySend') return sendAmeriAvailability(request);
+  if (action === 'carrierCheck') return checkCarrierMc(request.mc);
   if (action === 'customerRequests' || action === 'customerSend') return handleCustomerRequests(request);
   if (action === 'driverThread' || action === 'driverSend') return handleDriverEmail(request);
   if (action === 'driverPaperwork' || action === 'sendPaperwork') return handlePaperwork(request);

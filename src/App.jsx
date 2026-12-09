@@ -258,7 +258,7 @@ import {
   CarrierOffersPanel,
   readApprovedCount
 } from './app/LoadEmailBox.jsx';
-import { findAmeriLoadForInquiry, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS } from './lib/carrierOffers.js';
+import { findAmeriLoadForInquiry, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck } from './lib/carrierOffers.js';
 import {
   readCanvasStrip,
   voteNtgLoadNumber,
@@ -6746,6 +6746,11 @@ export default function App({ sharing = null, userId = null } = {}) {
         return;
       }
       const handled = new Set(readCarrierHandled());
+      // FMCSA carrier check of the MC the carrier gave (authority, out-of-service, insurance).
+      const checkMc = async mc => {
+        if (!mc) return null;
+        try { return await callParamountEmail({ action: 'carrierCheck', mc }); } catch (error) { return { error: error.message }; }
+      };
       for (const thread of threads) {
         if (cancelled) return;
         const match = findAmeriLoadForInquiry(paramountLatest.map, thread.inquiry);
@@ -6762,7 +6767,9 @@ export default function App({ sharing = null, userId = null } = {}) {
             pushNotice(`A carrier emailed about AMERI ${lane}, but that load has no rate. Answer it by hand.`, 'warn');
             continue;
           }
+          const check = await checkMc(thread.mc);
           const draft = {
+            carrierCheck: describeCarrierCheck(check), carrierCheckLevel: check?.level || '',
             id, kind: 'carrierOffer', customer, loadId: String(load.id), threadId: thread.threadId,
             messageId: thread.latestMessageId, carrier: thread.carrier, lane, offer, mc: thread.mc,
             request: thread.inquiryText, text: buildCarrierOfferEmail(load, offer, { mc: thread.mc }),
@@ -6777,11 +6784,14 @@ export default function App({ sharing = null, userId = null } = {}) {
           if (handled.has(key) || Date.now() - Date.parse(answer.at) > 86400000) continue;
           markCarrierHandled(key);
           const line = describeCarrierAnswer({ carrier: answer.from, rate: answer.rate, mc: answer.mc || thread.mc, offer });
+          const check = await checkMc(answer.mc || thread.mc);
+          const checkLine = describeCarrierCheck(check);
           setCarrierAnswers(current => (current.some(item => item.id === answer.id) ? current : [...current, {
             id: answer.id, threadId: thread.threadId, customer, loadId: String(load.id), lane, line,
-            text: answer.text, at: answer.at, rate: answer.rate, mc: answer.mc || thread.mc, offer
+            text: answer.text, at: answer.at, rate: answer.rate, mc: answer.mc || thread.mc, offer,
+            carrierCheck: checkLine, carrierCheckLevel: check?.level || ''
           }]));
-          alertDriverReply(`🚚 AMERI carrier answered: ${lane}`, line, thread.threadId, '🚚 CARRIER OFFER');
+          alertDriverReply(`🚚 AMERI carrier answered: ${lane}`, [line, checkLine].filter(Boolean).join('\n'), thread.threadId, '🚚 CARRIER OFFER');
           // Ask the AMERICO contact who sent this list if the load is still available (once per
           // load). Waits for Send, which stays locked until Daniel confirms the carrier's MC.
           const availId = `ameriAvail|${customer}|${load.id}`;
@@ -6796,6 +6806,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                 id: availId, kind: 'ameriAvailability', customer, loadId: String(load.id), contact,
                 contactGuessed: !ameriContactKey(load.ameriContact), subject: email.subject, text: email.text,
                 to: [email.to], cc: [], mc: answer.mc || thread.mc || '', mcConfirmed: false, complete: true,
+                carrierCheck: checkLine, carrierCheckLevel: check?.level || '',
                 request: `${line}${!ameriContactKey(load.ameriContact) ? ` · list contact not recorded on this load, using ${email.contactName}` : ''}`
               };
               setParamountDrafts(current => (current.some(item => item.id === availId) ? current : [...current, draft]));

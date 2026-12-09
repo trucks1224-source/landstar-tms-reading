@@ -193,3 +193,13 @@ export function buildAmeriAvailabilityEmail(load, contactKey, now = new Date()) 
   const subject = `${String(load.origCity || '').toUpperCase()}, ${String(load.origSt || '').toUpperCase()} → ${String(load.destCity || '').toUpperCase()}, ${String(load.destSt || '').toUpperCase()}${day ? ` ${day}` : ''}`;
   return { to: contact.email, contactName: contact.name, subject, text };
 }
+
+// FMCSA carrier check (api/_lib/fmcsa.js) as one line for the TMS:
+// "✅ MC 441786 PRB TRANSPORTATION LLC (DOT 123): liability insurance $1,000,000 on file · 3 truck(s)".
+export function describeCarrierCheck(check) {
+  if (!check) return '';
+  if (check.error) return `MC check unavailable: ${check.error}`;
+  const icon = check.level === 'ok' ? '✅' : check.level === 'warn' ? '⚠️' : '⛔';
+  const who = `MC ${check.mc}${check.name ? ` ${check.name}` : ''}${check.dot ? ` (DOT ${check.dot})` : ''}`;
+  return `${icon} ${who}: ${[...(check.problems || []), ...(check.notes || [])].join(' · ')}`;
+}

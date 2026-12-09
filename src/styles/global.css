@@ -2100,3 +2100,118 @@ body.tms-drawer-open .tms-sidebar {
     font-size: 14px;
   }
 }
+
+/* ---- Toolbar, futuristic and professional (Daniel 2026-12-09: "the way it was, but more futuristic
+   and professional"). Same buttons, same order: every toolbar control gets one glass HUD look - dark
+   glass, a thin neon edge in its own color, a soft glow, 38px tall (his large-target rule). The color
+   keeps its meaning (red removes, amber waits, green is on). Export to Landstar keeps its own style. ---- */
+.tms-shell .tms-brand-actions { gap: 8px; flex-wrap: wrap; }
+.tms-shell .tms-brand-actions > button:not(.tms-export-button),
+.tms-shell .tms-brand-actions > div > button,
+.tms-shell .tms-brand-actions > span > button,
+.tms-shell .tms-brand-actions > details > summary {
+  --tone: 34, 211, 238;
+  position: relative;
+  min-height: 38px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--fx-font-body);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #e6f6ff;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 45%),
+    linear-gradient(180deg, rgba(var(--tone), 0.16), rgba(8, 15, 32, 0.92));
+  border: 1px solid rgba(var(--tone), 0.55);
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    inset 0 -2px 0 rgba(var(--tone), 0.35),
+    0 0 14px rgba(var(--tone), 0.18);
+  text-shadow: 0 0 8px rgba(var(--tone), 0.35);
+  backdrop-filter: blur(6px);
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s, background 0.15s;
+}
+.tms-shell .tms-brand-actions > button:not(.tms-export-button):hover:not(:disabled),
+.tms-shell .tms-brand-actions > div > button:hover:not(:disabled),
+.tms-shell .tms-brand-actions > span > button:hover:not(:disabled),
+.tms-shell .tms-brand-actions > details > summary:hover {
+  transform: translateY(-1px);
+  border-color: rgb(var(--tone));
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0) 45%),
+    linear-gradient(180deg, rgba(var(--tone), 0.30), rgba(8, 15, 32, 0.92));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -2px 0 rgba(var(--tone), 0.7),
+    0 0 22px rgba(var(--tone), 0.45);
+}
+.tms-shell .tms-brand-actions > button:disabled { opacity: 0.55; transform: none; }
+/* Each button's color, from the color it already had. */
+.tms-shell.tms-shell .tms-brand-actions [class*='bg-red-'] { --tone: 248, 113, 113; }
+.tms-shell.tms-shell .tms-brand-actions [class*='bg-amber-'] { --tone: 251, 191, 36; color: #fff7e0; }
+.tms-shell.tms-shell .tms-brand-actions [class*='bg-emerald-'] { --tone: 52, 211, 153; }
+.tms-shell.tms-shell .tms-brand-actions [class*='bg-violet-'],
+.tms-shell.tms-shell .tms-brand-actions [class*='bg-purple-'] { --tone: 167, 139, 250; }
+.tms-shell.tms-shell .tms-brand-actions [class*='bg-sky-'] { --tone: 56, 189, 248; }
+.tms-shell.tms-shell .tms-brand-actions [class*='bg-cyan-'] { --tone: 34, 211, 238; }
+/* Something waiting (amber, a count): a little brighter, so it is seen. */
+.tms-shell.tms-shell .tms-brand-actions [class*='bg-amber-4'] {
+  background: linear-gradient(180deg, rgba(251, 191, 36, 0.45), rgba(120, 72, 8, 0.85));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 18px rgba(251, 191, 36, 0.55);
+}
+.tms-shell .tms-brand-actions > button.tms-export-button { min-height: 38px; font-size: 13px; padding: 0 18px; }
+
+/* Toolbar menus (src/app/ToolbarMenu.jsx): the same glass look, a panel under the button, and the
+   buttons inside one under another at full width (nothing cut off). */
+.tms-shell.tms-shell .tms-brand-actions .tms-menu-tone-cyan { --tone: 34, 211, 238; }
+.tms-shell .tms-brand-actions .tms-menu-badge {
+  background: #fff; color: #111827; font-size: 12px; font-weight: 800; border-radius: 999px; padding: 0 7px; line-height: 20px;
+}
+.tms-shell .tms-brand-actions .tms-menu-dot { width: 10px; height: 10px; border-radius: 999px; background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+.tms-shell .tms-brand-actions .tms-menu-caret { font-size: 11px; opacity: 0.8; }
+.tms-shell .tms-brand-actions .tms-menu-panel {
+  position: absolute; left: 0; top: calc(100% + 8px); z-index: 60;
+  min-width: 270px; padding: 10px;
+  display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.97), rgba(5, 10, 24, 0.97));
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.08), 0 18px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(34, 211, 238, 0.18);
+  backdrop-filter: blur(10px);
+}
+.tms-shell .tms-brand-actions .tms-menu-panel[hidden] { display: none; }
+.tms-shell .tms-brand-actions .tms-menu-panel > * { width: 100%; box-sizing: border-box; }
+.tms-shell .tms-brand-actions .tms-menu-panel * { box-sizing: border-box; }
+.tms-shell .tms-brand-actions .tms-menu-panel > button,
+.tms-shell .tms-brand-actions .tms-menu-panel > div > button,
+.tms-shell .tms-brand-actions .tms-menu-panel > details > summary {
+  --tone: 34, 211, 238;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 14px;
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+  font-family: var(--fx-font-body); font-size: 13px; font-weight: 600; letter-spacing: 0.02em;
+  color: #e6f6ff; text-align: left; white-space: nowrap;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 45%),
+    linear-gradient(180deg, rgba(var(--tone), 0.14), rgba(8, 15, 32, 0.92));
+  border: 1px solid rgba(var(--tone), 0.5);
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 3px 0 0 rgba(var(--tone), 0.8);
+  cursor: pointer;
+}
+.tms-shell .tms-brand-actions .tms-menu-panel > button:hover:not(:disabled),
+.tms-shell .tms-brand-actions .tms-menu-panel > div > button:hover:not(:disabled),
+.tms-shell .tms-brand-actions .tms-menu-panel > details > summary:hover {
+  border-color: rgb(var(--tone));
+  background: linear-gradient(180deg, rgba(var(--tone), 0.28), rgba(8, 15, 32, 0.92));
+  box-shadow: inset 3px 0 0 rgb(var(--tone)), 0 0 18px rgba(var(--tone), 0.35);
+}
+.tms-shell.tms-shell .tms-brand-actions .tms-menu-panel [class*='bg-red-'] { --tone: 248, 113, 113; }
+.tms-shell.tms-shell .tms-brand-actions .tms-menu-panel [class*='bg-amber-'] { --tone: 251, 191, 36; }
+.tms-shell.tms-shell .tms-brand-actions .tms-menu-panel [class*='bg-sky-'] { --tone: 56, 189, 248; }
+.tms-shell.tms-shell .tms-brand-actions .tms-menu-panel [class*='bg-purple-'] { --tone: 167, 139, 250; }

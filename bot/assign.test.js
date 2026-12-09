@@ -37,14 +37,27 @@ test('a lock left by a stopped worker that never reached Assign is taken over', 
   release();
 });
 
-test('a lock left by a stopped worker after an Assign attempt still needs a person', () => {
+test('a lock left by a stopped worker after an Assign attempt is taken over; that load stays reserved (12/09)', () => {
   const lock = `${process.env.ASSIGN_QUEUE_FILE}.lock`;
   const dead = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' }).stdout.trim();
   fs.writeFileSync(lock, dead);
   assert.equal(reserveAssignment('555000111', '333333'), true);
-  assert.throws(() => claimAssignQueue(), /stopped during processing/);
-  fs.unlinkSync(lock);
+  const release = claimAssignQueue();
+  assert.equal(typeof release, 'function', 'the queue keeps moving');
+  assert.equal(reserveAssignment('555000111', '444444'), false, 'the load it may have clicked is never assigned again');
+  release();
   fs.rmSync(`${process.env.ASSIGN_QUEUE_FILE}.attempts`, { recursive: true, force: true });
+});
+
+test('a lock older than 15 minutes is taken over even when its process number is in use again (12/09)', () => {
+  const lock = `${process.env.ASSIGN_QUEUE_FILE}.lock`;
+  fs.writeFileSync(lock, String(process.ppid || 4));
+  const old = new Date(Date.now() - 20 * 60 * 1000);
+  fs.utimesSync(lock, old, old);
+  const release = claimAssignQueue();
+  assert.equal(typeof release, 'function');
+  assert.equal(fs.readFileSync(lock, 'utf8'), String(process.pid));
+  release();
 });
 
 test('an empty queue releases its lock without browser access', async () => {

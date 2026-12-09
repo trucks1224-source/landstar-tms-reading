@@ -19,27 +19,42 @@ const { findMatchingPostings, statesFor } = require('./unpost');
 const { isBotPosting, uploadedSignatures } = require('./bot-postings');
 const { readAssignQueue, writeAssignQueue, reportAssignResult, setStatus, ASSIGN_QUEUE_FILE } = require('./status-server');
 
+// The lock is taken over when its worker is gone, or when it is older than STALE_LOCK_MS (Windows
+// reuses process numbers, so a lock left by a closed bot can name a running program - 12/09: Book
+// Load stopped assigning after the bots were restarted). Taking over is safe even after an Assign
+// attempt: every load that reached the Assign click has a reservation (reserveAssignment), so it is
+// refused as "already attempted" and never assigned twice.
+const STALE_LOCK_MS = 15 * 60 * 1000;
+const lockFile = () => `${ASSIGN_QUEUE_FILE}.lock`;
+
 function claimAssignQueue() {
-  const file = `${ASSIGN_QUEUE_FILE}.lock`;
+  const file = lockFile();
   try {
     fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
     const owner = Number(fs.readFileSync(file, 'utf8'));
-    if (!Number.isInteger(owner) || owner <= 0) throw new Error('Invalid assignment lock; manual review required.');
-    try { process.kill(owner, 0); } catch (processError) {
-      if (processError.code !== 'ESRCH') throw processError;
-      // The worker died. If it never reserved an assignment (that happens right before the
-      // Assign click), it never clicked Assign, so the lock is safe to take over.
-      if (attemptedSince(fs.statSync(file).mtimeMs)) {
-        throw new Error('Assignment worker stopped during processing. Check Landstar before manually clearing the assignment lock.');
+    let alive = Number.isInteger(owner) && owner > 0;
+    if (alive) {
+      try { process.kill(owner, 0); } catch (processError) {
+        if (processError.code !== 'ESRCH') throw processError;
+        alive = false;
       }
-      fs.unlinkSync(file);
-      return claimAssignQueue();
     }
-    return null;
+    const stale = Date.now() - fs.statSync(file).mtimeMs > STALE_LOCK_MS;
+    if (alive && !stale) return null;
+    if (attemptedSince(fs.statSync(file).mtimeMs)) {
+      console.log('  ! The last assign worker stopped during an Assign: that load is reserved and will not be assigned again; check its freight bill.');
+    }
+    fs.unlinkSync(file);
+    return claimAssignQueue();
   }
-  return () => fs.unlinkSync(file);
+  return () => { try { fs.unlinkSync(file); } catch { /* already gone */ } };
+}
+
+// Keeps a working lock fresh (a long queue is not taken for a stale lock).
+function touchAssignLock() {
+  try { const now = new Date(); fs.utimesSync(lockFile(), now, now); } catch { /* no lock */ }
 }
 
 // True when an assignment reservation was written at or after `sinceMs` (a 2 s margin
@@ -394,6 +409,7 @@ async function processClaimedAssignQueue(context, { log }) {
   let assignedCount = 0;
   const done = new Map(); // customer|loadId -> 'done' | 'retry'
   for (const item of queue) {
+    touchAssignLock();
     const key = `${item.customer}|${item.loadId}`;
     const candidates = findMatchingPostings(postings, item.posting);
     const signatures = item.recoverPosting ? uploadedSignatures() : null;

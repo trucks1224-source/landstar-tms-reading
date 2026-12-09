@@ -55,15 +55,28 @@ export function parseDatInquirySubject(subject) {
 // -> { origCity, origSt, destCity, destSt, month, day } (month/day null when there is no date).
 export function parseLaneSubject(subject) {
   const dat = parseDatInquirySubject(subject);
-  if (dat) return dat;
+  if (dat) return { ...dat, loadId: findLoadIdInSubject(subject) };
   const text = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '');
-  const match = text.match(/^\s*([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b\s*(?:to\b|->|→|-|–|\/)?\s*([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b(?:[^0-9]*\b(\d{1,2})\/(\d{1,2})\b)?/i);
+  // Anywhere in the subject (12/09: "1209BEN1 - Colony, WY to Bentonville, AR load",
+  // "Load from Belle Fourche, SD to Saginaw, MI", "Vancouver, WA to Lovell, WY 948 1 12/8").
+  const match = text.match(/([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b\s*(?:to\b|->|→|-|–|\/)?\s*([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b(?:.*?\b(\d{1,2})\/(\d{1,2})\b)?/i);
   if (!match) return null;
+  const city = value => value.replace(/^(?:(?:load|loads|from|the|for|to|pick\s*up|pu|lane)\s+)+/i, '').trim();
+  const month = match[5] ? Number(match[5]) : null;
+  const day = match[6] ? Number(match[6]) : null;
+  const dated = month >= 1 && month <= 12 && day >= 1 && day <= 31;
   return {
-    origCity: match[1].trim(), origSt: match[2].toUpperCase(),
-    destCity: match[3].trim(), destSt: match[4].toUpperCase(),
-    month: match[5] ? Number(match[5]) : null, day: match[6] ? Number(match[6]) : null
+    origCity: city(match[1]), origSt: match[2].toUpperCase(),
+    destCity: city(match[3]), destSt: match[4].toUpperCase(),
+    month: dated ? month : null, day: dated ? day : null,
+    loadId: findLoadIdInSubject(subject)
   };
+}
+
+// An AMERI load number in the subject ("1209BEN1 - Colony, WY to ..."): DAT shows the TMS load # as
+// the posting's reference, so a carrier's email can name the exact load.
+export function findLoadIdInSubject(subject) {
+  return String(subject || '').toUpperCase().match(/\b(\d{4}[A-Z]{3}\d{1,2})\b/)?.[1] || '';
 }
 
 // People who are never carriers asking about a load: AMERICO (lists), Landstar, brokers, DAT itself,
@@ -137,6 +150,14 @@ const samePickupPlace = (a, b) => a === b || ORIGIN_GROUPS.some(group => group.i
 // No date in the email (a carrier's own subject): the soonest load on that lane from today on.
 export function findAmeriLoadForInquiry(customerOrdersMap, inquiry, now = new Date()) {
   if (!inquiry) return null;
+  // The load # from the subject names the exact load (when it is an AMERI load still on the lane).
+  if (inquiry.loadId) {
+    for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+      if (!isAmeriCustomer(customer) || !Array.isArray(loads)) continue;
+      const load = loads.find(item => String(item?.id || '').toUpperCase() === inquiry.loadId);
+      if (load) return { customer, load };
+    }
+  }
   const dated = Boolean(inquiry.month && inquiry.day);
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const candidates = [];

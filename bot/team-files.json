@@ -25,6 +25,7 @@
                   "landstar-miles.js",
                   "light-browser.js",
                   "local-bot-control.js",
+                  "manual-exports.js",
                   "mass-unpost.js",
                   "mercurygate.js",
                   "mercurygate-job.js",

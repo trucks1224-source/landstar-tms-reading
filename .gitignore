@@ -118,3 +118,5 @@ bot/shared-chrome.txt
 bot/shared-chrome.lock
 bot/raise-history.json
 bot/raise-history.json.tmp
+bot/manual-exports.json
+bot/manual-exports.json.tmp

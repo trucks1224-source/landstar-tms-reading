@@ -104,7 +104,7 @@ export default defineConfig(({ mode }) => {
             })
             req.on('end', async () => {
               try {
-                const { name, data } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+                const { name, data, manual } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
                 // Only Landstar bulk exports, by plain file name (no folders).
                 if (!/^Landstar_Bulk_[\w.() -]+\.xlsx$/.test(String(name || ''))) throw new Error('Not a Landstar export file name.')
                 const bytes = Buffer.from(String(data || ''), 'base64')
@@ -119,6 +119,10 @@ export default defineConfig(({ mode }) => {
                 const temp = `${target}.${process.pid}.part`
                 await writeFile(temp, bytes)
                 await rename(temp, target)
+                // Exported by hand: the rate check lets this file post over ATZ (bot/manual-exports.js).
+                if (manual === true) {
+                  try { requireLocal('./bot/manual-exports.js').recordManualExport(path.basename(target)) } catch (error) { console.error('Could not record a hand export:', error.message) }
+                }
                 res.end(JSON.stringify({ ok: true, name: path.basename(target), bytes: bytes.length, computer: os.hostname() }))
               } catch (error) {
                 res.statusCode = 400

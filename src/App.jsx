@@ -2138,13 +2138,15 @@ async function getServerExportMode() {
     return false;
   }
 }
-async function saveExportOnServer(blob, name) {
+// manual: Daniel clicked Export himself (not an auto-export): such a file may post a load ATZ already
+// has (Daniel 2026-12-09: "if I manually post it, yes you can go over ATZ"; bot/manual-exports.js).
+async function saveExportOnServer(blob, name, { manual = false } = {}) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   const response = await fetch('/api/save-export', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, data: btoa(binary) }), signal: AbortSignal.timeout(30000)
+    body: JSON.stringify({ name, data: btoa(binary), ...(manual ? { manual: true } : {}) }), signal: AbortSignal.timeout(30000)
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok || !result.ok) throw new Error(result.error || `HTTP ${response.status}`);
@@ -8426,7 +8428,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           : `Landstar_Bulk_${brokerSlug}.xlsx`;
         if (toServer) {
           try {
-            await saveExportOnServer(exportBlobs[index], fileName);
+            await saveExportOnServer(exportBlobs[index], fileName, { manual: !options.quiet });
             continue;
           } catch (error) {
             console.error('Could not send the export to the bot computer:', error);

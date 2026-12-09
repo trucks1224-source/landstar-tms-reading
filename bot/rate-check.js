@@ -512,6 +512,7 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 
   for (const filePath of files) {
     const fileName = path.basename(filePath);
+    const manualExport = require('./manual-exports').isManualExport(fileName);
     log(`\nRate check: ${fileName}`);
     setStatus('logged-in', `Rate-checking ${fileName.replace(/^Landstar_Bulk_/, '').replace(/\.xlsx$/i, '')}`);
     const { loads, rateColumn, carrierAmtColumn } = readLoads(filePath);
@@ -536,9 +537,12 @@ async function checkFiles(page, files, { apply, log = console.log }) {
         warnings.push(`${load.originState}->${load.destState} ${load.pickupDate}: board returned the ${MAX_ROWS}-row maximum; some postings may be missed`);
       }
 
-      // A load ATZ already has posted on the board is never posted again by you.
+      // A load ATZ already has posted on the board is never posted again by you, unless Daniel
+      // exported this file by hand (Daniel 2026-12-09: "if I manually post it, yes you can go over ATZ").
       const atzPosting = boardLoads.find(b => isSkipAgencyPosting(b, load));
-      if (atzPosting) {
+      if (atzPosting && manualExport) {
+        log(`  row ${load.rowNumber}: ${lane}  ATZ has it (#${atzPosting.LoadId}, $${atzPosting.TotalRevenue}), posted anyway: exported by hand`);
+      } else if (atzPosting) {
         skips.push(load.rowNumber);
         log(`  row ${load.rowNumber}: ${lane}  SKIPPED - already posted by ${atzPosting.Agency} (#${atzPosting.LoadId}, $${atzPosting.TotalRevenue})`);
         continue;

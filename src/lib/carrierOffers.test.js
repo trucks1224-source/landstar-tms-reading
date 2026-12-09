@@ -120,7 +120,7 @@ test('teammate signature and who gets the carrier emails', async () => {
 
 test("carriers' own emails: a lane subject without DAT's format, matched to the soonest AMERI load", async () => {
   const { parseLaneSubject, isCarrierInquiry, isNotCarrierSender } = await import('./carrierOffers.js');
-  assert.deepEqual(parseLaneSubject('Alvin, TX Lovell, WY'), { origCity: 'Alvin', origSt: 'TX', destCity: 'Lovell', destSt: 'WY', month: null, day: null });
+  assert.deepEqual(parseLaneSubject('Alvin, TX Lovell, WY'), { origCity: 'Alvin', origSt: 'TX', destCity: 'Lovell', destSt: 'WY', month: null, day: null, loadId: '' });
   assert.equal(parseLaneSubject('Re: Alvin, TX to Lovell, WY for 12/09').day, 9);
   assert.equal(parseLaneSubject('Colonial Heights, VA 23834 to Orlando, FL 32809'), null, 'ZIP codes are not a lane subject');
   assert.equal(parseLaneSubject('Fw: Colony to Loveland'), null);
@@ -137,4 +137,22 @@ test("carriers' own emails: a lane subject without DAT's format, matched to the 
   const match = findAmeriLoadForInquiry(map, parseLaneSubject('Alvin, TX Lovell, WY'), new Date(2026, 11, 9, 10));
   assert.equal(match.load.id, 'soon', 'today on, soonest first; yesterday is skipped');
   assert.equal(findAmeriLoadForInquiry(map, parseLaneSubject('Alvin, TX to Lovell, WY for 12/16'), new Date(2026, 11, 9)).load.id, 'later');
+});
+
+test('lane subjects with a load # or extra words in front (12/09 inbox)', async () => {
+  const { parseLaneSubject, findLoadIdInSubject } = await import('./carrierOffers.js');
+  const ben = parseLaneSubject('1209BEN1 - Colony, WY to Bentonville, AR load');
+  assert.equal(ben.origCity, 'Colony');
+  assert.equal(ben.destCity, 'Bentonville');
+  assert.equal(ben.loadId, '1209BEN1');
+  assert.equal(parseLaneSubject('Load from Belle Fourche, SD to Saginaw, MI').origCity, 'Belle Fourche');
+  const van = parseLaneSubject('Vancouver, WA to Lovell, WY 948 1 12/8');
+  assert.deepEqual([van.month, van.day], [12, 8]);
+  assert.equal(findLoadIdInSubject('Re: 1214SAI1 Colony to Saint James'), '1214SAI1');
+  assert.equal(findLoadIdInSubject('Load 24819698'), '');
+  const map = { 'AMERI 18347- ATZ': [
+    { id: '1209BEN1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BENTONVILLE', destSt: 'AR', pickupTime: '12/09/2026 0600 - 2300' },
+    { id: '1211BEN1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BENTONVILLE', destSt: 'AR', pickupTime: '12/11/2026 0600 - 2300' }
+  ] };
+  assert.equal(findAmeriLoadForInquiry(map, ben, new Date(2026, 11, 9, 10)).load.id, '1209BEN1', 'the load # wins');
 });

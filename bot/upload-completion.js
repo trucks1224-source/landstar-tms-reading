@@ -34,10 +34,18 @@ async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOU
           return { state: 'confirmed', byBatch: true };
         }
         if (state === 'partial') return { state: 'partial', byBatch: true };
+        if (state === 'not-sent') {
+          // Landstar never received the file (no upload request went out): close its upload
+          // window; the file goes back and is tried again (upload-safety.js notSubmitted).
+          await closeOpenResult(page);
+          const notSent = new Error(`Landstar's upload window stayed open and the file was NOT sent (no reply from Landstar after ${Math.round((Date.now() - (deadline - timeout)) / 1000)} seconds); it will be tried again.`);
+          notSent.notSubmitted = true;
+          throw notSent;
+        }
       }
     }
   } catch (error) {
-    if (!/timeout|timed out/i.test(error.message)) throw error;
+    if (error.notSubmitted || !/timeout|timed out/i.test(error.message)) throw error;
     // Say what Landstar did show (an error window or message), so the real reason is in the
     // log before the page is reloaded (Daniel, 2026-11-25: AMERI uploads hung with no reason).
     const shown = await readShownMessages(page);
@@ -98,13 +106,13 @@ async function finishOutcome(page, outcome) {
   return outcome;
 }
 
-// The batch check confirmed the upload: close Landstar's window if one is open (its own Done /
-// Close / OK button; never Delete, Upload or Submit) so the next file can be uploaded.
+// Close Landstar's window if one is open (its own Done / Close / OK / Cancel button; never Delete,
+// Upload or Submit) so the next file can be uploaded.
 async function closeOpenResult(page) {
   await page.evaluate(() => {
     for (const pane of document.querySelectorAll('.cdk-overlay-pane, [role="dialog"]')) {
       const button = Array.from(pane.querySelectorAll('button'))
-        .find(item => /^(done|close|ok)$/i.test((item.innerText || '').trim()) && !item.disabled);
+        .find(item => /^(done|close|ok|cancel)$/i.test((item.innerText || '').trim()) && !item.disabled);
       if (button) button.click();
     }
   }).catch(() => {});

@@ -14,6 +14,20 @@
 //     (or failed)                                  -> the bot sends that post step itself once
 //     (the same call bot/batch-post.js repeats for stuck batches), then keeps checking.
 const NUDGE_AFTER_MS = 4 * 60 * 1000;
+// Landstar's upload window can stay open with the file attached and nothing sent (AMERI, 12/08:
+// "Upload your spreadsheet here..." still on screen 12 minutes later, no Landstar reply at all).
+// Nothing sent after RECLICK_AFTER_MS: click its Upload button once more. Still nothing after
+// NOT_SENT_AFTER_MS: the file never reached Landstar, so it goes back to be tried again.
+const RECLICK_AFTER_MS = 45 * 1000;
+const NOT_SENT_AFTER_MS = 2 * 60 * 1000;
+
+// -> 'sent' | 'reclick' | 'not-sent' | 'waiting'
+function decideSend({ uploadRequestedAt = 0, id = '', startedAt, reclicked = false, now = Date.now() }) {
+  if (uploadRequestedAt || id) return 'sent';
+  if (now - startedAt >= NOT_SENT_AFTER_MS) return 'not-sent';
+  if (!reclicked && now - startedAt >= RECLICK_AFTER_MS) return 'reclick';
+  return 'waiting';
+}
 
 // -> 'posted' | 'partial' | 'nudge' | 'waiting'
 function decideBatch({ drafts, sawDrafts, createStatus = 0, createRequestedAt = 0, startedAt, nudged = false, now = Date.now() }) {
@@ -86,12 +100,15 @@ async function sendCreate(page, batch) {
 
 // What the upload bot tracks for the file being uploaded (filled from Landstar's replies).
 function newBatchTracker(now = Date.now()) {
-  return { id: '', count: 0, startedAt: now, sawDrafts: false, createStatus: 0, createRequestedAt: 0, createBody: null, createType: '', nudged: false };
+  return { id: '', count: 0, startedAt: now, uploadRequestedAt: 0, reclicked: false, sawDrafts: false, createStatus: 0, createRequestedAt: 0, createBody: null, createType: '', nudged: false };
 }
 
 // Landstar's reply/request for the upload -> the tracker.
-function noteRequest(batch, url, postData, contentType, now = Date.now()) {
-  if (!/bulkUpload\/createAvailableLoads\//i.test(String(url || ''))) return;
+function noteRequest(batch, url, postData, contentType, now = Date.now(), method = 'POST') {
+  const path = String(url || '').replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+  // The file itself going to Landstar (it may take a while to answer on slow days).
+  if (method === 'POST' && /\/loadboards\/v1\/bulkUpload\/?$/i.test(path)) batch.uploadRequestedAt = batch.uploadRequestedAt || now;
+  if (!/bulkUpload\/createAvailableLoads\//i.test(path)) return;
   batch.createRequestedAt = batch.createRequestedAt || now;
   if (postData !== undefined && postData !== null) { batch.createBody = postData; batch.createType = contentType || ''; }
 }
@@ -107,8 +124,17 @@ function noteResponse(batch, method, url, status, body) {
 }
 
 // One check, for upload-completion.js: 'posted' | 'partial' | 'waiting'.
-async function checkBatch(page, batch, log = console.log) {
-  if (!batch?.id) return 'waiting';
+async function checkBatch(page, batch, log = console.log, { clickUpload = null } = {}) {
+  if (!batch) return 'waiting';
+  const send = decideSend(batch);
+  if (send === 'reclick') {
+    batch.reclicked = true;
+    const clicked = clickUpload ? await clickUpload().catch(() => false) : false;
+    log(`    Landstar has not received the file after ${Math.round(RECLICK_AFTER_MS / 1000)} seconds; ${clicked ? 'clicked Upload again' : 'no Upload button to click'}.`);
+    return 'waiting';
+  }
+  if (send === 'not-sent') return 'not-sent';
+  if (!batch.id) return 'waiting';
   const drafts = await readBatchDrafts(page, batch.id);
   if (!drafts) return 'waiting';
   if (drafts.length) batch.sawDrafts = true;
@@ -125,4 +151,4 @@ async function checkBatch(page, batch, log = console.log) {
   return decision === 'posted' || decision === 'partial' ? decision : 'waiting';
 }
 
-module.exports = { decideBatch, readBatchDrafts, sendCreate, newBatchTracker, noteRequest, noteResponse, checkBatch, NUDGE_AFTER_MS };
+module.exports = { decideBatch, decideSend, RECLICK_AFTER_MS, NOT_SENT_AFTER_MS, readBatchDrafts, sendCreate, newBatchTracker, noteRequest, noteResponse, checkBatch, NUDGE_AFTER_MS };

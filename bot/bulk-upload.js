@@ -170,7 +170,7 @@ async function uploadOne(page, filePath) {
   const batchWatch = require('./upload-batch-watch');
   const batch = batchWatch.newBatchTracker();
   const onRequest = request => {
-    try { batchWatch.noteRequest(batch, request.url(), request.postData(), request.headers()['content-type']); } catch { /* never break an upload */ }
+    try { batchWatch.noteRequest(batch, request.url(), request.postData(), request.headers()['content-type'], Date.now(), request.method()); } catch { /* never break an upload */ }
   };
   page.on('request', onRequest);
   const onResponse = async response => {
@@ -222,7 +222,13 @@ async function uploadOne(page, filePath) {
     }, { timeout: 8000 }).catch(() => {});
   }
 
-  await waitForUploadToFinish(page, { batchCheck: () => batchWatch.checkBatch(page, batch) });
+  // The same Upload-button click as above, for the bot's one retry when nothing was sent.
+  const clickUpload = () => page.evaluate(() => {
+    const up = Array.from(document.querySelectorAll('button')).filter(b => (b.innerText || '').trim().toLowerCase() === 'upload').pop();
+    if (up && !up.disabled) { up.click(); return true; }
+    return false;
+  });
+  await waitForUploadToFinish(page, { batchCheck: () => batchWatch.checkBatch(page, batch, console.log, { clickUpload }) });
   console.log(`  Done: ${fileName}`);
   } catch (error) {
     if (replies.length) {

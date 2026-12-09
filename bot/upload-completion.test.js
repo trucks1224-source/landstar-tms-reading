@@ -143,3 +143,29 @@ test('the batch tracker reads Landstar replies', () => {
   noteResponse(batch, 'PUT', 'https://portal.landstaronline.com/loadboards/v1/bulkUpload/validateBatch/369940', 200, '{"batchId":1}');
   assert.equal(batch.id, '369940', 'only the upload reply sets the batch');
 });
+
+test('upload window stuck with nothing sent: click Upload again at 45 s, give the file back at 2 min', async () => {
+  const { decideSend, newBatchTracker, noteRequest, RECLICK_AFTER_MS, NOT_SENT_AFTER_MS } = require('./upload-batch-watch');
+  assert.equal(decideSend({ startedAt: 0, now: RECLICK_AFTER_MS - 1 }), 'waiting');
+  assert.equal(decideSend({ startedAt: 0, now: RECLICK_AFTER_MS }), 'reclick');
+  assert.equal(decideSend({ startedAt: 0, reclicked: true, now: RECLICK_AFTER_MS + 1 }), 'waiting');
+  assert.equal(decideSend({ startedAt: 0, reclicked: true, now: NOT_SENT_AFTER_MS }), 'not-sent');
+  assert.equal(decideSend({ startedAt: 0, uploadRequestedAt: 5, now: NOT_SENT_AFTER_MS * 5 }), 'sent', 'sent but Landstar slow: never "not sent"');
+  const batch = newBatchTracker(0);
+  noteRequest(batch, 'https://portal.landstaronline.com/loadboards/v1/bulkUpload', null, '', 7, 'POST');
+  assert.equal(batch.uploadRequestedAt, 7);
+  const other = newBatchTracker(0);
+  noteRequest(other, 'https://portal.landstaronline.com/loadboards/v1/bulkUpload/unpostedDrafts', '{}', '', 7, 'POST');
+  assert.equal(other.uploadRequestedAt, 0, 'reading drafts is not sending the file');
+});
+
+test('not-sent from the batch check ends the wait as "not submitted" (the file is tried again)', async () => {
+  const page = fakePage('');
+  page.$ = async () => null;
+  page.waitForTimeout = async () => {};
+  page.keyboard = { press: async () => {} };
+  await assert.rejects(
+    closeSuccessfulUploadConfirmation(page, { timeout: 60000, checkEvery: 1, batchCheck: async () => 'not-sent' }),
+    error => error.notSubmitted === true && /NOT sent/.test(error.message)
+  );
+});

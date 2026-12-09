@@ -12,8 +12,9 @@
 const path = require('path');
 const { listPostings } = require('./dedupe');
 const {
-  openBoard, searchBoard, sameCity, getTrailerGroups, boardPickupDate, OWN_POSTING_CODES, OUTBID_BY, isSameLoadNearby, capRaise
+  openBoard, searchBoard, sameCity, getTrailerGroups, boardPickupDate, OWN_POSTING_CODES, OUTBID_BY, isSameLoadNearby
 } = require('./rate-check');
+const { capRaise, readHistory, hasBeaten, recordBeaten } = require('./raise-history');
 const { TEAM_POSTING_CODES } = require('./team-codes');
 const { setStatus, reportRateRaise } = require('./status-server');
 
@@ -84,11 +85,14 @@ function findCompetitors(mine, boardLoads, trailerGroup, ownCodes = OWN_POSTING_
 }
 
 // The raise for one posting, or null when it already pays the most on its lane.
-function planRaise(mine, competitors, outbidBy = OUTBID_BY) {
+// The first time we beat an agent on a load the raise has no limit; when that same agent
+// bumps us back (`beatenBefore` says so), it stops at +$1,500 and is marked capped.
+function planRaise(mine, competitors, outbidBy = OUTBID_BY, beatenBefore = () => false) {
   const top = competitors.reduce((best, b) => (!best || Number(b.TotalRevenue) > Number(best.TotalRevenue) ? b : best), null);
   if (!top || Number(top.TotalRevenue) < Number(mine.TotalRevenue)) return null;
-  // Never more than +$1,500 over our rate; a held raise is marked capped (Daniel, 2026-12-08).
-  const { to, capped, wanted } = capRaise(mine.TotalRevenue, Number(top.TotalRevenue) + outbidBy);
+  const wanted0 = Number(top.TotalRevenue) + outbidBy;
+  const comeback = beatenBefore(mine.LoadId, top.Agency);
+  const { to, capped, wanted } = comeback ? capRaise(mine.TotalRevenue, wanted0) : { to: wanted0, capped: false };
   return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to, top, ...(capped ? { capped, wanted } : {}) };
 }
 
@@ -226,14 +230,17 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
     const date = boardPickupDate(posting);
     const key = `${posting.OriginState}|${posting.DestinationState}|${date}`;
     if (!searches.has(key)) searches.set(key, await searchBoard(board, posting.OriginState, posting.DestinationState, date));
-    const raise = planRaise(posting, findCompetitors(posting, searches.get(key), trailerGroup));
+    const history = readHistory();
+    const raise = planRaise(posting, findCompetitors(posting, searches.get(key), trailerGroup), OUTBID_BY,
+      (loadId, agency) => hasBeaten(history, loadId, agency));
     const lane = `${posting.OriginCityStateForDisplay} -> ${posting.DestinationCityStateForDisplay} ${posting.PickupFromDateForDisplay}`;
     if (!raise) continue;
-    log(`  #${raise.loadId} ${lane}${isHazmatPosting(posting) ? ' [HAZMAT]' : ''}: $${raise.from} -> $${raise.to} (${raise.top.Agency} pays $${raise.top.TotalRevenue}${raise.capped ? `; CAPPED at +$1,500, would have been $${raise.wanted}` : ''})`);
+    log(`  #${raise.loadId} ${lane}${isHazmatPosting(posting) ? ' [HAZMAT]' : ''}: $${raise.from} -> $${raise.to} (${raise.top.Agency} pays $${raise.top.TotalRevenue}${raise.capped ? `; ${raise.top.Agency} bumped back, CAPPED at +$1,500, would have been $${raise.wanted}` : ''})`);
     if (apply) {
       // One load that will not save must not stop the rest of the pass (hazmat first).
       try {
         raise.saved = await raisePostingRate(context, raise.loadId, raise.to, log);
+        if (raise.saved) recordBeaten(raise.loadId, raise.top?.Agency);
         reportRateRaise(rateRaiseReport(posting, raise));
       } catch (error) {
         raise.saved = false;

@@ -116,3 +116,5 @@ bot/landstar-miles.json.*.tmp
 bot/browser-profile-shared/
 bot/shared-chrome.txt
 bot/shared-chrome.lock
+bot/raise-history.json
+bot/raise-history.json.tmp

@@ -48,3 +48,23 @@ test('show_loads: the TMS fills the real count and the loads; other answers lose
   const noMark = withSearchResults({ reply: 'Here they are.', search: { destStates: ['OH'] }, action: { type: 'show_loads' } }, orders, now);
   assert.equal(noMark.reply, '1 load found. Here they are.');
 });
+
+test('shared customers (COOLM, AMERI...) are searched too (12/09: the COOLM load was not found)', async () => {
+  const saved = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'test';
+  try {
+    const db = { auth: { getUser: async () => ({ data: { user: { id: TMS_OWNER_ID } } }) } };
+    let asked = null;
+    let sharedFor = '';
+    const deps = {
+      getClient: () => db, loadOrders: async () => ({}),
+      loadShared: async (client, userId) => { sharedFor = userId; return { 'COOLM 2698845': [{ id: 'IMG-1-0', status: 'OPEN', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'PRINCE GEORGE', destSt: 'VA', pickupTime: '12/09/2026 0600' }] }; },
+      ask: async input => { asked = input; return { reply: 'ok', action: { type: 'none' } }; }, now: new Date(2026, 11, 9)
+    };
+    await processAssistant({ method: 'POST', authorization: 'Bearer owner', body: { question: 'Blytheville to Prince George' } }, deps);
+    assert.equal(sharedFor, TMS_OWNER_ID);
+    assert.match(asked.loads.join(' '), /customer=COOLM 2698845 \| id=IMG-1-0/);
+  } finally {
+    if (saved === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved;
+  }
+});

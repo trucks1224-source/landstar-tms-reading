@@ -9,7 +9,7 @@ import { isTmsOwner } from '../src/lib/teamAdmin.js';
 
 const ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173', 'https://landstar-tms-reading-cffe.vercel.app'];
 
-export async function processAssistant({ method, authorization, body }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, loadUser = loadUserOrders, ask = askTmsAssistant, now = new Date() } = {}) {
+export async function processAssistant({ method, authorization, body }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, loadUser = loadUserOrders, loadShared = loadSharedOrders, ask = askTmsAssistant, now = new Date() } = {}) {
   if (method !== 'POST') return { status: 405, body: { error: 'Use POST.' } };
   const db = getClient();
   if (!db) return { status: 503, body: { error: 'The website cannot check sign-ins right now.' } };
@@ -22,7 +22,10 @@ export async function processAssistant({ method, authorization, body }, { getCli
   const history = Array.isArray(body?.history) ? body.history : [];
   // Daniel 2026-11-29: teammates get the assistant too, each with only their own loads.
   const owner = isTmsOwner(caller.user.id);
-  const orders = owner ? await loadOrders(db) : await loadUser(db, caller.user.id);
+  // Shared customers (COOLM, AMERI, RXO SNB / VAN...) live in shared_loads, not in the private list
+  // (Daniel 2026-12-09: "post one for every day next week" could not find the COOLM load).
+  const own = owner ? await loadOrders(db) : await loadUser(db, caller.user.id);
+  const orders = { ...own, ...(await loadShared(db, caller.user.id).catch(() => ({}))) };
   const name = owner ? 'Daniel' : String(body?.name || '').trim().slice(0, 40) || 'the agent';
   // The loads matching this question and the last few messages go first (thousands of loads
   // do not fit; Daniel 2026-11-30: "this is my main search").
@@ -65,6 +68,20 @@ export function withSearchResults(answer, orders, now = new Date()) {
 export async function loadUserOrders(db, userId) {
   const { data } = await db.from('app_data').select('value').eq('key', 'landstar_customerOrdersMap').eq('user_id', userId).maybeSingle();
   try { return JSON.parse(data?.value || '{}') || {}; } catch { return {}; }
+}
+
+// The shared customers this person owns or was added to: { customer: [loads] }.
+export async function loadSharedOrders(db, userId) {
+  const { data: owned } = await db.from('shared_customers').select('name').eq('owner_id', userId);
+  const { data: member } = await db.from('shared_customer_members').select('customer_name').eq('user_id', userId);
+  const names = [...new Set([...(owned || []).map(row => row.name), ...(member || []).map(row => row.customer_name)])];
+  if (!names.length) return {};
+  const { data: rows } = await db.from('shared_loads').select('customer_name, data').in('customer_name', names);
+  const orders = Object.fromEntries(names.map(name => [name, []]));
+  for (const row of rows || []) {
+    try { orders[row.customer_name].push(JSON.parse(row.data)); } catch { /* skip a broken row */ }
+  }
+  return orders;
 }
 
 function readBody(req) {

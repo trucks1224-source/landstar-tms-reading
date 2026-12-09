@@ -230,6 +230,7 @@ async function uploadOne(page, filePath) {
   });
   await waitForUploadToFinish(page, { batchCheck: () => batchWatch.checkBatch(page, batch, console.log, { clickUpload }) });
   console.log(`  Done: ${fileName}`);
+  return { batchId: batch.id };
   } catch (error) {
     if (replies.length) {
       error.message += ` Landstar replied: ${replies.join(' || ')}`;

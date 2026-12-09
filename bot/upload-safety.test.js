@@ -174,3 +174,12 @@ test('a file Landstar never received (upload window did not open) goes back to b
   assert.equal(fs.existsSync(paths.file), true, 'back in Downloads');
   assert.equal(reviewFiles(paths.reviewFolder).length, 0, 'not parked for review');
 });
+
+test("a slow earlier file's drafts are not counted against this file (12/09 REEFER 8of27 vs 11of27)", () => {
+  const { newDrafts } = require('./upload-safety');
+  const before = { count: 0, ids: [], batchIds: [] };
+  const after = { count: 3, ids: ['a', 'b', 'c'], batchIds: ['370171', '370171', '370200'] };
+  assert.equal(newDrafts(before, after, '370200'), 1, 'only the one draft from this file\'s batch');
+  assert.equal(newDrafts(before, after, '370999'), 0, 'none of this file\'s loads are drafts: posted');
+  assert.equal(newDrafts(before, after), 3, 'no batch number: as before');
+});

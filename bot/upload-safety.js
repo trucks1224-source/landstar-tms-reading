@@ -32,13 +32,24 @@ async function readBulkDrafts(page, pageSize = 200) {
     if (!Number.isInteger(result.count) || result.count < 0 || !Array.isArray(result.data)) {
       throw new Error('Cannot check bulk errors: unexpected Landstar response.');
     }
-    return { count: result.count, ids: result.data.map(draft => String(draft?.draftId ?? '')) };
+    return {
+      count: result.count,
+      ids: result.data.map(draft => String(draft?.draftId ?? '')),
+      batchIds: result.data.map(draft => String(draft?.batchId ?? ''))
+    };
   }, pageSize);
 }
 
 // Drafts that were not there before this file was submitted. When the list is too long
 // to see every id, fall back to "the total went up".
-function newDrafts(before, after) {
+// batchId (Landstar's number for this file's upload): only this file's own drafts count. Without it
+// a slow earlier file's drafts that appeared meanwhile were blamed on this one (Daniel 2026-12-09:
+// REEFER 11of27 "25 error drafts" were 8of27's 25 stuck loads).
+function newDrafts(before, after, batchId = '') {
+  if (batchId && Array.isArray(after.batchIds) && after.batchIds.length === after.ids.length) {
+    const old = new Set(before.ids);
+    return after.ids.filter((id, index) => after.batchIds[index] === String(batchId) && !old.has(id)).length;
+  }
   const complete = list => list.ids.length >= list.count && list.ids.every(Boolean);
   if (complete(before) && complete(after)) {
     const old = new Set(before.ids);
@@ -137,13 +148,15 @@ async function submitFileOnce(page, file, { reviewFolder, uploadedFolder, submit
   // Reserve before attaching: a crash or timeout must not replay a possibly accepted file.
   fs.renameSync(file, reserved);
   try {
-    await submit(page, reserved);
+    // The upload step hands back Landstar's batch number for this file (bulk-upload.js uploadOne).
+    const sent = await submit(page, reserved);
+    const batchId = String(sent?.batchId || '');
     // Landstar lists a file's loads as drafts while it posts them (up to a minute or more when busy).
     // Real errors stay put; drafts that clear on their own were posted.
-    let count = newDrafts(before, await readBulkDrafts(page));
+    let count = newDrafts(before, await readBulkDrafts(page), batchId);
     for (let i = 0; count && i < settleChecks; i += 1) {
       await sleep(settleMs);
-      count = newDrafts(before, await readBulkDrafts(page));
+      count = newDrafts(before, await readBulkDrafts(page), batchId);
     }
     if (count) {
       const draftFolder = path.join(path.dirname(reviewFolder), 'landstar-upload-errors');

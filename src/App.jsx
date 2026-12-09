@@ -40,6 +40,7 @@ import CustomerRulesPanel from './app/CustomerRulesPanel.jsx';
 import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, accountTagKind } from './app/customerGroups.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
+import { applyDatScheduleDefaults } from './app/datSchedule.js';
 import { readExcelLoadRows, getImportedHazmatTanker, isCircleCustomer, estimateRoadMilesFromZips } from './app/excelLoads.js';
 import { normalizeCircleWorkbook } from './app/circleList.js';
 import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTruck, truckKey } from './lib/capacityBook.js';
@@ -4910,6 +4911,9 @@ export default function App({ sharing = null, userId = null } = {}) {
         setScreenshotImportProgress,
         `Imported from ${isDatImport ? 'DAT' : isNtgImport ? 'NTG' : isChImport ? 'CH' : 'customer'} screenshot`
       );
+      // DAT screenshots (and AI-read pictures, e.g. COOLM's DAT loads) leave times out (Daniel 2026-12-09):
+      // pickup 0800-1600, delivery 1/2/3 business days by miles (src/app/datSchedule.js).
+      if ((isDatImport || importMode === 'ai') && !isNolanCustomer(brokerName)) recognizedLoads = recognizedLoads.map(applyDatScheduleDefaults);
       const existingOrders = customerOrdersMap[brokerName] || [];
       const latestRegistry = getLatestExportedRegistry();
       const exportedRecords = getExportedRecordsForCustomer(latestRegistry, brokerName);

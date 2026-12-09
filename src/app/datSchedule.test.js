@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { datTransitDays, addBusinessDays, applyDatScheduleDefaults } from './datSchedule.js';
+
+test('transit days by miles: under 700 one, 700-1200 two, 1200 and up three', () => {
+  assert.equal(datTransitDays('996'), 2);
+  assert.equal(datTransitDays('699'), 1);
+  assert.equal(datTransitDays('700'), 2);
+  assert.equal(datTransitDays('1,199'), 2);
+  assert.equal(datTransitDays('1200'), 3);
+  assert.equal(datTransitDays(''), 0);
+});
+
+test('weekends are closed', () => {
+  const friday = new Date(2026, 11, 11);
+  assert.equal(addBusinessDays(friday, 1).getDate(), 14, 'Friday + 1 = Monday');
+  assert.equal(addBusinessDays(friday, 3).getDate(), 16, 'Friday + 3 = Wednesday');
+  assert.equal(addBusinessDays(new Date(2026, 11, 9), 2).getDate(), 11, 'Wednesday + 2 = Friday');
+});
+
+test('a DAT load gets 0800-1600 pickup and a delivery date from its miles (12/09 Thida -> Shippensburg, 996 mi)', () => {
+  const load = applyDatScheduleDefaults({ pickupTime: '12/09/2026 0800 - 1600', deliveryTime: '0800 - 1600', miles: '996' });
+  assert.equal(load.pickupTime, '12/09/2026 0800 - 1600');
+  assert.equal(load.deliveryTime, '12/11/2026 0800 - 1600');
+  assert.equal(load.delDate, 'DFL: 12/11/2026');
+  assert.equal(applyDatScheduleDefaults({ pickupTime: '12/10/2026', deliveryTime: '', miles: '450' }).pickupTime, '12/10/2026 0800 - 1600', 'no hours -> 8 to 4');
+  assert.equal(applyDatScheduleDefaults({ pickupTime: '12/11/2026', deliveryTime: '', miles: '450' }).deliveryTime, '12/14/2026 0800 - 1600', 'Friday pickup delivers Monday');
+  assert.equal(applyDatScheduleDefaults({ pickupTime: '12/10/2026 0700 - 1100', deliveryTime: '', miles: '1500' }).pickupTime, '12/10/2026 0700 - 1100', 'hours shown are kept');
+  const read = { pickupTime: '12/10/2026 0600', deliveryTime: '12/12/2026 1400', miles: '300' };
+  assert.deepEqual(applyDatScheduleDefaults(read), read, 'a delivery date the screenshot shows is kept');
+  assert.equal(applyDatScheduleDefaults({ pickupTime: '12/10/2026', deliveryTime: '', miles: '' }).deliveryTime, '', 'no miles: nothing guessed');
+});

@@ -6,6 +6,7 @@ import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/pro
 import JSZip from 'jszip';
 import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVAN_SETTLEMENT_EMAIL } from '../../src/lib/settlement.js';
 import { buildAlertHtml } from './alertEmailHtml.js';
+import { parseDatInquirySubject, isDatInquiry, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const oneLine = value => String(value || '').replace(/[\r\n]+/g, ' ').trim();
@@ -337,6 +338,77 @@ async function handleRxoEmail({ action, threadId, messageId, text, postingCode, 
     method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url'), threadId: thread.id })
   });
   return { status: 200, body: { ok: true, id: sent.id, threadId: thread.id, ...recipients } };
+}
+
+// ---------- AMERI carrier emails from DAT (2026-12-08) ----------
+// Carriers email "<Origin>, ST to <Dest>, ST for MM/DD" ("From load posted on DAT") to Daniel's
+// Landstar address, which reaches trucks1224@gmail.com. The TMS answers in the thread (To the
+// carrier, Cc his Landstar address) and reports what the carrier answers.
+export const LANDSTAR_CC = 'daniel.gomez@landstarmail.com';
+const CARRIER_INQUIRY_QUERY = '"posted on DAT" newer_than:3d';
+
+export function summarizeCarrierThreads(threads, myEmail) {
+  const me = String(myEmail || '').toLowerCase();
+  return (threads || []).flatMap(({ id, messages }) => {
+    const list = [...(messages || [])].sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+    const first = list[0];
+    if (!first) return [];
+    const subject = header(first, 'Subject');
+    if (emailOf(header(first, 'From')) === me || !isDatInquiry(subject, getMessageText(first.payload || {}))) return [];
+    const mine = list.filter(message => emailOf(header(message, 'From')) === me);
+    const lastMine = mine[mine.length - 1];
+    const carrierTexts = list.filter(message => emailOf(header(message, 'From')) !== me)
+      .map(message => carrierAuthoredText(getMessageText(message.payload || {})));
+    const answers = lastMine ? list.filter(message => Number(message.internalDate) > Number(lastMine.internalDate)
+      && emailOf(header(message, 'From')) !== me) : [];
+    const latest = list[list.length - 1];
+    const recipients = buildReplyAll(list, me);
+    if (![...recipients.to, ...recipients.cc].map(emailOf).includes(LANDSTAR_CC)) recipients.cc.push(LANDSTAR_CC);
+    return [{
+      threadId: id, subject, inquiry: parseDatInquirySubject(subject), carrier: header(first, 'From'),
+      firstMessageId: first.id, latestMessageId: latest.id, replied: mine.length > 0,
+      mc: carrierTexts.map(findMcNumber).find(Boolean) || '',
+      inquiryText: carrierTexts[0]?.slice(0, 400) || '',
+      answers: answers.map(message => {
+        const text = carrierAuthoredText(getMessageText(message.payload || {}));
+        return {
+          id: message.id, from: header(message, 'From'), at: new Date(Number(message.internalDate)).toISOString(),
+          text: text.slice(0, 600), rate: findCarrierRate(text), mc: findMcNumber(text)
+        };
+      }),
+      ...recipients
+    }];
+  });
+}
+
+async function handleCarrierOffers({ action, threadId, text }) {
+  const { accessToken, myEmail } = await connect();
+  if (action === 'carrierInquiries') {
+    const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(CARRIER_INQUIRY_QUERY)}&maxResults=40`);
+    const threads = [];
+    for (const { id } of list.threads || []) {
+      threads.push(await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`));
+    }
+    return { status: 200, body: { threads: summarizeCarrierThreads(threads, myEmail) } };
+  }
+  // carrierOfferSend: reply in a carrier's DAT inquiry thread (checked again before sending).
+  const body = String(text || '').trim();
+  if (!/^[0-9a-f]{8,}$/i.test(String(threadId || ''))) return { status: 400, body: { error: 'Missing email thread.' } };
+  if (!body || body.length > 20000) return { status: 400, body: { error: 'The email text is empty or too long.' } };
+  const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(threadId)}?format=full`);
+  const [summary] = summarizeCarrierThreads([thread], myEmail);
+  if (!summary) return { status: 409, body: { error: 'That email is not a carrier\'s DAT load inquiry.' } };
+  if (!summary.to.length) return { status: 409, body: { error: 'Nobody to reply to on that email thread.' } };
+  const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+  const latest = messages[messages.length - 1];
+  const raw = buildReplyMessage({
+    to: summary.to, cc: summary.cc, subject: summary.subject,
+    inReplyTo: header(latest, 'Message-ID'), references: header(latest, 'References'), text: body
+  });
+  const sent = await gmailJson(accessToken, `${GMAIL}/messages/send`, {
+    method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url'), threadId: thread.id })
+  });
+  return { status: 200, body: { ok: true, id: sent.id, threadId: thread.id, to: summary.to, cc: summary.cc } };
 }
 
 // ---------- Driver emails (BCO Load Detail threads) ----------
@@ -1192,6 +1264,7 @@ export async function handleParamountEmail(request = {}) {
   if (action === 'dailyCustomerSend') return handleDailyCustomerUpdate(request);
   if (action === 'prospectSend' || action === 'prospectReplies' || action === 'prospectThreadReply') return handleProspectEmail(request);
   if (action === 'rxoRequests' || action === 'rxoSend' || action === 'rxoForward') return handleRxoEmail(request);
+  if (action === 'carrierInquiries' || action === 'carrierOfferSend') return handleCarrierOffers(request);
   if (action === 'customerRequests' || action === 'customerSend') return handleCustomerRequests(request);
   if (action === 'driverThread' || action === 'driverSend') return handleDriverEmail(request);
   if (action === 'driverPaperwork' || action === 'sendPaperwork') return handlePaperwork(request);

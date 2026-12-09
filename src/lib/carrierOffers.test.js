@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parseDatInquirySubject, isDatInquiry, authoredText, findMcNumber, findCarrierRate,
+  findAmeriLoadForInquiry, getCarrierOffer, buildCarrierOfferEmail, describeCarrierAnswer
+} from './carrierOffers.js';
+
+test('reads DAT inquiry subjects', () => {
+  assert.deepEqual(parseDatInquirySubject('Belle Fourche, SD to Bentonville, AR for 12/12'), {
+    origCity: 'Belle Fourche', origSt: 'SD', destCity: 'Bentonville', destSt: 'AR', month: 12, day: 12
+  });
+  assert.equal(parseDatInquirySubject('Re: Lovell, WY to Aberdeen, MS for 07/09').destCity, 'Aberdeen');
+  assert.equal(parseDatInquirySubject('Update Request - Order # 24474092'), null);
+});
+
+test('a DAT inquiry needs the DAT body', () => {
+  assert.equal(isDatInquiry('Lovell, WY to Aberdeen, MS for 07/09', 'Pick Up: Lovell, WYDrop Off: Aberdeen, MSTrip Miles: 1,720 miFrom load posted on DAT'), true);
+  assert.equal(isDatInquiry('Lovell, WY to Aberdeen, MS for 07/09', 'Hi, how are you'), false);
+});
+
+test('MC numbers', () => {
+  assert.equal(findMcNumber('Mc-1696729\nI m available'), '1696729');
+  assert.equal(findMcNumber('Tractor: 1976\nMC 441786\nART Transport'), '441786');
+  assert.equal(findMcNumber('MC# 123456'), '123456');
+  assert.equal(findMcNumber('no number here'), '');
+});
+
+test('carrier rates in replies', () => {
+  assert.equal(findCarrierRate('Can you do $2,100?'), 2100);
+  assert.equal(findCarrierRate('I can do it for 1900 all in'), 1900);
+  assert.equal(findCarrierRate('need 2.3k'), 2300);
+  assert.equal(findCarrierRate('2500 all in'), 2500);
+  assert.equal(findCarrierRate('MC 441786 available, what is the weight?'), null);
+  assert.equal(findCarrierRate('It is 980 miles'), null);
+  // the quoted offer under the reply is not their number
+  assert.equal(findCarrierRate('ok\n\nOn Mon, Dec 8, 2026 at 9:00 AM Daniel wrote:\n> Rate: $1,560 all in.'), null);
+});
+
+test('authored text stops at the quoted email', () => {
+  assert.equal(authoredText('2000 works\n\nOn Tue, Dec 8 wrote:\n> old'), '2000 works');
+});
+
+const loads = {
+  'AMERI 18347- ATZ': [
+    { id: '1212BEN1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BENTONVILLE', destSt: 'AR', pickupTime: '12/12/2026 0600 - 2300', rateInput: '2000', eCode: 'VR', weight: '41500 lbs' },
+    { id: '1212DAL1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'DALLAS', destSt: 'TX', pickupTime: '12/12/2026 0600 - 2300', rateInput: '2600' },
+    { id: '1212HOU1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'HOUSTON', destSt: 'TX', pickupTime: '12/12/2026 0600 - 2300', rateInput: '2800' }
+  ],
+  'R X O 2429200 - ATZ': [
+    { id: 'x', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BENTONVILLE', destSt: 'AR', pickupTime: '12/12/2026 0600 - 2300', rateInput: '9999' }
+  ]
+};
+
+test('Belle Fourche, Aladdin and Colony are the same pickup', () => {
+  for (const subject of ['Belle Fourche, SD to Bentonville, AR for 12/12', 'Aladdin, WY to Bentonville, AR for 12/12', 'Colony, WY to Bentonville, AR for 12/12']) {
+    const match = findAmeriLoadForInquiry(loads, parseDatInquirySubject(subject));
+    assert.equal(match?.load.id, '1212BEN1', subject);
+    assert.equal(match.customer, 'AMERI 18347- ATZ');
+  }
+  assert.equal(findAmeriLoadForInquiry(loads, parseDatInquirySubject('Belle Fourche, SD to Bentonville, AR for 12/13')), null);
+  assert.equal(findAmeriLoadForInquiry(loads, parseDatInquirySubject('Gillette, WY to Bentonville, AR for 12/12')), null);
+});
+
+test('a nearby delivery city matches only when one load goes to that state', () => {
+  assert.equal(findAmeriLoadForInquiry(loads, parseDatInquirySubject('Colony, WY to Rogers, AR for 12/12'))?.load.id, '1212BEN1');
+  assert.equal(findAmeriLoadForInquiry(loads, parseDatInquirySubject('Colony, WY to Austin, TX for 12/12')), null);
+});
+
+test('open loads come before booked ones', () => {
+  const map = { 'AMERI 18347- ATZ': [{ ...loads['AMERI 18347- ATZ'][0], id: 'a', status: 'BOOKED' }, { ...loads['AMERI 18347- ATZ'][0], id: 'b' }] };
+  assert.equal(findAmeriLoadForInquiry(map, parseDatInquirySubject('Colony, WY to Bentonville, AR for 12/12')).load.id, 'b');
+});
+
+test('the offer is 78% and the email asks for the MC number', () => {
+  const load = loads['AMERI 18347- ATZ'][0];
+  assert.equal(getCarrierOffer(load), 1560);
+  const text = buildCarrierOfferEmail(load, 1560);
+  assert.match(text, /Pick up: Colony, WY - 12\/12, open 6:00 AM to 11:00 PM \(first come, first served\)/);
+  assert.match(text, /Delivery: Bentonville, AR - by appointment/);
+  assert.match(text, /Weight: 41,500 lbs/);
+  assert.match(text, /Rate: \$1,560 all in\./);
+  assert.match(text, /Please send me your MC number/);
+  assert.match(text, /Relationship over money!/);
+  assert.match(buildCarrierOfferEmail(load, 1560, { mc: '441786' }), /I have your MC number as 441786/);
+});
+
+test('alert line', () => {
+  assert.equal(describeCarrierAnswer({ carrier: 'Trent T <prbdriven@gmail.com>', rate: 1900, mc: '441786', offer: 1560 }),
+    'Trent T asks $1,900 (you offered $1,560) · MC 441786');
+  assert.equal(describeCarrierAnswer({ carrier: 'x@y.com', rate: null, offer: 1560 }), 'x@y.com replied (no rate written) (you offered $1,560)');
+});

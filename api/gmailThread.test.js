@@ -817,3 +817,33 @@ test("Ivan's settlement email: HTML statement with a plain-text copy, to Ivan on
   assert.ok(raw.includes(`Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64('<b>Hi Ivan</b>')}`));
   assert.ok(raw.includes('--B1--'));
 });
+
+test('AMERI carrier emails: DAT inquiries, the reply recipients, and what the carrier answered', async () => {
+  const { summarizeCarrierThreads, LANDSTAR_CC } = await import('./_lib/gmailThread.js');
+  const withBody = (message, text) => {
+    message.payload.mimeType = 'text/plain';
+    message.payload.body = { data: Buffer.from(text).toString('base64url') };
+    return message;
+  };
+  const inquiry = withBody(msg('a1', 1000, {
+    From: 'Trent T <prbdriven@gmail.com>', To: 'daniel.gomez@landstarmail.com',
+    Subject: 'Belle Fourche, SD to Bentonville, AR for 12/12', 'Message-ID': '<a1@x>'
+  }), 'Please provide more info\nPick Up: Belle Fourche, SD\nDrop Off: Bentonville, AR\nFrom load posted on DAT\nMC 441786');
+  const [fresh] = summarizeCarrierThreads([{ id: 't1', messages: [inquiry] }], me);
+  assert.equal(fresh.replied, false);
+  assert.equal(fresh.mc, '441786');
+  assert.deepEqual(fresh.to, ['Trent T <prbdriven@gmail.com>']);
+  assert.ok(fresh.cc.includes(LANDSTAR_CC));
+  assert.equal(fresh.inquiry.origCity, 'Belle Fourche');
+
+  const offer = withBody(msg('a2', 2000, { From: `Daniel <${me}>`, To: 'prbdriven@gmail.com', Subject: 'RE: Belle Fourche, SD to Bentonville, AR for 12/12' }), 'Rate: $1,560 all in.');
+  const answer = withBody(msg('a3', 3000, { From: 'Trent T <prbdriven@gmail.com>', To: me, Subject: 'RE: Belle Fourche, SD to Bentonville, AR for 12/12' }),
+    'Can you do $1,900?\n\nOn Mon, Dec 8, 2026 Daniel wrote:\n> Rate: $1,560 all in.');
+  const [answered] = summarizeCarrierThreads([{ id: 't1', messages: [answer, inquiry, offer] }], me);
+  assert.equal(answered.replied, true);
+  assert.equal(answered.answers.length, 1);
+  assert.equal(answered.answers[0].rate, 1900);
+
+  const notDat = withBody(msg('b1', 1000, { From: 'x@y.com', Subject: 'Hello' }), 'posted on DAT');
+  assert.deepEqual(summarizeCarrierThreads([{ id: 't2', messages: [notDat] }], me), []);
+});

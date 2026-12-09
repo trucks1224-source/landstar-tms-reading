@@ -1,0 +1,166 @@
+// AMERI carrier emails (Daniel, 2026-12-08): carriers who see an AMERI load on DAT email
+// trucks1224@gmail.com ("Belle Fourche, SD to Bentonville, AR for 12/12" / "Pick Up: ...
+// Drop Off: ... From load posted on DAT"). The TMS answers in that thread with the load
+// information and a first offer of 78% of the posted rate, asking for their MC number.
+// Daniel does not negotiate by email: when the carrier answers with their own number, the
+// TMS only tells him what they offered.
+import { isAmeriCustomer } from '../app/laneRates.js';
+
+export const CARRIER_OFFER_SHARE = 0.78;
+export const CARRIER_OFFER_SIGNATURE = [
+  'Thank you',
+  '',
+  'Daniel Urdaneta',
+  'Relationship over money!',
+  'Independent Agent for Landstar!',
+  'Cell: (484) 650-8300',
+  'Email: Trucks1224@gmail.com'
+].join('\n');
+
+const cityKey = value => String(value || '').toUpperCase()
+  .replace(/\bSAINT\b/g, 'ST').replace(/\bFORT\b/g, 'FT').replace(/\bMOUNT\b/g, 'MT')
+  .replace(/[^A-Z0-9]/g, '');
+
+// "Belle Fourche, SD to Bentonville, AR for 12/12" (DAT's subject; "Re:" allowed).
+export function parseDatInquirySubject(subject) {
+  const match = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '')
+    .match(/^\s*(.+?),\s*([A-Za-z]{2})\s+to\s+(.+?),\s*([A-Za-z]{2})\s+for\s+(\d{1,2})\/(\d{1,2})\b/i);
+  if (!match) return null;
+  return {
+    origCity: match[1].trim(), origSt: match[2].toUpperCase(),
+    destCity: match[3].trim(), destSt: match[4].toUpperCase(),
+    month: Number(match[5]), day: Number(match[6])
+  };
+}
+
+// A carrier's DAT inquiry: DAT's subject plus "From load posted on DAT" (or Pick Up / Drop Off) in the body.
+export function isDatInquiry(subject, body) {
+  if (!parseDatInquirySubject(subject)) return false;
+  const text = String(body || '');
+  return /posted\s+on\s+DAT/i.test(text) || (/pick\s*up\s*:/i.test(text) && /drop\s*off\s*:/i.test(text));
+}
+
+// The carrier's own words, without the quoted email under them.
+export function authoredText(body) {
+  return String(body || '')
+    .split(/\r?\n\s*(?:On .{0,200}?wrote:|-{2,}\s*Original Message|From:\s|Sent from my |_{5,})|\r?\n>/i)[0]
+    .trim();
+}
+
+export function findMcNumber(text) {
+  return String(text || '').match(/\b(?:MC|M\.C\.)\s*(?:#|number|num|no\.?)?\s*[:#-]?\s*(\d{4,8})\b/i)?.[1] || '';
+}
+
+// The rate a carrier asks for in their reply: "$2,100", "2100 all in", "can do it for 1900",
+// "need 2.3k". Returns a whole-dollar number, or null when no rate is written.
+export function findCarrierRate(text) {
+  const words = authoredText(text).replace(/\b(?:MC|M\.C\.|DOT|USDOT)\s*(?:#|number|no\.?)?\s*[:#-]?\s*\d+/gi, ' ');
+  const inRange = value => (value >= 300 && value <= 20000 ? Math.round(value) : null);
+  const dollars = words.match(/\$\s*(\d{1,2}(?:,\d{3})+|\d{3,5})(?:\.\d{1,2})?/);
+  if (dollars) return inRange(Number(dollars[1].replace(/,/g, '')));
+  const thousands = words.match(/\b(\d{1,2}(?:\.\d{1,2})?)\s*k\b/i);
+  if (thousands) return inRange(Number(thousands[1]) * 1000);
+  const worded = words.match(/\b(?:rate|for|at|do|need|want|counter|offer|about|is|of)\s*(?:it\s+)?(?:for\s+)?(\d{1,2},\d{3}|\d{3,5})\b(?!\s*(?:mi|miles|lbs|pounds|am|pm))/i)
+    || words.match(/\b(\d{1,2},\d{3}|\d{3,5})\s*(?:all\s*in|flat|usd|dollars|bucks)\b/i);
+  return worded ? inRange(Number(worded[1].replace(/,/g, ''))) : null;
+}
+
+const pickupMonthDay = load => {
+  const match = String(load?.pickupTime || load?.puDate || '').match(/\b(\d{1,2})\/(\d{1,2})\b/);
+  return match ? { month: Number(match[1]), day: Number(match[2]) } : null;
+};
+
+// DAT shows a Colony, WY pickup as Belle Fourche, SD, Aladdin, WY or Colony, WY (Daniel, 2026-12-08).
+const ORIGIN_GROUPS = [['COLONY|WY', 'ALADDIN|WY', 'BELLEFOURCHE|SD']];
+const placeKey = (city, st) => `${cityKey(city)}|${String(st || '').toUpperCase().trim()}`;
+const samePickupPlace = (a, b) => a === b || ORIGIN_GROUPS.some(group => group.includes(a) && group.includes(b));
+
+// The AMERI load a DAT inquiry is about: same pickup place and pickup day, and the same delivery
+// city (or, when DAT names a nearby city, the only load that day going to that state).
+// Open loads come first (a booked one is still found, so a carrier's later reply can be shown).
+export function findAmeriLoadForInquiry(customerOrdersMap, inquiry) {
+  if (!inquiry) return null;
+  const candidates = [];
+  const origin = placeKey(inquiry.origCity, inquiry.origSt);
+  for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+    if (!isAmeriCustomer(customer) || !Array.isArray(loads)) continue;
+    for (const load of loads) {
+      const pickup = pickupMonthDay(load);
+      if (!pickup || pickup.month !== inquiry.month || pickup.day !== inquiry.day) continue;
+      if (!samePickupPlace(placeKey(load.origCity, load.origSt), origin)) continue;
+      if (String(load.destSt || '').toUpperCase() !== inquiry.destSt) continue;
+      candidates.push({ customer, load });
+    }
+  }
+  const exact = candidates.filter(({ load }) => cityKey(load.destCity) === cityKey(inquiry.destCity));
+  const sameState = new Set(candidates.map(({ load }) => cityKey(load.destCity)));
+  const matches = exact.length ? exact : sameState.size === 1 ? candidates : [];
+  return matches.find(match => match.load.status !== 'BOOKED' && !match.load.coveredAt) || matches[0] || null;
+}
+
+const money = value => `$${Math.round(value).toLocaleString('en-US')}`;
+const titleCase = value => String(value || '').toLowerCase().replace(/\b[a-z]/g, letter => letter.toUpperCase());
+
+function describeWindow(text) {
+  const match = String(text || '').match(/\b(\d{1,2}\/\d{1,2})(?:\/\d{2,4})?(?:\s+(\d{2})(\d{2})(?:\s*-\s*(\d{2})(\d{2}))?)?/);
+  if (!match) return String(text || '').trim();
+  const time = (h, m) => {
+    const hour = Number(h);
+    return `${hour % 12 || 12}:${m} ${hour < 12 ? 'AM' : 'PM'}`;
+  };
+  if (match[4]) return `${match[1]}, open ${time(match[2], match[3])} to ${time(match[4], match[5])}`;
+  if (match[2]) return `${match[1]} at ${time(match[2], match[3])}`;
+  return match[1];
+}
+
+function equipmentLabel(load) {
+  const code = String(load?.eCode || '').toUpperCase();
+  if (code === 'F' || code.startsWith('F')) return 'Flatbed';
+  if (code === 'R') return 'Reefer';
+  if (code === 'VR') return 'Dry van (reefer OK)';
+  return 'Dry van';
+}
+
+// The first offer: 78% of the rate the load is posted at.
+export function getCarrierOffer(load, postedRate) {
+  const posted = Number(String(postedRate ?? load?.rateInput ?? '').replace(/[$,]/g, ''));
+  return posted > 0 ? Math.round(posted * CARRIER_OFFER_SHARE) : 0;
+}
+
+// The reply to the carrier: load information, the 78% offer, and a request for their MC number.
+export function buildCarrierOfferEmail(load, offer, { mc = '' } = {}) {
+  const pickupPlace = `${titleCase(load.origCity)}, ${String(load.origSt || '').toUpperCase()}`;
+  const deliveryPlace = `${titleCase(load.destCity)}, ${String(load.destSt || '').toUpperCase()}`;
+  const pickup = describeWindow(load.pickupTime || load.puDate);
+  const delivery = describeWindow(load.deliveryTime || load.delDate);
+  const lines = [
+    'Hello,',
+    '',
+    'Thank you for reaching out! Here is the load information:',
+    '',
+    `Pick up: ${pickupPlace}${pickup ? ` - ${pickup}` : ''} (first come, first served)`,
+    `Delivery: ${deliveryPlace}${delivery ? ` - ${delivery}` : ' - by appointment'}`,
+    `Equipment: ${equipmentLabel(load)}`,
+    load.weight ? `Weight: ${String(load.weight).replace(/^(\d{2})(\d{3})\b/, '$1,$2')}` : null,
+    load.miles ? `Miles: ${load.miles}` : null,
+    String(load.commodity || '').toUpperCase() === 'HAZMAT' ? 'HAZMAT: hazmat endorsement and placards required' : null,
+    'One pick, one drop.',
+    '',
+    `Rate: ${money(offer)} all in.`,
+    '',
+    mc ? `I have your MC number as ${mc}. Please let me know if this works for you.`
+      : 'Please send me your MC number and let me know if this works for you.',
+    '',
+    CARRIER_OFFER_SIGNATURE
+  ];
+  return lines.filter(line => line !== null).join('\n');
+}
+
+// Short line for the alert when a carrier answers the offer.
+export function describeCarrierAnswer({ carrier, rate, mc, offer }) {
+  const who = String(carrier || 'Carrier').replace(/<[^>]*>/, '').replace(/"/g, '').trim() || 'Carrier';
+  const ask = rate ? `asks ${money(rate)}` : 'replied (no rate written)';
+  return `${who} ${ask}${offer ? ` (you offered ${money(offer)})` : ''}${mc ? ` · MC ${mc}` : ''}`;
+}
+
+export { isAmeriCustomer };

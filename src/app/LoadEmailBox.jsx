@@ -44,9 +44,9 @@ function LoadEmailBox({ drafts = [], replies = [], onChangeText, onChangeManual,
     if (manualCount) setOpen(true);
   }, [manualCount]);
   if (!drafts.length && !replies.length) return null;
-  const kindLabel = { manualUpdate: 'Your update', customerUpdate: 'Reply to customer update request', initial: 'Tracking link + pickup ETA', pickupEta: 'Morning pickup ETA', arrived: 'Arrived at shipper', departed: 'Loaded, left shipper', arrivedDelivery: 'Arrived at receiver', delivered: 'Delivered', rxo: 'Reply to update request', rxoForward: 'Forward RXO request to Ivan', driverEta: 'Driver ETA update', driverStatus: 'Driver status update', paperwork: 'POD / paperwork (files attached)', location: 'Daily location update', dailyCustomer: 'Daily customer update', checkCall: 'Logged check call update' };
+  const kindLabel = { manualUpdate: 'Your update', customerUpdate: 'Reply to customer update request', initial: 'Tracking link + pickup ETA', pickupEta: 'Morning pickup ETA', arrived: 'Arrived at shipper', departed: 'Loaded, left shipper', arrivedDelivery: 'Arrived at receiver', delivered: 'Delivered', rxo: 'Reply to update request', rxoForward: 'Forward RXO request to Ivan', driverEta: 'Driver ETA update', driverStatus: 'Driver status update', paperwork: 'POD / paperwork (files attached)', location: 'Daily location update', dailyCustomer: 'Daily customer update', checkCall: 'Logged check call update', carrierOffer: 'AMERI carrier: load info + 78% offer' };
   const approvalsLeft = draft => Math.max(0, PARAMOUNT_AUTO_SEND_AFTER
-    - readApprovedCount(draft.kind === 'paperwork' ? paperworkApprovedKey : draft.kind === 'driver' ? driverApprovedKey : ['rxo', 'customerUpdate'].includes(draft.kind) ? rxoApprovedKey : paramountApprovedKey));
+    - readApprovedCount(draft.kind === 'carrierOffer' ? carrierOfferApprovedKey : draft.kind === 'paperwork' ? paperworkApprovedKey : draft.kind === 'driver' ? driverApprovedKey : ['rxo', 'customerUpdate'].includes(draft.kind) ? rxoApprovedKey : paramountApprovedKey));
   const who = draft => (draft.kind === 'driver' ? 'Driver' : ['checkCall', 'manualUpdate'].includes(draft.kind) ? draft.customer : draft.kind === 'rxoForward' ? 'Ivan' : draft.kind === 'customerUpdate' ? draft.customer : draft.kind === 'rxo' || draft.target === 'rxo' || isRxoAccount(draft.customer) ? 'RXO' : 'Paramount');
   // Paperwork drafts carry no addresses: the send replies on the customer's email thread.
   const recipients = draft => [...(draft.to || []), ...(draft.cc || [])];
@@ -160,6 +160,34 @@ const paperworkApprovedKey = 'landstar_paperworkApprovedSends';
 
 const rxoApprovedKey = 'landstar_rxoApprovedSends';
 
+// AMERI carrier offers by email (2026-12-08): the first 3 wait for Send, then they go out alone.
+const carrierOfferApprovedKey = 'landstar_carrierOfferApprovedSends';
+
+// AMERI carrier emails: offers waiting for Send, and what carriers answered (their rate + MC).
+// Sits at the bottom left of the main screen while there is something in it.
+function CarrierOffersPanel({ drafts, answers, onChangeText, onSend, onSkip, onDismissAnswer }) {
+  if (!drafts.length && !answers.length) return null;
+  return (
+    <div className="fixed left-4 bottom-4 z-40 w-[30rem] max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-[#121829] border-2 border-emerald-500 rounded-lg shadow-2xl p-3 normal-case tracking-normal text-left text-sm text-white" role="region" aria-label="AMERI carrier emails">
+      <h2 className="font-bold text-emerald-200 mb-2">🚚 AMERI carrier emails</h2>
+      {answers.map(answer => (
+        <div key={answer.id} className="border-2 border-emerald-400 bg-emerald-950/40 rounded p-2 mb-2">
+          <p className="font-bold text-emerald-100">{answer.line}</p>
+          <p className="text-gray-300">{answer.lane} · {formatCheckTime(answer.at)}</p>
+          {answer.text && <p className="text-gray-100 mt-1 whitespace-pre-wrap">“{answer.text.slice(0, 300)}”</p>}
+          <div className="flex gap-2 mt-2">
+            <a href={`https://mail.google.com/mail/u/0/#all/${answer.threadId}`} target="_blank" rel="noreferrer" className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 min-h-[38px] inline-flex items-center rounded font-semibold">Open in Gmail</a>
+            <button type="button" onClick={() => onDismissAnswer(answer)} className="bg-slate-700 hover:bg-slate-600 text-white px-3 min-h-[38px] rounded cursor-pointer">Got it</button>
+          </div>
+        </div>
+      ))}
+      {drafts.length > 0 && (
+        <LoadEmailBox drafts={drafts} replies={[]} onChangeText={onChangeText} onSend={onSend} onSkip={onSkip} onDismissReply={() => {}} />
+      )}
+    </div>
+  );
+}
+
 function readApprovedCount(key) {
   try { return Number(localStorage.getItem(key)) || 0; } catch { return 0; }
 }
@@ -171,5 +199,7 @@ export {
   driverApprovedKey,
   paperworkApprovedKey,
   rxoApprovedKey,
+  carrierOfferApprovedKey,
+  CarrierOffersPanel,
   readApprovedCount
 };

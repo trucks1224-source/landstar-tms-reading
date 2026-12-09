@@ -238,7 +238,6 @@ import AssistantPanel from './app/AssistantPanel.jsx';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
 import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex, rulesFor } from './lib/settlement.js';
 import { applyAssistantAction, planLoadCopies, nextCopyId } from './lib/assistantActions.js';
-import ToolbarMenu from './app/ToolbarMenu.jsx';
 import CallsPanel, { dismissCallsFromPhone, countNewCalls, readDismissed as readDismissedCalls, DISMISSED_KEY as CALLS_DISMISSED_KEY } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails, offerSendState } from './lib/offers.js';
@@ -8814,8 +8813,6 @@ export default function App({ sharing = null, userId = null } = {}) {
   // how many are new, checked every minute.
   const [showCalls, setShowCalls] = useState(false);
   const [newCallCount, setNewCallCount] = useState(0);
-  // ⚙ Status menu: how many things the system check says to fix (a red count on the menu).
-  const [systemProblems, setSystemProblems] = useState(0);
   // 📞 Calls -> Prepare offer: this load's offer box opens with the driver's rate filled in.
   const [offerPrefill, setOfferPrefill] = useState(null);
   const canSeeCalls = Boolean(supabase && userId && isTmsOwner(userId));
@@ -10197,6 +10194,31 @@ export default function App({ sharing = null, userId = null } = {}) {
           )}
           </div>
           <span className="tms-brand-actions inline-flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowInquiries(open => !open)}
+              title="Driver inquiries from your load links"
+              className={`text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal ${unseenInquiryCount ? 'bg-purple-600 hover:bg-purple-500' : 'bg-slate-700 hover:bg-slate-600'}`}
+            >
+              📨 Inquiries{unseenInquiryCount ? ` (${unseenInquiryCount} new)` : ''}
+            </button>
+            {(() => {
+              const waiting = paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability').length + carrierAnswers.length;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!waiting) { pushNotice('No AMERI carrier emails are waiting right now. New ones show here within about 2 minutes.', 'warn'); return; }
+                    setCarrierOpenSignal(count => count + 1);
+                    setTimeout(() => document.getElementById('ameri-carrier-emails')?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 50);
+                  }}
+                  title={waiting ? 'AMERI carrier emails waiting: offers to send and carrier answers. Click to open them.' : 'AMERI carrier emails: none waiting'}
+                  className={`text-xs px-2.5 py-1 rounded font-bold cursor-pointer normal-case tracking-normal ${waiting ? 'bg-amber-400 hover:bg-amber-300 text-black animate-pulse' : 'bg-slate-700 hover:bg-slate-600 text-white font-medium'}`}
+                >
+                  🚚 Carrier emails{waiting ? ` (${waiting})` : ''}
+                </button>
+              );
+            })()}
             {canSeeCalls && (
               <button
                 type="button"
@@ -10307,119 +10329,40 @@ export default function App({ sharing = null, userId = null } = {}) {
                 ))}
               </span>
             )}
-            {/* Toolbar menus (Daniel 2026-12-09: "so much stuff there"): src/app/ToolbarMenu.jsx. */}
-            <ToolbarMenu
-              label="✉ Email"
-              title="Driver inquiries, AMERI carrier emails, tracking emails and replies, the email worker"
-              badge={unseenInquiryCount + paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability').length + carrierAnswers.length + trackingDraftCount + paramountReplies.length || ''}
-              closeOnClick
-            >
+            {isAmeriCustomer(selectedBroker) && (
               <button
                 type="button"
-                onClick={() => setShowInquiries(open => !open)}
-                title="Driver inquiries from your load links"
-                className={`text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal ${unseenInquiryCount ? 'bg-purple-600 hover:bg-purple-500' : 'bg-slate-700 hover:bg-slate-600'}`}
+                onClick={() => handleRemoveAllFromLandstar(selectedBroker)}
+                title="Take every posted load of this AMERI account off the Landstar board (this computer's Landstar bot does it). The loads stay in the TMS. Asks first."
+                className="bg-red-800 hover:bg-red-700 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
+                style={{ minHeight: 38 }}
               >
-                📨 Inquiries{unseenInquiryCount ? ` (${unseenInquiryCount} new)` : ''}
+                🧹 Remove all from Landstar
               </button>
-              {(() => {
-                const waiting = paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability').length + carrierAnswers.length;
-                return (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!waiting) { pushNotice('No AMERI carrier emails are waiting right now. New ones show here within about 2 minutes.', 'warn'); return; }
-                      setCarrierOpenSignal(count => count + 1);
-                      setTimeout(() => document.getElementById('ameri-carrier-emails')?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 50);
-                    }}
-                    title={waiting ? 'AMERI carrier emails waiting: offers to send and carrier answers. Click to open them.' : 'AMERI carrier emails: none waiting'}
-                    className={`text-xs px-2.5 py-1 rounded font-bold cursor-pointer normal-case tracking-normal ${waiting ? 'bg-amber-400 hover:bg-amber-300 text-black animate-pulse' : 'bg-slate-700 hover:bg-slate-600 text-white font-medium'}`}
-                  >
-                    🚚 Carrier emails{waiting ? ` (${waiting})` : ''}
-                  </button>
-                );
-              })()}
-              {(trackingDraftCount > 0 || paramountReplies.length > 0) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setView('booked');
-                    // Already on Booked Loads (or right after the switch): jump to the first waiting email.
-                    setTimeout(() => document.querySelector('[data-email-draft]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
-                  }}
-                  title={[
-                    trackingDraftCount ? 'Tracking emails (check calls, ETAs) are ready for you to send.' : '',
-                    paramountReplies.length ? `New replies to your tracking emails: ${paramountReplies.map(reply => `${reply.driver ? 'driver on ' : ''}${reply.customer || ''} #${reply.loadId || ''}`.trim()).join(', ')}.` : '',
-                    'Click to open them on Booked loads.'
-                  ].filter(Boolean).join(' ')}
-                  className="bg-amber-400 hover:bg-amber-300 text-black text-xs px-2.5 py-1 rounded font-bold cursor-pointer normal-case tracking-normal"
-                >
-                  {/* Daniel 2026-11-27: "⚠ 1 reply" did not say what it was. */}
-                  {[
-                    trackingDraftCount ? `✉ ${trackingDraftCount} tracking email${trackingDraftCount === 1 ? '' : 's'} to send` : '',
-                    paramountReplies.length ? `💬 ${paramountReplies.length} ${paramountReplies.every(reply => reply.driver) ? 'driver' : paramountReplies.some(reply => reply.driver) ? '' : 'customer'} repl${paramountReplies.length === 1 ? 'y' : 'ies'} to read`.replace('  ', ' ') : ''
-                  ].filter(Boolean).join(' · ')}
-                </button>
-              )}
-              <EmailWorkerStatus store={emailWorkerStatusStore} drafts={paramountDrafts} />
-            </ToolbarMenu>
-            {(isAmeriCustomer(selectedBroker) || datAvailable) && (
-              <ToolbarMenu label={`📋 Boards${datPostings.length ? ` · ${datPostings.length} on DAT` : ''}`} title="Post to DAT, and the Remove all buttons (each asks first)" closeOnClick>
-                {isAmeriCustomer(selectedBroker) && (
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveAllFromLandstar(selectedBroker)}
-                    title="Take every posted load of this AMERI account off the Landstar board (this computer's Landstar bot does it). The loads stay in the TMS. Asks first."
-                    className="bg-red-800 hover:bg-red-700 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
-                    style={{ minHeight: 38 }}
-                  >
-                    🧹 Remove all from Landstar
-                  </button>
-                )}
-                {datAvailable && (
-                  <button
-                    type="button"
-                    onClick={handlePostToDat}
-                    disabled={datBusy}
-                    title="Post the selected (or shown) loads to the DAT load board. The TMS server reposts them every 15 minutes and takes them down when booked, covered or past pickup."
-                    className="bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
-                  >
-                    📡 {datBusy ? 'Posting…' : 'Post to DAT'}{datPostings.length ? ` (${datPostings.length} live)` : ''}
-                  </button>
-                )}
-                {datAvailable && datPostings.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleRemoveAllFromDat}
-                    disabled={datBusy}
-                    title="Take every load off the DAT load board (all accounts). Landstar postings stay. Asks first."
-                    className="bg-red-800 hover:bg-red-700 disabled:opacity-50 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
-                    style={{ minHeight: 38 }}
-                  >
-                    🧹 Remove all from DAT
-                  </button>
-                )}
-              </ToolbarMenu>
             )}
-            <ToolbarMenu label="⚙ Status" alert={systemProblems > 0} badge={systemProblems || ''} title="Today's numbers, the system check, the bot light and keyboard shortcuts">
-              {!sharing && <BotStatusLight />}
-              <TodayPanel
-                today={today}
-                ordersMap={customerOrdersMap}
-                isHotLane={load => Boolean(getHotLane(load, hotLanes))}
-                onOpenAccount={name => { handleSelectBroker(name); setView('loads'); }}
-              />
-              {canStartBotHere() && <SystemCheck emailStore={emailWorkerStatusStore} onProblems={setSystemProblems} />}
+            {datAvailable && (
               <button
                 type="button"
-                onClick={() => setShowShortcuts(true)}
-                title="Keyboard shortcuts (press ? anywhere)"
-                aria-label="Keyboard shortcuts"
-                className="bg-slate-700 hover:bg-slate-600 text-white text-xs px-2 py-1 rounded font-semibold cursor-pointer normal-case tracking-normal"
+                onClick={handlePostToDat}
+                disabled={datBusy}
+                title="Post the selected (or shown) loads to the DAT load board. The TMS server reposts them every 15 minutes and takes them down when booked, covered or past pickup."
+                className="bg-sky-700 hover:bg-sky-600 disabled:opacity-50 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
               >
-                ⌨
+                📡 {datBusy ? 'Posting…' : 'Post to DAT'}{datPostings.length ? ` (${datPostings.length} live)` : ''}
               </button>
-            </ToolbarMenu>
+            )}
+            {datAvailable && datPostings.length > 0 && (
+              <button
+                type="button"
+                onClick={handleRemoveAllFromDat}
+                disabled={datBusy}
+                title="Take every load off the DAT load board (all accounts). Landstar postings stay. Asks first."
+                className="bg-red-800 hover:bg-red-700 disabled:opacity-50 text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal"
+                style={{ minHeight: 38 }}
+              >
+                🧹 Remove all from DAT
+              </button>
+            )}
             {pastedImage && (
               <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 normal-case tracking-normal text-left" role="dialog" aria-label="Which list is this?">
                 <div className="bg-[#121829] border border-purple-500 rounded-lg shadow-2xl p-4 w-[24rem] max-w-full">
@@ -10538,6 +10481,28 @@ export default function App({ sharing = null, userId = null } = {}) {
                 ))}
               </div>
             )}
+            {(trackingDraftCount > 0 || paramountReplies.length > 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setView('booked');
+                  // Already on Booked Loads (or right after the switch): jump to the first waiting email.
+                  setTimeout(() => document.querySelector('[data-email-draft]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
+                }}
+                title={[
+                  trackingDraftCount ? 'Tracking emails (check calls, ETAs) are ready for you to send.' : '',
+                  paramountReplies.length ? `New replies to your tracking emails: ${paramountReplies.map(reply => `${reply.driver ? 'driver on ' : ''}${reply.customer || ''} #${reply.loadId || ''}`.trim()).join(', ')}.` : '',
+                  'Click to open them on Booked loads.'
+                ].filter(Boolean).join(' ')}
+                className="bg-amber-400 hover:bg-amber-300 text-black text-xs px-2.5 py-1 rounded font-bold cursor-pointer normal-case tracking-normal"
+              >
+                {/* Daniel 2026-11-27: "⚠ 1 reply" did not say what it was. */}
+                {[
+                  trackingDraftCount ? `✉ ${trackingDraftCount} tracking email${trackingDraftCount === 1 ? '' : 's'} to send` : '',
+                  paramountReplies.length ? `💬 ${paramountReplies.length} ${paramountReplies.every(reply => reply.driver) ? 'driver' : paramountReplies.some(reply => reply.driver) ? '' : 'customer'} repl${paramountReplies.length === 1 ? 'y' : 'ies'} to read`.replace('  ', ' ') : ''
+                ].filter(Boolean).join(' · ')}
+              </button>
+            )}
             <CarrierOffersPanel
               drafts={paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability')}
               onChangeMcConfirmed={(draft, mcConfirmed) => setParamountDrafts(current => current.map(item => (item.id === draft.id ? { ...item, mcConfirmed } : item)))}
@@ -10558,7 +10523,18 @@ export default function App({ sharing = null, userId = null } = {}) {
             )}
             {/* Signed in, the bot light and My Settings sit next to Sign out (bottom right);
                 local mode keeps them here. */}
+            {!sharing && <BotStatusLight />}
+            <EmailWorkerStatus store={emailWorkerStatusStore} drafts={paramountDrafts} />
             {/* Signed in or not: only the TMS on this PC has bots to check. */}
+            <button
+              type="button"
+              onClick={() => setShowShortcuts(true)}
+              title="Keyboard shortcuts (press ? anywhere)"
+              aria-label="Keyboard shortcuts"
+              className="bg-slate-700 hover:bg-slate-600 text-white text-xs px-2 py-1 rounded font-semibold cursor-pointer normal-case tracking-normal"
+            >
+              ⌨
+            </button>
             {showShortcuts && (
               <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" role="dialog" aria-label="Keyboard shortcuts" onClick={() => setShowShortcuts(false)}>
                 <div className="w-[26rem] max-w-full bg-[#121829] border border-slate-500 rounded-lg shadow-2xl p-4 normal-case tracking-normal text-left" onClick={event => event.stopPropagation()}>
@@ -10590,6 +10566,13 @@ export default function App({ sharing = null, userId = null } = {}) {
                 </div>
               </div>
             )}
+            <TodayPanel
+              today={today}
+              ordersMap={customerOrdersMap}
+              isHotLane={load => Boolean(getHotLane(load, hotLanes))}
+              onOpenAccount={name => { handleSelectBroker(name); setView('loads'); }}
+            />
+            {canStartBotHere() && <SystemCheck emailStore={emailWorkerStatusStore} />}
             {!sharing && (
             <button
               type="button"

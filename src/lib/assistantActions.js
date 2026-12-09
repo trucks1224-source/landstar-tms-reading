@@ -293,6 +293,8 @@ export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()
     ['pickupTime', 'deliveryTime', 'puDate', 'delDate'].forEach(field => {
       if (fields[field]) fields[field] = shiftDates(fields[field], days);
     });
+    // "PU: Today" has no date to move (12/09 Memphis copies): write the copy's own day.
+    if (!parseDay(fields.puDate)) fields.puDate = `PU: ${key}`;
     copies.push({ date: key, fields });
   }
   return { copies, skipped };

@@ -148,3 +148,11 @@ test('copy_load ids are all different, even when a normalizer turns every -ALT i
   for (let i = 0; i < 5; i += 1) { const id = nextCopyId({ id: 'IMG-1-0' }, '12/14/2026', exact); plain.push(id); exact.add(id.toUpperCase()); }
   assert.deepEqual(plain, ['IMG-1-0-ALTA', 'IMG-1-0-ALTB', 'IMG-1-0-ALTC', 'IMG-1-0-ALTD', 'IMG-1-0-ALTE']);
 });
+
+test('copy_load: a "PU: Today" label becomes the copy's own pickup day', async () => {
+  const { planLoadCopies } = await import('./assistantActions.js');
+  const load = { id: 'M-1', origCity: 'MEMPHIS', origSt: 'TN', destCity: 'SAINT CHARLES', destSt: 'MO', puDate: 'PU: Today', pickupTime: '12/10/2026 0800 - 12/11/2026 1600' };
+  const { copies } = planLoadCopies({ C: [load] }, { customer: 'C', load }, ['12/14/2026'], new Date(2026, 11, 9).getTime());
+  assert.equal(copies[0].fields.puDate, 'PU: 12/14/2026');
+  assert.equal(copies[0].fields.pickupTime, '12/14/2026 0800 - 12/15/2026 1600');
+});

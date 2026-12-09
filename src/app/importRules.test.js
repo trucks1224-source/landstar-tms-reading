@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { keepNewerDriverInfo, replaceImportedCustomerLoads } from './importRules.js';
+// A pickup a few days from today ("MM/DD/YYYY 0900"): fixed dates pass and the loads count as picked up.
+const futurePickup = days => {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}/${date.getFullYear()} 0900`;
+};
+
 
 test('an import keeps driver info and an offer typed while it was running', () => {
   const imported = [{ id: '1', status: 'OPEN', tag: 'OPEN', rateInput: '1500' }, { id: '2', status: 'OPEN', tag: 'OPEN' }];
@@ -49,15 +56,15 @@ test('review 2026-11-30: a covered load back on the list starts fresh; a new pic
   const base = { origCity: 'A', origSt: 'TX', destCity: 'B', destSt: 'OK', eCode: 'V', rateInput: '1500', rateSource: 'dat-api' };
   const customer = 'Para 1522166 - HAZ';
   // Covered (dropped off a list) and back on it: no coveredAt, posted again.
-  const covered = [{ ...base, id: '111', status: 'ENT', pickupTime: '12/08/2026 0900', coveredAt: '2026-11-30T15:00:00Z', landstarExportedAt: '2026-11-29T15:00:00Z' }];
-  const back = replaceImportedCustomerLoads(customer, [{ ...base, id: '111', pickupTime: '12/08/2026 0900' }], covered).loads.find(load => load.id === '111');
+  const covered = [{ ...base, id: '111', status: 'ENT', pickupTime: futurePickup(3), coveredAt: '2026-11-30T15:00:00Z', landstarExportedAt: '2026-11-29T15:00:00Z' }];
+  const back = replaceImportedCustomerLoads(customer, [{ ...base, id: '111', pickupTime: futurePickup(3) }], covered).loads.find(load => load.id === '111');
   assert.equal(back.status, 'OPEN');
   assert.equal(back.coveredAt, undefined, 'the next drop is caught again');
   assert.equal(back.landstarExportedAt, undefined, 'it posts again (its old posting was taken down)');
   // Booked 333 with a driver; the list now has 333 on another pickup day.
   const booked = [{ ...base, id: '333', status: 'BOOKED', pickupTime: '12/01/2026 0900', driver: 'Joe', truck: '420', bookedAt: '2026-11-30T12:00:00Z',
     landstarPosting: { originZip: '1' }, landstarLoadId: '191' }];
-  const result = replaceImportedCustomerLoads(customer, [{ ...base, id: '333', pickupTime: '12/09/2026 0900' }], booked).loads;
+  const result = replaceImportedCustomerLoads(customer, [{ ...base, id: '333', pickupTime: futurePickup(4) }], booked).loads;
   const ids = result.map(load => load.id);
   assert.equal(new Set(ids).size, ids.length, 'no two loads share an id');
   const fresh = result.find(load => load.status === 'OPEN');

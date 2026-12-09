@@ -4,6 +4,13 @@ import { panelListOf, otherListLoads, tagPanelLists, PANELS_ACCOUNT_KEY } from '
 import { accountKey } from './accountAliases.js';
 import { replaceImportedCustomerLoads } from '../app/importRules.js';
 
+// A pickup a few days from today ("MM/DD/YYYY 0900"): fixed dates pass and the loads count as picked up.
+const futurePickup = days => {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}/${date.getFullYear()} 0900`;
+};
+
 test('the Panels account and its two list labels', () => {
   assert.equal(accountKey('R X O 2429200 - Panels'), PANELS_ACCOUNT_KEY);
   assert.equal(panelListOf('solar'), 'solar');
@@ -13,7 +20,7 @@ test('the Panels account and its two list labels', () => {
 });
 
 test('the solar list no longer wipes the panels list (and the other way round)', () => {
-  const row = (id, extra = {}) => ({ id, origCity: 'A', origSt: 'TX', destCity: `D${id}`, destSt: 'OK', eCode: 'V', pickupTime: '12/08/2026 0900', rateInput: '1500', rateSource: 'dat-api', ...extra });
+  const row = (id, extra = {}) => ({ id, origCity: 'A', origSt: 'TX', destCity: `D${id}`, destSt: 'OK', eCode: 'V', pickupTime: futurePickup(3), rateInput: '1500', rateSource: 'dat-api', ...extra });
   const customer = 'R X O 2429200 - Panels';
   // The panels list comes in: 1, 2, 3 (3 is posted).
   const panels = [row('1'), row('2'), row('3')];

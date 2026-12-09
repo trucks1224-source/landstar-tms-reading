@@ -41,6 +41,8 @@ import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, acc
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
+import { presplitBigList } from './app/bigListPresplit.js';
+import { isBigListLabel, backupDueAt, isOtherAgentsRxoList, BACKUP_WAIT_MS, SNB_ACCOUNT as BIG_LIST_SNB } from './app/bigListBackup.js';
 import { expandDatCity } from './app/datCities.js';
 import { readExcelLoadRows, getImportedHazmatTanker, isCircleCustomer, estimateRoadMilesFromZips } from './app/excelLoads.js';
 import { normalizeCircleWorkbook } from './app/circleList.js';
@@ -5765,6 +5767,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     pushNotice(`🚀 Exporting the new ${account} list to Landstar automatically${selectedIds.length ? ` (${selectedIds.length} load${selectedIds.length === 1 ? '' : 's'})` : ''}...`, 'auto');
     Promise.resolve(handleAutoExport()).catch(error => console.error('Auto-export failed:', error)).finally(nextInLine);
   }, [autoExportFor, selectedBroker, selectedIds, customerOrdersMap, pendingChatSheet]);
+  const bigListBackupRunning = useRef(false);
   // Checks the Google Chat inbox every 30 seconds. A file that needs you (a picture, a list with
   // a new name) opens a question; while one is open, files that run by themselves keep going
   // (single loads, lists with a known name, other agents' booking exports) and the others wait
@@ -5789,11 +5792,60 @@ export default function App({ sharing = null, userId = null } = {}) {
         const { items = [] } = await response.json();
         if (cancelled) return;
         // Files that need an answer from you, besides the one on screen.
-        setChatWaitingCount(items.filter(item => item.name !== openName && !getParaChatAccount(item, brokers)
+        const backupHandles = item => isTeammate && item.type === 'spreadsheet' && paramountLatest.map?.[BIG_LIST_SNB]
+          && (isBigListLabel(item.label) || isOtherAgentsRxoList(item.label, brokers));
+        setChatWaitingCount(items.filter(item => item.name !== openName && !getParaChatAccount(item, brokers) && !backupHandles(item)
           && (item.type === 'picture' || item.type === 'image' || (item.type === 'spreadsheet' && !knownAccount(item)))
           && item.type !== 'load').length);
         for (const item of items) {
           if (cancelled || item.name === openName) continue;
+          // 🛟 Big list backup (Daniel 2026-12-09): a teammate with SNB (Ivan) whose bot watches the RXO
+          // chat splits the big list himself when Daniel's computer has not done it within 10 minutes
+          // (src/lib/bigListBackup.js). Daniel's other RXO lists are skipped quietly.
+          if (isTeammate && item.type === 'spreadsheet' && paramountLatest.map?.[BIG_LIST_SNB]) {
+            if (isBigListLabel(item.label)) {
+              if (bigListBackupRunning.current) continue;
+              const due = backupDueAt(item) || Date.now();
+              if (Date.now() < due) continue;
+              const since = new Date(due - BACKUP_WAIT_MS).toISOString();
+              const { count: danielSplit } = await supabase.from('shared_loads').select('load_id', { count: 'exact', head: true })
+                .eq('customer_name', BIG_LIST_SNB).eq('updated_by', TMS_OWNER_ID).gte('updated_at', since);
+              if (cancelled) return;
+              if (danielSplit > 0) {
+                finishChatItem(item.name);
+                continue;
+              }
+              bigListBackupRunning.current = true;
+              try {
+                const fileResponse = await fetch(`${chatInboxBase}/file?name=${encodeURIComponent(item.name)}`);
+                if (!fileResponse.ok) return;
+                await loadXlsx();
+                const result = await presplitBigList({
+                  buffer: new Uint8Array(await fileResponse.arrayBuffer()), XLSX,
+                  profile: paramountLatest.profile || {}, laneRates,
+                  getMiles: load => getGoogleRoadMiles(load),
+                  getDatRate: async load => (await fetch('/api/dat-rate', {
+                    method: 'POST', headers: await signedInJsonHeaders(),
+                    body: JSON.stringify({ origin: { city: load.origCity, state: load.origSt, zip: load.origZip }, destination: { city: load.destCity, state: load.destSt, zip: load.destZip }, equipment: load.eCode })
+                  })).json(),
+                  readSnb: async () => paramountLatest.map?.[BIG_LIST_SNB] || [],
+                  writeSnb: async next => { setCustomerOrdersMap(prev => ({ ...prev, [BIG_LIST_SNB]: next })); }
+                });
+                finishChatItem(item.name);
+                pushNotice(`🛟 Big list backup: Daniel's computer did not split it, so this TMS did. ${result.snb} load(s) for ${BIG_LIST_SNB}, ${result.added} new.`, 'auto');
+              } catch (error) {
+                console.error('Big list backup failed:', error);
+                pushNotice(`🛟 Big list backup failed: ${error.message}. It tries again in a minute.`, 'warn');
+              } finally {
+                bigListBackupRunning.current = false;
+              }
+              return;
+            }
+            if (isOtherAgentsRxoList(item.label, brokers)) {
+              finishChatItem(item.name);
+              continue;
+            }
+          }
           const paraAccount = getParaChatAccount(item, brokers);
           const needsYou = item.type !== 'load' && item.type !== 'spreadsheet' && !paraAccount;
           if (asking && needsYou) continue;

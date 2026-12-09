@@ -234,7 +234,7 @@ import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
 import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex, rulesFor } from './lib/settlement.js';
-import { applyAssistantAction } from './lib/assistantActions.js';
+import { applyAssistantAction, planLoadCopies, nextCopyId } from './lib/assistantActions.js';
 import CallsPanel, { dismissCallsFromPhone } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
 import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails } from './lib/offers.js';
@@ -3441,6 +3441,26 @@ export default function App({ sharing = null, userId = null } = {}) {
   // tell her to do: unpost, post, book load, remove loads"), after his ✅ tap. Each runs the same
   // code as the button: Export, 🚫 Covered, Delete Load, Book Load. Returns '' or what went wrong.
   const runAssistantAction = async (action, { customer, load }) => {
+    // 🎤 "post one for every day next week" (Daniel 2026-12-09): copies on the new pickup days,
+    // added by hand (imports keep them), then posted when he asked for that.
+    if (action.type === 'copy_load') {
+      const plan = planLoadCopies(customerOrdersMap, { customer, load }, action.dates || [], Date.now());
+      const skippedText = plan.skipped.length ? ` Skipped: ${plan.skipped.map(item => `${item.date} (${item.reason})`).join(', ')}.` : '';
+      if (!plan.copies.length) return `No copies were made.${skippedText || ' No pickup dates were given.'}`;
+      const taken = new Set((customerOrdersMap[customer] || []).map(item => normalizeLoadId(item.id)));
+      const copies = plan.copies.map(copy => {
+        const id = nextCopyId(load, copy.date, taken, normalizeLoadId);
+        taken.add(normalizeLoadId(id));
+        return createManualLoad(id, { ...copy.fields, planningComment: [copy.fields.planningComment, `Copied from ${load.id} by the assistant`].filter(Boolean).join('; ') });
+      });
+      setCustomerOrdersMap(prev => ({ ...prev, [customer]: [...copies, ...(prev[customer] || [])] }));
+      if (action.post) {
+        setShowAssistant(false);
+        setTimeout(() => queueAutoExport(customer, { force: true, ids: copies.map(copy => copy.id) }), 500);
+      }
+      if (skippedText) pushNotice(`🎤 ${copies.length} cop${copies.length === 1 ? 'y' : 'ies'} of ${load.id} added.${skippedText}`, 'warn');
+      return '';
+    }
     const id = String(load.id);
     const current = (customerOrdersMap[customer] || []).find(item => String(item.id) === id) || load;
     const where = `load ${id} (${current.origCity || ''} → ${current.destCity || ''})`;

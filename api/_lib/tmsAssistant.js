@@ -37,7 +37,8 @@ export const AssistantTurn = z.object({
       'delete_load = cancel it: booked by another company, cancelled, "remove it from my TMS" - takes it off Landstar and deletes it from the TMS.',
       'mark_booked = book the load (Book Load; assigns the truck on Landstar when a truck is given). Needs a driver name or truck.',
       'set_rate = change the rate. set_driver = put a driver/truck on it. add_note = add a note.',
-      'text_driver = text the driver on that load (note = the text).'
+      'text_driver = text the driver on that load (note = the text).',
+      'copy_load = the same load again on other pickup days ("one for every day next week", "copy it to Monday and Tuesday"): put the new pickup dates in dates; post = true when they also want them posted.'
     ].join(' ')),
     customer: z.string().describe('The customer of the load, exactly as in the list; empty if none'),
     loadId: z.string().describe('The order id or Landstar # of the load, digits only; empty if none'),
@@ -45,7 +46,9 @@ export const AssistantTurn = z.object({
     rate: z.string().describe('Dollar amount, digits only; empty if none'),
     driver: z.string().describe('Driver name; empty if none'),
     truck: z.string().describe('Truck number; empty if none'),
-    note: z.string().describe('For add_note the note, for text_driver the text message; empty otherwise')
+    note: z.string().describe('For add_note the note, for text_driver the text message; empty otherwise'),
+    dates: z.array(z.string()).describe('For copy_load: each new pickup date as MM/DD/YYYY, worked out from Today ("every day next week" = Monday to Friday of next week unless they say the weekend too; "the rest of the week" = each day after the load\'s pickup through Friday). Empty for every other action'),
+    post: z.boolean().describe('For copy_load: true when they also want the copies posted on Landstar ("post one for every day"); false otherwise')
   })
 });
 
@@ -60,7 +63,7 @@ const systemFor = name => [
   'When they refer to "it" or "that load", use the load from the earlier conversation.',
   'Replies: only the answer, in plain sentences. Never write your own doubts, checks or corrections. Search results show as buttons under your reply, so do not list them and never say to tap Do it for a search: say how many matched and what they have in common.',
   '"Going to" a place means the destination; "out of" or "from" means the origin. "Today" and "tomorrow" mean the pickup date unless they say delivery. Only include loads that match every part of the question.',
-  'You can do everything they ask with one action per answer: post, unpost, cancel/delete, book, set the rate, set the driver, add a note, text the driver.',
+  'You can do everything they ask with one action per answer: post, unpost, cancel/delete, book, set the rate, set the driver, add a note, text the driver, copy a load to other pickup days (and post the copies).',
   'If they say a load was booked by somebody else or another company, or that it is cancelled, and they want it gone: delete_load. If they only want it off Landstar: unpost_load.',
   `Drivers know loads by the Landstar #; ${name} may use either number.`,
   'When asked to do something, pick the one matching action and fill its fields; say in reply what will happen once they tap Do it. Never claim it is already done.',

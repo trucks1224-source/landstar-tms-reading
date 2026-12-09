@@ -8,9 +8,11 @@
 // post_load = export to Landstar; unpost_load = take off Landstar, keep in the TMS; delete_load =
 // cancel: off Landstar and out of the TMS; mark_booked = the real Book Load (assigns the truck on
 // Landstar). The TMS runs post/unpost/delete/book itself (APP_ACTIONS), after Daniel's tap.
-export const ACTION_TYPES = ['none', 'open_load', 'show_loads', 'set_rate', 'mark_booked', 'set_driver', 'add_note', 'text_driver', 'post_load', 'unpost_load', 'delete_load'];
+// copy_load (Daniel 2026-12-09: "Blytheville AR to Prince George VA, can you post one for every day next
+// week"): copies of a load for other pickup days, posted on Landstar when he asks; after his tap.
+export const ACTION_TYPES = ['none', 'open_load', 'show_loads', 'set_rate', 'mark_booked', 'set_driver', 'add_note', 'text_driver', 'post_load', 'unpost_load', 'delete_load', 'copy_load'];
 const CHANGES = new Set(['set_rate', 'set_driver', 'add_note']);
-export const APP_ACTIONS = new Set(['mark_booked', 'post_load', 'unpost_load', 'delete_load']);
+export const APP_ACTIONS = new Set(['mark_booked', 'post_load', 'unpost_load', 'delete_load', 'copy_load']);
 export const needsConfirm = type => CHANGES.has(type) || APP_ACTIONS.has(type) || type === 'text_driver';
 
 const lastDate = text => {
@@ -224,8 +226,97 @@ export function describeAction(action, found) {
     case 'unpost_load': return `Take ${which} off Landstar (it stays in the TMS)`;
     case 'delete_load': return `Cancel ${which}: take it off Landstar and delete it from the TMS`;
     case 'text_driver': return `Open a text to ${found?.load?.driver || 'the driver'} on ${which}: "${action.note}"`;
+    case 'copy_load': {
+      const dates = (action.dates || []).filter(Boolean);
+      return `Copy ${which} to ${dates.length} pickup day${dates.length === 1 ? '' : 's'} (${dates.map(shortDay).join(', ')})${action.post ? ' and post them on Landstar' : ''}`;
+    }
     default: return '';
   }
+}
+
+const shortDay = text => String(text || '').replace(/^(\d{1,2})\/(\d{1,2})\/\d{2,4}$/, '$1/$2');
+
+// ---------- copy_load: the same load on other pickup days ----------
+// Fields a copy keeps (like the order editor's Copy Load): lane, schedule, weight, miles, equipment,
+// rate and comments. Never the driver, truck, tracking or Landstar posting.
+export const COPY_FIELDS = [
+  'eCode', 'route', 'puDate', 'delDate', 'pickupTime', 'origCity', 'origSt', 'origZip',
+  'weight', 'deliveryTime', 'destCity', 'destSt', 'destZip', 'miles', 'rateInput',
+  'rateSource', 'brokerable', 'postingCode', 'landstarComment', 'datComment', 'planningComment',
+  'notes', 'team', 'hazmat', 'tanker', 'commodity', 'equipment2', 'equipment3'
+];
+const DAY_MS = 86400000;
+const pad2 = value => String(value).padStart(2, '0');
+const parseDay = text => {
+  const match = String(text || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/);
+  if (!match) return null;
+  const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]);
+  const date = new Date(year, Number(match[1]) - 1, Number(match[2]));
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+const dayKey = date => `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}/${date.getFullYear()}`;
+// Every date in the text moved by the same number of days, so the transit time stays the same.
+export function shiftDates(text, days) {
+  return String(text ?? '').replace(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g, (all, month, day, year) => {
+    const fullYear = year.length === 2 ? 2000 + Number(year) : Number(year);
+    const moved = new Date(fullYear, Number(month) - 1, Number(day) + days);
+    return dayKey(moved);
+  });
+}
+const laneOf = load => `${String(load?.origCity || '').toUpperCase()}|${String(load?.origSt || '').toUpperCase()}|${String(load?.destCity || '').toUpperCase()}|${String(load?.destSt || '').toUpperCase()}`;
+
+// -> { copies: [{ date, fields }], skipped: [{ date, reason }] }. Days already past, the load's own day
+// and days that already have a load on this lane are skipped.
+export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()) {
+  const load = found?.load;
+  const base = parseDay(load?.pickupTime) || parseDay(load?.puDate);
+  if (!load || !base) return { copies: [], skipped: [{ date: '', reason: 'the load has no pickup date' }] };
+  const today = new Date(new Date(now).getFullYear(), new Date(now).getMonth(), new Date(now).getDate());
+  const sameLane = (customerOrdersMap?.[found.customer] || []).filter(item => item && laneOf(item) === laneOf(load));
+  const takenDays = new Set(sameLane.map(item => parseDay(item.pickupTime) || parseDay(item.puDate)).filter(Boolean).map(dayKey));
+  const copies = [];
+  const skipped = [];
+  const seen = new Set();
+  for (const raw of dates || []) {
+    const date = parseDay(raw);
+    if (!date) { skipped.push({ date: String(raw), reason: 'not a date' }); continue; }
+    const key = dayKey(date);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (date < today) { skipped.push({ date: key, reason: 'already past' }); continue; }
+    if (takenDays.has(key)) { skipped.push({ date: key, reason: 'a load on this lane already picks up that day' }); continue; }
+    const days = Math.round((date - base) / DAY_MS);
+    const fields = {};
+    COPY_FIELDS.forEach(field => {
+      if (load[field] !== undefined && load[field] !== '') fields[field] = load[field];
+    });
+    ['pickupTime', 'deliveryTime', 'puDate', 'delDate'].forEach(field => {
+      if (fields[field]) fields[field] = shiftDates(fields[field], days);
+    });
+    copies.push({ date: key, fields });
+  }
+  return { copies, skipped };
+}
+
+// A free order # for a copy: AMERI's day+letters numbers get the new day ("1209BLY1" -> "1215BLY1"),
+// others the usual "-ALTA", "-ALTB" ... of another pickup day. taken: ids already used (normalized).
+export function nextCopyId(load, date, taken, normalize = id => String(id).toUpperCase()) {
+  const id = String(load?.id || '');
+  const day = parseDay(date);
+  const ameri = id.match(/^\d{4}([A-Z]{3})\d+$/i);
+  if (ameri && day) {
+    for (let n = 1; n < 1000; n += 1) {
+      const candidate = `${pad2(day.getMonth() + 1)}${pad2(day.getDate())}${ameri[1].toUpperCase()}${n}`;
+      if (!taken.has(normalize(candidate))) return candidate;
+    }
+  }
+  const base = id.replace(/-ALT[A-Z]+$/i, '');
+  for (let n = 0; n < 702; n += 1) {
+    const letters = n < 26 ? String.fromCharCode(65 + n) : String.fromCharCode(64 + Math.floor(n / 26)) + String.fromCharCode(65 + (n % 26));
+    const candidate = `${base}-ALT${letters}`;
+    if (!taken.has(normalize(candidate))) return candidate;
+  }
+  return `${base}-COPY-${Date.now()}`;
 }
 
 // Daniel tapped Do it: the orders after a change action, or { error }.

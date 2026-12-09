@@ -101,3 +101,33 @@ test('review 2026-11-30: an action hits exactly the load named', () => {
   assert.equal(findActionLoad(orders, { loadId: '191000999' }).customer, 'Para 1522166 - HAZ', 'a Landstar #');
   assert.equal(findActionLoad(orders, { loadId: '999', customer: 'Para 1522166 - HAZ' }), null, 'a named customer is searched alone');
 });
+
+test('copy_load: the same load on other pickup days, dates moved together, never the driver or posting', async () => {
+  const { planLoadCopies, nextCopyId, shiftDates, describeAction, needsConfirm, APP_ACTIONS } = await import('./assistantActions.js');
+  assert.equal(needsConfirm('copy_load'), true);
+  assert.ok(APP_ACTIONS.has('copy_load'));
+  const load = { id: 'IMG-1-0', status: 'OPEN', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'PRINCE GEORGE', destSt: 'VA', eCode: 'F',
+    pickupTime: '12/09/2026 0600 - 12/09/2026 2000', deliveryTime: '12/11/2026 0700 - 12/11/2026 1400', puDate: 'PU: 12/09/2026 0600',
+    rateInput: '3800', weight: '44500 lbs', planningComment: '5 skidded coils', driver: 'Joe', truck: '42', landstarPosting: { key: 'k' }, landstarLoadId: '193' };
+  const customerOrdersMap = { 'COOLM 698845': [load, { ...load, id: 'other', pickupTime: '12/15/2026 0600', driver: '' }] };
+  const now = new Date(2026, 11, 9, 12).getTime();
+  const dates = ['12/14/2026', '12/15/2026', '12/16/2026', '12/08/2026', '12/14/2026', 'Friday'];
+  const { copies, skipped } = planLoadCopies(customerOrdersMap, { customer: 'COOLM 698845', load }, dates, now);
+  assert.deepEqual(copies.map(copy => copy.date), ['12/14/2026', '12/16/2026']);
+  assert.deepEqual(skipped.map(item => item.reason), ['a load on this lane already picks up that day', 'already past', 'not a date']);
+  const monday = copies[0].fields;
+  assert.equal(monday.pickupTime, '12/14/2026 0600 - 12/14/2026 2000');
+  assert.equal(monday.deliveryTime, '12/16/2026 0700 - 12/16/2026 1400', 'same 2-day transit');
+  assert.equal(monday.puDate, 'PU: 12/14/2026 0600');
+  assert.equal(monday.rateInput, '3800');
+  assert.equal(monday.driver, undefined);
+  assert.equal(monday.landstarPosting, undefined);
+  assert.equal(shiftDates('12/30/2026 0800 - 01/01/2027 1400', 3), '01/02/2027 0800 - 01/04/2027 1400');
+  const taken = new Set(['IMG-1-0']);
+  assert.equal(nextCopyId(load, '12/14/2026', taken), 'IMG-1-0-ALTA');
+  taken.add('IMG-1-0-ALTA');
+  assert.equal(nextCopyId(load, '12/15/2026', taken), 'IMG-1-0-ALTB');
+  assert.equal(nextCopyId({ id: '1209BLY1' }, '12/15/2026', new Set(['1215BLY1'])), '1215BLY2', 'AMERI numbers get the new day');
+  assert.match(describeAction({ type: 'copy_load', loadId: 'IMG-1-0', dates: ['12/14/2026', '12/15/2026'], post: true }, { customer: 'COOLM 698845', load }),
+    /Copy load IMG-1-0 \(BLYTHEVILLE → PRINCE GEORGE\) to 2 pickup days \(12\/14, 12\/15\) and post them on Landstar/);
+});

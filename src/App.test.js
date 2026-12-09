@@ -5292,7 +5292,7 @@ test('truck # brings back its saved driver; carrier customers get carrier name a
   assert.equal(app.errors.length, 0);
 });
 
-test('RXO big list: Texas pickups and 500+ miles stay in VAN, the rest goes to SNB; priority lanes first', async () => {
+test('RXO big list (12/09): Texas in/out and 900+ miles stay in VAN, 450-900 goes to SNB, 0-450 stays until AHP starts', async () => {
   const van = 'R X O 2429200 - VAN';
   const snb = 'R X O 2429200 - snb';
   const profile = { phone: '4845756486', postingCode: 'ANQ', visibilityGroup: 'ANQ' };
@@ -5308,12 +5308,14 @@ test('RXO big list: Texas pickups and 500+ miles stay in VAN, the rest goes to S
     ['900001', 'Van - 53 Feet', '02AVAIL', 'Dallas', 'TX', '75201', 'Tulsa', 'OK', '74103', '30000lbs', '12/01/2026 08:00', '12/01/2026 18:00', '257 miles'],
     ['900002', 'Van - 53 Feet', '02AVAIL', 'Atlanta', 'GA', '30303', 'Macon', 'GA', '31201', '30000lbs', '12/01/2026 08:00', '12/01/2026 18:00', '85 miles'],
     ['900003', 'Van - 53 Feet', '02AVAIL', 'Atlanta', 'GA', '30303', 'Denver', 'CO', '80202', '30000lbs', '12/01/2026 08:00', '12/03/2026 18:00', '1400 miles'],
-    ['900004', 'Van - 53 Feet', '02AVAIL', 'Reno', 'NV', '89501', 'Fresno', 'CA', '93701', '30000lbs', '12/01/2026 08:00', '12/01/2026 18:00', '320 miles']
+    ['900004', 'Van - 53 Feet', '02AVAIL', 'Reno', 'NV', '89501', 'Fresno', 'CA', '93701', '30000lbs', '12/01/2026 08:00', '12/01/2026 18:00', '320 miles'],
+    ['900005', 'Van - 53 Feet', '02AVAIL', 'Atlanta', 'GA', '30303', 'Columbus', 'OH', '43215', '30000lbs', '12/01/2026 08:00', '12/02/2026 18:00', '565 miles'],
+    ['900006', 'Van - 53 Feet', '02AVAIL', 'Memphis', 'TN', '38103', 'Houston', 'TX', '77002', '30000lbs', '12/01/2026 08:00', '12/02/2026 18:00', '585 miles']
   ]);
   const map = JSON.parse(app.storage.get('landstar_customerOrdersMap'));
-  assert.deepEqual(map[van].map(order => order.id).sort(), ['900001', '900003'], 'Texas pickup and 1,400 miles stay');
-  assert.deepEqual(map[snb].map(order => order.id).sort(), ['900002', '900004', 'OLD-1'], 'short non-Texas loads go to SNB; its own loads stay');
-  assert.ok(app.alerts.some(message => /Sent to R X O 2429200 - snb .*: 2 new/.test(message)));
+  assert.deepEqual(map[van].map(order => order.id).sort(), ['900001', '900002', '900003', '900004', '900006'], 'Texas in or out, 1,400 miles and the 0-450 loads stay');
+  assert.deepEqual(map[snb].map(order => order.id).sort(), ['900005', 'OLD-1'], '450-900 non-Texas goes to SNB; its own loads stay');
+  assert.ok(app.alerts.some(message => /Sent to R X O 2429200 - snb .*: 1 new/.test(message)));
 });
 
 test('clicking a load in the list while on Billing opens that load', () => {

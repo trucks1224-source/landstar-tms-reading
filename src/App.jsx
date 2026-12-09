@@ -42,7 +42,7 @@ import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { normalizeCircleWorkbook } from './app/circleList.js';
 import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTruck, truckKey } from './lib/capacityBook.js';
-import { splitBigList, addToSnbList, BIG_LIST_MILES, isPriorityBigListLane } from './lib/bigListSplit.js';
+import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBigListLane } from './lib/bigListSplit.js';
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
 import { PANELS_ACCOUNT_KEY, panelListOf, otherListLoads, tagPanelLists } from './lib/panelLists.js';
 import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS } from './lib/teamAutoExport.js';
@@ -4442,26 +4442,20 @@ export default function App({ sharing = null, userId = null } = {}) {
         };
         if (snbAccount) {
           // Google down at import (Daniel 2026-12-07: five New Iberia -> Wilson, 491-mile loads stayed
-          // here with no miles): the ZIP estimate decides, only when it is clearly under 500 miles
-          // (450 or less), so a load near the line still stays with Daniel.
-          const unknownMiles = importedRows.filter(load => !(Number(normalizeMilesValue(load.miles)) > 0));
-          const zipShort = new Set();
-          if (unknownMiles.length) {
+          // here with no miles): the ZIP estimate decides when it is clearly inside a band
+          // (src/lib/bigListSplit.js); a load near a line still stays with Daniel.
+          let zipData = null;
+          if (importedRows.some(load => !(Number(normalizeMilesValue(load.miles)) > 0))) {
             try {
               const zipModule = await import('./lib/zipcodesLite.js');
-              unknownMiles.forEach(load => {
-                const estimate = Number(estimateRoadMilesFromZips(zipModule.default || zipModule, load.origZip, load.destZip));
-                if (estimate > 0 && estimate <= BIG_LIST_MILES - 50) zipShort.add(load);
-              });
+              zipData = zipModule.default || zipModule;
             } catch (error) {
               console.error('Could not estimate big list miles from the ZIPs:', error);
             }
           }
-          const split = splitBigList(importedRows);
-          if (zipShort.size) {
-            split.mine = split.mine.filter(load => !zipShort.has(load) || String(load.origSt || '').trim().toUpperCase() === 'TX');
-            split.snb = [...split.snb, ...importedRows.filter(load => zipShort.has(load) && String(load.origSt || '').trim().toUpperCase() !== 'TX')];
-          }
+          const estimate = zipData ? load => estimateRoadMilesFromZips(zipData, load.origZip, load.destZip) : null;
+          // 3-way split (Daniel 2026-12-09); AHP's 0-450 stays here until AHP starts.
+          const split = splitBigList(importedRows, { estimate });
           if (split.snb.length) {
             snbShare = split.snb;
             snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
@@ -4473,7 +4467,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           const nextOrders = { ...(paramountLatest.map || customerOrdersMap), [snbAccount]: snbOrders };
           persistAppData(brokers, nextOrders);
           setCustomerOrdersMap(prev => ({ ...prev, [snbAccount]: snbFrom(prev) }));
-          notify(`📂 Big list: every load was for ${snbAccount} (outside Texas, ${BIG_LIST_MILES} miles or less). Added there: ${sentToSnb}.`);
+          notify(`📂 Big list: every load was for ${snbAccount} (outside Texas, ${AHP_MAX_MILES}-${SNB_MAX_MILES} miles). Added there: ${sentToSnb}.`);
           return true;
         }
 
@@ -4579,7 +4573,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           (skippedEquipmentCount > 0 ? `• Skipped oversized/specialized equipment: ${skippedEquipmentCount}\n` : '') +
           (skippedNotFlatbed > 0 ? `• Not imported (not F / flatbed; this Phalanx account takes flatbeds only): ${skippedNotFlatbed}\n` : '') +
           (skippedByRules > 0 ? `• Not imported (equipment this customer's ⚙ Rules leave out): ${skippedByRules}\n` : '') +
-          (snbOrders ? `• Sent to ${snbAccount} (outside Texas, ${BIG_LIST_MILES} miles or less): ${sentToSnb} new\n` : '') +
+          (snbOrders ? `• Sent to ${snbAccount} (outside Texas, ${AHP_MAX_MILES}-${SNB_MAX_MILES} miles): ${sentToSnb} new\n` : '') +
           (datRateError ? `• DAT rates could not be fetched; enter rates manually. DAT reported: ${datRateError}\n` : '') +
           (excelMileageError ? `• Driving miles could not be calculated for some loads; enter them manually. Google Routes reported: ${excelMileageError}\n` : '') +
           (saved ? '• Status: Saved successfully in browser storage.' : '• Warning: Save failed, check browser storage.')

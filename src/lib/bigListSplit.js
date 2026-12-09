@@ -1,25 +1,42 @@
-// RXO's "big list" (R X O 2429200 - VAN, the old ATZ V) is shared with Ivan (agent SNB), Daniel
-// 2026-11-27: "I do any loads originating in Texas and every load over 500 miles; the 500 miles
-// does not include Texas" - a Texas pickup is Daniel's at any distance. Everything else goes to
-// R X O 2429200 - SNB. A load whose miles are unknown stays with Daniel, so nothing is lost.
-// Tested in bigListSplit.test.js.
+// RXO's "big list" (R X O 2429200 - VAN, the old ATZ V) is shared between three agents (Daniel
+// 2026-12-09, was 500 miles / Texas pickups since 2026-11-27):
+//   Daniel: every load into or out of Texas, and everything over 900 miles;
+//   SNB (Ivan): over 450 up to 900 miles;
+//   AHP: 0 to 450 miles - Daniel's until AHP starts ({ ahp: true }).
+// A load whose miles are unknown stays with Daniel, so nothing is lost. Tested in bigListSplit.test.js.
 
-export const BIG_LIST_MILES = 500;
+export const AHP_MAX_MILES = 450;
+export const SNB_MAX_MILES = 900;
+/** @deprecated the old single line; kept for messages. */
+export const BIG_LIST_MILES = SNB_MAX_MILES;
 
 const milesOf = load => Number(String(load?.miles ?? '').replace(/,/g, '').match(/\d+(?:\.\d+)?/)?.[0]) || 0;
+const st = value => String(value || '').trim().toUpperCase();
 
-export function isDanielsBigListLoad(load) {
-  if (String(load?.origSt || '').trim().toUpperCase() === 'TX') return true;
-  const miles = milesOf(load);
-  return miles === 0 || miles > BIG_LIST_MILES;
+// 'mine' | 'snb' | 'ahp'. estimate(load): road miles from the ZIPs when Google had none; used only
+// when it is clearly inside a band (50 miles from either line), otherwise the load stays with Daniel.
+export function bigListShare(load, { ahp = false, estimate = null } = {}) {
+  if (st(load?.origSt) === 'TX' || st(load?.destSt) === 'TX') return 'mine';
+  let miles = milesOf(load);
+  if (!miles && typeof estimate === 'function') {
+    const guess = Number(estimate(load)) || 0;
+    const nearLine = [AHP_MAX_MILES, SNB_MAX_MILES].some(line => Math.abs(guess - line) < 50);
+    miles = guess > 0 && !nearLine ? guess : 0;
+  }
+  if (!miles || miles > SNB_MAX_MILES) return 'mine';
+  if (miles > AHP_MAX_MILES) return 'snb';
+  return ahp ? 'ahp' : 'mine';
 }
 
-// { mine, snb }: the loads that stay with Daniel and the ones that go to SNB.
-export function splitBigList(loads) {
-  const mine = [];
-  const snb = [];
-  for (const load of loads || []) (isDanielsBigListLoad(load) ? mine : snb).push(load);
-  return { mine, snb };
+export function isDanielsBigListLoad(load, options) {
+  return bigListShare(load, options) === 'mine';
+}
+
+// { mine, snb, ahp }: the loads that stay with Daniel and the ones for each agent.
+export function splitBigList(loads, options = {}) {
+  const parts = { mine: [], snb: [], ahp: [] };
+  for (const load of loads || []) parts[bigListShare(load, options)].push(load);
+  return parts;
 }
 
 // SNB's list plus the new loads (a load already there, by order #, is left as it is).

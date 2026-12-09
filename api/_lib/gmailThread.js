@@ -8,7 +8,7 @@ import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVA
 import { buildAlertHtml } from './alertEmailHtml.js';
 import { checkCarrierMc } from './fmcsa.js';
 import { pushTeamFuel } from './teamFuel.js';
-import { parseDatInquirySubject, isDatInquiry, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
+import { parseLaneSubject, isCarrierInquiry, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const oneLine = value => String(value || '').replace(/[\r\n]+/g, ' ').trim();
@@ -347,7 +347,9 @@ async function handleRxoEmail({ action, threadId, messageId, text, postingCode, 
 // Landstar address, which reaches trucks1224@gmail.com. The TMS answers in the thread (To the
 // carrier, Cc his Landstar address) and reports what the carrier answers.
 export const LANDSTAR_CC = 'daniel.gomez@landstarmail.com';
-const CARRIER_INQUIRY_QUERY = '"posted on DAT" newer_than:3d';
+// DAT's inquiries, plus carriers' own emails naming a lane in an AMERI state (Daniel 2026-12-09).
+const CARRIER_INQUIRY_QUERY = 'newer_than:3d -from:me -from:mineralstech.com -from:landstarmail.com -from:landstar.com -from:rxo.com -from:rlglobal.com'
+  + ' ("posted on DAT" OR subject:(WY OR SD OR TX OR PA OR WA OR CO))';
 
 export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_CC) {
   const me = String(myEmail || '').toLowerCase();
@@ -356,7 +358,7 @@ export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_
     const first = list[0];
     if (!first) return [];
     const subject = header(first, 'Subject');
-    if (emailOf(header(first, 'From')) === me || !isDatInquiry(subject, getMessageText(first.payload || {}))) return [];
+    if (emailOf(header(first, 'From')) === me || !isCarrierInquiry(subject, getMessageText(first.payload || {}), header(first, 'From'))) return [];
     const mine = list.filter(message => emailOf(header(message, 'From')) === me);
     const lastMine = mine[mine.length - 1];
     const carrierTexts = list.filter(message => emailOf(header(message, 'From')) !== me)
@@ -367,7 +369,7 @@ export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_
     const recipients = buildReplyAll(list, me);
     if (landstarCc && ![...recipients.to, ...recipients.cc].map(emailOf).includes(landstarCc)) recipients.cc.push(landstarCc);
     return [{
-      threadId: id, subject, inquiry: parseDatInquirySubject(subject), carrier: header(first, 'From'),
+      threadId: id, subject, inquiry: parseLaneSubject(subject), carrier: header(first, 'From'),
       firstMessageId: first.id, latestMessageId: latest.id, replied: mine.length > 0,
       mc: carrierTexts.map(findMcNumber).find(Boolean) || '',
       inquiryText: carrierTexts[0]?.slice(0, 400) || '',

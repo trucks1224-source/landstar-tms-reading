@@ -6800,7 +6800,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         const match = findAmeriLoadForInquiry(paramountLatest.map, thread.inquiry);
         if (!match) continue;
         const { customer, load } = match;
-        const lane = `${thread.inquiry.origCity}, ${thread.inquiry.origSt} → ${thread.inquiry.destCity}, ${thread.inquiry.destSt} (${thread.inquiry.month}/${thread.inquiry.day})`;
+        const pickupDay = thread.inquiry.month ? thread.inquiry.month + '/' + thread.inquiry.day : String(load.pickupTime || '').match(/\d{1,2}\/\d{1,2}/)?.[0] || '';
+        const lane = `${thread.inquiry.origCity}, ${thread.inquiry.origSt} → ${thread.inquiry.destCity}, ${thread.inquiry.destSt}${pickupDay ? ` (${pickupDay})` : ''}`;
         const offer = getTruckPay(customer, load)?.carrierLow || 0;
         if (!thread.replied) {
           const id = `carrierOffer|${thread.firstMessageId}`;

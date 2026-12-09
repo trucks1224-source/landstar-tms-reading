@@ -117,3 +117,24 @@ test('teammate signature and who gets the carrier emails', async () => {
   assert.match(buildAmeriAvailabilityEmail(load, 'teresa', new Date(2026, 11, 9, 9), { signature }).text, /Olga Castro\nIndependent Agent for Landstar!/);
   assert.match(buildCarrierOfferEmail(load, 1560), /Daniel Urdaneta/, 'Daniel keeps his own');
 });
+
+test("carriers' own emails: a lane subject without DAT's format, matched to the soonest AMERI load", async () => {
+  const { parseLaneSubject, isCarrierInquiry, isNotCarrierSender } = await import('./carrierOffers.js');
+  assert.deepEqual(parseLaneSubject('Alvin, TX Lovell, WY'), { origCity: 'Alvin', origSt: 'TX', destCity: 'Lovell', destSt: 'WY', month: null, day: null });
+  assert.equal(parseLaneSubject('Re: Alvin, TX to Lovell, WY for 12/09').day, 9);
+  assert.equal(parseLaneSubject('Colonial Heights, VA 23834 to Orlando, FL 32809'), null, 'ZIP codes are not a lane subject');
+  assert.equal(parseLaneSubject('Fw: Colony to Loveland'), null);
+  assert.equal(isCarrierInquiry('Alvin, TX Lovell, WY', 'Please details MC 1707680', 'Jackwilliam Dispatch <jackwilliamdispatch64@gmail.com>'), true);
+  for (const from of ['Teresa Merritt <Teresa.Merritt@mineralstech.com>', 'tego.grimes@mineralstech.com', 'Jorge <trucks0221@live.com>', 'x@landstarmail.com', 'dashawn@rxo.com', 'heather.locke@rlglobal.com']) {
+    assert.equal(isNotCarrierSender(from), true, from);
+    assert.equal(isCarrierInquiry('Alvin, TX Lovell, WY', 'list', from), false, from);
+  }
+  const map = { 'AMERI 18347- ATZ': [
+    { id: 'old', status: 'OPEN', origCity: 'ALVIN', origSt: 'TX', destCity: 'LOVELL', destSt: 'WY', pickupTime: '12/08/2026 0800 - 1600' },
+    { id: 'later', status: 'OPEN', origCity: 'ALVIN', origSt: 'TX', destCity: 'LOVELL', destSt: 'WY', pickupTime: '12/16/2026 0800 - 1600' },
+    { id: 'soon', status: 'OPEN', origCity: 'ALVIN', origSt: 'TX', destCity: 'LOVELL', destSt: 'WY', pickupTime: '12/9/2026 0800 - 12/9/2026 1600' }
+  ] };
+  const match = findAmeriLoadForInquiry(map, parseLaneSubject('Alvin, TX Lovell, WY'), new Date(2026, 11, 9, 10));
+  assert.equal(match.load.id, 'soon', 'today on, soonest first; yesterday is skipped');
+  assert.equal(findAmeriLoadForInquiry(map, parseLaneSubject('Alvin, TX to Lovell, WY for 12/16'), new Date(2026, 11, 9)).load.id, 'later');
+});

@@ -49,6 +49,38 @@ export function parseDatInquirySubject(subject) {
   };
 }
 
+// Carriers also write their own emails (Daniel 2026-12-09: "Alvin, TX Lovell, WY" / "Please details
+// MC 1707680" got no answer): any subject naming two places, "City, ST [to] City, ST [for MM/DD]".
+// City names have letters only, so ZIP codes and load numbers are never taken for a place.
+// -> { origCity, origSt, destCity, destSt, month, day } (month/day null when there is no date).
+export function parseLaneSubject(subject) {
+  const dat = parseDatInquirySubject(subject);
+  if (dat) return dat;
+  const text = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '');
+  const match = text.match(/^\s*([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b\s*(?:to\b|->|→|-|–|\/)?\s*([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b(?:[^0-9]*\b(\d{1,2})\/(\d{1,2})\b)?/i);
+  if (!match) return null;
+  return {
+    origCity: match[1].trim(), origSt: match[2].toUpperCase(),
+    destCity: match[3].trim(), destSt: match[4].toUpperCase(),
+    month: match[5] ? Number(match[5]) : null, day: match[6] ? Number(match[6]) : null
+  };
+}
+
+// People who are never carriers asking about a load: AMERICO (lists), Landstar, brokers, DAT itself,
+// teammates. Their emails can name a lane too ("Fw: Colony, WY to Loveland, CO") and must never get an offer.
+const NOT_CARRIER_DOMAINS = /@(?:mineralstech\.com|landstar\.com|landstarmail\.com|landstaronline\.com|rxo\.com|rlglobal\.com|dat\.com)$/i;
+const NOT_CARRIER_ADDRESSES = new Set(['trucks0221@live.com', 'trucks1224@gmail.com', 'keepontrucking@live.com', 'freightmover05@gmail.com', 'keeptrucking1@outlook.com']);
+export function isNotCarrierSender(from) {
+  const email = (String(from || '').match(/<([^>]+)>/)?.[1] || String(from || '')).trim().toLowerCase();
+  return !email || NOT_CARRIER_DOMAINS.test(email) || NOT_CARRIER_ADDRESSES.has(email);
+}
+
+// A carrier asking about a load: DAT's own inquiry, or a carrier's email whose subject names a lane.
+export function isCarrierInquiry(subject, body, from) {
+  if (isNotCarrierSender(from)) return false;
+  return isDatInquiry(subject, body) || Boolean(parseLaneSubject(subject));
+}
+
 // A carrier's DAT inquiry: DAT's subject plus "From load posted on DAT" (or Pick Up / Drop Off) in the body.
 export function isDatInquiry(subject, body) {
   if (!parseDatInquirySubject(subject)) return false;
@@ -81,6 +113,14 @@ export function findCarrierRate(text) {
   return worded ? inRange(Number(worded[1].replace(/,/g, ''))) : null;
 }
 
+// The pickup day of a load as a date (local midnight), or null.
+const pickupDate = load => {
+  const match = String(load?.pickupTime || load?.puDate || '').match(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/);
+  if (!match) return null;
+  const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]);
+  return new Date(year, Number(match[1]) - 1, Number(match[2]));
+};
+
 const pickupMonthDay = load => {
   const match = String(load?.pickupTime || load?.puDate || '').match(/\b(\d{1,2})\/(\d{1,2})\b/);
   return match ? { month: Number(match[1]), day: Number(match[2]) } : null;
@@ -94,15 +134,20 @@ const samePickupPlace = (a, b) => a === b || ORIGIN_GROUPS.some(group => group.i
 // The AMERI load a DAT inquiry is about: same pickup place and pickup day, and the same delivery
 // city (or, when DAT names a nearby city, the only load that day going to that state).
 // Open loads come first (a booked one is still found, so a carrier's later reply can be shown).
-export function findAmeriLoadForInquiry(customerOrdersMap, inquiry) {
+// No date in the email (a carrier's own subject): the soonest load on that lane from today on.
+export function findAmeriLoadForInquiry(customerOrdersMap, inquiry, now = new Date()) {
   if (!inquiry) return null;
+  const dated = Boolean(inquiry.month && inquiry.day);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const candidates = [];
   const origin = placeKey(inquiry.origCity, inquiry.origSt);
   for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
     if (!isAmeriCustomer(customer) || !Array.isArray(loads)) continue;
     for (const load of loads) {
       const pickup = pickupMonthDay(load);
-      if (!pickup || pickup.month !== inquiry.month || pickup.day !== inquiry.day) continue;
+      if (!pickup) continue;
+      if (dated && (pickup.month !== inquiry.month || pickup.day !== inquiry.day)) continue;
+      if (!dated && !(pickupDate(load) >= today)) continue;
       if (!samePickupPlace(placeKey(load.origCity, load.origSt), origin)) continue;
       if (String(load.destSt || '').toUpperCase() !== inquiry.destSt) continue;
       candidates.push({ customer, load });
@@ -110,7 +155,8 @@ export function findAmeriLoadForInquiry(customerOrdersMap, inquiry) {
   }
   const exact = candidates.filter(({ load }) => cityKey(load.destCity) === cityKey(inquiry.destCity));
   const sameState = new Set(candidates.map(({ load }) => cityKey(load.destCity)));
-  const matches = exact.length ? exact : sameState.size === 1 ? candidates : [];
+  const matches = (exact.length ? exact : sameState.size === 1 ? candidates : [])
+    .sort((a, b) => (pickupDate(a.load) || 0) - (pickupDate(b.load) || 0));
   return matches.find(match => match.load.status !== 'BOOKED' && !match.load.coveredAt) || matches[0] || null;
 }
 

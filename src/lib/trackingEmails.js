@@ -81,7 +81,7 @@ export const paramountTrackingCustomers = new Set(['PARA1522166ATZ', 'PARA152216
 export const PARAMOUNT_AUTO_SEND_AFTER = 3;
 
 // Arrived at the shipper: always waits for Daniel's Send click (his rule, 2026-11-06).
-export const paramountAlwaysAskKinds = new Set(['arrived']);
+export const paramountAlwaysAskKinds = new Set(['arrived', 'ameriAvailability']);
 
 // Loaded / left the shipper (rule 2026-11-07): sent automatically with the loaded time, unless
 // the truck was at the shipper under 15 minutes (or Clarity has no arrival): then Daniel is

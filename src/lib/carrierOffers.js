@@ -164,3 +164,32 @@ export function describeCarrierAnswer({ carrier, rate, mc, offer }) {
 }
 
 export { isAmeriCustomer };
+
+// ---------- "Is this load still available?" to the AMERICO contact (2026-12-08) ----------
+// Once a carrier answers the offer, Daniel asks the AMERICO person who sent that list (Teresa or
+// Tego, picked when the list is pasted) whether the load is still available. Never the rate.
+// It waits for his Send, and Send stays locked until he confirms the carrier's MC number.
+export const AMERI_CONTACTS = {
+  teresa: { name: 'Teresa', email: 'teresa.merritt@mineralstech.com' },
+  tego: { name: 'Tego', email: 'tego.grimes@mineralstech.com' }
+};
+
+export const ameriContactKey = value => (Object.hasOwn(AMERI_CONTACTS, String(value || '').toLowerCase()) ? String(value).toLowerCase() : '');
+
+export function buildAmeriAvailabilityEmail(load, contactKey, now = new Date()) {
+  const contact = AMERI_CONTACTS[ameriContactKey(contactKey)];
+  if (!contact) return null;
+  const place = (city, st) => `${titleCase(city)}, ${String(st || '').toUpperCase()}`;
+  const day = String(load.pickupTime || load.puDate || '').match(/\b(\d{1,2}\/\d{1,2})\b/)?.[1] || '';
+  const order = String(load.planningComment || '').match(/AMERI order\s*(\d+)/i)?.[1] || '';
+  const greeting = now.getHours() < 12 ? 'Good morning' : 'Good afternoon';
+  const text = [
+    `${greeting} ${contact.name},`,
+    '',
+    `Is the load from ${place(load.origCity, load.origSt)} to ${place(load.destCity, load.destSt)}${day ? ` picking up ${day}` : ''}${order ? ` (order ${order})` : ''} still available?`,
+    '',
+    CARRIER_OFFER_SIGNATURE
+  ].join('\n');
+  const subject = `${String(load.origCity || '').toUpperCase()}, ${String(load.origSt || '').toUpperCase()} → ${String(load.destCity || '').toUpperCase()}, ${String(load.destSt || '').toUpperCase()}${day ? ` ${day}` : ''}`;
+  return { to: contact.email, contactName: contact.name, subject, text };
+}

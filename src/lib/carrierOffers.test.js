@@ -89,3 +89,16 @@ test('alert line', () => {
     'Trent T asks $1,900 (you offered $1,560) · MC 441786');
   assert.equal(describeCarrierAnswer({ carrier: 'x@y.com', rate: null, offer: 1560 }), 'x@y.com replied (no rate written) (you offered $1,560)');
 });
+
+test('AMERICO availability email: the list contact, no rate', async () => {
+  const { buildAmeriAvailabilityEmail, ameriContactKey } = await import('./carrierOffers.js');
+  const load = { ...loads['AMERI 18347- ATZ'][0], planningComment: 'AMERI order 2555595' };
+  const email = buildAmeriAvailabilityEmail(load, 'tego', new Date(2026, 11, 8, 9));
+  assert.equal(email.to, 'tego.grimes@mineralstech.com');
+  assert.equal(email.subject, 'COLONY, WY → BENTONVILLE, AR 12/12');
+  assert.match(email.text, /^Good morning Tego,\n\nIs the load from Colony, WY to Bentonville, AR picking up 12\/12 \(order 2555595\) still available\?/);
+  assert.doesNotMatch(email.text, /\$|2000|1,560|rate/i);
+  assert.equal(buildAmeriAvailabilityEmail(load, 'Teresa', new Date(2026, 11, 8, 15)).text.split('\n')[0], 'Good afternoon Teresa,');
+  assert.equal(buildAmeriAvailabilityEmail(load, ''), null);
+  assert.equal(ameriContactKey('toString'), '');
+});

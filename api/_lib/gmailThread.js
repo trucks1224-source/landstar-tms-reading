@@ -6,7 +6,7 @@ import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/pro
 import JSZip from 'jszip';
 import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVAN_SETTLEMENT_EMAIL } from '../../src/lib/settlement.js';
 import { buildAlertHtml } from './alertEmailHtml.js';
-import { parseDatInquirySubject, isDatInquiry, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate } from '../../src/lib/carrierOffers.js';
+import { parseDatInquirySubject, isDatInquiry, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const oneLine = value => String(value || '').replace(/[\r\n]+/g, ' ').trim();
@@ -409,6 +409,21 @@ async function handleCarrierOffers({ action, threadId, text }) {
     method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url'), threadId: thread.id })
   });
   return { status: 200, body: { ok: true, id: sent.id, threadId: thread.id, to: summary.to, cc: summary.cc } };
+}
+
+// "Is this load still available?" to the AMERICO contact who sent the list (Teresa or Tego only).
+async function sendAmeriAvailability({ contact, subject, text }) {
+  const person = AMERI_CONTACTS[ameriContactKey(contact)];
+  const body = String(text || '').trim();
+  if (!person) return { status: 400, body: { error: 'Pick Teresa or Tego for this AMERI list.' } };
+  if (!body || body.length > 5000) return { status: 400, body: { error: 'The email text is empty or too long.' } };
+  if (/\$\s*\d/.test(body)) return { status: 400, body: { error: 'AMERICO emails never include a rate. Take the $ amount out.' } };
+  const { accessToken } = await connect();
+  const raw = buildSettlementMime({ to: person.email, subject: oneLine(subject) || 'Load availability', text: body });
+  const sent = await gmailJson(accessToken, `${GMAIL}/messages/send`, {
+    method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url') })
+  });
+  return { status: 200, body: { ok: true, id: sent.id, to: person.email } };
 }
 
 // ---------- Driver emails (BCO Load Detail threads) ----------
@@ -1265,6 +1280,7 @@ export async function handleParamountEmail(request = {}) {
   if (action === 'prospectSend' || action === 'prospectReplies' || action === 'prospectThreadReply') return handleProspectEmail(request);
   if (action === 'rxoRequests' || action === 'rxoSend' || action === 'rxoForward') return handleRxoEmail(request);
   if (action === 'carrierInquiries' || action === 'carrierOfferSend') return handleCarrierOffers(request);
+  if (action === 'ameriAvailabilitySend') return sendAmeriAvailability(request);
   if (action === 'customerRequests' || action === 'customerSend') return handleCustomerRequests(request);
   if (action === 'driverThread' || action === 'driverSend') return handleDriverEmail(request);
   if (action === 'driverPaperwork' || action === 'sendPaperwork') return handlePaperwork(request);

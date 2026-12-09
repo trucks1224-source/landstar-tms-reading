@@ -258,7 +258,7 @@ import {
   CarrierOffersPanel,
   readApprovedCount
 } from './app/LoadEmailBox.jsx';
-import { findAmeriLoadForInquiry, buildCarrierOfferEmail, describeCarrierAnswer } from './lib/carrierOffers.js';
+import { findAmeriLoadForInquiry, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS } from './lib/carrierOffers.js';
 import {
   readCanvasStrip,
   voteNtgLoadNumber,
@@ -2363,6 +2363,11 @@ function readCarrierHandled() {
   } catch {
     return [];
   }
+}
+// Who sent the AMERI list being pasted (Teresa or Tego): stamped on every load the paste adds.
+const ameriListContactKey = 'landstar_ameriListContact';
+function readAmeriListContact() {
+  try { return ameriContactKey(localStorage.getItem(ameriListContactKey)); } catch { return ''; }
 }
 function markCarrierHandled(key) {
   try { localStorage.setItem(carrierHandledKey, JSON.stringify([...readCarrierHandled(), key].slice(-500))); } catch { /* shown again next time */ }
@@ -5163,6 +5168,10 @@ export default function App({ sharing = null, userId = null } = {}) {
           taken.set(id, load);
           return id === load.id ? load : { ...load, id };
         });
+        // Who sent this list (Teresa or Tego), for the "still available?" email (2026-12-08).
+        const listContact = readAmeriListContact();
+        if (listContact) recognizedLoads = recognizedLoads.map(load => ({ ...load, ameriContact: load.ameriContact || listContact }));
+        else pushNotice(`${brokerName}: pick who sent this list (Teresa or Tego) with the "List from" buttons, so the TMS knows who to ask if a load is still available.`, 'warn');
       }
       // Full-list accounts (Para, RXO, Nolan) need a load number on every row. A row whose number was
       // not read is skipped like an unreadable row (Daniel 2026-12-08: one such row failed the whole
@@ -5539,7 +5548,12 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [paramountDrafts, setParamountDrafts] = useState([]);
   const [carrierAnswers, setCarrierAnswers] = useState([]);
   // AMERI carrier offers show in their own panel, not with the tracking emails on Booked Loads.
-  const trackingDraftCount = paramountDrafts.filter(draft => draft.kind !== 'carrierOffer').length;
+  const trackingDraftCount = paramountDrafts.filter(draft => draft.kind !== 'carrierOffer' && draft.kind !== 'ameriAvailability').length;
+  const [ameriListContact, setAmeriListContactState] = useState(readAmeriListContact);
+  const setAmeriListContact = value => {
+    setAmeriListContactState(value);
+    try { localStorage.setItem(ameriListContactKey, value); } catch { /* picked again next time */ }
+  };
   const [paramountReplies, setParamountReplies] = useState([]);
   // The email worker reports its status several times a minute. It is kept outside the App's
   // state so those reports redraw only the small status chip, not the whole TMS.
@@ -6112,7 +6126,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         || !getDueDriverEmails(currentLoad, currentLoad.paramountTracking || {}).includes('dispatch'))) {
         throw new Error('The load, freight bill, or initial confirmation changed. Driver email was not sent.');
       }
-      if (!['initial', 'paperwork', 'customerUpdate', 'manualUpdate', 'carrierOffer'].includes(draft.kind) && !initialDriverConfirmation && (!currentLoad || !hasPickupDayStarted(currentLoad))) {
+      if (!['initial', 'paperwork', 'customerUpdate', 'manualUpdate', 'carrierOffer', 'ameriAvailability'].includes(draft.kind) && !initialDriverConfirmation && (!currentLoad || !hasPickupDayStarted(currentLoad))) {
         throw new Error('Tracking emails start on pickup day. This email was not sent.');
       }
       const postingCode = draft.kind === 'rxoForward'
@@ -6222,6 +6236,13 @@ export default function App({ sharing = null, userId = null } = {}) {
         });
         markCustomerHandled(draft.messageId);
         patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, notes: [load.notes, 'Customer update request answered'].filter(Boolean).join('\n') }));
+      } else if (draft.kind === 'ameriAvailability') {
+        if (!draft.mcConfirmed) throw new Error('Check the carrier\'s MC number first, then tick the box and Send.');
+        await sendEmail({ action: 'ameriAvailabilitySend', contact: draft.contact, subject: draft.subject, text: draft.text });
+        markCarrierHandled(draft.id);
+        patchParamountLoad(draft.customer, draft.loadId, load => ({
+          ...load, notes: [load.notes, `Asked ${AMERI_CONTACTS[draft.contact]?.name || 'AMERICO'} if the load is still available (carrier MC ${draft.mc || 'checked'})`].filter(Boolean).join('\n')
+        }));
       } else if (draft.kind === 'carrierOffer') {
         if (currentLoad && (currentLoad.status === 'BOOKED' || currentLoad.coveredAt)) {
           throw new Error('This AMERI load is already covered. Click Don\'t send.');
@@ -6256,7 +6277,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         patchParamountLoad(draft.customer, draft.loadId, load => markParamountEmail(load, draft.kind));
         if (currentLoad) dropReplacedTrackingDrafts(draft, markParamountEmail(currentLoad, draft.kind));
       }
-      if (!auto && draft.kind !== 'manualUpdate') {
+      if (!auto && draft.kind !== 'manualUpdate' && draft.kind !== 'ameriAvailability') {
         const key = draft.kind === 'carrierOffer' ? carrierOfferApprovedKey : isPaperwork ? paperworkApprovedKey : isDriver ? driverApprovedKey : isRxo || draft.kind === 'customerUpdate' ? rxoApprovedKey : paramountApprovedKey;
         try { localStorage.setItem(key, String(readApprovedCount(key) + 1)); } catch { /* counts again next time */ }
       }
@@ -6313,7 +6334,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // Marks a draft as handled on its load (not sent) and removes it from the list.
   const settleDraftOnLoad = draft => {
     if (draft.kind === 'rxo') markRxoHandled(draft.messageId);
-    else if (draft.kind === 'carrierOffer') markCarrierHandled(draft.id);
+    else if (draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability') markCarrierHandled(draft.id);
     else if (draft.kind === 'customerUpdate') markCustomerHandled(draft.messageId);
     else if (draft.kind === 'checkCall') patchParamountLoad(draft.customer, draft.loadId, load => ({
       ...load, checkCalls: (load.checkCalls || []).map(call => call.at === draft.checkCallAt
@@ -6756,6 +6777,25 @@ export default function App({ sharing = null, userId = null } = {}) {
             text: answer.text, at: answer.at, rate: answer.rate, mc: answer.mc || thread.mc, offer
           }]));
           alertDriverReply(`🚚 AMERI carrier answered: ${lane}`, line, thread.threadId, '🚚 CARRIER OFFER');
+          // Ask the AMERICO contact who sent this list if the load is still available (once per
+          // load). Waits for Send, which stays locked until Daniel confirms the carrier's MC.
+          const availId = `ameriAvail|${customer}|${load.id}`;
+          const contact = ameriContactKey(load.ameriContact) || readAmeriListContact();
+          if (!handled.has(availId) && !paramountBusy.has(availId) && load.status !== 'BOOKED' && !load.coveredAt) {
+            paramountBusy.add(availId);
+            const email = buildAmeriAvailabilityEmail(load, contact);
+            if (!email) {
+              pushNotice(`AMERI ${lane}: pick Teresa or Tego with the "List from" buttons so the TMS can ask if the load is still available.`, 'warn');
+            } else {
+              const draft = {
+                id: availId, kind: 'ameriAvailability', customer, loadId: String(load.id), contact,
+                contactGuessed: !ameriContactKey(load.ameriContact), subject: email.subject, text: email.text,
+                to: [email.to], cc: [], mc: answer.mc || thread.mc || '', mcConfirmed: false, complete: true,
+                request: `${line}${!ameriContactKey(load.ameriContact) ? ` · list contact not recorded on this load, using ${email.contactName}` : ''}`
+              };
+              setParamountDrafts(current => (current.some(item => item.id === availId) ? current : [...current, draft]));
+            }
+          }
           patchParamountLoad(customer, load.id, current => ({ ...current, notes: [current.notes, `Carrier email: ${line}`].filter(Boolean).join('\n') }));
         }
       }
@@ -10330,6 +10370,18 @@ export default function App({ sharing = null, userId = null } = {}) {
               </button>
             )}
             {isAmeriCustomer(selectedBroker) && (
+              <span className="inline-flex items-center gap-1 normal-case tracking-normal text-xs text-white" title="Who sent the AMERI list you paste next. Loads from that list remember it, and the TMS asks that person if a load is still available once a carrier answers.">
+                <span className="font-semibold">List from:</span>
+                {Object.entries(AMERI_CONTACTS).map(([key, person]) => (
+                  <button key={key} type="button" onClick={() => setAmeriListContact(key)} aria-pressed={ameriListContact === key}
+                    className={`px-3 rounded font-bold cursor-pointer ${ameriListContact === key ? 'bg-emerald-500 text-black' : 'bg-slate-700 hover:bg-slate-600 text-white'}`}
+                    style={{ minHeight: 38 }}>
+                    {ameriListContact === key ? '✔ ' : ''}{person.name}
+                  </button>
+                ))}
+              </span>
+            )}
+            {isAmeriCustomer(selectedBroker) && (
               <button
                 type="button"
                 onClick={() => handleRemoveAllFromLandstar(selectedBroker)}
@@ -10498,7 +10550,8 @@ export default function App({ sharing = null, userId = null } = {}) {
               </button>
             )}
             <CarrierOffersPanel
-              drafts={paramountDrafts.filter(draft => draft.kind === 'carrierOffer')}
+              drafts={paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability')}
+              onChangeMcConfirmed={(draft, mcConfirmed) => setParamountDrafts(current => current.map(item => (item.id === draft.id ? { ...item, mcConfirmed } : item)))}
               answers={carrierAnswers}
               onChangeText={(draft, text) => setParamountDrafts(current => current.map(item => (item.id === draft.id ? { ...item, text, edited: true } : item)))}
               onSend={draft => { void sendParamountDraft(draft); }}

@@ -36,7 +36,7 @@ function InquiriesPanel({ inquiries, onOpen, onSeen, onClose }) {
 
 // Tracking emails for one load (Paramount / RXO), shown inside its Booked Loads card:
 // a warning badge while an email waits for Send, which opens the email to review.
-function LoadEmailBox({ drafts = [], replies = [], onChangeText, onChangeManual, onSend, onSkip, onDismissReply }) {
+function LoadEmailBox({ drafts = [], replies = [], onChangeText, onChangeManual, onChangeMcConfirmed, onSend, onSkip, onDismissReply }) {
   const [open, setOpen] = useState(false);
   // "✉ Customer update" opens its email right away.
   const manualCount = drafts.filter(draft => draft.kind === 'manualUpdate').length;
@@ -44,7 +44,7 @@ function LoadEmailBox({ drafts = [], replies = [], onChangeText, onChangeManual,
     if (manualCount) setOpen(true);
   }, [manualCount]);
   if (!drafts.length && !replies.length) return null;
-  const kindLabel = { manualUpdate: 'Your update', customerUpdate: 'Reply to customer update request', initial: 'Tracking link + pickup ETA', pickupEta: 'Morning pickup ETA', arrived: 'Arrived at shipper', departed: 'Loaded, left shipper', arrivedDelivery: 'Arrived at receiver', delivered: 'Delivered', rxo: 'Reply to update request', rxoForward: 'Forward RXO request to Ivan', driverEta: 'Driver ETA update', driverStatus: 'Driver status update', paperwork: 'POD / paperwork (files attached)', location: 'Daily location update', dailyCustomer: 'Daily customer update', checkCall: 'Logged check call update', carrierOffer: 'AMERI carrier: load info + 78% offer' };
+  const kindLabel = { manualUpdate: 'Your update', customerUpdate: 'Reply to customer update request', initial: 'Tracking link + pickup ETA', pickupEta: 'Morning pickup ETA', arrived: 'Arrived at shipper', departed: 'Loaded, left shipper', arrivedDelivery: 'Arrived at receiver', delivered: 'Delivered', rxo: 'Reply to update request', rxoForward: 'Forward RXO request to Ivan', driverEta: 'Driver ETA update', driverStatus: 'Driver status update', paperwork: 'POD / paperwork (files attached)', location: 'Daily location update', dailyCustomer: 'Daily customer update', checkCall: 'Logged check call update', carrierOffer: 'AMERI carrier: load info + 78% offer', ameriAvailability: 'AMERICO: is the load still available?' };
   const approvalsLeft = draft => Math.max(0, PARAMOUNT_AUTO_SEND_AFTER
     - readApprovedCount(draft.kind === 'carrierOffer' ? carrierOfferApprovedKey : draft.kind === 'paperwork' ? paperworkApprovedKey : draft.kind === 'driver' ? driverApprovedKey : ['rxo', 'customerUpdate'].includes(draft.kind) ? rxoApprovedKey : paramountApprovedKey));
   const who = draft => (draft.kind === 'driver' ? 'Driver' : ['checkCall', 'manualUpdate'].includes(draft.kind) ? draft.customer : draft.kind === 'rxoForward' ? 'Ivan' : draft.kind === 'customerUpdate' ? draft.customer : draft.kind === 'rxo' || draft.target === 'rxo' || isRxoAccount(draft.customer) ? 'RXO' : 'Paramount');
@@ -131,8 +131,15 @@ function LoadEmailBox({ drafts = [], replies = [], onChangeText, onChangeManual,
           />
           {draft.error && <p className="text-red-300 mt-1">Not sent: {draft.error}</p>}
           {draft.sending && draft.retryNote && <p className="text-amber-300 mt-1">{draft.retryNote}</p>}
+          {draft.kind === 'ameriAvailability' && (
+            <label className="flex items-center gap-2 mt-1 min-h-[38px] cursor-pointer text-amber-100 font-semibold">
+              <input type="checkbox" className="w-6 h-6" checked={Boolean(draft.mcConfirmed)} disabled={draft.sending}
+                onChange={event => onChangeMcConfirmed?.(draft, event.target.checked)} />
+              {draft.mc ? `I checked the carrier's MC ${draft.mc}` : "I checked the carrier's MC number (they have not sent it yet)"}
+            </label>
+          )}
           <div className="flex flex-wrap gap-2 mt-1 items-center">
-            <button type="button" disabled={draft.sending} onClick={() => onSend(draft)} className="bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white px-3 py-0.5 rounded font-semibold cursor-pointer">{draft.sending ? 'Sending…' : 'Send'}</button>
+            <button type="button" disabled={draft.sending || (draft.kind === 'ameriAvailability' && !draft.mcConfirmed)} onClick={() => onSend(draft)} className="bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white px-3 py-0.5 rounded font-semibold cursor-pointer">{draft.sending ? 'Sending…' : 'Send'}</button>
             <button type="button" disabled={draft.sending} onClick={() => onSkip(draft)} className="bg-slate-700 hover:bg-slate-600 text-white px-2 py-0.5 rounded cursor-pointer">Don&apos;t send</button>
             <span className="text-gray-400">{draft.warning || draft.kind === 'manualUpdate' ? 'Waits for your Send' : paramountAlwaysAskKinds.has(draft.kind) ? 'Always waits for your Send' : approvalsLeft(draft) ? `${approvalsLeft(draft)} more approval${approvalsLeft(draft) === 1 ? '' : 's'}, then these send automatically` : 'Sending automatically'}</span>
           </div>
@@ -165,7 +172,7 @@ const carrierOfferApprovedKey = 'landstar_carrierOfferApprovedSends';
 
 // AMERI carrier emails: offers waiting for Send, and what carriers answered (their rate + MC).
 // Sits at the bottom left of the main screen while there is something in it.
-function CarrierOffersPanel({ drafts, answers, onChangeText, onSend, onSkip, onDismissAnswer }) {
+function CarrierOffersPanel({ drafts, answers, onChangeText, onChangeMcConfirmed, onSend, onSkip, onDismissAnswer }) {
   if (!drafts.length && !answers.length) return null;
   return (
     <div className="fixed left-4 bottom-4 z-40 w-[30rem] max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-[#121829] border-2 border-emerald-500 rounded-lg shadow-2xl p-3 normal-case tracking-normal text-left text-sm text-white" role="region" aria-label="AMERI carrier emails">
@@ -182,7 +189,7 @@ function CarrierOffersPanel({ drafts, answers, onChangeText, onSend, onSkip, onD
         </div>
       ))}
       {drafts.length > 0 && (
-        <LoadEmailBox drafts={drafts} replies={[]} onChangeText={onChangeText} onSend={onSend} onSkip={onSkip} onDismissReply={() => {}} />
+        <LoadEmailBox drafts={drafts} replies={[]} onChangeText={onChangeText} onChangeMcConfirmed={onChangeMcConfirmed} onSend={onSend} onSkip={onSkip} onDismissReply={() => {}} />
       )}
     </div>
   );

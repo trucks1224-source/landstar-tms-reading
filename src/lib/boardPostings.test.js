@@ -101,3 +101,28 @@ test('an open load gets the posting first when an open and a covered load share 
   assert.equal(orders.A[0], map.A[0]);
   assert.equal(strays.length, 0);
 });
+
+test('AMERI loads exported without ZIPs: one live posting is not every same-day load (12/09 Lodi / $4,000 bug)', async () => {
+  const { keyHasZips } = await import('./boardPostings.js');
+  const blank = '||12/14/26 23:00|41500';
+  assert.equal(keyHasZips(blank), false);
+  assert.equal(keyHasZips('82710|95240|12/14/26 23:00|41500'), true);
+  assert.equal(keyHasZips('00000|95240|12/14/26 23:00|41500'), false);
+  const ameri = (id, rate, status = 'OPEN') => ({ id, status, rateInput: String(rate), landstarPosting: { key: blank },
+    landstarExportedAt: '2026-11-28T15:00:00Z', landstarConfirmedAt: '2026-11-28T15:05:00Z' });
+  const map = { 'AMERI 18347- ATZ': [ameri('1214SAI1', 2800), ameri('1214BEA1', 2500), ameri('1210LOD1', 0), ameri('1214MOU1', 2600, 'ENT')] };
+  const snapshot = { at, postings: { [blank]: { loadId: '193136231', revenue: 4000 } } };
+  const { orders, onBoard, changed, strays } = applyBoardSnapshot(map, snapshot, keyOf, now);
+  assert.equal(onBoard, 0);
+  assert.equal(changed, 0);
+  assert.equal(orders, map, 'nothing changed: no $4,000, no $2,800 on Lodi, no off-board marks');
+  assert.deepEqual(strays, [], 'a covered AMERI load never takes down another AMERI posting');
+});
+
+test('contract-rate accounts keep their rate even when the board matches', () => {
+  const map = { 'AMERI 18347- ATZ': [{ id: '1', status: 'OPEN', rateInput: '2800', landstarPosting: { key: 'k1' }, landstarExportedAt: '2026-11-28T15:00:00Z' }] };
+  const snapshot = { at, postings: { k1: { loadId: '9', revenue: 4000 } } };
+  const { orders } = applyBoardSnapshot(map, snapshot, keyOf, now, { fixedRate: customer => /AMERI/.test(customer) });
+  assert.equal(orders['AMERI 18347- ATZ'][0].rateInput, '2800');
+  assert.equal(orders['AMERI 18347- ATZ'][0].landstarLoadId, '9', 'the Landstar # is still linked');
+});

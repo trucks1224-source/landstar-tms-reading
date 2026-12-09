@@ -2,7 +2,9 @@
 // everything here, so it is used exactly as before.
 import { formatCheckTime } from '../lib/trackingEmails.js';
 
-const sameZip = (a, b) => String(a || '').trim().padStart(5, '0') === String(b || '').trim().padStart(5, '0');
+// Both ZIPs must be real: blank ZIPs (AMERI exports) would make every same-day load "the same".
+const sameZip = (a, b) => /\d/.test(String(a || '')) && !/^0+$/.test(String(a || '').trim())
+  && String(a || '').trim().padStart(5, '0') === String(b || '').trim().padStart(5, '0');
 
 // The TMS load a raise belongs to: its saved Landstar posting has the same origin ZIP,
 // destination ZIP, pickup end and weight as the raised posting.

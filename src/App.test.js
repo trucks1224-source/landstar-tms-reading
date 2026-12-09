@@ -5507,3 +5507,12 @@ test('a capped rate raise keeps what the bot wanted, for the warning', async () 
   assert.equal(raised.rateRaise.wanted, 3600);
   assert.equal(applyRateRaise({ id: 1 }, { from: 1, to: 2, at: 5 }).rateRaise.capped, undefined);
 });
+
+test('a rate raise never matches loads by blank ZIPs', async () => {
+  const { loadMatchesRateRaise } = await import('./app/botResults.js');
+  const blankLoad = { landstarPosting: { originZip: '', destZip: '', pickupThru: '12/14/26 23:00', weight: 41500 } };
+  const blankRaise = { posting: { originZip: '', destZip: '', pickupThru: '12/14/26 23:00', weight: 41500 } };
+  assert.equal(loadMatchesRateRaise(blankLoad, blankRaise), false);
+  const real = { posting: { originZip: '82710', destZip: '95240', pickupThru: '12/14/26 23:00', weight: 41500 } };
+  assert.equal(loadMatchesRateRaise({ landstarPosting: real.posting }, real), true);
+});

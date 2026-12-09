@@ -5447,6 +5447,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         Object.entries(prev).forEach(([customer, loads]) => {
           if (!Array.isArray(loads)) return;
           let customerChanged = false;
+          // AMERI: sheet rates only; the bots never raise them (Daniel 2026-12-04 / 12-09).
+          if (isAmeriCustomer(customer)) return;
           const updated = loads.map(load => {
             const raise = raises.find(item => loadMatchesRateRaise(load, item));
             if (!raise) return load;
@@ -6498,14 +6500,16 @@ export default function App({ sharing = null, userId = null } = {}) {
         const keyOf = load => landstarPostingKey(load.landstarPosting);
         // Covered (ENT) loads still live on Landstar go to the removal bot (audit 2026-11-30: ~55
         // covered loads had stayed posted). The bot itself never removes a hand-posted load.
-        const { strays } = applyBoardSnapshot(paramountLatest.map || {}, snapshot, keyOf, Date.now(), { skip });
+        // AMERI posts its contract rate: the board never changes it (Daniel 2026-12-09).
+        const fixedRate = customer => isAmeriCustomer(customer);
+        const { strays } = applyBoardSnapshot(paramountLatest.map || {}, snapshot, keyOf, Date.now(), { skip, fixedRate });
         if (strays.length) {
           addToUnpostQueue(strays);
           void sendUnpostQueueToBot();
         }
         const strayKeys = new Set(strays.map(item => `${item.customer}|${item.loadId}`));
         setCustomerOrdersMap(prev => {
-          const { orders } = applyBoardSnapshot(prev, snapshot, keyOf, Date.now(), { skip });
+          const { orders } = applyBoardSnapshot(prev, snapshot, keyOf, Date.now(), { skip, fixedRate });
           if (!strayKeys.size) return orders;
           return Object.fromEntries(Object.entries(orders).map(([customer, loads]) => [customer,
             (loads || []).map(load => (strayKeys.has(`${customer}|${load?.id}`) ? markRemovalQueued(load, 'covered') : load))]));

@@ -348,7 +348,7 @@ async function handleRxoEmail({ action, threadId, messageId, text, postingCode, 
 export const LANDSTAR_CC = 'daniel.gomez@landstarmail.com';
 const CARRIER_INQUIRY_QUERY = '"posted on DAT" newer_than:3d';
 
-export function summarizeCarrierThreads(threads, myEmail) {
+export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_CC) {
   const me = String(myEmail || '').toLowerCase();
   return (threads || []).flatMap(({ id, messages }) => {
     const list = [...(messages || [])].sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
@@ -364,7 +364,7 @@ export function summarizeCarrierThreads(threads, myEmail) {
       && emailOf(header(message, 'From')) !== me) : [];
     const latest = list[list.length - 1];
     const recipients = buildReplyAll(list, me);
-    if (![...recipients.to, ...recipients.cc].map(emailOf).includes(LANDSTAR_CC)) recipients.cc.push(LANDSTAR_CC);
+    if (landstarCc && ![...recipients.to, ...recipients.cc].map(emailOf).includes(landstarCc)) recipients.cc.push(landstarCc);
     return [{
       threadId: id, subject, inquiry: parseDatInquirySubject(subject), carrier: header(first, 'From'),
       firstMessageId: first.id, latestMessageId: latest.id, replied: mine.length > 0,
@@ -382,22 +382,23 @@ export function summarizeCarrierThreads(threads, myEmail) {
   });
 }
 
-async function handleCarrierOffers({ action, threadId, text }) {
-  const { accessToken, myEmail } = await connect();
+// connectGmail / landstarCc: Daniel's by default; a teammate's own through api/prospect-email.js.
+export async function handleCarrierOffers({ action, threadId, text }, { connectGmail = connect, landstarCc = LANDSTAR_CC } = {}) {
+  const { accessToken, myEmail } = await connectGmail();
   if (action === 'carrierInquiries') {
     const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(CARRIER_INQUIRY_QUERY)}&maxResults=40`);
     const threads = [];
     for (const { id } of list.threads || []) {
       threads.push(await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`));
     }
-    return { status: 200, body: { threads: summarizeCarrierThreads(threads, myEmail) } };
+    return { status: 200, body: { threads: summarizeCarrierThreads(threads, myEmail, landstarCc) } };
   }
   // carrierOfferSend: reply in a carrier's DAT inquiry thread (checked again before sending).
   const body = String(text || '').trim();
   if (!/^[0-9a-f]{8,}$/i.test(String(threadId || ''))) return { status: 400, body: { error: 'Missing email thread.' } };
   if (!body || body.length > 20000) return { status: 400, body: { error: 'The email text is empty or too long.' } };
   const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(threadId)}?format=full`);
-  const [summary] = summarizeCarrierThreads([thread], myEmail);
+  const [summary] = summarizeCarrierThreads([thread], myEmail, landstarCc);
   if (!summary) return { status: 409, body: { error: 'That email is not a carrier\'s DAT load inquiry.' } };
   if (!summary.to.length) return { status: 409, body: { error: 'Nobody to reply to on that email thread.' } };
   const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
@@ -413,13 +414,13 @@ async function handleCarrierOffers({ action, threadId, text }) {
 }
 
 // "Is this load still available?" to the AMERICO contact who sent the list (Teresa or Tego only).
-async function sendAmeriAvailability({ contact, subject, text }) {
+export async function sendAmeriAvailability({ contact, subject, text }, { connectGmail = connect } = {}) {
   const person = AMERI_CONTACTS[ameriContactKey(contact)];
   const body = String(text || '').trim();
   if (!person) return { status: 400, body: { error: 'Pick Teresa or Tego for this AMERI list.' } };
   if (!body || body.length > 5000) return { status: 400, body: { error: 'The email text is empty or too long.' } };
   if (/\$\s*\d/.test(body)) return { status: 400, body: { error: 'AMERICO emails never include a rate. Take the $ amount out.' } };
-  const { accessToken } = await connect();
+  const { accessToken } = await connectGmail();
   const raw = buildSettlementMime({ to: person.email, subject: oneLine(subject) || 'Load availability', text: body });
   const sent = await gmailJson(accessToken, `${GMAIL}/messages/send`, {
     method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url') })

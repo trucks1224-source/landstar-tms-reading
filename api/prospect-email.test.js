@@ -110,3 +110,27 @@ test('a teammate tracking send without its email record key is refused (2026-12-
   assert.equal(res.statusCode, 400);
   assert.equal(sent, 0);
 });
+
+test('AMERI carrier emails from the website: own Gmail, own Landstar Cc, sends need a record key', async () => {
+  const olga = { id: 'olga-id', email: 'Olga.Castro@landstarmail.com' };
+  const seen = [];
+  const records = [];
+  const { handler, calls } = handlerWith({
+    getUser: async () => olga,
+    carrierOffers: async (request, { connectGmail, landstarCc }) => { await connectGmail(); seen.push({ request, landstarCc }); return { status: 200, body: { ok: true, threads: [] } }; },
+    ameriAvailability: async (request, { connectGmail }) => { await connectGmail(); seen.push({ request }); return { status: 200, body: { ok: true } }; },
+    carrierCheck: async mc => ({ status: 200, body: { level: 'ok', mc } }),
+    sendOnce: async (supabase, userId, key, meta, run) => { records.push({ userId, key, meta }); return run(); }
+  });
+  const headers = { authorization: 'Bearer x' };
+  assert.equal((await call(handler, { headers, body: { action: 'carrierInquiries' } })).statusCode, 200);
+  assert.deepEqual(seen[0], { request: { action: 'carrierInquiries', threadId: '', text: '' }, landstarCc: 'olga.castro@landstarmail.com' });
+  assert.deepEqual(calls.connected, ['olga-id'], 'her own Gmail');
+  assert.equal((await call(handler, { headers, body: { action: 'carrierOfferSend', threadId: 'abc123def', text: 'hi' } })).statusCode, 400, 'no record key');
+  assert.equal((await call(handler, { headers, body: { action: 'carrierOfferSend', threadId: 'abc123def', text: 'hi', emailKey: 'carrierOffer|m1' } })).statusCode, 200);
+  assert.deepEqual(records[0], { userId: 'olga-id', key: 'carrierOffer|m1', meta: { kind: 'carrierOfferSend' } });
+  assert.equal((await call(handler, { headers, body: { action: 'ameriAvailabilitySend', contact: 'tego', subject: 's', text: 'Is it available?', emailKey: 'ameriAvail|x|1' } })).statusCode, 200);
+  assert.deepEqual(seen[2].request, { contact: 'tego', subject: 's', text: 'Is it available?' });
+  const check = await call(handler, { headers, body: { action: 'carrierCheck', mc: '441786' } });
+  assert.deepEqual(check.body, { level: 'ok', mc: '441786' });
+});

@@ -102,3 +102,18 @@ test('AMERICO availability email: the list contact, no rate', async () => {
   assert.equal(buildAmeriAvailabilityEmail(load, ''), null);
   assert.equal(ameriContactKey('toString'), '');
 });
+
+test('teammate signature and who gets the carrier emails', async () => {
+  const { buildAgentSignature, carrierEmailsForTeammate, buildAmeriAvailabilityEmail } = await import('./carrierOffers.js');
+  assert.equal(buildAgentSignature({ email: 'olga.castro@landstarmail.com', phone: '14845551234' }),
+    'Thank you\n\nOlga Castro\nIndependent Agent for Landstar!\nCell: (484) 555-1234\nEmail: olga.castro@landstarmail.com');
+  assert.equal(carrierEmailsForTeammate('Olga.Castro@landstarmail.com'), true);
+  assert.equal(carrierEmailsForTeammate('ivan.lopez@landstarmail.com'), false);
+  const signature = buildAgentSignature({ email: 'olga.castro@landstarmail.com' });
+  const load = loads['AMERI 18347- ATZ'][0];
+  const offer = buildCarrierOfferEmail(load, 1560, { signature });
+  assert.match(offer, /Olga Castro/);
+  assert.doesNotMatch(offer, /Daniel|484\) 650-8300/);
+  assert.match(buildAmeriAvailabilityEmail(load, 'teresa', new Date(2026, 11, 9, 9), { signature }).text, /Olga Castro\nIndependent Agent for Landstar!/);
+  assert.match(buildCarrierOfferEmail(load, 1560), /Daniel Urdaneta/, 'Daniel keeps his own');
+});

@@ -17,6 +17,22 @@ export const CARRIER_OFFER_SIGNATURE = [
   'Email: Trucks1224@gmail.com'
 ].join('\n');
 
+// Teammates who get the AMERI carrier emails in their own website TMS, from their own Gmail
+// (Daniel 2026-12-09: Olga only). Matched by the Landstar email they sign in with.
+export const AMERI_CARRIER_EMAIL_TEAMMATES = ['olga.castro@landstarmail.com'];
+export const carrierEmailsForTeammate = email => AMERI_CARRIER_EMAIL_TEAMMATES.includes(String(email || '').trim().toLowerCase());
+
+// A teammate's signature: name from their Landstar email ("olga.castro@..." -> "Olga Castro"),
+// phone from their TMS settings.
+export function buildAgentSignature({ email = '', phone = '' } = {}) {
+  const name = String(email).split('@')[0].split(/[._-]+/).filter(Boolean)
+    .map(part => part[0].toUpperCase() + part.slice(1).toLowerCase()).join(' ');
+  const digits = String(phone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  const shownPhone = digits.length === 10 ? `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}` : String(phone || '').trim();
+  return ['Thank you', '', name || 'Landstar agent', 'Independent Agent for Landstar!',
+    shownPhone ? `Cell: ${shownPhone}` : null, email ? `Email: ${email}` : null].filter(line => line !== null).join('\n');
+}
+
 const cityKey = value => String(value || '').toUpperCase()
   .replace(/\bSAINT\b/g, 'ST').replace(/\bFORT\b/g, 'FT').replace(/\bMOUNT\b/g, 'MT')
   .replace(/[^A-Z0-9]/g, '');
@@ -128,7 +144,7 @@ export function getCarrierOffer(load, postedRate) {
 }
 
 // The reply to the carrier: load information, the 78% offer, and a request for their MC number.
-export function buildCarrierOfferEmail(load, offer, { mc = '' } = {}) {
+export function buildCarrierOfferEmail(load, offer, { mc = '', signature = CARRIER_OFFER_SIGNATURE } = {}) {
   const pickupPlace = `${titleCase(load.origCity)}, ${String(load.origSt || '').toUpperCase()}`;
   const deliveryPlace = `${titleCase(load.destCity)}, ${String(load.destSt || '').toUpperCase()}`;
   const pickup = describeWindow(load.pickupTime || load.puDate);
@@ -151,7 +167,7 @@ export function buildCarrierOfferEmail(load, offer, { mc = '' } = {}) {
     mc ? `I have your MC number as ${mc}. Please let me know if this works for you.`
       : 'Please send me your MC number and let me know if this works for you.',
     '',
-    CARRIER_OFFER_SIGNATURE
+    signature
   ];
   return lines.filter(line => line !== null).join('\n');
 }
@@ -176,7 +192,7 @@ export const AMERI_CONTACTS = {
 
 export const ameriContactKey = value => (Object.hasOwn(AMERI_CONTACTS, String(value || '').toLowerCase()) ? String(value).toLowerCase() : '');
 
-export function buildAmeriAvailabilityEmail(load, contactKey, now = new Date()) {
+export function buildAmeriAvailabilityEmail(load, contactKey, now = new Date(), { signature = CARRIER_OFFER_SIGNATURE } = {}) {
   const contact = AMERI_CONTACTS[ameriContactKey(contactKey)];
   if (!contact) return null;
   const place = (city, st) => `${titleCase(city)}, ${String(st || '').toUpperCase()}`;
@@ -188,7 +204,7 @@ export function buildAmeriAvailabilityEmail(load, contactKey, now = new Date()) 
     '',
     `Is the load from ${place(load.origCity, load.origSt)} to ${place(load.destCity, load.destSt)}${day ? ` picking up ${day}` : ''}${order ? ` (order ${order})` : ''} still available?`,
     '',
-    CARRIER_OFFER_SIGNATURE
+    signature
   ].join('\n');
   const subject = `${String(load.origCity || '').toUpperCase()}, ${String(load.origSt || '').toUpperCase()} → ${String(load.destCity || '').toUpperCase()}, ${String(load.destSt || '').toUpperCase()}${day ? ` ${day}` : ''}`;
   return { to: contact.email, contactName: contact.name, subject, text };

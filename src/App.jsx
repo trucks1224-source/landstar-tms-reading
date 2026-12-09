@@ -258,7 +258,7 @@ import {
   CarrierOffersPanel,
   readApprovedCount
 } from './app/LoadEmailBox.jsx';
-import { findAmeriLoadForInquiry, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck } from './lib/carrierOffers.js';
+import { findAmeriLoadForInquiry, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck, carrierEmailsForTeammate, buildAgentSignature } from './lib/carrierOffers.js';
 import {
   readCanvasStrip,
   voteNtgLoadNumber,
@@ -2240,7 +2240,21 @@ function readParamountApprovedCount() {
 // for the TMS computer only.
 const onTmsComputer = () => typeof window === 'undefined' || ['127.0.0.1', 'localhost'].includes(window.location?.hostname);
 const WEBSITE_TRACKING_ACTIONS = { thread: 'trackingThread', send: 'trackingSend' };
+// AMERI carrier emails a teammate sends from their own Gmail (api/prospect-email.js, 2026-12-09).
+const WEBSITE_CARRIER_ACTIONS = new Set(['carrierInquiries', 'carrierOfferSend', 'ameriAvailabilitySend', 'carrierCheck']);
 async function callOwnGmailTracking(body) {
+  if (WEBSITE_CARRIER_ACTIONS.has(body.action)) {
+    const fields = ['action', 'threadId', 'text', 'contact', 'subject', 'mc', 'emailKey'];
+    const request = Object.fromEntries(fields.filter(key => body[key] !== undefined).map(key => [key, body[key]]));
+    const response = await fetch('/api/prospect-email', { method: 'POST', headers: await signedInJsonHeaders(), body: JSON.stringify(request) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(result.error || `Email request failed (HTTP ${response.status}).`);
+      if (result.emailRecord) error.emailRecord = result.emailRecord;
+      throw error;
+    }
+    return result;
+  }
   const action = WEBSITE_TRACKING_ACTIONS[body.action];
   if (!action) throw new Error('This email is sent only from the TMS computer.');
   const request = {
@@ -6737,7 +6751,13 @@ export default function App({ sharing = null, userId = null } = {}) {
     // AMERI carriers emailing about a DAT posting: answer with the load info and 78% of the
     // posted rate (first 3 wait for Send); when a carrier answers, tell Daniel their number.
     const checkCarrierEmails = async () => {
-      if (!canStartBotHere()) return;
+      // Daniel's TMS computer, or a teammate allowed to (Olga, from her own Gmail and signature).
+      let signature;
+      if (!canStartBotHere()) {
+        const email = (await supabase?.auth?.getSession?.().catch(() => null))?.data?.session?.user?.email || '';
+        if (!isTeammate || !carrierEmailsForTeammate(email)) return;
+        signature = buildAgentSignature({ email, phone: paramountLatest.phone });
+      }
       let threads = [];
       try {
         threads = (await callParamountEmail({ action: 'carrierInquiries' })).threads || [];
@@ -6772,7 +6792,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             carrierCheck: describeCarrierCheck(check), carrierCheckLevel: check?.level || '',
             id, kind: 'carrierOffer', customer, loadId: String(load.id), threadId: thread.threadId,
             messageId: thread.latestMessageId, carrier: thread.carrier, lane, offer, mc: thread.mc,
-            request: thread.inquiryText, text: buildCarrierOfferEmail(load, offer, { mc: thread.mc }),
+            request: thread.inquiryText, text: buildCarrierOfferEmail(load, offer, { mc: thread.mc, ...(signature ? { signature } : {}) }),
             complete: true, to: thread.to || [], cc: thread.cc || []
           };
           if (readApprovedCount(carrierOfferApprovedKey) >= PARAMOUNT_AUTO_SEND_AFTER) await sendParamountDraft(draft, { auto: true });
@@ -6798,7 +6818,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           const contact = ameriContactKey(load.ameriContact) || readAmeriListContact();
           if (!handled.has(availId) && !paramountBusy.has(availId) && load.status !== 'BOOKED' && !load.coveredAt) {
             paramountBusy.add(availId);
-            const email = buildAmeriAvailabilityEmail(load, contact);
+            const email = buildAmeriAvailabilityEmail(load, contact, new Date(), signature ? { signature } : {});
             if (!email) {
               pushNotice(`AMERI ${lane}: pick Teresa or Tego with the "List from" buttons so the TMS can ask if the load is still available.`, 'warn');
             } else {
@@ -7260,7 +7280,12 @@ export default function App({ sharing = null, userId = null } = {}) {
         teammateWatchTimer = setInterval(() => { void pushTeammateWatchList(); }, 5 * 60 * 1000);
         // Tracking emails (step 4): the same drafts and rules as Daniel's (first ones wait for Send,
         // pickup ETA only typed), sent from the teammate's own Gmail. Paramount and RXO loads only.
-        teammateEmailTimer = setInterval(() => { if (!cancelled) void checkTrackingEmails(); }, 2 * 60 * 1000);
+        teammateEmailTimer = setInterval(() => {
+          if (cancelled) return;
+          void checkTrackingEmails();
+          // AMERI carrier emails (Olga, 2026-12-09); checkCarrierEmails returns at once for anyone else.
+          void checkCarrierEmails();
+        }, 2 * 60 * 1000);
         setTimeout(() => { if (!cancelled) void pushTeammateWatchList(); }, 20000);
       }
     }

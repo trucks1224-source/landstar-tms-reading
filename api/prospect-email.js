@@ -10,9 +10,13 @@
 //           tracking step 2, Daniel 2026-12-08); same answers as the local TMS 'thread' / 'send'.
 //           trackingSend needs emailKey: it is sent at most once (user_email_record, step 3).
 //   { action: 'trackingSkip', emailKey } -> { ok }  ("Don't send": never sent by itself later)
+//   { action: 'carrierInquiries' | 'carrierOfferSend' | 'ameriAvailabilitySend' | 'carrierCheck', ... }
+//        -> AMERI carrier emails (78% offer, Teresa/Tego "still available?", MC check) in this user's
+//           own Gmail, Cc their own Landstar address (Daniel 2026-12-09: Olga). Sends need emailKey.
 // Nobody can send from someone else's Gmail: the user comes from their own sign-in token.
 import { getServiceClient } from './_lib/server.js';
-import { handleProspectEmail, handleSettlementEmail, handleTrackingOrderEmail } from './_lib/gmailThread.js';
+import { handleProspectEmail, handleSettlementEmail, handleTrackingOrderEmail, handleCarrierOffers, sendAmeriAvailability } from './_lib/gmailThread.js';
+import { checkCarrierMc } from './_lib/fmcsa.js';
 import {
   connectUserGmail, createUserState, googleConnectUrl, readUserGmail, removeUserGmail, userFromRequest
 } from './_lib/userGmail.js';
@@ -20,6 +24,7 @@ import { sendOnceForUser, markUserEmailSkipped } from './_lib/userEmailRecord.js
 
 const EMAIL_ACTIONS = new Set(['prospectSend', 'prospectReplies', 'prospectThreadReply']);
 const TRACKING_ACTIONS = { trackingThread: 'thread', trackingSend: 'send' };
+const CARRIER_ACTIONS = new Set(['carrierInquiries', 'carrierOfferSend', 'ameriAvailabilitySend', 'carrierCheck']);
 
 function readBody(req) {
   if (req.body && typeof req.body === 'object') return req.body;
@@ -30,7 +35,8 @@ function readBody(req) {
 export function createProspectEmailHandler({
   getClient = getServiceClient, getUser = userFromRequest, readGmail = readUserGmail, removeGmail = removeUserGmail,
   connectGmail = connectUserGmail, sendProspect = handleProspectEmail, readSettlements = handleSettlementEmail,
-  trackingEmail = handleTrackingOrderEmail, sendOnce = sendOnceForUser, skipEmail = markUserEmailSkipped, env = process.env
+  trackingEmail = handleTrackingOrderEmail, sendOnce = sendOnceForUser, skipEmail = markUserEmailSkipped, env = process.env,
+  carrierOffers = handleCarrierOffers, ameriAvailability = sendAmeriAvailability, carrierCheck = checkCarrierMc
 } = {}) {
   return async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store');
@@ -76,6 +82,25 @@ export function createProspectEmailHandler({
         if (emailKey.length < 3) return res.status(400).json({ error: 'An email record key is required.' });
         const meta = { orderNumber: request.orderNumber, ...(request.broker ? { broker: request.broker } : {}) };
         const result = await sendOnce(supabase, user.id, emailKey, meta, run);
+        return res.status(result.status).json(result.body);
+      }
+      if (CARRIER_ACTIONS.has(body.action)) {
+        if (body.action === 'carrierCheck') {
+          const result = await carrierCheck(String(body.mc || ''));
+          return res.status(result.status).json(result.body);
+        }
+        const gmail = () => connectGmail(user.id, supabase);
+        const landstarCc = /@landstarmail\.com$/i.test(String(user.email || '')) ? String(user.email).toLowerCase() : '';
+        const run = body.action === 'ameriAvailabilitySend'
+          ? () => ameriAvailability({ contact: String(body.contact || ''), subject: String(body.subject || ''), text: String(body.text || '') }, { connectGmail: gmail })
+          : () => carrierOffers({ action: body.action, threadId: String(body.threadId || ''), text: String(body.text || '') }, { connectGmail: gmail, landstarCc });
+        if (body.action === 'carrierInquiries') {
+          const result = await run();
+          return res.status(result.status).json(result.body);
+        }
+        const emailKey = String(body.emailKey || '').slice(0, 200);
+        if (emailKey.length < 3) return res.status(400).json({ error: 'An email record key is required.' });
+        const result = await sendOnce(supabase, user.id, emailKey, { kind: body.action }, run);
         return res.status(result.status).json(result.body);
       }
       if (body.action === 'trackingSkip') {

@@ -243,6 +243,7 @@ import { pruneExportedRegistry } from './lib/exportHistory.js';
 import { mergeStaleOrders, mergeStaleBrokers } from './lib/staleMerge.js';
 import { clearPostedMarks, countOpenLoads, officeAwayAccounts, officePostedLoads, markAwayRepost, backInOfficeIds, clearAwayRepost } from './lib/rxoPosting.js';
 import { applyBoardSnapshot } from './lib/boardPostings.js';
+import { cleanRateText, hasRateWords, rateNumber } from './lib/rateText.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
 import { fillFromClarity } from './lib/clarityFill.js';
 import { ensureTeamBotKey } from './lib/teamBotKey.js';
@@ -3037,6 +3038,8 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   const handleInputChange = (field, value) => {
     if (!selectedOrder) return;
+    // Voice typing can put words in the rate box ("3200 alright that one"): keep only the number.
+    if (field === 'rateInput' && hasRateWords(value)) value = cleanRateText(value);
     if (field === 'id' && orders.some(order => order.id !== selectedOrder.id
       && normalizeLoadId(order.id) === normalizeLoadId(value))) {
       notify(`Load #${value} already exists in ${selectedBroker}. The order number was not changed.`);
@@ -8043,7 +8046,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       const miles = Number(normalizeMilesValue(ord.miles));
       // UPS loads all post at 42,000 lbs (Daniel 2026-12-02); the list shows 2 lbs on many.
       const weight = upsAccount ? UPS_WEIGHT : parseWeightPounds(ord.weight);
-      const quotedRate = ameriAccount && isAmeriDatRate(ord) ? 0 : Number(String(ord.rateInput || '').replace(/[$,]/g, ''));
+      const quotedRate = ameriAccount && isAmeriDatRate(ord) ? 0 : rateNumber(ord.rateInput);
       // RXO ATZ van loads priced from DAT post under the DAT rate (see getRxoAtzDatVanDiscount).
       const rate = quotedRate - getRxoAtzDatVanDiscount(selectedBroker, ord, quotedRate);
       const postingCode = String(ord.postingCode || profile.postingCode).trim().toUpperCase();

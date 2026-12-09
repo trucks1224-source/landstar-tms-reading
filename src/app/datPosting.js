@@ -7,6 +7,7 @@ import { parseWeightPounds } from './screenshotParsers.js';
 import { isHazmatLoad } from './importRules.js';
 import { toExcelDateTime } from './dates.js';
 import { getRxoAtzDatVanDiscount } from './loadCards.js';
+import { rateNumber } from '../lib/rateText.js';
 
 // ==========================================
 // DAT LOAD BOARD POSTING
@@ -121,7 +122,7 @@ function buildDatPosting(customer, ord) {
   const thru = toExcelDateTime(puParts[1] || puParts[0], puParts[0]);
   if (from === null || thru === null) return { error: 'pickup date/time' };
   const timeZone = datStateTimezones[String(ord.origSt || '').trim().toUpperCase()] || 'America/New_York';
-  const quotedRate = Number(String(ord.rateInput || '').replace(/[$,]/g, ''));
+  const quotedRate = rateNumber(ord.rateInput);
   const rate = quotedRate - getRxoAtzDatVanDiscount(customer, ord, quotedRate);
   const flags = [isHazmatLoad(ord) && 'HAZMAT', isTeamLoad(ord) && 'TEAM REQUIRED'].filter(Boolean);
   // The DAT Comment typed on the load card (Daniel 2026-12-08: "a comment box so I can put comments on DAT").

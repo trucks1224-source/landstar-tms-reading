@@ -39,6 +39,7 @@ import * as clarityFill from './lib/clarityFill.js';
 import * as teamBotKey from './lib/teamBotKey.js';
 import * as panelLists from './lib/panelLists.js';
 import * as carrierOffers from './lib/carrierOffers.js';
+import * as rateText from './lib/rateText.js';
 import * as laneHistory from './lib/laneHistory.js';
 import * as laneTexts from './lib/laneTexts.js';
 import * as assistantActions from './lib/assistantActions.js';
@@ -182,6 +183,7 @@ const context = {
       if (name === './lib/teamBotKey.js') return teamBotKey;
       if (name === './lib/panelLists.js') return panelLists;
       if (name === './lib/carrierOffers.js') return carrierOffers;
+      if (name === './lib/rateText.js') return rateText;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
@@ -1766,6 +1768,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/teamBotKey.js') return teamBotKey;
       if (name === './lib/panelLists.js') return panelLists;
       if (name === './lib/carrierOffers.js') return carrierOffers;
+      if (name === './lib/rateText.js') return rateText;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
@@ -2014,6 +2017,7 @@ function createSyncContext(storage) {
       if (name === './lib/teamBotKey.js') return teamBotKey;
       if (name === './lib/panelLists.js') return panelLists;
       if (name === './lib/carrierOffers.js') return carrierOffers;
+      if (name === './lib/rateText.js') return rateText;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;

@@ -6,6 +6,11 @@ import os from 'node:os'
 import { createRequire } from 'node:module'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import * as XLSX from 'xlsx'
+import { presplitBigList, snbChanges, BIG_LIST_ACCOUNT, SNB_ACCOUNT } from './api/_lib/bigListPresplit.js'
+import { getChatSheetAccount } from './src/app/chatAccounts.js'
+import { findListedAccount, accountKey } from './src/lib/accountAliases.js'
+import { TMS_OWNER_ID } from './src/lib/teamAdmin.js'
 import { processRoadMilesRequest } from './api/road-miles.js'
 import { processDatRateRequest, getDatConfig } from './api/dat-rate.js'
 import { createDatPostingService, createDatRequest, getDatPostingConfig, DAT_REPOST_MINUTES } from './api/_lib/datPosting.js'
@@ -850,6 +855,81 @@ export default defineConfig(({ mode }) => {
                 checking = false
               }
             }, 120_000)
+          }
+          // 📂 RXO big list split on arrival (Daniel 2026-12-09): every 20 seconds, a new "big list"
+          // spreadsheet in the chat inbox gets SNB's share written straight into R X O 2429200 - SNB
+          // (api/_lib/bigListPresplit.js). Daniel's TMS still imports the whole list as before.
+          const presplitFile = path.resolve(process.cwd(), 'bot', 'big-list-presplit.json')
+          const presplitDone = (() => { try { return new Set(JSON.parse(readFileSync(presplitFile, 'utf8')).done || []) } catch { return new Set() } })()
+          const ownerValue = async (client, key, fallback) => {
+            const { data } = await client.from('app_data').select('value').eq('user_id', TMS_OWNER_ID).eq('key', key).maybeSingle()
+            try { return data?.value ? JSON.parse(data.value) : fallback } catch { return fallback }
+          }
+          // Google Routes charges per lookup: lanes already looked up are kept (like the TMS's own
+          // cache), in bot/road-miles-cache.json.
+          const milesCacheFile = path.resolve(process.cwd(), 'bot', 'road-miles-cache.json')
+          const milesCache = (() => { try { return JSON.parse(readFileSync(milesCacheFile, 'utf8')) || {} } catch { return {} } })()
+          const zip5 = value => String(value || '').trim().slice(0, 5)
+          const laneOf = load => (/^\d{5}$/.test(zip5(load.origZip)) && /^\d{5}$/.test(zip5(load.destZip)) ? `${zip5(load.origZip)}>${zip5(load.destZip)}`
+            : `${String(load.origCity || '').toUpperCase().replace(/[^A-Z]/g, '')},${load.origSt}>${String(load.destCity || '').toUpperCase().replace(/[^A-Z]/g, '')},${load.destSt}`)
+          const runPresplit = async () => {
+            const client = getServiceClient()
+            if (!client) return
+            const items = chatInbox.listInbox().filter(item => item.type === 'spreadsheet' && !presplitDone.has(item.name))
+            if (!items.length) return
+            const profile = await ownerValue(client, 'landstar_profile', {})
+            const brokers = await ownerValue(client, 'landstar_brokers', [])
+            for (const item of items) {
+              presplitDone.add(item.name)
+              writeFileSync(presplitFile, JSON.stringify({ done: [...presplitDone].slice(-500) }))
+              const account = findListedAccount(getChatSheetAccount(profile.chatSheetAccounts, item.label), brokers)
+              if (accountKey(account) !== 'RXO2429200ATZV') continue
+              const { data: shared } = await client.from('shared_customers').select('name').eq('name', SNB_ACCOUNT).maybeSingle()
+              if (!shared) { console.log('Big list split: R X O 2429200 - SNB is not shared, nothing sent ahead'); continue }
+              const laneRates = await ownerValue(client, 'landstar_laneRates', {})
+              const readSnb = async () => {
+                const { data } = await client.from('shared_loads').select('load_id, data').eq('customer_name', SNB_ACCOUNT)
+                const { data: order } = await client.from('shared_customers').select('load_order').eq('name', SNB_ACCOUNT).maybeSingle()
+                const byId = new Map((data || []).map(row => { try { return [row.load_id, JSON.parse(row.data)] } catch { return [row.load_id, null] } }).filter(([, load]) => load))
+                let ids = []
+                try { ids = JSON.parse(order?.load_order || '[]') } catch { ids = [] }
+                return [...ids.filter(id => byId.has(id)).map(id => byId.get(id)), ...[...byId.keys()].filter(id => !ids.includes(id)).map(id => byId.get(id))]
+              }
+              const writeSnb = async (next, before) => {
+                const { upsert, remove, order } = snbChanges(next, before)
+                const at = new Date().toISOString()
+                if (upsert.length) {
+                  const { error } = await client.from('shared_loads').upsert(upsert.map(load => ({ customer_name: SNB_ACCOUNT, load_id: String(load.id), data: JSON.stringify(load), updated_at: at, updated_by: TMS_OWNER_ID })), { onConflict: 'customer_name,load_id' })
+                  if (error) throw error
+                }
+                if (remove.length) await client.from('shared_loads').delete().eq('customer_name', SNB_ACCOUNT).in('load_id', remove)
+                await client.from('shared_customers').update({ load_order: JSON.stringify(order) }).eq('name', SNB_ACCOUNT)
+              }
+              const result = await presplitBigList({
+                buffer: readFileSync(chatInbox.inboxFilePath(item.name)), XLSX, profile, laneRates,
+                getMiles: async load => {
+                  const lane = laneOf(load)
+                  if (Number(milesCache[lane]) > 0) return milesCache[lane]
+                  const response = await processRoadMilesRequest({ method: 'POST', body: { origin: { city: load.origCity, state: load.origSt, zip: load.origZip }, destination: { city: load.destCity, state: load.destSt, zip: load.destZip } } }, process.env.GOOGLE_MAPS_API_KEY)
+                  if (response.status !== 200) throw new Error(response.body?.error || 'Google Routes failed')
+                  milesCache[lane] = response.body.miles
+                  return response.body.miles
+                },
+                getDatRate: async load => (await processDatRateRequest({ method: 'POST', body: JSON.stringify({ origin: { city: load.origCity, state: load.origSt, zip: load.origZip }, destination: { city: load.destCity, state: load.destSt, zip: load.destZip }, equipment: load.eCode }) }, getDatConfig())).body,
+                readSnb, writeSnb
+              })
+              try { writeFileSync(milesCacheFile, JSON.stringify(milesCache)) } catch { /* next time */ }
+              console.log(`Big list split on arrival (${item.label || item.fileName}): ${result.snb} of ${result.rows} for SNB, ${result.added} new${result.milesError ? `; miles: ${result.milesError}` : ''}${result.datError ? `; DAT: ${result.datError}` : ''}`)
+            }
+          }
+          if (globalThis.__presplitTimer) clearInterval(globalThis.__presplitTimer)
+          if (getServiceClient()) {
+            let splitting = false
+            globalThis.__presplitTimer = setInterval(async () => {
+              if (splitting) return
+              splitting = true
+              try { await runPresplit() } catch (error) { console.error('Big list split on arrival failed:', error.message) } finally { splitting = false }
+            }, 20_000)
           }
           // Local check without sending: GET /api/ameri-dispatch?dry=1
           server.middlewares.use('/api/ameri-dispatch', async (req, res) => {

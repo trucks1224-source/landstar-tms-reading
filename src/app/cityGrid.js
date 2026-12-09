@@ -116,6 +116,9 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
     // The row starts with the dates; the places come after them.
     const datesFirst = /^\d/.test(text) && dates.length >= 2 && dates[0].index <= 2;
     if (!datesFirst && !/^[A-Za-z|]/.test(text)) return;
+    // A sentence around the table ("Here is my list of loads.", read as "Here 1s my list ...") has
+    // no year, time or date at all: not a row (Daniel 2026-12-09), so it never blocks anything.
+    if (dates.length < 2 && !/\d{4}|\d\s*\/\s*\d/.test(text)) return;
     if (dates.length < 2) {
       skippedRows.push(`${text} (pickup or delivery date not readable)`);
       return;

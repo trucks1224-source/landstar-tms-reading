@@ -46,3 +46,15 @@ test('a sheet city in one state wins over a misread state: Mount Pleasant is Iow
   const texas = parseCityGridScreenshotText([head, 'COLONY WY PALESTINE TX 12/09/2026 0600 12/11/2026 0500'], zip, 'americo 18347');
   assert.equal(texas.loads[0].destSt, 'TX');
 });
+
+test('a sentence above the AMERI table is not a row (12/09 "Here 1s my list of loads.")', async () => {
+  const { parseCityGridScreenshotText } = await import('./cityGrid.js');
+  const zip = (await import('zipcodes')).default;
+  const result = parseCityGridScreenshotText([
+    'Here 1s my list of loads.',
+    'ALVIN TX LOVELL WY 12/09/2026 0730 12/09/2026 1630 12/11/2026 0900 12/11/2026 1100',
+    'RANCHESTER WY LOVELL WY 12/10/2026 0700 12/10/2026 1600 12/11/2026 0700 12/11/2026 1400'
+  ], zip, 'AMERI 18347- ATZ');
+  assert.deepEqual(result.skippedRows, []);
+  assert.deepEqual(result.loads.map(load => `${load.origCity}-${load.destCity}`), ['ALVIN-LOVELL', 'RANCHESTER-LOVELL']);
+});

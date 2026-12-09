@@ -5330,6 +5330,18 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   useEffect(() => {
     const handlePaste = event => {
+      // An AMERI email table usually comes with a picture of itself on the clipboard too: its text
+      // is read first, since it is exact (Daniel 2026-12-09: the selected, highlighted Ranchester row
+      // was lost when the picture was read instead).
+      const pastedText = event.clipboardData?.getData('text/plain') || '';
+      const tableLines = pastedText.split(/\r?\n/).map(line => line.replace(/\t+/g, ' | ').trim()).filter(Boolean);
+      const tableRows = tableLines.filter(line => (line.match(/\d{1,2}\/\d{1,2}\/\d{2,4}/g) || []).length >= 2);
+      const typing = event.target && (event.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName));
+      if (!typing && tableRows.length && isAmeriCustomer(selectedBroker) && !isImportingScreenshot) {
+        event.preventDefault();
+        void importScreenshotFile([], 'ai', selectedBroker, { textLines: tableLines });
+        return;
+      }
       const image = getPastedImage(event);
       if (!image) {
         // An AMERI table copied out of an email (Daniel 2026-12-07): Ctrl+V with an AMERI account

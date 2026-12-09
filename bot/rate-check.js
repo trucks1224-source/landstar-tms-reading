@@ -548,6 +548,11 @@ async function checkFiles(page, files, { apply, log = console.log }) {
         continue;
       }
 
+      // 🔒 Daniel locked this load at its rate (bot/rate-locks.js): posted as typed, never raised.
+      if (require('./rate-locks').isRateLocked(load.originZip, load.destZip, load.pickupDate, load.weight)) {
+        log(`  row ${load.rowNumber}: ${lane}  $${load.rate}  (rate locked by Daniel)`);
+        continue;
+      }
       const myGroup = trailerGroup(load.equipment);
       const ownCodes = new Set([...OWN_POSTING_CODES, load.postingCode]);
       // A teammate's posting (bot/team-codes.js) is not competition: never raise to beat it.

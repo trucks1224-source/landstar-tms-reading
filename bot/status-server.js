@@ -692,6 +692,31 @@ function start() {
       });
       return;
     }
+    // 🔒 Loads locked at their rate (bot/rate-locks.js, Daniel 2026-12-09): the TMS sends every key.
+    if (req.method === 'POST' && route === '/rate-locks') {
+      const origin = req.headers.origin;
+      if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Only the local TMS can lock rates.' }));
+        return;
+      }
+      let body = '';
+      req.on('data', chunk => {
+        body += chunk;
+        if (body.length > MAX_BODY) req.destroy();
+      });
+      req.on('end', () => {
+        try {
+          const saved = require('./rate-locks').writeRateLocks(JSON.parse(body || '{}').keys);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, locked: saved }));
+        } catch (error) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: error.message }));
+        }
+      });
+      return;
+    }
     if (req.method === 'POST' && route === '/unpost') {
       let body = '';
       req.on('data', chunk => {

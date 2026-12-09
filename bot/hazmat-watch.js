@@ -227,6 +227,11 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
     }
     checkedThisCall += 1;
     if (done) done.add(String(posting.LoadId ?? posting.loadId ?? ''));
+    // 🔒 Daniel locked this load at its rate (bot/rate-locks.js): never raised to beat other agents.
+    if (require('./rate-locks').isRateLocked(posting.OriginZipCode, posting.DestinationZipCode, boardPickupDate(posting), posting.Weight)) {
+      log(`  #${posting.LoadId} ${posting.OriginCityStateForDisplay} -> ${posting.DestinationCityStateForDisplay}: rate locked by Daniel, not raised`);
+      continue;
+    }
     const date = boardPickupDate(posting);
     const key = `${posting.OriginState}|${posting.DestinationState}|${date}`;
     if (!searches.has(key)) searches.set(key, await searchBoard(board, posting.OriginState, posting.DestinationState, date));

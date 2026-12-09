@@ -41,6 +41,7 @@ import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, acc
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
+import { rateLockKeysOf } from './app/rateLocks.js';
 import { presplitBigList } from './app/bigListPresplit.js';
 import { isBigListLabel, backupDueAt, isOtherAgentsRxoList, BACKUP_WAIT_MS, SNB_ACCOUNT as BIG_LIST_SNB } from './app/bigListBackup.js';
 import { expandDatCity } from './app/datCities.js';
@@ -5213,6 +5214,18 @@ export default function App({ sharing = null, userId = null } = {}) {
     return () => window.removeEventListener('paste', handlePaste);
   }, [isImportingScreenshot, importScreenshotFile, selectedBroker, profile.customerRules]);
 
+  // 🔒 Locked rates -> the bots (bot/rate-locks.js): on any change and every minute, this computer only.
+  const rateLockKeys = JSON.stringify(rateLockKeysOf(customerOrdersMap));
+  useEffect(() => {
+    if (!canStartBotHere()) return undefined;
+    const send = () => fetch('http://127.0.0.1:47615/rate-locks', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: JSON.parse(rateLockKeys) })
+    }).catch(() => {});
+    send();
+    const timer = setInterval(send, 60 * 1000);
+    return () => clearInterval(timer);
+  }, [rateLockKeys]);
+
   // Refreshes Booked Loads alerts (check call due / late) every minute.
   // Keep this the last effect: tests address earlier effects by position.
   useEffect(() => {
@@ -5309,7 +5322,8 @@ export default function App({ sharing = null, userId = null } = {}) {
           if (isAmeriCustomer(customer)) return;
           const updated = loads.map(load => {
             const raise = raises.find(item => loadMatchesRateRaise(load, item));
-            if (!raise) return load;
+            // 🔒 A locked load keeps its rate (Daniel 2026-12-09).
+            if (!raise || load.rateLocked) return load;
             customerChanged = true;
             found.push({ customer, load, raise });
             return applyRateRaise(load, raise);
@@ -5319,7 +5333,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         return changed ? next : prev;
       });
       setSelectedOrder(current => {
-        const raise = current && raises.find(item => loadMatchesRateRaise(current, item));
+        const raise = current && !current.rateLocked && raises.find(item => loadMatchesRateRaise(current, item));
         return raise ? applyRateRaise(current, raise) : current;
       });
       // No pop-up (Daniel, 2026-11-23): the ⬆ RAISED badge and the note by the rate box show it.
@@ -11325,6 +11339,17 @@ export default function App({ sharing = null, userId = null } = {}) {
                         );
                       })()}
                     </div>
+                    {/* 🔒 Keep this rate (Daniel 2026-12-09): the bots never raise it to beat other agents. */}
+                    <button
+                      type="button"
+                      onClick={() => handleFieldChange('rateLocked', !selectedOrder.rateLocked)}
+                      aria-pressed={Boolean(selectedOrder.rateLocked)}
+                      title="Locked: the rate check and the board rate worker never raise this load to beat other agents. It posts at the rate you typed."
+                      className={`mt-2 w-full rounded px-3 text-sm font-bold cursor-pointer border ${selectedOrder.rateLocked ? 'bg-amber-500 text-black border-amber-300' : 'bg-slate-800 text-gray-200 border-slate-600 hover:bg-slate-700'}`}
+                      style={{ minHeight: 38 }}
+                    >
+                      {selectedOrder.rateLocked ? '🔒 Rate locked: never raised to beat other agents' : '🔓 Keep this rate (never raise it)'}
+                    </button>
                     {/* DAT's rate card, as DAT shows it (required for DAT production, Daniel 2026-12-07). */}
                     {selectedOrder.rateSource === 'dat-api' && selectedOrder.datRate && <DatRateCard details={selectedOrder.datRate} />}
                     {(() => {

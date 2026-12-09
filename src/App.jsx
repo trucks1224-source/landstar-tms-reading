@@ -10360,61 +10360,28 @@ export default function App({ sharing = null, userId = null } = {}) {
               </span>
             )}
             {/* Toolbar menus (Daniel 2026-12-09: "so much stuff there"): src/app/ToolbarMenu.jsx. */}
-            <ToolbarMenu
-              label="✉ Email"
-              title="Driver inquiries, AMERI carrier emails, tracking emails and replies, the email worker"
-              badge={unseenInquiryCount + paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability').length + carrierAnswers.length + trackingDraftCount + paramountReplies.length || ''}
-              closeOnClick
-            >
+            {(trackingDraftCount > 0 || paramountReplies.length > 0) && (
               <button
                 type="button"
-                onClick={() => setShowInquiries(open => !open)}
-                title="Driver inquiries from your load links"
-                className={`text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal ${unseenInquiryCount ? 'bg-purple-600 hover:bg-purple-500' : 'bg-slate-700 hover:bg-slate-600'}`}
+                onClick={() => {
+                  setView('booked');
+                  // Already on Booked Loads (or right after the switch): jump to the first waiting email.
+                  setTimeout(() => document.querySelector('[data-email-draft]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
+                }}
+                title={[
+                  trackingDraftCount ? 'Tracking emails (check calls, ETAs) are ready for you to send.' : '',
+                  paramountReplies.length ? `New replies to your tracking emails: ${paramountReplies.map(reply => `${reply.driver ? 'driver on ' : ''}${reply.customer || ''} #${reply.loadId || ''}`.trim()).join(', ')}.` : '',
+                  'Click to open them on Booked loads.'
+                ].filter(Boolean).join(' ')}
+                className="bg-amber-400 hover:bg-amber-300 text-black text-xs px-2.5 py-1 rounded font-bold cursor-pointer normal-case tracking-normal"
               >
-                📨 Inquiries{unseenInquiryCount ? ` (${unseenInquiryCount} new)` : ''}
+                {/* Daniel 2026-11-27: "⚠ 1 reply" did not say what it was. */}
+                {[
+                  trackingDraftCount ? `✉ ${trackingDraftCount} tracking email${trackingDraftCount === 1 ? '' : 's'} to send` : '',
+                  paramountReplies.length ? `💬 ${paramountReplies.length} ${paramountReplies.every(reply => reply.driver) ? 'driver' : paramountReplies.some(reply => reply.driver) ? '' : 'customer'} repl${paramountReplies.length === 1 ? 'y' : 'ies'} to read`.replace('  ', ' ') : ''
+                ].filter(Boolean).join(' · ')}
               </button>
-              {(() => {
-                const waiting = paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability').length + carrierAnswers.length;
-                return (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!waiting) { pushNotice('No AMERI carrier emails are waiting right now. New ones show here within about 2 minutes.', 'warn'); return; }
-                      setCarrierOpenSignal(count => count + 1);
-                      setTimeout(() => document.getElementById('ameri-carrier-emails')?.scrollIntoView({ behavior: 'smooth', block: 'end' }), 50);
-                    }}
-                    title={waiting ? 'AMERI carrier emails waiting: offers to send and carrier answers. Click to open them.' : 'AMERI carrier emails: none waiting'}
-                    className={`text-xs px-2.5 py-1 rounded font-bold cursor-pointer normal-case tracking-normal ${waiting ? 'bg-amber-400 hover:bg-amber-300 text-black animate-pulse' : 'bg-slate-700 hover:bg-slate-600 text-white font-medium'}`}
-                  >
-                    🚚 Carrier emails{waiting ? ` (${waiting})` : ''}
-                  </button>
-                );
-              })()}
-              {(trackingDraftCount > 0 || paramountReplies.length > 0) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setView('booked');
-                    // Already on Booked Loads (or right after the switch): jump to the first waiting email.
-                    setTimeout(() => document.querySelector('[data-email-draft]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 300);
-                  }}
-                  title={[
-                    trackingDraftCount ? 'Tracking emails (check calls, ETAs) are ready for you to send.' : '',
-                    paramountReplies.length ? `New replies to your tracking emails: ${paramountReplies.map(reply => `${reply.driver ? 'driver on ' : ''}${reply.customer || ''} #${reply.loadId || ''}`.trim()).join(', ')}.` : '',
-                    'Click to open them on Booked loads.'
-                  ].filter(Boolean).join(' ')}
-                  className="bg-amber-400 hover:bg-amber-300 text-black text-xs px-2.5 py-1 rounded font-bold cursor-pointer normal-case tracking-normal"
-                >
-                  {/* Daniel 2026-11-27: "⚠ 1 reply" did not say what it was. */}
-                  {[
-                    trackingDraftCount ? `✉ ${trackingDraftCount} tracking email${trackingDraftCount === 1 ? '' : 's'} to send` : '',
-                    paramountReplies.length ? `💬 ${paramountReplies.length} ${paramountReplies.every(reply => reply.driver) ? 'driver' : paramountReplies.some(reply => reply.driver) ? '' : 'customer'} repl${paramountReplies.length === 1 ? 'y' : 'ies'} to read`.replace('  ', ' ') : ''
-                  ].filter(Boolean).join(' · ')}
-                </button>
-              )}
-              <EmailWorkerStatus store={emailWorkerStatusStore} drafts={paramountDrafts} />
-            </ToolbarMenu>
+            )}
             {(isAmeriCustomer(selectedBroker) || datAvailable) && (
               <ToolbarMenu label={`📋 Boards${datPostings.length ? ` · ${datPostings.length} on DAT` : ''}`} title="Post to DAT, and the Remove all buttons (each asks first)" closeOnClick>
                 {isAmeriCustomer(selectedBroker) && (
@@ -10454,6 +10421,7 @@ export default function App({ sharing = null, userId = null } = {}) {
               </ToolbarMenu>
             )}
             <ToolbarMenu label="⚙ Status" alert={systemProblems > 0} badge={systemProblems || ''} title="Today's numbers, the system check, the bot light and keyboard shortcuts">
+              <EmailWorkerStatus store={emailWorkerStatusStore} drafts={paramountDrafts} />
               {!sharing && <BotStatusLight />}
               <TodayPanel
                 today={today}

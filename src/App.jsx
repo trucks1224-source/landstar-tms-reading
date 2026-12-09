@@ -3447,10 +3447,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       const plan = planLoadCopies(customerOrdersMap, { customer, load }, action.dates || [], Date.now());
       const skippedText = plan.skipped.length ? ` Skipped: ${plan.skipped.map(item => `${item.date} (${item.reason})`).join(', ')}.` : '';
       if (!plan.copies.length) return `No copies were made.${skippedText || ' No pickup dates were given.'}`;
-      const taken = new Set((customerOrdersMap[customer] || []).map(item => normalizeLoadId(item.id)));
+      // Exact ids: normalizeLoadId turns "IMG-…-0-ALTA" and "-ALTB" into the same digits (12/09 duplicate ids).
+      const taken = new Set((customerOrdersMap[customer] || []).map(item => String(item.id).toUpperCase()));
       const copies = plan.copies.map(copy => {
-        const id = nextCopyId(load, copy.date, taken, normalizeLoadId);
-        taken.add(normalizeLoadId(id));
+        const id = nextCopyId(load, copy.date, taken);
+        taken.add(id.toUpperCase());
         return createManualLoad(id, { ...copy.fields, planningComment: [copy.fields.planningComment, `Copied from ${load.id} by the assistant`].filter(Boolean).join('; ') });
       });
       setCustomerOrdersMap(prev => ({ ...prev, [customer]: [...copies, ...(prev[customer] || [])] }));

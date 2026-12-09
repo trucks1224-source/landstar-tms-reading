@@ -316,7 +316,10 @@ export function nextCopyId(load, date, taken, normalize = id => String(id).toUpp
     const candidate = `${base}-ALT${letters}`;
     if (!taken.has(normalize(candidate))) return candidate;
   }
-  return `${base}-COPY-${Date.now()}`;
+  for (let n = 1; ; n += 1) {
+    const candidate = `${base}-COPY${n}`;
+    if (!taken.has(normalize(candidate))) return candidate;
+  }
 }
 
 // Daniel tapped Do it: the orders after a change action, or { error }.

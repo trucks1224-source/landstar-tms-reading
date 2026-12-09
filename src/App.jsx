@@ -5371,12 +5371,18 @@ export default function App({ sharing = null, userId = null } = {}) {
         void importScreenshotFile(image, 'ai', selectedBroker);
         return;
       }
+      // A customer with AI reading rules (⚙ Rules) gets its pasted picture straight away too
+      // (Daniel 2026-12-09: new customer COOLM could not be picked in the "Which list" window).
+      if (selectedBroker && getCustomerRules(profile.customerRules, selectedBroker).screenshotInstructions) {
+        void importScreenshotFile(image, 'ai', selectedBroker);
+        return;
+      }
       // Para lists come from Heather in Google Chat: ask which account (or NTG cards).
       setPastedImage(image);
     };
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [isImportingScreenshot, importScreenshotFile]);
+  }, [isImportingScreenshot, importScreenshotFile, selectedBroker, profile.customerRules]);
 
   // Refreshes Booked Loads alerts (check call due / late) every minute.
   // Keep this the last effect: tests address earlier effects by position.
@@ -10530,7 +10536,13 @@ export default function App({ sharing = null, userId = null } = {}) {
                   {chatItem && chatWaitingCount > 0 && <p className="text-xs text-amber-200 mb-1">{chatWaitingCount} more waiting for you after this one. Lists with a known name keep importing meanwhile.</p>}
                   <p className="text-xs text-gray-300 mb-3">The picture is imported into the account you pick.</p>
                   <div className="flex flex-col gap-2">
-                    {(chatItem ? getChatInboxChoices(chatItem, brokers) : getPasteImportChoices(brokers, { includeAmeri: true })).map(choice => (
+                    {(chatItem ? getChatInboxChoices(chatItem, brokers) : [
+                      // The customer you have open is always a choice (Daniel 2026-12-09).
+                      ...(selectedBroker && !getPasteImportChoices(brokers, { includeAmeri: true }).some(choice => choice.customer === selectedBroker)
+                        ? [{ label: `${selectedBroker} · the customer you have open`, customer: selectedBroker, className: 'bg-emerald-700 hover:bg-emerald-600 border border-emerald-400' }]
+                        : []),
+                      ...getPasteImportChoices(brokers, { includeAmeri: true })
+                    ]).map(choice => (
                       <button
                         key={choice.label}
                         type="button"

@@ -95,6 +95,13 @@ function getLandstarEquipmentCode(value) {
     RE: 'REFR',
     F: 'FLAT',
     'F,SD': 'FLAT',
+    // DAT's own codes (Daniel 2026-12-09: COOLM loads from DAT screenshots were refused as
+    // "valid equipment"): FD flatbed or step deck, FT with tarps, FS with sides, FA air-ride.
+    FD: 'FLAT',
+    FT: 'FLAT',
+    FS: 'FLAT',
+    FA: 'FLAT',
+    VA: 'VAN',
     FH: 'FH',
     FV: 'FLAT',
     FLCS: 'FLCS',

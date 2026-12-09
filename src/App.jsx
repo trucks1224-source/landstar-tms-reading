@@ -41,6 +41,7 @@ import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, acc
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
+import { expandDatCity } from './app/datCities.js';
 import { readExcelLoadRows, getImportedHazmatTanker, isCircleCustomer, estimateRoadMilesFromZips } from './app/excelLoads.js';
 import { normalizeCircleWorkbook } from './app/circleList.js';
 import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTruck, truckKey } from './lib/capacityBook.js';
@@ -7758,7 +7759,11 @@ export default function App({ sharing = null, userId = null } = {}) {
         'HOLIDAY CITY|OH': { zip: '43543', city: 'Montpelier', state: 'OH' },
         'FIFE|WA': { zip: '98424', city: 'Tacoma', state: 'WA' },
         // McKenzie, ND (the town in Burleigh County) shares Sterling's ZIP.
-        'MCKENZIE|ND': { zip: '58572', city: 'Sterling', state: 'ND' }
+        'MCKENZIE|ND': { zip: '58572', city: 'Sterling', state: 'ND' },
+        // Oakwood Village, OH (near Cleveland, 12/09 COOLM) is not in the offline data, and dropping
+        // "Village" finds the other Oakwood (45873): its ZIP 44146 is posted as Bedford.
+        'OAKWOOD VILLAGE|OH': { zip: '44146', city: 'Bedford', state: 'OH' },
+        'OAKWOOD VLG|OH': { zip: '44146', city: 'Bedford', state: 'OH' }
       };
       const extraKey = `${String(city || '').trim().toUpperCase()}|${String(state || '').trim().toUpperCase()}`;
       if (extraCities[extraKey]) return extraCities[extraKey];
@@ -7772,7 +7777,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       const strippedCity = expandedCity
         .replace(/\s+(Township|Twp|Borough|Boro|Village|City)$/i, '');
       const stateCode = String(state || '').trim();
-      const exactMatches = [cityName, rawCity, rawCity.replace(/\./g, ''), expandedCity, strippedCity]
+      // DAT's shorthand (MADISON HTS, MARGARETTSVL, PLEASANT PRAIE; Daniel 2026-12-09): src/app/datCities.js.
+      const datCity = expandDatCity(expandedCity);
+      const exactMatches = [cityName, rawCity, rawCity.replace(/\./g, ''), expandedCity, datCity, strippedCity, datCity.replace(/\s+(Village|Township)$/i, '')]
         .map(name => zipData.lookupByName?.(name, stateCode) || [])
         .find(matches => matches.length) || [];
       const prefixCounts = exactMatches.reduce((counts, location) => {

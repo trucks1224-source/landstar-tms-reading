@@ -2181,7 +2181,8 @@ body.tms-drawer-open .tms-sidebar {
   border: 1px solid rgba(34, 211, 238, 0.45);
   border-radius: 14px;
   box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.08), 0 18px 40px rgba(0, 0, 0, 0.6), 0 0 28px rgba(34, 211, 238, 0.18);
-  backdrop-filter: blur(10px);
+  /* No backdrop-filter or transform here: either one traps full-screen windows opened from inside
+     (Today opened only as wide as the menu, Daniel 2026-12-09). */
 }
 .tms-shell .tms-brand-actions .tms-menu-panel[hidden] { display: none; }
 .tms-shell .tms-brand-actions .tms-menu-panel > * { width: 100%; box-sizing: border-box; }

@@ -126,3 +126,21 @@ test('contract-rate accounts keep their rate even when the board matches', () =>
   assert.equal(orders['AMERI 18347- ATZ'][0].rateInput, '2800');
   assert.equal(orders['AMERI 18347- ATZ'][0].landstarLoadId, '9', 'the Landstar # is still linked');
 });
+
+test("a Landstar link saved for another lane is ignored and dropped (12/09 Ranchester carried Ottawa's posting)", async () => {
+  const { hasForeignPosting, dropForeignPosting } = await import('./boardPostings.js');
+  const ottawaDetails = ['COLONY', 'WY', '', 'OTTAWA', 'KS', '', '12/10/2026 0600 - 2300'];
+  const ranchester = { id: '1210LOV1', status: 'OPEN', origCity: 'RANCHESTER', destCity: 'LOVELL', rateInput: '1400',
+    landstarPosting: { key: 'k1', refreshDetails: ottawaDetails }, landstarLoadId: '193574784', landstarExportedAt: '2026-11-28T15:00:00Z', landstarConfirmedAt: '2026-11-28T15:05:00Z' };
+  const ottawa = { ...ranchester, id: '1210OTT1', origCity: 'COLONY', destCity: 'OTTAWA' };
+  assert.equal(hasForeignPosting(ranchester), true);
+  assert.equal(hasForeignPosting(ottawa), false);
+  assert.equal(hasForeignPosting({ origCity: 'A', landstarPosting: { key: 'k' } }), false, 'old links without details are trusted');
+  const cleaned = dropForeignPosting(ranchester);
+  assert.equal(cleaned.landstarPosting, undefined);
+  assert.equal(cleaned.landstarLoadId, undefined);
+  assert.equal(cleaned.rateInput, '1400');
+  const snapshot = { at, postings: { k1: { loadId: '193574784', revenue: 2400 } } };
+  const { orders } = applyBoardSnapshot({ A: [ranchester] }, snapshot, keyOf, now);
+  assert.equal(orders.A[0].rateInput, '1400', 'the board never copies Ottawa\'s $2,400 onto it');
+});

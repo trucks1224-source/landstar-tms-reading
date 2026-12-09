@@ -38,6 +38,22 @@ export const keyHasZips = key => {
   return real(origin) && real(dest);
 };
 
+// A Landstar link saved on a load for a DIFFERENT lane (Daniel 2026-12-09: Ranchester -> Lovell carried
+// Colony -> Ottawa's posting #193574784 and showed its $2,400). The link's own lane is in
+// landstarPosting.refreshDetails ([origCity, origSt, origZip, destCity, destSt, ...]).
+const placeLetters = value => String(value || '').toUpperCase().replace(/[^A-Z]/g, '');
+export function hasForeignPosting(load) {
+  const details = load?.landstarPosting?.refreshDetails;
+  if (!Array.isArray(details) || !details[0] || !details[3]) return false;
+  return placeLetters(details[0]) !== placeLetters(load.origCity) || placeLetters(details[3]) !== placeLetters(load.destCity);
+}
+// The load without that foreign link (its own lane and rate stay).
+export function dropForeignPosting(load) {
+  if (!hasForeignPosting(load)) return load;
+  const { landstarPosting, landstarLoadId, landstarConfirmedAt, landstarExportedAt, landstarOffBoardAt, rateRaise, ...rest } = load;
+  return rest;
+}
+
 // A posting key's lane and pickup day: "35673|93608|12/01/26 01:00|44000" -> "35673|93608|12/01/26".
 const laneDayOfKey = key => {
   const [origin, dest, thru] = String(key || '').split('|');
@@ -132,7 +148,7 @@ export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Dat
         };
       }
       const key = load?.landstarPosting ? (relinkKey || keyOf(load)) : '';
-      if (!key || !keyHasZips(key)) return load;
+      if (!key || !keyHasZips(key) || (!relinkKey && hasForeignPosting(load))) return load;
       const live = postings[key];
       if (live && isOffBoardStatus(load)) {
         const removalAt = Date.parse(load.landstarRemoval?.at || '') || 0;

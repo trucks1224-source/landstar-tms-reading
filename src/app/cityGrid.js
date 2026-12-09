@@ -123,7 +123,11 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
       skippedRows.push(`${text} (pickup or delivery date not readable)`);
       return;
     }
-    dates = dates.slice(0, 2);
+    // Teresa's layout (Daniel 2026-12-09): Early P/U | Late P/U | Early del | Late del. Four dates on the
+    // row: the pickup window is the first two and the delivery window the last two. Before this the
+    // late pickup was taken for the delivery.
+    const windows = !datesFirst && dates.length >= 4 ? { pickupEnd: dates[1], deliveryEnd: dates[3] } : null;
+    dates = windows ? [dates[0], dates[2]] : dates.slice(0, 2);
     // A lost leading "1" (2/02 for 12/02) shows up as a month far before the other date's.
     const [pickup, delivery] = dates;
     [[pickup, delivery], [delivery, pickup]].forEach(([date, other]) => {
@@ -199,12 +203,12 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
       route: `${origin.city}, ${origin.state} → ${destination.city}, ${destination.state}`,
       puDate: `PU: ${dateText(pickup)}`,
       delDate: `DFL: ${dateText(delivery)}`,
-      pickupTime: dateText(pickup),
+      pickupTime: windows ? `${dateText(pickup)} - ${dateText(windows.pickupEnd)}` : dateText(pickup),
       origCity: origin.city,
       origSt: origin.state,
       origZip: '',
       weight: '',
-      deliveryTime: dateText(delivery),
+      deliveryTime: windows ? `${dateText(delivery)} - ${dateText(windows.deliveryEnd)}` : dateText(delivery),
       destCity: destination.city,
       destSt: destination.state,
       destZip: '',

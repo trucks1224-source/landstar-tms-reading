@@ -242,7 +242,7 @@ import { applyCounters } from './lib/rxoCounters.js';
 import { pruneExportedRegistry } from './lib/exportHistory.js';
 import { mergeStaleOrders, mergeStaleBrokers } from './lib/staleMerge.js';
 import { clearPostedMarks, countOpenLoads, officeAwayAccounts, officePostedLoads, markAwayRepost, backInOfficeIds, clearAwayRepost } from './lib/rxoPosting.js';
-import { applyBoardSnapshot } from './lib/boardPostings.js';
+import { applyBoardSnapshot, dropForeignPosting } from './lib/boardPostings.js';
 import { cleanRateText, hasRateWords, rateNumber } from './lib/rateText.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
 import { fillFromClarity } from './lib/clarityFill.js';
@@ -5236,7 +5236,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (ameriAddOnly) {
         pushNotice(`📷 ${brokerName}: ${recognizedLoads.length} load(s) read from ${textLines ? 'the email table' : `${files.length} picture(s)`}. New loads were added; loads already in the list stay as they are and nothing is removed.`, 'info');
       }
-      const finalLoads = replacement ? replacement.loads : Array.from(mergedOrders.values());
+      // A load matched to a different lane must not keep that lane's Landstar link (12/09 Ranchester).
+      const finalLoads = (replacement ? replacement.loads : Array.from(mergedOrders.values())).map(dropForeignPosting);
       // From the current accounts, not the copy from when this import started (2026-11-30).
       const keptLoads = keepNewerDriverInfo(finalLoads, (paramountLatest.map || {})[brokerName]);
       const nextOrders = {

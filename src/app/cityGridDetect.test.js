@@ -58,3 +58,17 @@ test('a sentence above the AMERI table is not a row (12/09 "Here 1s my list of l
   assert.deepEqual(result.skippedRows, []);
   assert.deepEqual(result.loads.map(load => `${load.origCity}-${load.destCity}`), ['ALVIN-LOVELL', 'RANCHESTER-LOVELL']);
 });
+
+test("Teresa's 4-date table: pickup window, then delivery window (12/09 Ranchester got the late pickup as delivery)", async () => {
+  const { parseCityGridScreenshotText } = await import('./cityGrid.js');
+  const zip = (await import('zipcodes')).default;
+  const { loads } = parseCityGridScreenshotText([
+    'Origin city | Origin state | Dest city | Dest st... | Early P/U dt | Late P/U dt | Early del dt | Late del dt',
+    'ALVIN | TX | LOVELL | WY | 12/09/2026 0730 | 12/09/2026 1630 | 12/11/2026 0900 | 12/11/2026 1100',
+    'RANCHESTER | WY | LOVELL | WY | 12/10/2026 0700 | 12/10/2026 1600 | 12/11/2026 0700 | 12/11/2026 1400'
+  ], zip, 'AMERI 18347- ATZ');
+  const ran = loads.find(load => load.origCity === 'RANCHESTER');
+  assert.equal(ran.pickupTime, '12/10/2026 0700 - 12/10/2026 1600');
+  assert.equal(ran.deliveryTime, '12/11/2026 0700 - 12/11/2026 1400');
+  assert.equal(loads.find(load => load.origCity === 'ALVIN').deliveryTime, '12/11/2026 0900 - 12/11/2026 1100');
+});

@@ -9427,19 +9427,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                   className={`tms-data-menu${showDataMenu ? '' : ' is-closed'}`}
                   onClick={event => { if (!event.target?.closest?.('[role="dialog"]') && event.target?.closest?.('button, label')) setShowDataMenu(false); }}
                 >
-                  <button
-                    type="button"
-                    onClick={handleBackupExport}
-                    className="tms-tool"
-                    data-accent="slate"
-                    title="Download all customers, loads and rates as a backup file"
-                  >
-                    Backup
-                  </button>
-                  <label className="tms-tool cursor-pointer" data-accent="slate" title="Restore customers, loads and rates from a backup file">
-                    <span>Restore</span>
-                    <input type="file" accept=".json,application/json" onChange={handleBackupImport} className="hidden" />
-                  </label>
+                  {/* Backup / Restore removed (Daniel 2026-12-09): everything is saved in the cloud. */}
                   <LoadListHistory onRestore={restoreLoadListSnapshot} />
                   <Prospects />
                   <ChOffers onAddToTms={handleAddChOffersToTms} newLanes={chOffersNewLanes} inTmsKeys={chOffersInTmsKeys} onOpenLoad={openChOffersLoad} />

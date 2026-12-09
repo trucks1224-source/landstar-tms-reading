@@ -156,3 +156,11 @@ test('lane subjects with a load # or extra words in front (12/09 inbox)', async 
   ] };
   assert.equal(findAmeriLoadForInquiry(map, ben, new Date(2026, 11, 9, 10)).load.id, '1209BEN1', 'the load # wins');
 });
+
+test('MC numbers inside brackets or braces (12/09 Reznik "MC {{ 836389 }}")', async () => {
+  const { findMcNumber } = await import('./carrierOffers.js');
+  assert.equal(findMcNumber('MC {{ 836389 }}'), '836389');
+  assert.equal(findMcNumber('MC *{{* 836389 *}}*'), '836389');
+  assert.equal(findMcNumber('MC# (441786)'), '441786');
+  assert.equal(findMcNumber('Mc-1696729'), '1696729');
+});

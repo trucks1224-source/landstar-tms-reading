@@ -5162,7 +5162,6 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
   };
 
-  const handlePasteNtgScreenshot = () => handlePasteScreenshot('ntg');
 
   useEffect(() => {
     const handlePaste = event => {
@@ -9396,26 +9395,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                     <span>{isImportingScreenshot && screenshotImportMode === 'ai' ? screenshotImportProgress : 'Customer Screenshot'}</span>
                     <input type="file" accept="image/*" multiple onChange={handleScreenshotImport} className="hidden" disabled={isImportingScreenshot} />
                   </label>
-                  <button
-                    type="button"
-                    onClick={handlePasteNtgScreenshot}
-                    disabled={isImportingScreenshot}
-                    className="tms-tool"
-                    data-accent="amber"
-                    title="Take a snip with Win+Shift+S, then paste it here without saving a file. You can also click the app background and press Ctrl+V. Imports into the selected customer."
-                  >
-                    Paste NTG Screenshot
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handlePasteScreenshot('dat')}
-                    disabled={isImportingScreenshot}
-                    className="tms-tool"
-                    data-accent="indigo"
-                    title="Take a snip of the DAT load board with Win+Shift+S, then paste it here without saving a file. Imports into the selected customer."
-                  >
-                    {isImportingScreenshot && screenshotImportMode === 'dat' ? screenshotImportProgress : 'Paste DAT Screenshot'}
-                  </button>
+                  {/* Paste NTG / Paste DAT Screenshot buttons removed (Daniel 2026-12-09): Ctrl+V does both. */}
                   <label
                     className="tms-tool cursor-pointer"
                     data-accent="sky"

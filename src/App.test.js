@@ -469,31 +469,6 @@ test('clipboard import explains missing images, unsupported access, and permissi
   }), /Permission denied/);
 });
 
-test('Paste NTG Screenshot reports clipboard problems and re-enables imports', async () => {
-  let finishRead;
-  let readCount = 0;
-  const app = createAppHarness(customers[2], [load], null, {}, {
-    navigator: { clipboard: { read: () => {
-      readCount += 1;
-      return new Promise(resolve => { finishRead = resolve; });
-    } } }
-  });
-  const pasteButton = () => app.find(node => node.type === 'button'
-    && node.props.children.includes('Paste NTG Screenshot'));
-  const pendingImport = pasteButton().props.onClick();
-  app.render();
-  assert.equal(pasteButton().props.disabled, true);
-  await pasteButton().props.onClick();
-  assert.equal(readCount, 1);
-  finishRead([]);
-  await pendingImport;
-  app.render();
-  assert.equal(pasteButton().props.disabled, false);
-  assert.match(app.alerts[0], /No screenshot is on the clipboard/);
-  assert.equal(app.errors.length, 1);
-  assert.equal(JSON.parse(app.storage.get('landstar_customerOrdersMap'))[customers[2]][0].id, load.id);
-});
-
 test('search finds load numbers, origin/destination cities and states across every customer', () => {
   const first = { ...load, route: '', planningComment: 'Call dispatcher' };
   const second = { ...load, id: '7654321', route: '', origCity: 'Vernon', origSt: 'CA', destCity: 'Reno', destSt: 'NV' };

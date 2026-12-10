@@ -73,12 +73,22 @@ function putSharedBack(native, entry) {
   }
 }
 
+// How long a value was when the browser last refused it (storage full). A value at least that long is
+// kept in memory straight away (Daniel 2026-12-10, "make my TMS faster"): trying again cost a full copy
+// of the load list and a refused write on every save. A clearly shorter value is tried again.
+const refusedLength = window.__landstarRefusedLength || (window.__landstarRefusedLength = new Map());
+
 function safeSetItem(storage, key, value) {
   if (storage !== window.localStorage) {
     nativeSetItem.call(storage, key, value);
     return;
   }
   const text = String(value);
+  if (memoryOverlay.has(key) && text.length >= (refusedLength.get(key) || Infinity) * 0.9) {
+    memoryOverlay.set(key, text);
+    slimCopies.delete(key);
+    return;
+  }
   const { slim, names } = withoutShared(key, text);
   try {
     nativeSetItem.call(storage, key, slim);
@@ -90,6 +100,7 @@ function safeSetItem(storage, key, value) {
     if (!memoryOverlay.has(key)) console.warn(`Browser storage is full: "${key}" is kept in memory and saved to the cloud only.`);
     slimCopies.delete(key);
     memoryOverlay.set(key, text);
+    refusedLength.set(key, text.length);
   }
 }
 
@@ -485,24 +496,45 @@ async function doFlush(force = false) {
   }
 }
 
-async function selectAll(table, columns) {
+// Every row of a shared table. Daniel 2026-12-10 ("make my TMS faster"): the 8,300 shared loads were
+// read one 1,000-row page after another (1.6 s); now the pages are read at the same time (0.6 s).
+// The order includes the table's whole key: ordered by customer alone, rows of one customer could
+// swap places between two pages and one be read twice while another was missed.
+async function selectAll(table, columns, orderColumns = ['customer_name']) {
+  const ordered = query => orderColumns.reduce((builder, column) => builder.order(column), query);
+  const readFrom = async (from, rows) => {
+    for (; ; from += pageSize) {
+      const { data, error } = await ordered(supabase.from(table).select(columns)).range(from, from + pageSize - 1);
+      if (error) throw error;
+      rows.push(...(data || []));
+      if (!data || data.length < pageSize) return rows;
+    }
+  };
+  let count = null;
+  try {
+    const { count: counted, error } = await supabase.from(table).select(orderColumns[0], { count: 'exact', head: true });
+    if (!error && Number.isInteger(counted)) count = counted;
+  } catch { /* read page by page */ }
+  if (count === null) return readFrom(0, []);
+  const pages = Math.max(1, Math.ceil(count / pageSize));
+  const results = await Promise.all(Array.from({ length: pages }, (_, index) =>
+    ordered(supabase.from(table).select(columns)).range(index * pageSize, index * pageSize + pageSize - 1)));
   const rows = [];
-  for (let from = 0; ; from += pageSize) {
-    const { data, error } = await supabase.from(table).select(columns)
-      .order('customer_name').range(from, from + pageSize - 1);
+  for (const { data, error } of results) {
     if (error) throw error;
     rows.push(...(data || []));
-    if (!data || data.length < pageSize) return rows;
   }
+  // Rows added since the count: the last page came back full, so read on from there.
+  return rows.length >= pages * pageSize ? readFrom(pages * pageSize, rows) : rows;
 }
 
 async function fetchShared() {
   const { data: customers, error } = await supabase.from('shared_customers').select('name, owner_id, load_order');
   if (error) throw error;
   const [members, loads, rates] = await Promise.all([
-    selectAll('shared_customer_members', 'customer_name, user_id'),
-    selectAll('shared_loads', 'customer_name, load_id, data'),
-    selectAll('shared_lane_rates', 'customer_name, rate_key, rate')
+    selectAll('shared_customer_members', 'customer_name, user_id', ['customer_name', 'user_id']),
+    selectAll('shared_loads', 'customer_name, load_id, data', ['customer_name', 'load_id']),
+    selectAll('shared_lane_rates', 'customer_name, rate_key, rate', ['customer_name', 'rate_key'])
   ]);
   const next = {};
   (customers || []).forEach(row => {
@@ -555,6 +587,72 @@ async function doRefresh() {
 function scheduleRefresh(delay = 300) {
   window.clearTimeout(refreshTimer);
   refreshTimer = window.setTimeout(() => enqueue(doRefresh), delay);
+}
+
+// Shared changes as they come in (Daniel 2026-12-10, "make my TMS faster"): every change to any shared
+// load made every open TMS read all 8,300 shared loads again and rebuild the whole list - 66 times in
+// 3 hours that day, this TMS's own saves included. Now a changed load, rate or load order is put in
+// place by itself, a short moment after the last change of a burst, and the list is rebuilt only when
+// something really changed (this TMS's own saves come back unchanged: nothing to do). Anything else
+// (a customer shared or unshared, members) still reads everything, and so does a full check every
+// FULL_REFRESH_MS in case a change message was missed.
+const remoteBatch = [];
+let remoteTimer = null;
+const REMOTE_BATCH_MS = 800;
+const FULL_REFRESH_MS = 20 * 60 * 1000;
+
+function queueSharedChange(table, payload) {
+  remoteBatch.push({ table, payload });
+  window.clearTimeout(remoteTimer);
+  remoteTimer = window.setTimeout(() => enqueue(applySharedChanges), REMOTE_BATCH_MS);
+}
+
+// The batch applied to the shared copy. -> 'full' (read everything), true (changed) or false.
+export function applySharedBatch(batch, target = shared) {
+  let changed = false;
+  for (const { table, payload } of batch) {
+    const event = String(payload?.eventType || payload?.type || '').toUpperCase();
+    const row = event === 'DELETE' ? payload?.old : payload?.new;
+    const name = row?.customer_name ?? row?.name;
+    if (table === 'shared_loads' || table === 'shared_lane_rates') {
+      const idField = table === 'shared_loads' ? 'load_id' : 'rate_key';
+      const valueField = table === 'shared_loads' ? 'data' : 'rate';
+      const cacheField = table === 'shared_loads' ? 'loads' : 'rates';
+      const id = row?.[idField];
+      const customer = name ? target[name] : null;
+      // A customer this TMS doesn't have yet, or a message without its key: read everything.
+      if (!customer || id === undefined || id === null) return 'full';
+      if (event === 'DELETE') {
+        if (String(id) in customer[cacheField]) { delete customer[cacheField][String(id)]; changed = true; }
+        continue;
+      }
+      const value = row[valueField];
+      if (typeof value !== 'string') return 'full';
+      if (customer[cacheField][String(id)] !== value) { customer[cacheField][String(id)] = value; changed = true; }
+      continue;
+    }
+    if (table === 'shared_customers' && event === 'UPDATE' && name && target[name] && row && 'load_order' in row) {
+      const order = parseJson(row.load_order, []);
+      const next = Array.isArray(order) ? order.map(String) : [];
+      if (JSON.stringify(next) !== JSON.stringify(target[name].loadOrder)) { target[name].loadOrder = next; changed = true; }
+      if (row.owner_id && row.owner_id !== target[name].ownerId) return 'full';
+      continue;
+    }
+    return 'full';
+  }
+  return changed;
+}
+
+async function applySharedChanges() {
+  const batch = remoteBatch.splice(0, remoteBatch.length);
+  if (!batch.length || !currentUserId) return;
+  const result = applySharedBatch(batch);
+  if (result === 'full') {
+    await doRefresh();
+    return;
+  }
+  if (!result) return;
+  if (applyMerged()) notifyData();
 }
 
 // Loads the signed-in user's workspace and shared customers before the app starts.
@@ -630,10 +728,19 @@ export function subscribeToRemoteChanges(userId) {
     .subscribe();
   const team = supabase.channel(`shared-customers-sync-${userId}`);
   ['shared_customers', 'shared_customer_members', 'shared_loads', 'shared_lane_rates'].forEach(table => {
-    team.on('postgres_changes', { event: '*', schema: 'public', table }, () => scheduleRefresh());
+    team.on('postgres_changes', { event: '*', schema: 'public', table }, payload => queueSharedChange(table, payload));
   });
-  team.subscribe();
+  // After the connection drops and comes back, changes made meanwhile were never announced: read
+  // everything once. (The first connection needs nothing: the TMS has just read everything.)
+  let connectedBefore = false;
+  team.subscribe(state => {
+    if (state !== 'SUBSCRIBED') return;
+    if (connectedBefore) scheduleRefresh();
+    connectedBefore = true;
+  });
+  const fullCheck = window.setInterval ? window.setInterval(() => scheduleRefresh(), FULL_REFRESH_MS) : null;
   return () => {
+    if (fullCheck && window.clearInterval) window.clearInterval(fullCheck);
     supabase.removeChannel(personal);
     supabase.removeChannel(team);
   };

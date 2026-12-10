@@ -213,3 +213,57 @@ test('without shared customers the browser copy is the whole list, as before', a
   assert.equal(store.get(ordersKey), '{"Para":[{"id":"p1"}]}');
   assert.equal(localStorage.getItem(ordersKey), '{"Para":[{"id":"p1"}]}');
 });
+// Daniel 2026-12-10 ("make my TMS faster"): a teammate's change is applied by itself instead of every
+// change reading all 8,300 shared loads again; this TMS's own saves coming back change nothing.
+test('shared changes are applied one by one; anything unusual reads everything again', () => {
+  const { sync } = setup([]);
+  const snb = 'R X O 2429200 - SNB';
+  const shared = () => ({ [snb]: { ownerId: 'u1', memberIds: [], loadOrder: ['s1'], loads: { s1: '{"id":"s1"}' }, rates: {} } });
+  const load = (event, row) => ({ table: 'shared_loads', payload: event === 'DELETE' ? { eventType: event, old: row } : { eventType: event, new: row } });
+
+  // Its own save coming back: nothing changed, nothing to rebuild.
+  let target = shared();
+  assert.equal(sync.applySharedBatch([load('UPDATE', { customer_name: snb, load_id: 's1', data: '{"id":"s1"}' })], target), false);
+
+  // A teammate's edit and a new load, in one burst.
+  target = shared();
+  assert.equal(sync.applySharedBatch([
+    load('UPDATE', { customer_name: snb, load_id: 's1', data: '{"id":"s1","truck":"437029"}' }),
+    load('INSERT', { customer_name: snb, load_id: 's2', data: '{"id":"s2"}' })
+  ], target), true);
+  assert.deepEqual(target[snb].loads, { s1: '{"id":"s1","truck":"437029"}', s2: '{"id":"s2"}' });
+
+  // A removed load (the message carries only its key).
+  assert.equal(sync.applySharedBatch([load('DELETE', { customer_name: snb, load_id: 's2' })], target), true);
+  assert.deepEqual(Object.keys(target[snb].loads), ['s1']);
+  assert.equal(sync.applySharedBatch([load('DELETE', { customer_name: snb, load_id: 'gone' })], target), false);
+
+  // A rate and a new load order.
+  assert.equal(sync.applySharedBatch([{ table: 'shared_lane_rates', payload: { eventType: 'INSERT', new: { customer_name: snb, rate_key: 'k', rate: '2500' } } }], target), true);
+  assert.equal(target[snb].rates.k, '2500');
+  assert.equal(sync.applySharedBatch([{ table: 'shared_customers', payload: { eventType: 'UPDATE', new: { name: snb, owner_id: 'u1', load_order: '["s1","s9"]' } } }], target), true);
+  assert.equal(JSON.stringify(target[snb].loadOrder), '["s1","s9"]');
+
+  // Read everything: a customer this TMS does not have, a new member, a message without its data.
+  assert.equal(sync.applySharedBatch([load('UPDATE', { customer_name: 'COOLM 2698845 - VAN', load_id: 'c1', data: '{}' })], shared()), 'full');
+  assert.equal(sync.applySharedBatch([{ table: 'shared_customer_members', payload: { eventType: 'INSERT', new: { customer_name: snb, user_id: 'olga' } } }], shared()), 'full');
+  assert.equal(sync.applySharedBatch([load('UPDATE', { customer_name: snb, load_id: 's1' })], shared()), 'full');
+  assert.equal(sync.applySharedBatch([{ table: 'shared_customers', payload: { eventType: 'UPDATE', new: { name: snb, owner_id: 'ivan', load_order: '["s1"]' } } }], shared()), 'full');
+});
+
+test('a list the browser refused once is kept in memory straight away, without trying again', async () => {
+  const appData = [{ user_id: 'u1', key: ordersKey, value: '{"Para":[]}' }];
+  let tries = 0;
+  const { sync, localStorage, store } = setup(appData, { maxValueLength: 40 });
+  await sync.startCloudSync('u1');
+  const big = JSON.stringify({ Para: [{ id: 'p1', notes: 'x'.repeat(60) }] });
+  const realSet = store.set.bind(store);
+  store.set = (key, value) => { if (key === ordersKey) tries += 1; return realSet(key, value); };
+  localStorage.setItem(ordersKey, big); // refused: kept in memory
+  localStorage.setItem(ordersKey, big.replace('p1', 'p2')); // as long: not tried again
+  assert.equal(JSON.parse(localStorage.getItem(ordersKey)).Para[0].id, 'p2', 'the app reads the newest copy');
+  localStorage.setItem(ordersKey, '{"Para":[]}'); // much shorter: tried, and it fits
+  assert.equal(store.get(ordersKey), '{"Para":[]}');
+  assert.equal(localStorage.getItem(ordersKey), '{"Para":[]}');
+  assert.equal(tries, 1, 'only the short list reached the browser store');
+});

@@ -5284,6 +5284,13 @@ export default function App({ sharing = null, userId = null } = {}) {
       setBrokers(prev => [...prev, ...added.filter(name => !prev.includes(name))]);
       setCustomerOrdersMap(prev => ({ ...prev, ...Object.fromEntries(added.filter(name => !prev[name]).map(name => [name, []])) }));
     }
+    // A section of a customer you share is shared with the same teammates (COOLM: Ivan and Olga).
+    missing.forEach(item => {
+      const parent = sharedCustomers[item.from];
+      if (!sharing || !parent?.isOwner || !parent.memberIds?.length || sharedCustomers[item.name]) return;
+      sharing.shareCustomer(item.name, parent.memberIds)
+        .catch(error => pushNotice(`Could not share ${item.name}: ${error.message}. Share it with the 🤝 button.`, 'warn'));
+    });
     pushNotice(`📡 DAT sections ready: ${missing.map(item => item.name).join(', ')}. Each takes its own equipment from DAT (flatbeds and step decks go to FLAT).`, 'info');
     return true;
   };
@@ -5307,7 +5314,13 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (!quiet) notify(`DAT has no loads from ${company} right now. Nothing changed.`);
         return result;
       }
-      const mine = allLoads.filter(load => groups.includes(load.datGroup)).map(load => {
+      // A lane and day a sister account already has (a COOLM van posted before the split) is not added again.
+      const ordersNow = paramountLatest.map || customerOrdersMap;
+      const elsewhere = new Set(datAccounts()
+        .filter(item => item.name !== customer && item.datCompany.toLowerCase() === company.toLowerCase())
+        .flatMap(item => (ordersNow[item.name] || []).filter(load => String(load.status || '').toUpperCase() !== 'ENT').map(createLaneDayKey))
+        .filter(Boolean));
+      const mine = allLoads.filter(load => groups.includes(load.datGroup) && !elsewhere.has(createLaneDayKey(load))).map(load => {
         const ruled = applyDatRateRule(load, customer);
         // AMERI: rate-sheet rates only, never a DAT rate. Nolan with no rate on DAT: $0.
         if (isAmeriCustomer(customer) || (isNolanAccount(customer) && !ruled.rateLocked)) return { ...ruled, rateInput: '', rateSource: undefined };

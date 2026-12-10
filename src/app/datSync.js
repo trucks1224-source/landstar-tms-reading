@@ -64,8 +64,9 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
       continue;
     }
     if (ent || isDatLoadWorked(load)) continue;
-    // Another account's equipment (the account's DAT pick changed): never-posted loads go, posted ones are reported.
-    if (groups && load.datGroup && !groups.includes(load.datGroup)) {
+    // Another account's equipment (the account's DAT pick changed): never-posted loads go, posted ones stay
+    // while still on DAT (off DAT they come off like any DAT load).
+    if (groups && load.datGroup && !groups.includes(load.datGroup) && anyDatKeys.has(key)) {
       if (load.landstarPosting || load.landstarExportedAt) misfiledPosted.push(id); else misfiled.push(id);
       continue;
     }
@@ -195,7 +196,8 @@ export function missingDatAccounts(accounts = [], existing = []) {
   const names = new Set(existing.map(name => String(name).toUpperCase()));
   const out = [];
   for (const list of byCompany.values()) {
-    const named = list.filter(item => datGroupsFromName(item.name).length && SUFFIX_PATTERN.test(item.name));
+    // Split: an account named for one equipment, or one with its own ⚙ Rules picks (COOLM 2698845: flatbeds).
+    const named = list.filter(item => (datGroupsFromName(item.name).length && SUFFIX_PATTERN.test(item.name)) || (item.datLoads || []).length);
     if (!named.length) continue;
     // A plain account of the company (no equipment in its name, no picks) already takes the rest.
     if (list.some(item => !datGroupsFromName(item.name).length && !(item.datLoads || []).length)) continue;

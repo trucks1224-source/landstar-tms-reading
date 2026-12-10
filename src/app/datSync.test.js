@@ -150,3 +150,16 @@ test('a customer split by equipment gets its missing sections: VAN, FLAT (flatbe
   ]);
   assert.equal(made[0].from, 'Nolan 965974 - VAN');
 });
+
+test('COOLM split: the main account keeps its picks (flatbeds), the others become - VAN, - REEFER, - HAZ', async () => {
+  const { missingDatAccounts } = await import('./datSync.js');
+  const made = missingDatAccounts([{ name: 'COOLM 2698845', datCompany: 'Coolmore Logistics', datLoads: ['flatbed'] }], ['COOLM 2698845']);
+  assert.deepEqual(made.map(item => item.name), ['COOLM 2698845 - VAN', 'COOLM 2698845 - REEFER', 'COOLM 2698845 - HAZ']);
+});
+
+test('a posted load of another account\'s equipment comes off once it leaves DAT', () => {
+  const existing = [lane('DAT-VP', 'OSCEOLA', 'DALLAS', '12/10/2026', { fromDat: true, datGroup: 'van', landstarPosting: { a: 1 } })];
+  const first = planDatSync({ existing, datLoads: [], allDatLoads: [], groups: ['flatbed'], complete: true, now });
+  const second = planDatSync({ existing, datLoads: [], allDatLoads: [], groups: ['flatbed'], complete: true, missingSince: first.missingSince, now: now + DAT_GONE_WAIT_MS });
+  assert.deepEqual(second.gone, ['DAT-VP']);
+});

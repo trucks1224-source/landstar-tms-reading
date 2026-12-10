@@ -42,7 +42,7 @@ import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
 import { rateLockKeysOf } from './app/rateLocks.js';
-import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount } from './app/datSync.js';
+import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount, splitRxoDatLoads } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
@@ -5228,35 +5228,14 @@ export default function App({ sharing = null, userId = null } = {}) {
   const datAccounts = () => brokers
     .map(name => ({ name, ...getCustomerRules(profile.customerRules, name) }))
     .filter(item => item.datCompany);
-  const getFromDat = async (customer, { quiet = false, found = null } = {}) => {
-    const company = getCustomerRules(profile.customerRules, customer).datCompany;
-    if (!company) { if (!quiet) notify("Put this customer's company name on DAT in ⚙ Rules first."); return null; }
-    if (!canStartBotHere()) { if (!quiet) notify('📡 Get from DAT works on the TMS on your computer.'); return null; }
-    const groups = datGroupsFor(customer, datAccounts());
-    if (!groups.length) { if (!quiet) notify(`${customer} takes no equipment from DAT: your other ${company} accounts take it all. Change it in ⚙ Rules.`); return null; }
-    if (!quiet) setScreenshotImportProgress(`Getting ${company}'s loads from DAT...`);
-    let result = found;
-    try {
-      if (!result) {
-        const response = await fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company }) });
-        result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.error || `The TMS server answered HTTP ${response.status}.`);
-      }
-      const allLoads = Array.isArray(result.loads) ? result.loads : [];
-      // None on DAT right now: nothing changes (an empty answer never takes loads off).
-      if (!allLoads.length) {
-        if (!quiet) notify(`DAT has no loads from ${company} right now. Nothing changed.`);
-        return result;
-      }
-      const mine = allLoads.filter(load => groups.includes(load.datGroup)).map(load => {
-        const ruled = applyDatRateRule(load, customer);
-        // AMERI: rate-sheet rates only, never a DAT rate. Nolan with no rate on DAT: $0.
-        if (isAmeriCustomer(customer) || (isNolanAccount(customer) && !ruled.rateLocked)) return { ...ruled, rateInput: '', rateSource: undefined };
-        return ruled;
-      });
-      const existing = (paramountLatest.map || customerOrdersMap)[customer] || [];
-      const plan = planDatSync({ existing, datLoads: mine, allDatLoads: allLoads, groups, complete: Boolean(result.complete), missingSince: datMissingRef.current[customer] || {} });
-      datMissingRef.current[customer] = plan.missingSince;
+  // One account's side of a DAT check (src/app/datSync.js). foreign: another agent's shared list (SNB).
+  const syncDatAccount = async (customer, mine, { allLoads, groups, complete, quiet, company, foreign = false }) => {
+    const missingKey = foreign ? `${customer}|dat` : customer;
+    const existing = (paramountLatest.map || customerOrdersMap)[customer] || [];
+      const plan = planDatSync({ existing, datLoads: mine, allDatLoads: allLoads, groups, complete, missingSince: datMissingRef.current[missingKey] || {} });
+      datMissingRef.current[missingKey] = plan.missingSince;
+  // Another agent's list (SNB): their postings are theirs to take off; only never-posted loads go.
+  if (foreign) plan.gone = plan.gone.filter(id => !existing.some(load => String(load.id) === id && (load.landstarPosting || load.landstarExportedAt)));
       const changes = applyDatSync(existing, plan);
       if (changes.unpost.length) {
         addToUnpostQueue(changes.unpost.map(item => ({ customer, ...item })));
@@ -5285,8 +5264,39 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (!quiet) pushNotice(`📡 ${company}: ${plan.fresh.length} new load(s) on DAT for ${customer} (${groups.join(', ')}).`, 'info');
         await importScreenshotFile([], 'ai', customer, { presetLoads: plan.fresh, quiet });
       } else if (!quiet) {
-        notify(`📡 ${customer}: no new loads on DAT (${mine.length} of ${company}'s loads are this account's ${groups.join(', ')}; all already here).`);
+        notify(`📡 ${customer}: no new loads on DAT (${mine.length} of ${company}'s loads go to this account; all already here).`);
       }
+  };
+  const getFromDat = async (customer, { quiet = false, found = null } = {}) => {
+    const company = getCustomerRules(profile.customerRules, customer).datCompany;
+    if (!company) { if (!quiet) notify("Put this customer's company name on DAT in ⚙ Rules first."); return null; }
+    if (!canStartBotHere()) { if (!quiet) notify('📡 Get from DAT works on the TMS on your computer.'); return null; }
+    const groups = datGroupsFor(customer, datAccounts());
+    if (!groups.length) { if (!quiet) notify(`${customer} takes no equipment from DAT: your other ${company} accounts take it all. Change it in ⚙ Rules.`); return null; }
+    if (!quiet) setScreenshotImportProgress(`Getting ${company}'s loads from DAT...`);
+    let result = found;
+    try {
+      if (!result) {
+        const response = await fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company }) });
+        result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `The TMS server answered HTTP ${response.status}.`);
+      }
+      const allLoads = Array.isArray(result.loads) ? result.loads : [];
+      // None on DAT right now: nothing changes (an empty answer never takes loads off).
+      if (!allLoads.length) {
+        if (!quiet) notify(`DAT has no loads from ${company} right now. Nothing changed.`);
+        return result;
+      }
+      const mine = allLoads.filter(load => groups.includes(load.datGroup)).map(load => {
+        const ruled = applyDatRateRule(load, customer);
+        // AMERI: rate-sheet rates only, never a DAT rate. Nolan with no rate on DAT: $0.
+        if (isAmeriCustomer(customer) || (isNolanAccount(customer) && !ruled.rateLocked)) return { ...ruled, rateInput: '', rateSource: undefined };
+        return ruled;
+      });
+      // RXO (Daniel 2026-12-09): DAT loads split like the big list: 450-900 miles to SNB (Ivan), the rest here.
+      const split = splitRxoDatLoads(customer, mine, { snbAccount: BIG_LIST_SNB, hasSnb: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_SNB]) });
+      await syncDatAccount(customer, split.mine, { allLoads, groups, complete: Boolean(result.complete), quiet, company });
+      if (split.snb.length || split.forSnb) await syncDatAccount(BIG_LIST_SNB, split.snb, { allLoads, groups, complete: Boolean(result.complete), quiet, company, foreign: true });
     } catch (error) {
       if (quiet) pushNotice(`📡 ${customer}: getting the loads from DAT did not work (${error.message}). It tries again in 15 minutes.`, 'warn');
       else notify(`📡 Get from DAT did not work: ${error.message}`);

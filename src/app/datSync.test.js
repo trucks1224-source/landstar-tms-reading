@@ -120,3 +120,18 @@ test('a load of another account\'s equipment: never posted = removed, posted = l
   assert.deepEqual(plan.missingSince, {});
   assert.deepEqual(applyDatSync(existing, plan, { now }).loads.map(load => load.id), ['DAT-VP', 'DAT-H']);
 });
+
+test('RXO loads from DAT split like the big list: 450-900 miles to SNB, Texas and the rest stay', async () => {
+  const { splitRxoDatLoads } = await import('./datSync.js');
+  const loads = [
+    { id: 'a', origSt: 'AR', destSt: 'GA', miles: '600' },
+    { id: 'b', origSt: 'TX', destSt: 'GA', miles: '600' },
+    { id: 'c', origSt: 'AR', destSt: 'GA', miles: '300' },
+    { id: 'd', origSt: 'AR', destSt: 'CA', miles: '1800' }
+  ];
+  const split = splitRxoDatLoads('R X O 2429200 - VAN', loads, { snbAccount: 'R X O 2429200 - SNB', hasSnb: true });
+  assert.deepEqual(split.snb.map(load => load.id), ['a']);
+  assert.deepEqual(split.mine.map(load => load.id), ['b', 'c', 'd']);
+  assert.equal(splitRxoDatLoads('COOLM 2698845', loads, { snbAccount: 'R X O 2429200 - SNB', hasSnb: true }).snb.length, 0);
+  assert.equal(splitRxoDatLoads('R X O 2429200 - VAN', loads, { snbAccount: 'R X O 2429200 - SNB', hasSnb: false }).snb.length, 0, 'no SNB list here: all stay');
+});

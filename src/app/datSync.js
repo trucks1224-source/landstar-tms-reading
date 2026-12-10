@@ -12,6 +12,7 @@
 //   - loads from DAT screenshots (IMG-/DAT- numbers) that are on DAT are taken over (adopt).
 // Tested in datSync.test.js.
 import { createLaneDayKey } from './importRules.js';
+import { bigListShare } from '../lib/bigListSplit.js';
 
 export const DAT_GONE_WAIT_MS = 10 * 60 * 1000;
 const GENERATED_ID = /^(IMG|IMP|DAT)-/i;
@@ -163,4 +164,16 @@ export const isNolanAccount = name => /^NOLAN965974/.test(String(name || '').toU
 export function applyDatRateRule(load, customer) {
   if (!isNolanAccount(customer) || !(load.datRates || []).length) return load;
   return { ...load, rateInput: String(Math.round(load.datRates[0])), rateSource: 'dat-screenshot', rateLocked: true };
+}
+
+// RXO from DAT (Daniel 2026-12-09: "when it imports from DAT it splits the load to SNB and AHP"): the
+// big list's rule (src/lib/bigListSplit.js): Texas in or out and over 900 miles stay here, 450-900 go
+// to SNB's shared list, 0-450 stay here until AHP starts. Only when this TMS has SNB's list.
+export const isRxoAccount = name => /^RXO2429200/.test(String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+export function splitRxoDatLoads(customer, loads, { snbAccount = '', hasSnb = false } = {}) {
+  if (!isRxoAccount(customer) || !hasSnb || !snbAccount || customer === snbAccount) return { mine: loads, snb: [], forSnb: false };
+  const mine = [];
+  const snb = [];
+  (loads || []).forEach(load => (bigListShare(load) === 'snb' ? snb : mine).push(load));
+  return { mine, snb, forSnb: true };
 }

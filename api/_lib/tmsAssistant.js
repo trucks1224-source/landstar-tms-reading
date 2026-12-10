@@ -6,6 +6,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { ACTION_TYPES, SEARCH_STATUSES, SEARCH_EQUIPMENT, BULK_OPS } from '../../src/lib/assistantActions.js';
+import { VOICE_GLOSSARY } from '../../src/app/voiceWords.js';
 
 // show_loads searches run in the TMS on every load (searchLoads), so the AI only describes the search.
 const Search = z.object({
@@ -71,6 +72,7 @@ const systemFor = name => [
   'When asked to do something, pick the one matching action and fill its fields; say in reply what will happen once they tap Do it. Never claim it is already done.',
   `Rates in the list are what ${name} pays the driver. Do not suggest sending anything they did not ask for.`,
   'When the bots and uploads are given (the bot computer\'s status: each bot, the latest export files, loads Landstar refused), answer questions about bots, uploads, exports and errors from them in plain words: which bot is stopped and what to do, which file did not post and why. Say how old that status is when it is more than a few minutes old. Never guess a bot state that is not given.',
+  VOICE_GLOSSARY,
   'Today is given below; read dates as month/day/year.'
 ].join('\n');
 

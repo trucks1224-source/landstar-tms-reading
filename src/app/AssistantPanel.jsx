@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { describeAction, describeBulkAction, findActionLoad, needsConfirm, APP_ACTIONS } from '../lib/assistantActions.js';
 import { smsLink } from './LoadQuickActions.jsx';
+import { fixVoiceWords } from './voiceWords.js';
 
 const Recognition = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 
@@ -38,7 +39,8 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
   };
 
   const ask = async question => {
-    const text = String(question || '').trim();
+    // Daniel's words fixed (VAT -> DAT, SMB -> SNB, landslide -> Landstar...; src/app/voiceWords.js).
+    const text = fixVoiceWords(String(question || '')).trim();
     if (!text || busy) return;
     const history = messages.map(item => ({ who: item.who, text: item.text }));
     setMessages(current => [...current, { who: 'me', text }]);
@@ -120,7 +122,7 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
     recognition.interimResults = true;
     recognition.continuous = false;
     recognition.onresult = event => {
-      heard = [...event.results].map(result => result[0].transcript).join(' ');
+      heard = fixVoiceWords([...event.results].map(result => result[0].transcript).join(' '));
       setDraft(heard);
       if (event.results[event.results.length - 1].isFinal) send();
     };

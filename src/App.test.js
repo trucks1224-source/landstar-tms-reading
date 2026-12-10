@@ -5514,6 +5514,43 @@ test('export: a ZIP that lost its leading zero in Excel gets it back, in its own
   assert.equal(policy.toExportUsZip('', 'MA', lookupZip), '');
 });
 
+test('search box: what a driver says on a call finds the load (a lane, a number in groups, a phone, a city heard wrong)', () => {
+  const map = {
+    'R X O 2429200 - REEFER': [
+      { id: '24943649', origCity: 'MANSFIELD', origSt: 'TX', destCity: 'OCALA', destSt: 'FL', landstarLoadId: '193877777', truck: '437029', driver: 'Steve', driverPhone: '305-432-1143' },
+      { id: '24933145', origCity: 'MANSFIELD', origSt: 'TX', destCity: 'COCOA', destSt: 'FL' },
+      { id: '24900001', origCity: 'OCALA', origSt: 'FL', destCity: 'DALLAS', destSt: 'TX' }
+    ],
+    'COOLM 2698845 - FLAT': [{ id: '45', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX' }],
+    'AMERI 18347- ATZ': [{ id: '1214HER1', origCity: 'COLONY', origSt: 'WY', destCity: 'HERMISTON', destSt: 'OR' }]
+  };
+  const ids = query => JSON.stringify(policy.getLoadSearchEntries(map, 'R X O 2429200 - REEFER', query).map(entry => String(entry.order.id)).sort());
+  // A lane, typed or said either way.
+  assert.equal(ids('mansfield ocala'), '["24943649"]');
+  assert.equal(ids('Mansfield to Ocala'), '["24943649"]');
+  assert.equal(ids('ocala mansfield'), '["24943649"]', 'two cities without "to": either may be the pickup');
+  assert.equal(ids('ocala to mansfield'), '[]', 'with "to" the direction counts');
+  assert.equal(ids('mansfield tx ocala fl'), '["24943649"]');
+  assert.equal(ids('colony hermiston'), '["1214HER1"]');
+  // States: always pickup first.
+  assert.equal(ids('tx fl'), '["24933145","24943649"]');
+  assert.equal(ids('texas to florida'), '["24933145","24943649"]');
+  assert.equal(ids('florida to texas'), '["24900001"]');
+  // A Landstar # said in groups, and the driver's phone number.
+  assert.equal(ids('193 877 777'), '["24943649"]');
+  assert.equal(ids('305-432-1143'), '["24943649"]');
+  assert.equal(ids('(305) 432 1143'), '["24943649"]');
+  // A city heard or typed wrong.
+  assert.equal(ids('blightville'), '["45"]');
+  assert.equal(ids('okala'), '["24900001","24943649"]');
+  // What already worked is unchanged: one city, the end of a Landstar #, a truck, a driver.
+  assert.equal(ids('mansfield'), '["24933145","24943649"]');
+  assert.equal(ids('77777'), '["24943649"]');
+  assert.equal(ids('437029'), '["24943649"]');
+  assert.equal(ids('steve'), '["24943649"]');
+  assert.equal(ids('zzyzx nowhere'), '[]');
+});
+
 test('every Para section is a full list: a new list removes the loads that are not on it', () => {
   for (const name of ['Para 1522166 - VAN', 'Para 1522166 - FLAT', 'Para 1522166 - REEFER', 'Para 1522166 - HAZ']) {
     assert.equal(policy.preservesImportedLoadStatus(name), true, name);

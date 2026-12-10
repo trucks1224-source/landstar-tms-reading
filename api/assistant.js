@@ -6,10 +6,11 @@ import { loadOwnerOrders } from './_lib/driverText.js';
 import { askTmsAssistant } from './_lib/tmsAssistant.js';
 import { relevantLoads, searchLoads } from '../src/lib/assistantActions.js';
 import { isTmsOwner } from '../src/lib/teamAdmin.js';
+import { describeBotStatus } from '../src/lib/botStatusSummary.js';
 
 const ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173', 'https://landstar-tms-reading-cffe.vercel.app'];
 
-export async function processAssistant({ method, authorization, body }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, loadUser = loadUserOrders, loadShared = loadSharedOrders, ask = askTmsAssistant, now = new Date() } = {}) {
+export async function processAssistant({ method, authorization, body }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, loadUser = loadUserOrders, loadShared = loadSharedOrders, loadBots = loadBotStatus, ask = askTmsAssistant, now = new Date() } = {}) {
   if (method !== 'POST') return { status: 405, body: { error: 'Use POST.' } };
   const db = getClient();
   if (!db) return { status: 503, body: { error: 'The website cannot check sign-ins right now.' } };
@@ -33,7 +34,9 @@ export async function processAssistant({ method, authorization, body }, { getCli
   // the answer comes back faster.
   const recent = history.slice(-4).map(item => String(item?.text || '')).join(' ');
   const { lines, totals } = relevantLoads(orders, `${question} ${recent}`, now, 80);
-  const answer = await ask({ question, history, loads: lines, totals, now, name });
+  // Daniel only: what his bots are doing (team_data 'botStatus', written by his bot computer).
+  const bots = owner ? await loadBots(db).catch(() => []) : [];
+  const answer = await ask({ question, history, loads: lines, totals, bots, now, name });
   return { status: 200, body: withSearchResults(answer, orders, now) };
 }
 
@@ -68,6 +71,14 @@ export function withSearchResults(answer, orders, now = new Date()) {
 export async function loadUserOrders(db, userId) {
   const { data } = await db.from('app_data').select('value').eq('key', 'landstar_customerOrdersMap').eq('user_id', userId).maybeSingle();
   try { return JSON.parse(data?.value || '{}') || {}; } catch { return {}; }
+}
+
+// The bot computer's status (src/lib/botStatusSummary.js) as lines for the assistant.
+export async function loadBotStatus(db, now = Date.now()) {
+  const { data } = await db.from('team_data').select('value').eq('key', 'botStatus').maybeSingle();
+  let summary = null;
+  try { summary = JSON.parse(data?.value || 'null'); } catch { summary = null; }
+  return describeBotStatus(summary, now);
 }
 
 // The shared customers this person owns or was added to: { customer: [loads] }.

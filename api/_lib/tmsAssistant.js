@@ -68,10 +68,11 @@ const systemFor = name => [
   `Drivers know loads by the Landstar #; ${name} may use either number.`,
   'When asked to do something, pick the one matching action and fill its fields; say in reply what will happen once they tap Do it. Never claim it is already done.',
   `Rates in the list are what ${name} pays the driver. Do not suggest sending anything they did not ask for.`,
+  'When the bots and uploads are given (the bot computer\'s status: each bot, the latest export files, loads Landstar refused), answer questions about bots, uploads, exports and errors from them in plain words: which bot is stopped and what to do, which file did not post and why. Say how old that status is when it is more than a few minutes old. Never guess a bot state that is not given.',
   'Today is given below; read dates as month/day/year.'
 ].join('\n');
 
-export async function askTmsAssistant({ question, history = [], loads = [], totals = [], now = new Date(), client = null, name = 'Daniel' }) {
+export async function askTmsAssistant({ question, history = [], loads = [], totals = [], bots = [], now = new Date(), client = null, name = 'Daniel' }) {
   const anthropic = client || new Anthropic();
   const who = String(name || '').trim() || 'the agent';
   const past = history.slice(-6).map(item => `${item.who === 'me' ? who : 'You'}: ${String(item.text || '').slice(0, 500)}`).join('\n');
@@ -86,7 +87,7 @@ export async function askTmsAssistant({ question, history = [], loads = [], tota
     output_config: { effort: 'low', format: betaZodOutputFormat(AssistantTurn) },
     messages: [{
       role: 'user',
-      content: `Today: ${now.toLocaleString('en-US', { timeZone: 'America/New_York' })}\n\nTotals:\n${totals.join('\n') || '(none)'}\n\nLoads (${loads.length}, matching ones first):\n${loads.join('\n') || '(none)'}\n\n${past ? `Earlier:\n${past}\n\n` : ''}${who}: ${question}`
+      content: `Today: ${now.toLocaleString('en-US', { timeZone: 'America/New_York' })}\n\nTotals:\n${totals.join('\n') || '(none)'}\n\nLoads (${loads.length}, matching ones first):\n${loads.join('\n') || '(none)'}\n\n${bots.length ? `Bots and uploads (from the bot computer):\n${bots.join('\n')}\n\n` : ''}${past ? `Earlier:\n${past}\n\n` : ''}${who}: ${question}`
     }]
   });
   if (response.stop_reason === 'refusal' || !response.parsed_output) {

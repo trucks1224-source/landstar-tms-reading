@@ -68,3 +68,23 @@ test('shared customers (COOLM, AMERI...) are searched too (12/09: the COOLM load
     if (saved === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved;
   }
 });
+
+test('Daniel\'s assistant gets the bot status; a teammate\'s never does (12/09)', async () => {
+  const saved = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'test';
+  try {
+    const db = { auth: { getUser: async token => ({ data: { user: { id: token === 'owner' ? TMS_OWNER_ID : 'teammate' } } }) } };
+    let asked = null;
+    const deps = {
+      getClient: () => db, loadOrders: async () => ({}), loadUser: async () => ({}), loadShared: async () => ({}),
+      loadBots: async () => ['Rate worker: bad - Not running'],
+      ask: async input => { asked = input; return { reply: 'ok', action: { type: 'none' } }; }, now: new Date(2026, 11, 9)
+    };
+    await processAssistant({ method: 'POST', authorization: 'Bearer owner', body: { question: 'where is my 5th bot' } }, deps);
+    assert.deepEqual(asked.bots, ['Rate worker: bad - Not running']);
+    await processAssistant({ method: 'POST', authorization: 'Bearer teammate', body: { question: 'bots?' } }, deps);
+    assert.deepEqual(asked.bots, []);
+  } finally {
+    if (saved === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved;
+  }
+});

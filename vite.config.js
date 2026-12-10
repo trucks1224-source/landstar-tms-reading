@@ -11,6 +11,7 @@ import { presplitBigList, snbChanges, BIG_LIST_ACCOUNT, SNB_ACCOUNT } from './ap
 import { getChatSheetAccount } from './src/app/chatAccounts.js'
 import { findListedAccount, accountKey } from './src/lib/accountAliases.js'
 import { TMS_OWNER_ID } from './src/lib/teamAdmin.js'
+import { buildBotStatusSummary } from './src/lib/botStatusSummary.js'
 import { processRoadMilesRequest } from './api/road-miles.js'
 import { processDatRateRequest, getDatConfig } from './api/dat-rate.js'
 import { createDatPostingService, createDatRequest, getDatPostingConfig, DAT_REPOST_MINUTES } from './api/_lib/datPosting.js'
@@ -73,6 +74,22 @@ export default defineConfig(({ mode }) => {
               console.error(`[phone] Bot switch check failed: ${error.message}`)
             }
           }
+          // 🤖 The bots' status for the assistant (Daniel 2026-12-09): every minute, this computer's system
+          // check, upload bot and bot activity go to team_data 'botStatus' (src/lib/botStatusSummary.js).
+          const publishBotStatus = async () => {
+            const client = getServiceClient()
+            if (!client) return
+            const read = url => fetch(url, { signal: AbortSignal.timeout(8000) }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+            const port = server.config.server.port || 5173
+            const [health, status, activity] = await Promise.all([
+              read(`http://127.0.0.1:${port}/api/health`), read('http://127.0.0.1:47615/status'), read('http://127.0.0.1:47615/activity')
+            ])
+            const summary = buildBotStatusSummary({ health, status, activity })
+            await client.from('team_data').upsert({ key: 'botStatus', value: JSON.stringify(summary), updated_at: new Date().toISOString() }, { onConflict: 'key' })
+          }
+          setTimeout(() => publishBotStatus().catch(error => console.error('Bot status for the assistant failed:', error.message)), 15000)
+          const botStatusTimer = setInterval(() => publishBotStatus().catch(error => console.error('Bot status for the assistant failed:', error.message)), 60_000)
+          server.httpServer?.once('close', () => clearInterval(botStatusTimer))
           setTimeout(checkPhone, 5000)
           const phoneTimer = setInterval(checkPhone, phoneControl.CHECK_EVERY_MS)
           server.httpServer?.once('close', () => clearInterval(phoneTimer))

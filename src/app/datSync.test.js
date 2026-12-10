@@ -135,3 +135,18 @@ test('RXO loads from DAT split like the big list: 450-900 miles to SNB, Texas an
   assert.equal(splitRxoDatLoads('COOLM 2698845', loads, { snbAccount: 'R X O 2429200 - SNB', hasSnb: true }).snb.length, 0);
   assert.equal(splitRxoDatLoads('R X O 2429200 - VAN', loads, { snbAccount: 'R X O 2429200 - SNB', hasSnb: false }).snb.length, 0, 'no SNB list here: all stay');
 });
+
+test('a customer split by equipment gets its missing sections: VAN, FLAT (flatbed and step deck), REEFER, HAZ', async () => {
+  const { missingDatAccounts } = await import('./datSync.js');
+  const accounts = [
+    { name: 'Nolan 965974 - VAN', datCompany: 'Nolan Transportation Group Inc' },
+    { name: 'Para 1522166 - HAZ', datCompany: 'Paramount' },
+    { name: 'COOLM 2698845', datCompany: 'Coolmore Logistics' }
+  ];
+  const made = missingDatAccounts(accounts, ['Nolan 965974 - VAN', 'Nolan 965974 - HAZ', 'Para 1522166 - HAZ', 'COOLM 2698845']);
+  assert.deepEqual(made.map(item => `${item.name}${item.exists ? ' (exists)' : ''}`), [
+    'Nolan 965974 - REEFER', 'Nolan 965974 - FLAT', 'Nolan 965974 - HAZ (exists)',
+    'Para 1522166 - VAN', 'Para 1522166 - REEFER', 'Para 1522166 - FLAT'
+  ]);
+  assert.equal(made[0].from, 'Nolan 965974 - VAN');
+});

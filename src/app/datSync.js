@@ -177,3 +177,34 @@ export function splitRxoDatLoads(customer, loads, { snbAccount = '', hasSnb = fa
   (loads || []).forEach(load => (bigListShare(load) === 'snb' ? snb : mine).push(load));
   return { mine, snb, forSnb: true };
 }
+
+// Daniel 2026-12-09: "each customer should have a flatbed or step deck, van, reefer, hazmat [account]; when
+// those get imported from DAT it should go to its section". A DAT company that already has an account named
+// for one equipment (Nolan 965974 - VAN) gets the missing ones: "<name> - VAN / FLAT / REEFER / HAZ", with the
+// same ⚙ Rules. A company whose only account has no equipment in its name (COOLM) keeps that one account.
+export const DAT_ACCOUNT_SUFFIX = { van: 'VAN', flatbed: 'FLAT', reefer: 'REEFER', hazmat: 'HAZ' };
+const SUFFIX_PATTERN = /\s*-\s*(HAZ(MAT)?|VANS?|REEFER|REEF|REFR|FLAT(BED)?|FB)\s*$/i;
+// accounts: [{ name, datCompany, datLoads }]; existing: every customer name. -> [{ name, from, group }]
+export function missingDatAccounts(accounts = [], existing = []) {
+  const byCompany = new Map();
+  accounts.filter(item => item.datCompany).forEach(item => {
+    const key = companyKey(item.datCompany);
+    if (!byCompany.has(key)) byCompany.set(key, []);
+    byCompany.get(key).push(item);
+  });
+  const names = new Set(existing.map(name => String(name).toUpperCase()));
+  const out = [];
+  for (const list of byCompany.values()) {
+    const named = list.filter(item => datGroupsFromName(item.name).length && SUFFIX_PATTERN.test(item.name));
+    if (!named.length) continue;
+    // A plain account of the company (no equipment in its name, no picks) already takes the rest.
+    if (list.some(item => !datGroupsFromName(item.name).length && !(item.datLoads || []).length)) continue;
+    const taken = new Set(list.flatMap(item => (item.datLoads?.length ? item.datLoads : datGroupsFromName(item.name))));
+    const base = named[0].name.replace(SUFFIX_PATTERN, '').trim();
+    DAT_GROUPS.filter(group => !taken.has(group)).forEach(group => {
+      const name = `${base} - ${DAT_ACCOUNT_SUFFIX[group]}`;
+      out.push({ name, from: named[0].name, group, exists: names.has(name.toUpperCase()) });
+    });
+  }
+  return out;
+}

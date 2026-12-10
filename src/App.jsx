@@ -42,7 +42,7 @@ import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
 import { rateLockKeysOf } from './app/rateLocks.js';
-import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount, splitRxoDatLoads } from './app/datSync.js';
+import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
@@ -5269,6 +5269,24 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (changes.restored) pushNotice(`📡 ${customer}: ${changes.restored} load(s) are back on DAT and open again.`, 'info');
       }
     };
+  // Missing equipment sections of a split customer (Nolan 965974 - VAN -> - FLAT, - REEFER, - HAZ), made
+  // with the same ⚙ Rules (src/app/datSync.js missingDatAccounts). true when some were made.
+  const ensureDatAccounts = () => {
+    const missing = missingDatAccounts(datAccounts(), brokers);
+    if (!missing.length) return false;
+    const nextRules = { ...(profile.customerRules || {}) };
+    missing.forEach(item => { nextRules[item.name] = { ...getCustomerRules(profile.customerRules, item.from), datLoads: [] }; });
+    const nextProfile = { ...profile, customerRules: nextRules };
+    if (!writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) return false;
+    setProfile(nextProfile);
+    const added = missing.filter(item => !brokers.includes(item.name)).map(item => item.name);
+    if (added.length) {
+      setBrokers(prev => [...prev, ...added.filter(name => !prev.includes(name))]);
+      setCustomerOrdersMap(prev => ({ ...prev, ...Object.fromEntries(added.filter(name => !prev[name]).map(name => [name, []])) }));
+    }
+    pushNotice(`📡 DAT sections ready: ${missing.map(item => item.name).join(', ')}. Each takes its own equipment from DAT (flatbeds and step decks go to FLAT).`, 'info');
+    return true;
+  };
   const getFromDat = async (customer, { quiet = false, found = null } = {}) => {
     const company = getCustomerRules(profile.customerRules, customer).datCompany;
     if (!company) { if (!quiet) notify("Put this customer's company name on DAT in ⚙ Rules first."); return null; }
@@ -5307,13 +5325,18 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     return result;
   };
-  const handleGetFromDat = () => getFromDat(selectedBroker);
+  const handleGetFromDat = () => {
+    if (ensureDatAccounts()) { setTimeout(() => void autoDatRef.current?.(), 3000); return; }
+    void getFromDat(selectedBroker);
+  };
   // 📡 Automatically (Daniel 2026-12-09: "do it without me pushing that button"): every 15 minutes this
   // computer's TMS gets the DAT loads of every customer with a company name on DAT, quietly. It waits
   // while another import or an export is running.
   const autoDatRef = useRef(null);
   autoDatRef.current = async () => {
     if (isImportingScreenshot || chatImportGuard.running || exportGuard.running || pendingChatSheet) return;
+    // New sections first; the run starts again once they are saved.
+    if (ensureDatAccounts()) { setTimeout(() => void autoDatRef.current?.(), 3000); return; }
     // One DAT search per company, shared by its accounts (VAN, HAZ ...).
     const answers = new Map();
     for (const { name, datCompany } of datAccounts()) {

@@ -160,7 +160,12 @@ const importStatusPreservationCustomers = new Set([
   'RXO2429200ATZH',
   'RXO2429200ATZU',
   'NOLAN965974ATZ',
-  'NOLAN965974ATZH'
+  'NOLAN965974ATZH',
+  // Para's equipment sections (made 2026-12-09; Daniel 2026-12-10: "When I import it into PARA it's not
+  // removing the loads that are not on the list"): only HAZ had the full-list rule (its old name ATZ H).
+  'PARA1522166VAN',
+  'PARA1522166FLAT',
+  'PARA1522166REEFER'
 ]);
 
 function preservesImportedLoadStatus(name) {

@@ -5514,6 +5514,18 @@ test('export: a ZIP that lost its leading zero in Excel gets it back, in its own
   assert.equal(policy.toExportUsZip('', 'MA', lookupZip), '');
 });
 
+test('every Para section is a full list: a new list removes the loads that are not on it', () => {
+  for (const name of ['Para 1522166 - VAN', 'Para 1522166 - FLAT', 'Para 1522166 - REEFER', 'Para 1522166 - HAZ']) {
+    assert.equal(policy.preservesImportedLoadStatus(name), true, name);
+  }
+  const old = { id: '2295001', status: 'OPEN', origCity: 'Dallas', origSt: 'TX', destCity: 'Ocala', destSt: 'FL', pickupTime: '10/02/2026 0800', eCode: 'V' };
+  const kept = { ...old, id: '2295002', origCity: 'Waco' };
+  const fresh = { ...old, id: '2295003', origCity: 'Tyler' };
+  const result = policy.replaceImportedCustomerLoads('Para 1522166 - VAN', [kept, fresh], [old, kept]);
+  assert.equal(JSON.stringify(result.loads.map(load => load.id).sort()), '["2295002","2295003"]', 'the load not on the new list is gone');
+  assert.equal(result.additive, false);
+});
+
 test('voice words in the weight box are dropped; a weight being typed is left alone', () => {
   assert.equal(policy.cleanWeightText("31309 lbs alright tell him that you'll be there or that's 8:00 PM"), '31309 lbs');
   assert.equal(policy.cleanWeightText('31309 alright tell him that you will be there'), '31309');

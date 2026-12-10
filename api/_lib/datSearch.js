@@ -197,64 +197,149 @@ function startOfDayEastern(now) {
   return Date.UTC(eastern.getUTCFullYear(), eastern.getUTCMonth(), eastern.getUTCDate()) + 5 * 60 * 60 * 1000;
 }
 
-// Every posting `company` has on DAT from today to `days` days ahead. token: a DAT user token.
+// Every posting a company has on DAT from today to "days" days ahead. token: a DAT user token.
 // complete: DAT gave every posting it counted (nothing cut off), so loads missing from it are gone.
-// A company with more postings than one search returns (500) is asked for again in pieces: one
-// equipment class at a time, then half the states at a time, at most maxQueries searches, one after
-// another (never several at once).
-export async function searchCompanyLoads({ company, token, headers = {}, fetchImpl = fetch, now = Date.now(), days = 30, maxAgeMinutes = DAT_SEARCH_MAX_AGE_MINUTES, maxQueries = 24 }) {
+//
+// DAT gives 500 postings per read and has no next page (2026-12-09: offset and page are ignored). Until
+// 12/10 a big company was cut by equipment class and then by halves of the states, 24 searches at most.
+// Nolan (4,009 postings) came back 3,327 and never complete, nearly all vans: its flatbed and reefer
+// loads stopped coming in, and loads gone from DAT were never taken off (Daniel 2026-12-10: "I don't
+// feel like all of the DAT stuff is going into my TMS"). Now:
+//   - one search is read twice, newest first and oldest first: up to 1,000 postings;
+//   - a search with more is cut by pickup state into pieces of about 600 postings, sized from the
+//     postings already read (Nolan: 9 searches instead of 24 that were not enough); one state with
+//     more than 1,000 is cut by delivery state, then by equipment class;
+//   - the searches run one after another with a short pause, and when DAT answers "too many
+//     requests" (429) the search waits and asks again instead of giving up;
+//   - groups (van, reefer, flatbed, hazmat) = what the TMS takes from this company: when that is only
+//     hazmat, only DAT's hazmat class is asked for (RXO: about 120 postings instead of 5,000).
+export function datClassesFor(groups) {
+  const wanted = wantedGroups(groups);
+  // Only hazmat has a DAT class of its own (Z). Van-or-flatbed and van-or-reefer postings sit in
+  // another class than their TMS group says, so any other pick asks for every class.
+  return wanted && wanted.size === 1 && wanted.has('hazmat') ? ['Z'] : DAT_SEARCH_CLASSES;
+}
+
+// What one piece of a cut search should hold (two reads give 1,000; the estimate can be off).
+const PIECE_TARGET = 600;
+
+// A search too big for two reads, cut into smaller ones. By pickup state first: the postings already
+// read say roughly how many each state has; the states are put together into pieces of about
+// PIECE_TARGET postings (the biggest states first, each into the first piece with room). One pickup
+// state alone: the same way by delivery state; then one equipment class at a time. null = cannot be cut.
+export function splitDatSearch(piece, matches = [], total = 0) {
+  const scale = total / Math.max(1, matches.length);
+  const together = (names, nameOf) => {
+    const seen = new Map(names.map(name => [name, 0]));
+    for (const match of matches) {
+      const name = upper(nameOf(match));
+      if (seen.has(name)) seen.set(name, seen.get(name) + 1);
+    }
+    // A state that is not in what was read still gets a little room.
+    const size = name => Math.max(seen.get(name), 0.25) * scale;
+    const ordered = [...names].sort((a, b) => size(b) - size(a));
+    const bins = [];
+    for (const name of ordered) {
+      const bin = bins.find(item => item.size + size(name) <= PIECE_TARGET);
+      if (bin) { bin.names.push(name); bin.size += size(name); } else bins.push({ names: [name], size: size(name) });
+    }
+    if (bins.length > 1) return bins.map(bin => bin.names);
+    const half = Math.ceil(ordered.length / 2);
+    return [ordered.slice(0, half), ordered.slice(half)];
+  };
+  if (piece.states.length > 1) return together(piece.states, match => placeOf(match).origin.stateProv).map(states => ({ ...piece, states }));
+  const destinations = piece.destinations || DAT_SEARCH_STATES;
+  if (destinations.length > 1) return together(destinations, match => placeOf(match).destination.stateProv).map(list => ({ ...piece, destinations: list }));
+  if (piece.classes.length > 1) return piece.classes.map(item => ({ ...piece, classes: [item] }));
+  return null;
+}
+
+export async function searchCompanyLoads({ company, token, headers = {}, fetchImpl = fetch, now = Date.now(), days = 30, maxAgeMinutes = DAT_SEARCH_MAX_AGE_MINUTES, maxQueries = 40, groups = null,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), paceMs = 700, refusalWaitsMs = [15000, 30000, 60000] }) {
   const name = String(company || '').trim();
   if (!name) throw new Error('No DAT company name is set for this customer.');
-  const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...headers };
-  // From the start of today (Eastern), so today's pickups count too, to `days` ahead.
+  const auth = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...headers };
+  // From the start of today (Eastern), so today's pickups count too, to "days" ahead.
   const availability = { earliestWhen: new Date(startOfDayEastern(now)).toISOString(), latestWhen: new Date(now + days * 86400000).toISOString() };
-  const ask = async (classes, states) => {
-    const criteria = {
-      lane: { assetType: 'SHIPMENT', equipment: { classes }, origin: { area: { states } }, destination: { open: {} } },
-      availability,
-      includeCompanies: [name],
-      maxAgeMinutes
-    };
-    const created = await fetchImpl(`${BASE}/search/v3/queries`, { method: 'POST', headers: auth, body: JSON.stringify({ criteria }) });
-    const query = await created.json().catch(() => ({}));
-    if (!created.ok || !query.queryId) {
-      const error = new Error(`DAT search refused (HTTP ${created.status}): ${JSON.stringify(query).slice(0, 200)}`);
-      error.status = created.status;
+  // One request to DAT. "Too many requests" (429): wait as long as DAT says, or 15, 30, then 60
+  // seconds, and ask again; after that the refusal is passed on.
+  let refusals = 0;
+  const call = async (url, options) => {
+    for (;;) {
+      const response = await fetchImpl(url, options);
+      if (response.status !== 429 || refusals >= refusalWaitsMs.length) return response;
+      const asked = Number(response.headers?.get?.('retry-after'));
+      const wait = Number.isFinite(asked) && asked > 0 ? Math.min(asked * 1000, 90000) : refusalWaitsMs[refusals];
+      refusals += 1;
+      await sleep(wait);
+    }
+  };
+  const read = async (queryId, order) => {
+    const response = await call(BASE + '/search/v3/queryMatches/' + encodeURIComponent(queryId) + '?limit=' + PAGE_LIMIT + order, { headers: auth });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error('DAT search results failed (HTTP ' + response.status + ').');
+      error.status = response.status;
       throw error;
     }
-    try {
-      const response = await fetchImpl(`${BASE}/search/v3/queryMatches/${encodeURIComponent(query.queryId)}?limit=${PAGE_LIMIT}`, { headers: auth });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(`DAT search results failed (HTTP ${response.status}).`);
-      const all = Array.isArray(result.matches) ? result.matches : [];
-      return { all, total: Number(result.matchCounts?.totalCount) || all.length };
-    } finally {
-      await fetchImpl(`${BASE}/search/v3/queries/${encodeURIComponent(query.queryId)}`, { method: 'DELETE', headers: auth }).catch(() => {});
-    }
+    const all = Array.isArray(result.matches) ? result.matches : [];
+    return { all, total: Number(result.matchCounts?.totalCount) || all.length };
   };
   const found = new Map();
   let queries = 0;
   let complete = true;
-  let total = 0;
-  const collect = async (classes, states) => {
-    if (queries >= maxQueries) { complete = false; return; }
+  // One piece of the search: its postings (up to 1,000) and DAT's count. null = no searches left.
+  const ask = async piece => {
+    if (queries >= maxQueries) { complete = false; return null; }
+    if (queries && paceMs) await sleep(paceMs);
     queries += 1;
-    const { all, total: counted } = await ask(classes, states);
-    if (queries === 1) total = counted;
-    all.forEach((match, index) => found.set(match?.postingId || match?.matchId || `${classes.join('')}-${states.join('')}-${index}`, match));
-    if (all.length >= counted) return;
-    // Cut off: the same search in smaller pieces.
-    if (classes.length > 1) {
-      for (const item of classes) await collect([item], states);
-    } else if (states.length > 1) {
-      const half = Math.ceil(states.length / 2);
-      await collect(classes, states.slice(0, half));
-      await collect(classes, states.slice(half));
-    } else {
-      complete = false;
+    const criteria = {
+      lane: { assetType: 'SHIPMENT', equipment: { classes: piece.classes }, origin: { area: { states: piece.states } },
+        destination: piece.destinations ? { area: { states: piece.destinations } } : { open: {} } },
+      availability,
+      includeCompanies: [name],
+      maxAgeMinutes
+    };
+    const created = await call(BASE + '/search/v3/queries', { method: 'POST', headers: auth, body: JSON.stringify({ criteria }) });
+    const query = await created.json().catch(() => ({}));
+    if (!created.ok || !query.queryId) {
+      const error = new Error('DAT search refused (HTTP ' + created.status + '): ' + JSON.stringify(query).slice(0, 200));
+      error.status = created.status;
+      throw error;
+    }
+    try {
+      const newest = await read(query.queryId, '');
+      // More than one read holds: the oldest 500 as well (the same search, the other way round).
+      const oldest = newest.all.length < newest.total ? await read(query.queryId, '&orderBy=desc(age)') : { all: [], total: 0 };
+      const matches = [...newest.all, ...oldest.all];
+      const ids = new Set();
+      matches.forEach((match, index) => {
+        const id = match?.postingId || match?.matchId || [piece.classes.join(''), piece.states.join(''), (piece.destinations || []).join(''), index].join('-');
+        ids.add(id);
+        found.set(id, match);
+      });
+      return { matches, read: ids.size, total: Math.max(newest.total, oldest.total) };
+    } finally {
+      await fetchImpl(BASE + '/search/v3/queries/' + encodeURIComponent(query.queryId), { method: 'DELETE', headers: auth }).catch(() => {});
     }
   };
-  await collect(DAT_SEARCH_CLASSES, DAT_SEARCH_STATES);
+  // Two reads hold 1,000 postings at most. Postings come and go while a search is read, so a few
+  // short of DAT's count is still everything.
+  const allRead = got => got.total <= 2 * PAGE_LIMIT && got.read >= got.total - Math.max(3, Math.ceil(got.total * 0.01));
+  // -> DAT's count for the piece (0 when there were no searches left for it).
+  const collect = async piece => {
+    const got = await ask(piece);
+    if (!got) return 0;
+    if (allRead(got)) return got.total;
+    const parts = splitDatSearch(piece, got.matches, got.total);
+    if (!parts) { complete = false; return got.total; }
+    let counted = 0;
+    for (const part of parts) counted += await collect(part);
+    // The pieces together hold clearly fewer postings than the whole: some are outside the pieces.
+    if (counted < got.total * 0.95 - 5) complete = false;
+    return got.total;
+  };
+  const total = await collect({ classes: datClassesFor(groups), states: DAT_SEARCH_STATES, destinations: null });
   const matches = [...found.values()].filter(match => String(match?.posterInfo?.companyName || '').trim().toLowerCase() === name.toLowerCase());
   return { matches, total: Math.max(total, found.size), complete, queries };
 }

@@ -997,6 +997,8 @@ export default defineConfig(({ mode }) => {
           })
           // 📡 Get from DAT (Daniel 2026-12-09): POST { company } -> every load that company has on DAT,
           // as TMS loads (api/_lib/datSearch.js). Local TMS only; uses the shared DAT sign-in.
+          // One company at a time: DAT refuses many searches at once ("too many requests", 12/10).
+          let datSearchQueue = Promise.resolve()
           server.middlewares.use('/api/dat-search', async (req, res) => {
             res.setHeader('Content-Type', 'application/json')
             const send = (status, body) => { res.statusCode = status; res.end(JSON.stringify(body)) }
@@ -1007,18 +1009,23 @@ export default defineConfig(({ mode }) => {
             for await (const chunk of req) { raw += chunk; if (raw.length > 4000) return send(413, { error: 'Too long.' }) }
             let body = {}
             try { body = JSON.parse(raw || '{}') } catch { return send(400, { error: 'Send JSON.' }) }
-            try {
+            // groups: what the customer's sections take (van, reefer, flatbed, hazmat); only hazmat = only
+            // DAT's hazmat class is asked for (RXO).
+            const job = datSearchQueue.then(async () => {
               const config = getDatConfig()
               const token = await getDatUserToken(config)
-              let found
               try {
-                found = await searchCompanyLoads({ company: body.company, token, headers: datPartnerHeaders() })
+                return await searchCompanyLoads({ company: body.company, groups: Array.isArray(body.groups) ? body.groups : null, token, headers: datPartnerHeaders() })
               } catch (error) {
                 if (error.status === 401) await forgetDatUserToken(token)
                 throw error
               }
+            })
+            datSearchQueue = job.catch(() => {})
+            try {
+              const found = await job
               // One load per lane and pickup day (a company posts the same load many times).
-              send(200, { total: found.total, complete: found.complete, postings: found.matches.length,
+              send(200, { total: found.total, complete: found.complete, postings: found.matches.length, queries: found.queries,
                 loads: groupDatMatches(found.matches).map(group => datGroupToLoad(group, { company: body.company })) })
             } catch (error) {
               send(502, { error: error.message })

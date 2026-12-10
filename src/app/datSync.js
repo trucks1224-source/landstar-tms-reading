@@ -5,8 +5,11 @@
 //   - only loads on a lane and pickup day the account does not have yet are imported (fresh);
 //   - loads the customer's own lists brought in (a real order number) are never touched;
 //   - a DAT load that left DAT comes off after it was missing on two checks at least 10 minutes
-//     apart (gone), never more than half of the DAT loads at once (heldBack), never a load with a
-//     driver, truck, offer or booking, and only when DAT's answer was complete;
+//     apart (gone), never a load with a driver, truck, offer or booking, and only when DAT's answer
+//     was complete; more than half of the DAT loads at once wait (heldBack) until they have been
+//     missing on every check for 45 minutes;
+//   - equipment DAT was not asked for (answered; RXO: only hazmat is read from DAT) is left alone:
+//     the answer says nothing about those loads;
 //   - a DAT load whose lane and day a customer list now has is dropped for the list's load
 //     (superseded); one that comes back on DAT is live again (restore);
 //   - loads from DAT screenshots (IMG-/DAT- numbers) that are on DAT are taken over (adopt).
@@ -15,6 +18,12 @@ import { createLaneDayKey } from './importRules.js';
 import { bigListShare } from '../lib/bigListSplit.js';
 
 export const DAT_GONE_WAIT_MS = 10 * 60 * 1000;
+// More than half of a section gone at once is unusual (a bad answer from DAT?), so those loads wait.
+// Until 12/10 they waited for ever: after a day of cut-off answers 27 of RXO's 48 hazmat loads had left
+// DAT, 26 of them still posted on Landstar, and every check kept all 27. Now they come off once they
+// have been missing on every complete check for 45 minutes (Daniel 2026-12-10: "anything from DAT can
+// be removed when DAT removes it").
+export const DAT_HELD_BACK_MS = 45 * 60 * 1000;
 const GENERATED_ID = /^(IMG|IMP|DAT)-/i;
 const statusOf = load => String(load?.status || '').toUpperCase();
 
@@ -83,9 +92,20 @@ export function laneDayFinder(loads) {
 }
 const keySet = loads => new Set((loads || []).flatMap(laneDayKeys));
 
+// A load that came from DAT in equipment DAT is no longer asked for (answered = what is asked; RXO
+// 12/10: only hazmat). DAT's answer says nothing about it, and it does not stand in for a load DAT
+// has now: 8 of RXO's 61 hazmat loads were kept out of the Haz section by an old DAT van load on the
+// same lane and day.
+export function isUnreadDatLoad(load, answered) {
+  if (!load?.fromDat || !Array.isArray(answered)) return false;
+  const group = datGroupOfLoad(load);
+  return Boolean(group) && !answered.includes(group);
+}
+
 // allDatKeys: lane-days the company has on DAT in any equipment (a load of another account's
 // equipment is not gone). groups: the equipment this account takes (null = all).
-export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, groups = null, complete = false, missingSince = {}, now = Date.now(), waitMs = DAT_GONE_WAIT_MS }) {
+// answered: the equipment DAT was asked for (null = all of it).
+export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, groups = null, answered = null, complete = false, missingSince = {}, now = Date.now(), waitMs = DAT_GONE_WAIT_MS, heldBackMs = DAT_HELD_BACK_MS }) {
   const datKeys = keySet(datLoads);
   const anyDatKeys = allDatLoads ? keySet(allDatLoads) : datKeys;
   const misfiled = [];
@@ -124,9 +144,11 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
       continue;
     }
     if (ent || isDatLoadWorked(load)) continue;
+    const group = datGroupOfLoad(load);
+    // Equipment DAT was not asked for: its answer does not say whether this load is still there.
+    if (isUnreadDatLoad(load, answered)) continue;
     // Another account's equipment (the account's DAT pick changed): never-posted loads go, posted ones stay
     // while still on DAT (off DAT they come off like any DAT load).
-    const group = datGroupOfLoad(load);
     if (groups && group && !groups.includes(group) && onAnyDat) {
       if (posted(load)) misfiledPosted.push(id); else misfiled.push(id);
       continue;
@@ -146,8 +168,9 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
   const managed = existing.filter(load => load.fromDat && !load.datGoneAt && statusOf(load) !== 'ENT').length;
   let heldBack = 0;
   if (gone.length > 10 && gone.length > managed / 2) {
-    heldBack = gone.length;
-    gone = [];
+    const sure = gone.filter(id => now - nextMissing[id] >= heldBackMs);
+    heldBack = gone.length - sure.length;
+    gone = sure;
   }
   // DAT's reference ID is the load number (Daniel 2026-12-09): a load already here takes it, unless it is
   // posted or worked (the Landstar link stays on its number; the reference goes in its notes).
@@ -238,15 +261,25 @@ export function datGroupsFromName(name) {
   return [];
 }
 const companyKey = value => String(value || '').trim().toLowerCase();
+// RXO (Daniel 2026-12-10: "The only loads I want ... into the RXO account are the hazmat loads from DAT
+// the other ones I don't need them anymore I get the list and it's a huge list"): RXO's own lists bring
+// its vans, reefers and flatbeds, so from DAT only hazmat comes in, whatever the account's name or
+// its Rules say. The other sections keep their company name on DAT, so no new section is made.
+export const datGroupAllowed = (name, group) => !isRxoAccount(name) || group === 'hazmat';
 // customers: [{ name, datCompany, datLoads }] -> the groups `name` takes ([] = none).
 export function datGroupsFor(name, customers = []) {
   const own = customers.find(item => item.name === name);
   if (!own?.datCompany) return [];
   const claimed = item => (item.datLoads?.length ? item.datLoads : datGroupsFromName(item.name));
   const mine = claimed(own);
-  if (mine.length) return DAT_GROUPS.filter(group => mine.includes(group));
+  if (mine.length) return DAT_GROUPS.filter(group => mine.includes(group) && datGroupAllowed(name, group));
   const taken = new Set(customers.filter(item => item.name !== name && companyKey(item.datCompany) === companyKey(own.datCompany)).flatMap(claimed));
-  return DAT_GROUPS.filter(group => !taken.has(group));
+  return DAT_GROUPS.filter(group => !taken.has(group) && datGroupAllowed(name, group));
+}
+// Everything the sections of one DAT company take together: what the TMS server asks DAT for.
+export function datGroupsOfCompany(company, customers = []) {
+  const key = companyKey(company);
+  return DAT_GROUPS.filter(group => customers.some(item => companyKey(item.datCompany) === key && datGroupsFor(item.name, customers).includes(group)));
 }
 
 // Nolan 965974 (every account; Daniel 2026-12-09): "we cannot go over the posted rate on DAT even if

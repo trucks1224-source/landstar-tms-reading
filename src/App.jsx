@@ -46,7 +46,7 @@ import SpeedLogger from './app/SpeedLogger.jsx';
 import LaneRateTidy from './app/LaneRateTidy.jsx';
 import { slimOrders } from './app/slimLoads.js';
 import { speedTimer, speedUntilDrawn } from './app/speedLog.js';
-import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
+import { planDatSync, applyDatSync, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
@@ -5280,14 +5280,14 @@ export default function App({ sharing = null, userId = null } = {}) {
     .map(name => ({ name, ...getCustomerRules(profile.customerRules, name) }))
     .filter(item => item.datCompany);
   // One account's side of a DAT check (src/app/datSync.js). foreign: another agent's shared list (SNB).
-  const syncDatAccount = async (customer, mine, { allLoads, groups, complete, quiet, company, foreign = false }) => {
+  const syncDatAccount = async (customer, mine, { allLoads, groups, answered = null, complete, quiet, company, foreign = false }) => {
     const missingKey = foreign ? `${customer}|dat` : customer;
     const existing = (paramountLatest.map || customerOrdersMap)[customer] || [];
-      const plan = planDatSync({ existing, datLoads: mine, allDatLoads: allLoads, groups, complete, missingSince: datMissingRef.current[missingKey] || {} });
+      const plan = planDatSync({ existing, datLoads: mine, allDatLoads: allLoads, groups, answered, complete, missingSince: datMissingRef.current[missingKey] || {} });
       datMissingRef.current[missingKey] = plan.missingSince;
   // Another agent's list (SNB): their postings are theirs to take off; only never-posted loads go.
   if (foreign) plan.gone = plan.gone.filter(id => !existing.some(load => String(load.id) === id && (load.landstarPosting || load.landstarExportedAt)));
-      if (plan.heldBack) pushNotice(`📡 ${customer}: DAT's answer would take ${plan.heldBack} loads off at once. That is unusual, so none were taken off.`, 'warn');
+      if (plan.heldBack) pushNotice('\uD83D\uDCE1 ' + customer + ': ' + plan.heldBack + ' loads are no longer on DAT, more than half of this section at once. That is unusual, so they wait: they come off if DAT still does not have them after 45 minutes.', 'warn');
       if (plan.misfiledPosted.length && !quiet) pushNotice(`📡 ${customer}: ${plan.misfiledPosted.length} posted load(s) are equipment this account no longer takes from DAT. They were left as they are.`, 'warn');
       // New loads first, removals after, on the account as it is then (12/09: the import saved the list from
     // before the removals and put every removed load back).
@@ -5351,14 +5351,23 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (!company) { if (!quiet) notify("Put this customer's company name on DAT in ⚙ Rules first."); return null; }
     if (!canStartBotHere()) { if (!quiet) notify('📡 Get from DAT works on the TMS on your computer.'); return null; }
     const groups = datGroupsFor(customer, datAccounts());
-    if (!groups.length) { if (!quiet) notify(`${customer} takes no equipment from DAT: your other ${company} accounts take it all. Change it in ⚙ Rules.`); return null; }
+    if (!groups.length) {
+      // RXO: only hazmat comes from DAT (Daniel 2026-12-10), into its Haz section.
+      if (!quiet) notify(!datGroupAllowed(customer, 'van') ? customer + ' takes nothing from DAT: for RXO only the hazmat loads come from DAT, into the Haz section. Its vans, reefers and flatbeds come from the lists.' : customer + ' takes no equipment from DAT: your other ' + company + ' accounts take it all. Change it in \u2699 Rules.');
+      return null;
+    }
     if (!quiet) setScreenshotImportProgress(`Getting ${company}'s loads from DAT...`);
     let result = found;
+    // What every section of this customer takes, so the server asks DAT only for that (RXO: hazmat only).
+    // Loads of other equipment are then not judged by DAT's answer (it says nothing about them).
+    const companyGroups = datGroupsOfCompany(company, datAccounts());
     try {
       if (!result) {
-        const response = await fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company }) });
+        const response = await fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company, groups: companyGroups }) });
         result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || `The TMS server answered HTTP ${response.status}.`);
+        // DAT's list was cut off (12/10: Nolan came back 3,327 of 4,009 postings for hours and nothing said so).
+        if (result.complete === false) pushNotice('\uD83D\uDCE1 ' + company + ': DAT did not give its whole list this time, so some of its loads may be missing and loads that left DAT stay for now. It tries again in 15 minutes.', 'warn');
       }
       const allLoads = Array.isArray(result.loads) ? result.loads : [];
       // None on DAT right now: nothing changes (an empty answer never takes loads off).
@@ -5373,8 +5382,9 @@ export default function App({ sharing = null, userId = null } = {}) {
         ...datAccounts().filter(item => item.name !== customer && item.datCompany.toLowerCase() === company.toLowerCase()).map(item => item.name),
         ...sisterAccounts(customer, Object.keys(ordersNow))
       ]);
+      // An old DAT load of equipment DAT is no longer asked for (an RXO van from DAT) does not count as "already here".
       const elsewhere = new Set([...elsewhereNames]
-        .flatMap(name => (ordersNow[name] || []).filter(load => String(load.status || '').toUpperCase() !== 'ENT')));
+        .flatMap(name => (ordersNow[name] || []).filter(load => String(load.status || '').toUpperCase() !== 'ENT' && !isUnreadDatLoad(load, companyGroups))));
       const findElsewhere = laneDayFinder([...elsewhere]);
       const mine = allLoads.filter(load => groups.includes(load.datGroup) && !findElsewhere(load).length).map(load => {
         const ruled = applyDatRateRule(load, customer);
@@ -5389,8 +5399,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       });
       // RXO (Daniel 2026-12-09): DAT loads split like the big list: 450-900 miles to SNB (Ivan), the rest here.
       const split = splitRxoDatLoads(customer, mine, { snbAccount: BIG_LIST_SNB, hasSnb: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_SNB]) });
-      await syncDatAccount(customer, split.mine, { allLoads, groups, complete: Boolean(result.complete), quiet, company });
-      if (split.snb.length || split.forSnb) await syncDatAccount(BIG_LIST_SNB, split.snb, { allLoads, groups, complete: Boolean(result.complete), quiet, company, foreign: true });
+      await syncDatAccount(customer, split.mine, { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company });
+      if (split.snb.length || split.forSnb) await syncDatAccount(BIG_LIST_SNB, split.snb, { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company, foreign: true });
     } catch (error) {
       if (quiet) pushNotice(`📡 ${customer}: getting the loads from DAT did not work (${error.message}). It tries again in 15 minutes.`, 'warn');
       else notify(`📡 Get from DAT did not work: ${error.message}`);
@@ -5406,9 +5416,15 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (ensureDatAccounts()) { setTimeout(() => void autoDatRef.current?.(), 3000); return; }
     const customer = selectedBroker;
     const company = String(getCustomerRules(profile.customerRules, customer).datCompany || '').toLowerCase();
-    const result = await getFromDat(customer);
+    // A section that takes nothing from DAT (RXO VAN: only hazmat comes from DAT) says so; the customer's
+    // sections that do take loads are still checked.
+    const takes = name => datGroupsFor(name, datAccounts()).length > 0;
+    const sections = datAccounts().filter(item => item.datCompany.toLowerCase() === company);
+    const first = takes(customer) ? customer : (sections.find(item => takes(item.name))?.name || customer);
+    if (first !== customer) await getFromDat(customer);
+    const result = await getFromDat(first);
     if (!result || !company) return;
-    const others = datAccounts().filter(item => item.name !== customer && item.datCompany.toLowerCase() === company);
+    const others = sections.filter(item => item.name !== first && takes(item.name));
     for (const { name } of others) {
       // eslint-disable-next-line no-await-in-loop
       await getFromDat(name, { quiet: true, found: result });
@@ -9868,7 +9884,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                   >
                     ＋ Add Load
                   </button>
-                  {getCustomerRules(profile.customerRules, selectedBroker).datCompany && (
+                  {/* Only on a section that takes loads from DAT (RXO: only its Haz section, 12/10). */}
+                  {getCustomerRules(profile.customerRules, selectedBroker).datCompany && datGroupsFor(selectedBroker, datAccounts()).length > 0 && (
                     <button
                       type="button"
                       onClick={handleGetFromDat}

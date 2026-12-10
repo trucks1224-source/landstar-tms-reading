@@ -47,13 +47,45 @@ test('a DAT load that left DAT comes off after two checks 10 minutes apart; post
   assert.deepEqual(cutOff.gone, [], 'an incomplete DAT answer takes nothing off');
 });
 
-test('never more than half of the DAT loads at once', () => {
+test('more than half of the DAT loads gone at once wait; they come off after 45 minutes of complete checks', async () => {
+  const { DAT_HELD_BACK_MS } = await import('./datSync.js');
   const existing = Array.from({ length: 30 }, (_, index) => lane(`DAT-${index}`, `CITY${index}`, 'DALLAS', '12/10/2026', { fromDat: true }));
   const datLoads = existing.slice(0, 5);
   const since = Object.fromEntries(existing.map(load => [load.id, now - DAT_GONE_WAIT_MS]));
   const plan = planDatSync({ existing, datLoads, complete: true, missingSince: since, now });
   assert.equal(plan.heldBack, 25);
   assert.deepEqual(plan.gone, []);
+  // 12/10: RXO's hazmat section had 27 of 48 loads gone from DAT (26 still posted) and kept them all, check after check.
+  const later = planDatSync({ existing, datLoads, complete: true, missingSince: plan.missingSince, now: now - DAT_GONE_WAIT_MS + DAT_HELD_BACK_MS });
+  assert.equal(later.heldBack, 0);
+  assert.equal(later.gone.length, 25, 'missing on every check for 45 minutes: they are gone');
+  // A cut-off answer in between starts the wait again.
+  const cut = planDatSync({ existing, datLoads, complete: false, missingSince: plan.missingSince, now: now + 15 * 60 * 1000 });
+  const after = planDatSync({ existing, datLoads, complete: true, missingSince: cut.missingSince, now: now - DAT_GONE_WAIT_MS + DAT_HELD_BACK_MS });
+  assert.deepEqual(after.gone, []);
+});
+
+test('equipment DAT was not asked for is left alone (RXO 12/10: only hazmat is read from DAT)', async () => {
+  const { isUnreadDatLoad } = await import('./datSync.js');
+  const existing = [
+    lane('DAT-VAN', 'DALLAS', 'MIAMI', '12/11/2026', { fromDat: true, datGroup: 'van', eCode: 'V' }),
+    lane('DAT-VAN-POSTED', 'LAREDO', 'MIAMI', '12/11/2026', { fromDat: true, datGroup: 'van', eCode: 'V', landstarPosting: { originZip: '78040' } }),
+    lane('DAT-HAZ-GONE', 'AKRON', 'YORK', '12/11/2026', { fromDat: true, datGroup: 'hazmat', eCode: 'VZ' }),
+    lane('DAT-HAZ-HERE', 'CARSON', 'AUSTIN', '12/11/2026', { fromDat: true, datGroup: 'hazmat', eCode: 'VZ' })
+  ];
+  const datLoads = [lane('DAT-HAZ-HERE', 'CARSON', 'AUSTIN', '12/11/2026', { fromDat: true, datGroup: 'hazmat' })];
+  const since = Object.fromEntries(existing.map(load => [load.id, now - DAT_GONE_WAIT_MS]));
+  const plan = planDatSync({ existing, datLoads, allDatLoads: datLoads, groups: ['hazmat'], answered: ['hazmat'], complete: true, missingSince: since, now });
+  assert.deepEqual(plan.gone, ['DAT-HAZ-GONE'], 'only the hazmat load that left DAT');
+  assert.deepEqual([...plan.misfiled, ...plan.misfiledPosted], []);
+  // Such an old DAT van does not stand in for a load DAT has now (it kept 8 hazmat loads out of RXO's Haz section).
+  assert.equal(isUnreadDatLoad(existing[0], ['hazmat']), true);
+  assert.equal(isUnreadDatLoad(existing[2], ['hazmat']), false, 'a hazmat load is read');
+  assert.equal(isUnreadDatLoad({ ...existing[0], fromDat: false }, ['hazmat']), false, 'a list load always counts');
+  assert.equal(isUnreadDatLoad(existing[0], null), false, 'everything is asked for: every load counts');
+  // Asked for everything (the other customers): a van missing from the answer is gone, as before.
+  const all = planDatSync({ existing, datLoads, allDatLoads: datLoads, groups: ['hazmat', 'van'], complete: true, missingSince: since, now });
+  assert.deepEqual(all.gone.sort(), ['DAT-HAZ-GONE', 'DAT-VAN', 'DAT-VAN-POSTED']);
 });
 
 test('back on DAT = live again; a customer list load on the same lane and day replaces the DAT copy; DAT screenshot loads are taken over', () => {
@@ -214,4 +246,26 @@ test('sections of one customer number are sisters (RXO Panels and SNB lists coun
   assert.deepEqual(sisterAccounts('AMERI 18347- ATZ - FLAT', names), ['AMERI 18347- ATZ']);
   assert.equal(customerNumberKey('Square 2570577'), 'SQUARE2570577');
   assert.deepEqual(sisterAccounts('No number', names), []);
+});
+
+// Daniel 2026-12-10: "The only loads I want ... into the RXO account are the hazmat loads from DAT the
+// other ones I don't need them anymore I get the list and it's a huge list".
+test('RXO takes only hazmat from DAT; its other sections take nothing and no new section is made', async () => {
+  const { datGroupsFor, datGroupsOfCompany, missingDatAccounts } = await import('./datSync.js');
+  const rxo = 'RXO/Coyote Logistics';
+  const customers = [
+    { name: 'R X O 2429200 - Haz', datCompany: rxo }, { name: 'R X O 2429200 - VAN', datCompany: rxo },
+    { name: 'R X O 2429200 - REEFER', datCompany: rxo }, { name: 'R X O 2429200 - Flat', datCompany: rxo, datLoads: ['flatbed', 'van'] },
+    { name: 'Nolan 965974 - VAN', datCompany: 'Nolan Transportation Group Inc' }, { name: 'Nolan 965974 - HAZ', datCompany: 'Nolan Transportation Group Inc' }
+  ];
+  assert.deepEqual(datGroupsFor('R X O 2429200 - Haz', customers), ['hazmat']);
+  assert.deepEqual(datGroupsFor('R X O 2429200 - VAN', customers), []);
+  assert.deepEqual(datGroupsFor('R X O 2429200 - REEFER', customers), []);
+  assert.deepEqual(datGroupsFor('R X O 2429200 - Flat', customers), [], 'also when its Rules pick flatbeds and vans');
+  // What the server asks DAT for: RXO hazmat only; Nolan what its sections take.
+  assert.deepEqual(datGroupsOfCompany(rxo, customers), ['hazmat']);
+  assert.deepEqual(datGroupsOfCompany('nolan transportation group inc', customers), ['van', 'hazmat']);
+  assert.deepEqual(missingDatAccounts(customers.slice(0, 4), customers.map(item => item.name)), [], 'the sections are all there: none is made again');
+  // Other customers are as before.
+  assert.deepEqual(datGroupsFor('Nolan 965974 - VAN', customers), ['van']);
 });

@@ -210,6 +210,7 @@ function enqueueAssign(bookings) {
     const entry = {
       customer: String(item.customer || ''), loadId: String(item.loadId || ''), truck: carrierMc ? '' : truck,
       ...(carrierMc ? { carrierMc } : {}),
+      ...(carrierMc && String(item.carrierName || '').trim() ? { carrierName: String(item.carrierName).trim().slice(0, 120) } : {}),
       driver: String(item.driver || ''), attempts: 0, recoverPosting: item.recoverPosting === true,
       // Book Load posts a load that is not on Landstar first (Daniel 2026-12-10; bot/assign.js
       // judgeMissingPosting). askToPost: say so at once when the load has no posting, so the TMS posts

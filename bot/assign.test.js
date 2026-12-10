@@ -144,6 +144,14 @@ test('approved carrier (MC #): only one Qualified carrier in the search is ever 
   assert.match(pickCarrierOption(['CP*1 - A - Qualified', 'CP*2 - B - Qualified']).reason, /2 carriers matched.*by hand/);
   assert.match(pickCarrierOption(['CP*1 - X, NC\nY LLC - Not Qualified']).reason, /not Qualified/);
   assert.match(pickCarrierOption(['CP*1 - X, NC\nY LLC']).reason, /not Qualified/, 'no Qualified label');
+  // 12/10 MC 318168: two carriers; the load's carrier name picks one.
+  const two = ['CP*5781 - Bethalto, IL\nFerando Trucking & Produce - Disqualified', 'CP*1790 - Belle Fourche, SD\nHabeck Trucking Inc - Qualified'];
+  assert.equal(pickCarrierOption(two, 'Habeck Trucking Inc').index, 1);
+  assert.equal(pickCarrierOption(two, 'HABECK TRUCKING').index, 1, 'case and LLC/Inc do not matter');
+  assert.match(pickCarrierOption(two, 'Ferando Trucking & Produce').reason, /not Qualified/, 'the named one must be Qualified');
+  assert.match(pickCarrierOption(two, 'Smith Trucking').reason, /none is named Smith Trucking.*by hand/);
+  assert.match(pickCarrierOption(two).reason, /no carrier name on the load.*by hand/);
+  assert.match(pickCarrierOption(['CP*1 - A, TX\nHabeck Trucking - Qualified', 'CP*2 - B, SD\nHabeck Trucking Inc - Qualified'], 'Habeck Trucking').reason, /2 of them are named/);
 });
 
 // Daniel 2026-12-08: Ivan's truck 570736 on #193253442 got a 504 on Assign and the one check 20

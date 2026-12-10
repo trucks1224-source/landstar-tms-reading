@@ -333,17 +333,45 @@ async function assignOnLandstarOnce(context, landstarLoadId, truck, log, loadId,
 // ("CP*6022 - Toast, NC / Dude Smith Trucking LLC - Qualified"), so the bot only picks a result when
 // the search returns exactly one carrier and it is Qualified. Carrier Mode stays TL; Pay Capacity
 // (optional) is left blank.
-function pickCarrierOption(texts) {
+// Several carriers for one MC (Daniel 2026-12-10, MC 318168: "Ferando Trucking & Produce -
+// Disqualified | Habeck Trucking Inc - Qualified"; "It should match the MC number to the name"): the one
+// whose name is the carrier name on the load. Names are compared by their words, without LLC / Inc /
+// Trucking and the like.
+const NAME_FILLER = new Set(['llc', 'inc', 'incorporated', 'co', 'corp', 'corporation', 'company', 'ltd', 'the', 'and',
+  'trucking', 'truck', 'transport', 'transportation', 'logistics', 'freight', 'carriers', 'carrier', 'express', 'services', 'service', 'lines', 'group']);
+const nameWords = text => String(text || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').split(' ')
+  .filter(word => word && !NAME_FILLER.has(word));
+function carrierNameFits(option, name) {
+  const wanted = nameWords(name);
+  if (!wanted.length) return false;
+  // The option's name part: after the "CP*1790 - Belle Fourche, SD" line, before " - Qualified".
+  const lines = String(option || '').split(/\n+/).map(line => line.trim()).filter(Boolean);
+  const namePart = (lines.length > 1 ? lines.slice(1).join(' ') : lines[0] || '').replace(/-\s*(not\s*|un|dis)?-?qualified\b.*$/i, '');
+  const have = new Set(nameWords(namePart));
+  return wanted.every(word => have.has(word));
+}
+const isQualified = text => /\bqualified\b/i.test(text) && !/\b(not|un|dis)\s*-?qualified\b/i.test(text);
+function pickCarrierOption(texts, carrierName = '') {
   const options = texts.map(clean).filter(Boolean);
   if (options.length === 0) return { index: -1, reason: 'no carrier found' };
-  if (options.length > 1) return { index: -1, reason: `${options.length} carriers matched (${options.slice(0, 3).join(' | ')}); assign it by hand` };
-  if (!/\bqualified\b/i.test(options[0]) || /\b(not|un|dis)\s*-?qualified\b/i.test(options[0])) {
-    return { index: -1, reason: `the carrier is not Qualified on Landstar (${options[0]})` };
+  let index = 0;
+  if (options.length > 1) {
+    const named = String(carrierName || '').trim()
+      ? options.map((text, at) => (carrierNameFits(texts[at], carrierName) ? at : -1)).filter(at => at >= 0) : [];
+    if (named.length !== 1) {
+      const why = !String(carrierName || '').trim() ? 'no carrier name on the load to tell them apart'
+        : named.length ? `${named.length} of them are named ${carrierName}` : `none is named ${carrierName}`;
+      return { index: -1, reason: `${options.length} carriers matched (${options.slice(0, 3).join(' | ')}); ${why}; assign it by hand` };
+    }
+    index = named[0];
   }
-  return { index: 0, reason: '' };
+  if (!isQualified(options[index])) {
+    return { index: -1, reason: `the carrier is not Qualified on Landstar (${options[index]})` };
+  }
+  return { index, reason: '' };
 }
 
-async function assignCarrierOnLandstar(context, landstarLoadId, mc, log, loadId) {
+async function assignCarrierOnLandstar(context, landstarLoadId, mc, log, loadId, carrierName = '') {
   const page = await context.newPage();
   const label = `carrier MC ${mc}`;
   let clicked = false;
@@ -363,7 +391,7 @@ async function assignCarrierOnLandstar(context, landstarLoadId, mc, log, loadId)
     await options.first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
     await page.waitForTimeout(1500); // let the result list settle
     const texts = await options.allInnerTexts();
-    const pick = pickCarrierOption(texts);
+    const pick = pickCarrierOption(texts, carrierName);
     if (pick.index < 0) return { ok: false, retry: false, message: `MC ${mc}: ${pick.reason}` };
     const choice = clean(texts[pick.index]);
     await options.nth(pick.index).click();
@@ -449,7 +477,7 @@ async function processClaimedAssignQueue(context, { log }) {
       const capacity = item.carrierMc ? `carrier MC ${item.carrierMc}` : `truck ${item.truck}`;
       setStatus('logged-in', `Assigning ${capacity} to load ${item.loadId}`);
       result = item.carrierMc
-        ? await assignCarrierOnLandstar(context, posting.LoadId, item.carrierMc, log, item.loadId)
+        ? await assignCarrierOnLandstar(context, posting.LoadId, item.carrierMc, log, item.loadId, item.carrierName || '')
         : await assignOnLandstar(context, posting.LoadId, item.truck, log, item.loadId);
       if (result.ok) {
         assignedCount += 1;

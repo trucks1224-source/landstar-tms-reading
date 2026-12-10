@@ -92,6 +92,8 @@ function buildAssignRequest(customer, load) {
     item: {
       customer, loadId: String(load.id), truck: carrierMc ? '' : truck,
       ...(carrierMc ? { carrierMc } : {}),
+      // The carrier's name: picks the right one when the MC matches several on Landstar (12/10).
+      ...(carrierMc && String(load.carrierName || '').trim() ? { carrierName: String(load.carrierName).trim() } : {}),
       driver: String(load.driver || '').trim(), posting, recoverPosting,
       // The bot says at once when the load is not on Landstar, so the TMS can post it first
       // (Daniel 2026-12-10; bot/assign.js judgeMissingPosting, App.jsx startPostFirst).

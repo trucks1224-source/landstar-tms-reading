@@ -5236,7 +5236,17 @@ export default function App({ sharing = null, userId = null } = {}) {
       datMissingRef.current[missingKey] = plan.missingSince;
   // Another agent's list (SNB): their postings are theirs to take off; only never-posted loads go.
   if (foreign) plan.gone = plan.gone.filter(id => !existing.some(load => String(load.id) === id && (load.landstarPosting || load.landstarExportedAt)));
-      const changes = applyDatSync(existing, plan);
+      if (plan.heldBack) pushNotice(`📡 ${customer}: DAT's answer would take ${plan.heldBack} loads off at once. That is unusual, so none were taken off.`, 'warn');
+      if (plan.misfiledPosted.length && !quiet) pushNotice(`📡 ${customer}: ${plan.misfiledPosted.length} posted load(s) are equipment this account no longer takes from DAT. They were left as they are.`, 'warn');
+      // New loads first, removals after, on the account as it is then (12/09: the import saved the list from
+    // before the removals and put every removed load back).
+    if (plan.fresh.length) {
+        if (!quiet) pushNotice(`📡 ${company}: ${plan.fresh.length} new load(s) on DAT for ${customer} (${groups.join(', ')}).`, 'info');
+        await importScreenshotFile([], 'ai', customer, { presetLoads: plan.fresh, quiet });
+      } else if (!quiet) {
+        notify(`📡 ${customer}: no new loads on DAT (${mine.length} of ${company}'s loads go to this account; all already here).`);
+      }
+    const changes = applyDatSync(existing, plan);
       if (changes.unpost.length) {
         addToUnpostQueue(changes.unpost.map(item => ({ customer, ...item })));
         void sendUnpostQueueToBot();
@@ -5258,15 +5268,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (gone) pushNotice(`📡 ${customer}: ${gone} load(s) are no longer on DAT (or are another account's equipment) and came off${changes.covered ? ` (${changes.covered} taken off Landstar)` : ''}.`, 'info');
         if (changes.restored) pushNotice(`📡 ${customer}: ${changes.restored} load(s) are back on DAT and open again.`, 'info');
       }
-      if (plan.heldBack) pushNotice(`📡 ${customer}: DAT's answer would take ${plan.heldBack} loads off at once. That is unusual, so none were taken off.`, 'warn');
-      if (plan.misfiledPosted.length && !quiet) pushNotice(`📡 ${customer}: ${plan.misfiledPosted.length} posted load(s) are equipment this account no longer takes from DAT. They were left as they are.`, 'warn');
-      if (plan.fresh.length) {
-        if (!quiet) pushNotice(`📡 ${company}: ${plan.fresh.length} new load(s) on DAT for ${customer} (${groups.join(', ')}).`, 'info');
-        await importScreenshotFile([], 'ai', customer, { presetLoads: plan.fresh, quiet });
-      } else if (!quiet) {
-        notify(`📡 ${customer}: no new loads on DAT (${mine.length} of ${company}'s loads go to this account; all already here).`);
-      }
-  };
+    };
   const getFromDat = async (customer, { quiet = false, found = null } = {}) => {
     const company = getCustomerRules(profile.customerRules, customer).datCompany;
     if (!company) { if (!quiet) notify("Put this customer's company name on DAT in ⚙ Rules first."); return null; }

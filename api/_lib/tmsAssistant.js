@@ -40,6 +40,7 @@ export const AssistantTurn = z.object({
       'set_rate = change the rate. set_driver = put a driver/truck on it. add_note = add a note.',
       'text_driver = text the driver on that load (note = the text).',
       'change_loads = the SAME change on EVERY load of a search ("set every Blytheville to Dallas load to 2300", "take all of yesterday\'s COOLM loads off Landstar", "delete the COOLM loads picking up today", "post all the open Ogden loads"): fill search exactly like show_loads, bulk = set_rate / post / unpost / delete, rate for set_rate. In reply write {count} where the number of loads goes and say what will happen once they tap Do it.',
+      'create_load = a NEW load from what they say ("create a load Blytheville Arkansas to Grapeland Texas for Coolmore at 2300 every day next week", "add a reefer load Dallas to Miami tomorrow for 3000"): fill newLoad (cities, 2-letter states, equipment, weight if said), customer = the account name exactly as in Totals (when the customer is not said or not clear, ask which one and do nothing), rate, dates (one load per pickup day), deliveryDays, post = true when they say post. Use this, not copy_load, when they say create, make, add or new load.',
       'copy_load = the same load again on other pickup days ("one for every day next week", "copy it to Monday and Tuesday", "post my Blytheville to Grapeland every day next week"): put the new pickup dates in dates; post = true when they also want them posted; deliveryDays when they say when it delivers. Use an original load of that lane as the source (never a line marked copy=assistant). Asking again for days that already have assistant copies is fine: the TMS replaces those copies.'
     ].join(' ')),
     customer: z.string().describe('The customer of the load, exactly as in the list; empty if none'),
@@ -52,6 +53,13 @@ export const AssistantTurn = z.object({
     dates: z.array(z.string()).describe('For copy_load: each new pickup date as MM/DD/YYYY, worked out from Today ("every day next week" = Monday to Friday of next week unless they say the weekend too; "the rest of the week" = each day after the load\'s pickup through Friday). Empty for every other action'),
     post: z.boolean().describe('For copy_load: true when they also want the copies posted on Landstar ("post one for every day"); false otherwise'),
     deliveryDays: z.string().describe('For copy_load: days from pickup to delivery when they say it ("deliver next day" = "1", "same day" = "0", "two days later" = "2"); empty when not said (the TMS then goes by the miles)'),
+    newLoad: z.object({
+      origCity: z.string(), origSt: z.string(), destCity: z.string(), destSt: z.string(),
+      equipment: z.string().describe('van, reefer, flatbed, step deck, hazmat, hazmat reefer, hazmat flatbed, conestoga, power only; empty = van'),
+      weight: z.string().describe('Pounds, digits only; empty if not said'),
+      pickupHours: z.string().describe('"0800 - 1600" style when said; empty otherwise'),
+      commodity: z.string().describe('What it is, when said; empty otherwise')
+    }).describe('For create_load: the new load. For any other action: every field empty'),
     bulk: z.enum(['', ...BULK_OPS]).describe('For change_loads: what to do to every matching load (set_rate, post, unpost = off Landstar, delete); empty otherwise')
   })
 });

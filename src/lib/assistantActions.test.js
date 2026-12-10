@@ -347,3 +347,22 @@ test('the question\'s own lane goes first; earlier messages count less (12/10: L
   // An earlier message still brings its loads in when the question names none ("book it").
   assert.match(relevantLoads(map, 'book it for Steve', day, 5, 'Blytheville to Grapeland').lines[0], /id=DAT-12UD69C/);
 });
+
+test('create_load: a new load per pickup day from what was said (12/10: "just create a load if I tell it to")', async () => {
+  const { planNewLoads, describeAction, APP_ACTIONS } = await import('./assistantActions.js');
+  assert.ok(APP_ACTIONS.has('create_load'));
+  const action = { type: 'create_load', customer: 'COOLM 2698845 - FLAT', rate: '2300', dates: ['12/14/2026', '12/18/2026', '12/09/2026'], deliveryDays: '1', post: true,
+    newLoad: { origCity: 'Blytheville', origSt: 'ar', destCity: 'Grapeland', destSt: 'TX', equipment: 'flatbed', weight: '', pickupHours: '', commodity: '' } };
+  const { loads, problem } = planNewLoads(action, new Date(2026, 11, 10).getTime());
+  assert.equal(problem, '');
+  assert.deepEqual(loads.map(item => item.date), ['12/14/2026', '12/18/2026'], 'a past day is left out');
+  assert.equal(loads[0].fields.pickupTime, '12/14/2026 0800 - 1600');
+  assert.equal(loads[0].fields.deliveryTime, '12/15/2026 0800 - 1600');
+  assert.equal(loads[1].fields.deliveryTime, '12/21/2026 0800 - 1600', 'Friday delivers Monday');
+  assert.equal(loads[0].fields.eCode, 'F');
+  assert.equal(loads[0].fields.rateInput, '2300');
+  assert.equal(loads[0].fields.origSt, 'AR');
+  assert.match(describeAction(action, null), /Create 3 new loads in COOLM 2698845 - FLAT: Blytheville, ar → Grapeland, TX, flatbed at \$2300/);
+  assert.match(planNewLoads({ ...action, customer: '' }).problem, /Which customer/);
+  assert.match(planNewLoads({ ...action, newLoad: { origCity: 'Blytheville' } }).problem, /city and state/);
+});

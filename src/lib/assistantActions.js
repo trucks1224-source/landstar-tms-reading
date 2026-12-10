@@ -14,10 +14,10 @@ import { scheduledDelivery, deliveryDayFor, DEFAULT_HOURS } from '../app/datSche
 // change_loads (Daniel 2026-12-09: "set every Blytheville to Dallas load to 2300", "take yesterday's
 // COOLM loads off Landstar"): the same change on every load of a search, after his tap. Booked loads
 // are never changed this way.
-export const ACTION_TYPES = ['none', 'open_load', 'show_loads', 'set_rate', 'mark_booked', 'set_driver', 'add_note', 'text_driver', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads'];
+export const ACTION_TYPES = ['none', 'open_load', 'show_loads', 'set_rate', 'mark_booked', 'set_driver', 'add_note', 'text_driver', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads', 'create_load'];
 export const BULK_OPS = ['set_rate', 'post', 'unpost', 'delete'];
 const CHANGES = new Set(['set_rate', 'set_driver', 'add_note']);
-export const APP_ACTIONS = new Set(['mark_booked', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads']);
+export const APP_ACTIONS = new Set(['mark_booked', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads', 'create_load']);
 export const needsConfirm = type => CHANGES.has(type) || APP_ACTIONS.has(type) || type === 'text_driver';
 
 const lastDate = text => {
@@ -481,6 +481,14 @@ export function describeAction(action, found) {
     case 'unpost_load': return `Take ${which} off Landstar (it stays in the TMS)`;
     case 'delete_load': return `Cancel ${which}: take it off Landstar and delete it from the TMS`;
     case 'text_driver': return `Open a text to ${found?.load?.driver || 'the driver'} on ${which}: "${action.note}"`;
+    case 'create_load': {
+      const load = action.newLoad || {};
+      const dates = (action.dates || []).filter(Boolean);
+      const after = /^\d{1,2}$/.test(String(action.deliveryDays ?? '').trim()) ? Number(action.deliveryDays) : 1;
+      const delivering = after === 0 ? ', delivering the same day' : after === 1 ? ', delivering the next day' : `, delivering ${after} days later`;
+      const lane = `${load.origCity || '?'}, ${load.origSt || '?'} → ${load.destCity || '?'}, ${load.destSt || '?'}`;
+      return `Create ${dates.length} new load${dates.length === 1 ? '' : 's'} in ${action.customer || '?'}: ${lane}, ${load.equipment || 'van'}${money(action.rate) ? ` at $${money(action.rate)}` : ', no rate'}, pickup ${dates.map(shortDay).join(', ')}${delivering}${action.post ? ', and post them on Landstar' : ''}`;
+    }
     case 'copy_load': {
       const dates = (action.dates || []).filter(Boolean);
       const after = /^\d{1,2}$/.test(String(action.deliveryDays ?? '').trim()) ? Number(action.deliveryDays) : null;
@@ -607,6 +615,48 @@ export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()
     copies.push({ date: key, fields, ...(prior.length ? { replaces: prior.map(item => String(item.id)) } : {}) });
   }
   return { copies, skipped };
+}
+
+// ---------- create_load: a new load from what was said (Daniel 2026-12-10: "Instead of copying the load,
+// just create a load if I tell it to") ----------
+// action: { customer, rate, dates, deliveryDays, post, newLoad: { origCity, origSt, destCity, destSt,
+// equipment, weight, pickupHours, commodity } } -> { loads: [{ date, fields }], problem }. One load per
+// pickup day; delivery the next day unless said; ZIPs and miles are filled in by the TMS (App.jsx).
+const EQUIPMENT_CODES = { van: 'V', 'dry van': 'V', reefer: 'R', flatbed: 'F', flat: 'F', 'step deck': 'SD', stepdeck: 'SD', hazmat: 'VZ', 'hazmat van': 'VZ',
+  'hazmat reefer': 'RZ', 'hazmat flatbed': 'FV', conestoga: 'FLCS', 'power only': 'POWR', 'van or flatbed': 'VF' };
+export function planNewLoads(action, now = Date.now()) {
+  const spec = action?.newLoad || {};
+  const city = value => String(value || '').trim().toUpperCase();
+  const state = value => String(value || '').trim().toUpperCase().slice(0, 2);
+  const fields = { origCity: city(spec.origCity), origSt: state(spec.origSt), destCity: city(spec.destCity), destSt: state(spec.destSt) };
+  if (!fields.origCity || !fields.origSt || !fields.destCity || !fields.destSt) return { loads: [], problem: 'I need the pickup and delivery city and state.' };
+  if (!String(action?.customer || '').trim()) return { loads: [], problem: 'Which customer is this load for?' };
+  const today = new Date(new Date(now).getFullYear(), new Date(now).getMonth(), new Date(now).getDate());
+  const days = [...new Set((action?.dates || []).map(parseDay).filter(Boolean).map(dayKey))].map(parseDay).filter(date => date >= today);
+  if (!days.length) return { loads: [], problem: 'Which pickup day? (today or later)' };
+  const equipment = String(spec.equipment || 'van').trim().toLowerCase();
+  const eCode = EQUIPMENT_CODES[equipment] || 'V';
+  const hours = /^\d{4}( - \d{4})?$/.test(String(spec.pickupHours || '').trim()) ? String(spec.pickupHours).trim() : DEFAULT_HOURS;
+  const rate = money(action?.rate);
+  const weightValue = Number(String(spec.weight || '').replace(/[^\d]/g, '')) || 0;
+  const asked = String(action?.deliveryDays ?? '').trim();
+  const after = /^\d{1,2}$/.test(asked) && Number(asked) <= 14 ? Number(asked) : 1;
+  const loads = days.map(date => {
+    const key = dayKey(date);
+    const delivery = dayKey(deliveryDayFor(date, after));
+    return {
+      date: key,
+      fields: {
+        ...fields, eCode, route: `${fields.origCity}, ${fields.origSt} → ${fields.destCity}, ${fields.destSt}`,
+        pickupTime: `${key} ${hours}`, puDate: `PU: ${key}`, deliveryTime: `${delivery} ${DEFAULT_HOURS}`, delDate: `DFL: ${delivery}`,
+        weight: `${weightValue || 45000} lbs`, rateInput: rate, ...(rate ? { rateSource: 'user-entered' } : {}),
+        ...(eCode.includes('Z') || eCode === 'FV' ? { hazmat: 'true' } : {}),
+        ...(spec.commodity ? { commodity: String(spec.commodity).trim() } : {}),
+        planningComment: 'Created by the assistant'
+      }
+    };
+  });
+  return { loads, problem: '' };
 }
 
 // A free order # for a copy: AMERI's day+letters numbers get the new day ("1209BLY1" -> "1215BLY1"),

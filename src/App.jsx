@@ -248,7 +248,7 @@ import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
 import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex, rulesFor } from './lib/settlement.js';
-import { applyAssistantAction, planLoadCopies, nextCopyId } from './lib/assistantActions.js';
+import { applyAssistantAction, planLoadCopies, nextCopyId, planNewLoads } from './lib/assistantActions.js';
 import ToolbarMenu from './app/ToolbarMenu.jsx';
 import CallsPanel, { dismissCallsFromPhone, countNewCalls, readDismissed as readDismissedCalls, DISMISSED_KEY as CALLS_DISMISSED_KEY } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
@@ -3521,6 +3521,39 @@ export default function App({ sharing = null, userId = null } = {}) {
         return 'I did not understand what to change.';
       }
       if (open.length < list.length) pushNotice(`🎤 ${list.length - open.length} booked load(s) were left as they are.`, 'info');
+      return '';
+    }
+    // 🎤 A new load from what was said (Daniel 2026-12-10: "just create a load if I tell it to"): one per
+    // pickup day, ZIPs from the city names, miles from Google, then posted when asked.
+    if (action.type === 'create_load') {
+      const account = String(action.customer || '').trim();
+      if (!customerOrdersMap[account]) return `There is no customer named "${account}". Say which customer.`;
+      const plan = planNewLoads(action, Date.now());
+      if (plan.problem) return plan.problem;
+      let zipData = null;
+      try { const zipModule = await import('./lib/zipcodesLite.js'); zipData = zipModule.default || zipModule; } catch { zipData = null; }
+      const made = plan.loads.map(({ fields }) => {
+        let next = createManualLoad('', fields);
+        if (zipData) {
+          next = applyLocationInput(next, 'origCity', next.origCity, zipData);
+          next = applyLocationInput(next, 'destCity', next.destCity, zipData);
+        }
+        return next;
+      });
+      if (made.some(item => !item.origZip || !item.destZip)) {
+        const where = !made[0].origZip ? `${made[0].origCity}, ${made[0].origSt}` : `${made[0].destCity}, ${made[0].destSt}`;
+        return `I could not find ${where}. Check the city name and say it again.`;
+      }
+      try { await applyGoogleRoadMiles(made, null, 'Created by the assistant'); } catch { /* miles can be typed */ }
+      setCustomerOrdersMap(prev => ({ ...prev, [account]: [...made, ...(prev[account] || [])] }));
+      if (action.post) {
+        if (!made.every(item => Number(item.rateInput) > 0)) {
+          pushNotice('\uD83C\uDFA4 The new load(s) have no rate, so they were not posted. Type a rate and export them.', 'warn');
+        } else {
+          setShowAssistant(false);
+          setTimeout(() => queueAutoExport(account, { force: true, ids: made.map(item => item.id) }), 500);
+        }
+      }
       return '';
     }
     const { customer, load } = target || {};

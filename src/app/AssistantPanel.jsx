@@ -92,6 +92,9 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
           setMessages(current => [...current, { who: 'tms', text: '', loads: found }]);
           setPending({ action, found, label: describeBulkAction(action, found) });
         }
+      } else if (action.type === 'create_load') {
+        // A new load (12/10): nothing to find, the card says what will be made.
+        setPending({ action, found: null, label: describeAction(action, null) });
       } else if (action.type && action.type !== 'none') {
         const found = findActionLoad(customerOrdersMap, action);
         if (!found) {

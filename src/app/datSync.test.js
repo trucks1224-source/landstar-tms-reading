@@ -172,3 +172,10 @@ test('one lane and day spelled two ways by DAT is one load (12/09 PLEASANT PR / 
   assert.deepEqual(plan.superseded, ['DAT-B']);
   assert.deepEqual(plan.missingSince, {});
 });
+
+test('DAT loads saved without a group are sorted by their equipment (COOLM before the split)', () => {
+  const van = lane('DAT-OLDV', 'OSCEOLA', 'DALLAS', '12/10/2026', { fromDat: true, eCode: 'V' });
+  const flat = lane('DAT-OLDF', 'HELENA', 'DALLAS', '12/10/2026', { fromDat: true, eCode: 'FD' });
+  const plan = planDatSync({ existing: [van, flat], datLoads: [flat], allDatLoads: [van, flat], groups: ['flatbed'], complete: true, now });
+  assert.deepEqual(plan.misfiled, ['DAT-OLDV']);
+});

@@ -37,6 +37,16 @@ export function laneDayKeys(load) {
   const to = zip5(load?.destZip);
   return from.length === 5 && to.length === 5 ? [city, `zip|${from}|${to}|${date}`] : [city];
 }
+// The equipment group of a load (DAT loads saved before 12/09 have no datGroup: from its equipment).
+export function datGroupOfLoad(load) {
+  if (load?.datGroup) return load.datGroup;
+  const code = String(load?.eCode || '').trim().toUpperCase();
+  if (String(load?.hazmat || '').toLowerCase() === 'true' || ['VZ', 'RZ', 'FV'].includes(code)) return 'hazmat';
+  if (['R', 'RE'].includes(code)) return 'reefer';
+  if (['F', 'FT', 'FD', 'FH', 'SD', 'FLCS', 'F,SD'].includes(code)) return 'flatbed';
+  if (['V', 'VE', 'VR', 'V,R', 'VF', 'VM', 'VT'].includes(code)) return 'van';
+  return '';
+}
 const keySet = loads => new Set((loads || []).flatMap(laneDayKeys));
 
 // allDatKeys: lane-days the company has on DAT in any equipment (a load of another account's
@@ -81,7 +91,8 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
     if (ent || isDatLoadWorked(load)) continue;
     // Another account's equipment (the account's DAT pick changed): never-posted loads go, posted ones stay
     // while still on DAT (off DAT they come off like any DAT load).
-    if (groups && load.datGroup && !groups.includes(load.datGroup) && onAnyDat) {
+    const group = datGroupOfLoad(load);
+    if (groups && group && !groups.includes(group) && onAnyDat) {
       if (posted(load)) misfiledPosted.push(id); else misfiled.push(id);
       continue;
     }

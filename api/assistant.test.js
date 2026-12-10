@@ -88,3 +88,17 @@ test('Daniel\'s assistant gets the bot status; a teammate\'s never does (12/09)'
     if (saved === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved;
   }
 });
+
+test('change_loads gets its loads from the same search as show_loads', async () => {
+  const { withSearchResults } = await import('./assistant.js');
+  const orders = { C: [
+    { id: '1', status: 'OPEN', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'DALLAS', destSt: 'TX', pickupTime: '12/10/2026 0800' },
+    { id: '2', status: 'OPEN', origCity: 'MEMPHIS', origSt: 'TN', destCity: 'DALLAS', destSt: 'TX', pickupTime: '12/10/2026 0800' }
+  ] };
+  const result = withSearchResults({ reply: '{count} loads will change.', search: { originCities: ['Blytheville'], destCities: ['Dallas'], statuses: [], originStates: [], destStates: [], pickupDates: [], equipment: '', customer: '', posted: '', minRate: '', maxRate: '', driver: '', sort: '' },
+    action: { type: 'change_loads', bulk: 'set_rate', rate: '2300' } }, orders, new Date(2026, 11, 9));
+  assert.equal(result.action.type, 'change_loads');
+  assert.equal(result.action.count, 1);
+  assert.deepEqual(result.action.results, [{ customer: 'C', loadId: '1' }]);
+  assert.equal(result.reply, '1 loads will change.');
+});

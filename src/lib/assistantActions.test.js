@@ -170,3 +170,17 @@ test('copy_load: delivery by miles, weekend counts as transit but never delivers
   const farCopy = planLoadCopies({ C: [far] }, { customer: 'C', load: far }, ['12/16/2026'], now).copies[0];
   assert.equal(farCopy.fields.deliveryTime, '12/21/2026 0700 - 1400', 'Wednesday + 3 = Saturday -> Monday');
 });
+
+test('change_loads: the card says what happens to how many loads; booked loads are left as is (12/09)', async () => {
+  const { describeBulkAction, needsConfirm, APP_ACTIONS } = await import('./assistantActions.js');
+  assert.equal(needsConfirm('change_loads'), true);
+  assert.ok(APP_ACTIONS.has('change_loads'));
+  const found = [
+    { customer: 'C', load: { id: '1', origCity: 'BLYTHEVILLE', destCity: 'DALLAS', pickupTime: '12/10/2026 0800', status: 'OPEN' } },
+    { customer: 'C', load: { id: '2', origCity: 'BLYTHEVILLE', destCity: 'DALLAS', pickupTime: '12/11/2026 0800', status: 'OPEN' } },
+    { customer: 'C', load: { id: '3', origCity: 'BLYTHEVILLE', destCity: 'DALLAS', pickupTime: '12/12/2026 0800', status: 'BOOKED' } }
+  ];
+  assert.equal(describeBulkAction({ bulk: 'set_rate', rate: '2,300' }, found),
+    'Set the rate to $2300 on 2 loads: BLYTHEVILLE → DALLAS 12/10; BLYTHEVILLE → DALLAS 12/11. 1 booked load left as is');
+  assert.match(describeBulkAction({ bulk: 'unpost' }, found.slice(0, 1)), /^Take 1 load off Landstar/);
+});

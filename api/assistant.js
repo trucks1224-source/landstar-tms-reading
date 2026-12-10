@@ -44,7 +44,8 @@ export async function processAssistant({ method, authorization, body }, { getCli
 // counts were wrong), puts the real number in the reply and returns the loads, best first.
 export const MAX_RESULTS = 100;
 export function withSearchResults(answer, orders, now = new Date()) {
-  if (answer?.action?.type !== 'show_loads') {
+  // change_loads (12/09) finds its loads the same way; the TMS asks before changing them.
+  if (!['show_loads', 'change_loads'].includes(answer?.action?.type)) {
     const { search, ...rest } = answer || {};
     return { ...rest, reply: String(rest.reply || '').replace(/\{count\}/g, '').trim() };
   }

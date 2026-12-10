@@ -4,7 +4,7 @@
 // app with the words filled in (Daniel presses Send). Opening a load needs no tap.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { describeAction, findActionLoad, needsConfirm, APP_ACTIONS } from '../lib/assistantActions.js';
+import { describeAction, describeBulkAction, findActionLoad, needsConfirm, APP_ACTIONS } from '../lib/assistantActions.js';
 import { smsLink } from './LoadQuickActions.jsx';
 
 const Recognition = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
@@ -63,6 +63,17 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
         const found = picks.map(pick => findActionLoad(customerOrdersMap, pick))
           .filter(Boolean).filter((item, index, list) => list.findIndex(other => other.customer === item.customer && other.load.id === item.load.id) === index);
         if (found.length) setMessages(current => [...current, { who: 'tms', text: '', loads: found }]);
+      } else if (action.type === 'change_loads') {
+        // The same change on every load of the search (12/09): the loads show, then Do it.
+        const picks = Array.isArray(action.results) ? action.results : [];
+        const found = picks.map(pick => findActionLoad(customerOrdersMap, pick))
+          .filter(Boolean).filter((item, index, list) => list.findIndex(other => other.customer === item.customer && other.load.id === item.load.id) === index);
+        if (!found.length) {
+          setMessages(current => [...current, { who: 'tms', text: 'No loads in the TMS matched, so nothing will change.' }]);
+        } else {
+          setMessages(current => [...current, { who: 'tms', text: '', loads: found }]);
+          setPending({ action, found, label: describeBulkAction(action, found) });
+        }
       } else if (action.type && action.type !== 'none') {
         const found = findActionLoad(customerOrdersMap, action);
         if (!found) {

@@ -5,7 +5,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
-import { ACTION_TYPES, SEARCH_STATUSES, SEARCH_EQUIPMENT } from '../../src/lib/assistantActions.js';
+import { ACTION_TYPES, SEARCH_STATUSES, SEARCH_EQUIPMENT, BULK_OPS } from '../../src/lib/assistantActions.js';
 
 // show_loads searches run in the TMS on every load (searchLoads), so the AI only describes the search.
 const Search = z.object({
@@ -26,7 +26,7 @@ const Search = z.object({
 
 export const AssistantTurn = z.object({
   reply: z.string().describe('The answer to Daniel, short and plain, easy to read on a phone or hear out loud (under 60 words unless he asked for a list). For show_loads write {count} where the number of results goes; never write the number yourself'),
-  search: Search.describe('For show_loads: the search. For any other action: every field empty'),
+  search: Search.describe('For show_loads and change_loads: the search. For any other action: every field empty'),
   action: z.object({
     type: z.enum(ACTION_TYPES).describe([
       'none = only answering.',
@@ -38,6 +38,7 @@ export const AssistantTurn = z.object({
       'mark_booked = book the load (Book Load; assigns the truck on Landstar when a truck is given). Needs a driver name or truck.',
       'set_rate = change the rate. set_driver = put a driver/truck on it. add_note = add a note.',
       'text_driver = text the driver on that load (note = the text).',
+      'change_loads = the SAME change on EVERY load of a search ("set every Blytheville to Dallas load to 2300", "take all of yesterday\'s COOLM loads off Landstar", "delete the COOLM loads picking up today", "post all the open Ogden loads"): fill search exactly like show_loads, bulk = set_rate / post / unpost / delete, rate for set_rate. In reply write {count} where the number of loads goes and say what will happen once they tap Do it.',
       'copy_load = the same load again on other pickup days ("one for every day next week", "copy it to Monday and Tuesday"): put the new pickup dates in dates; post = true when they also want them posted.'
     ].join(' ')),
     customer: z.string().describe('The customer of the load, exactly as in the list; empty if none'),
@@ -48,7 +49,8 @@ export const AssistantTurn = z.object({
     truck: z.string().describe('Truck number; empty if none'),
     note: z.string().describe('For add_note the note, for text_driver the text message; empty otherwise'),
     dates: z.array(z.string()).describe('For copy_load: each new pickup date as MM/DD/YYYY, worked out from Today ("every day next week" = Monday to Friday of next week unless they say the weekend too; "the rest of the week" = each day after the load\'s pickup through Friday). Empty for every other action'),
-    post: z.boolean().describe('For copy_load: true when they also want the copies posted on Landstar ("post one for every day"); false otherwise')
+    post: z.boolean().describe('For copy_load: true when they also want the copies posted on Landstar ("post one for every day"); false otherwise'),
+    bulk: z.enum(['', ...BULK_OPS]).describe('For change_loads: what to do to every matching load (set_rate, post, unpost = off Landstar, delete); empty otherwise')
   })
 });
 
@@ -63,7 +65,7 @@ const systemFor = name => [
   'When they refer to "it" or "that load", use the load from the earlier conversation.',
   'Replies: only the answer, in plain sentences. Never write your own doubts, checks or corrections. Search results show as buttons under your reply, so do not list them and never say to tap Do it for a search: say how many matched and what they have in common.',
   '"Going to" a place means the destination; "out of" or "from" means the origin. "Today" and "tomorrow" mean the pickup date unless they say delivery. Only include loads that match every part of the question.',
-  'You can do everything they ask with one action per answer: post, unpost, cancel/delete, book, set the rate, set the driver, add a note, text the driver, copy a load to other pickup days (and post the copies).',
+  'You can do everything they ask with one action per answer: post, unpost, cancel/delete, book, set the rate, set the driver, add a note, text the driver, copy a load to other pickup days (and post the copies), change every load of a search at once (change_loads).',
   'If they say a load was booked by somebody else or another company, or that it is cancelled, and they want it gone: delete_load. If they only want it off Landstar: unpost_load.',
   `Drivers know loads by the Landstar #; ${name} may use either number.`,
   'When asked to do something, pick the one matching action and fill its fields; say in reply what will happen once they tap Do it. Never claim it is already done.',

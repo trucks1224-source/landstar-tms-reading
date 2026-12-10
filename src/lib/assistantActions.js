@@ -11,9 +11,13 @@ import { scheduledDelivery, DEFAULT_HOURS } from '../app/datSchedule.js';
 // Landstar). The TMS runs post/unpost/delete/book itself (APP_ACTIONS), after Daniel's tap.
 // copy_load (Daniel 2026-12-09: "Blytheville AR to Prince George VA, can you post one for every day next
 // week"): copies of a load for other pickup days, posted on Landstar when he asks; after his tap.
-export const ACTION_TYPES = ['none', 'open_load', 'show_loads', 'set_rate', 'mark_booked', 'set_driver', 'add_note', 'text_driver', 'post_load', 'unpost_load', 'delete_load', 'copy_load'];
+// change_loads (Daniel 2026-12-09: "set every Blytheville to Dallas load to 2300", "take yesterday's
+// COOLM loads off Landstar"): the same change on every load of a search, after his tap. Booked loads
+// are never changed this way.
+export const ACTION_TYPES = ['none', 'open_load', 'show_loads', 'set_rate', 'mark_booked', 'set_driver', 'add_note', 'text_driver', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads'];
+export const BULK_OPS = ['set_rate', 'post', 'unpost', 'delete'];
 const CHANGES = new Set(['set_rate', 'set_driver', 'add_note']);
-export const APP_ACTIONS = new Set(['mark_booked', 'post_load', 'unpost_load', 'delete_load', 'copy_load']);
+export const APP_ACTIONS = new Set(['mark_booked', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads']);
 export const needsConfirm = type => CHANGES.has(type) || APP_ACTIONS.has(type) || type === 'text_driver';
 
 const lastDate = text => {
@@ -334,6 +338,23 @@ export function nextCopyId(load, date, taken, normalize = id => String(id).toUpp
     const candidate = `${base}-COPY${n}`;
     if (!taken.has(normalize(candidate))) return candidate;
   }
+}
+
+// The confirm card for change_loads: what happens, to how many loads, and the first few lanes.
+export function describeBulkAction(action, found = []) {
+  const count = found.length;
+  const booked = found.filter(({ load }) => String(load?.status || '').toUpperCase() === 'BOOKED').length;
+  const loads = `${count - booked} load${count - booked === 1 ? '' : 's'}`;
+  const what = {
+    set_rate: `Set the rate to $${money(action?.rate)} on ${loads}`,
+    post: `Post ${loads} on Landstar`,
+    unpost: `Take ${loads} off Landstar (they stay in the TMS)`,
+    delete: `Delete ${loads}: off Landstar and out of the TMS`
+  }[action?.bulk] || `Change ${loads}`;
+  const lanes = found.filter(({ load }) => String(load?.status || '').toUpperCase() !== 'BOOKED').slice(0, 5)
+    .map(({ load }) => `${load.origCity || '?'} → ${load.destCity || '?'}${load.pickupTime ? ` ${String(load.pickupTime).slice(0, 5)}` : ''}`);
+  const more = count - booked > 5 ? `, and ${count - booked - 5} more` : '';
+  return `${what}: ${lanes.join('; ')}${more}${booked ? `. ${booked} booked load${booked === 1 ? '' : 's'} left as is` : ''}`;
 }
 
 // Daniel tapped Do it: the orders after a change action, or { error }.

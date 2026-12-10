@@ -3427,7 +3427,48 @@ export default function App({ sharing = null, userId = null } = {}) {
   // 🎤 Assistant actions (Daniel 2026-11-30: "I want the assistant to be able to do everything I
   // tell her to do: unpost, post, book load, remove loads"), after his ✅ tap. Each runs the same
   // code as the button: Export, 🚫 Covered, Delete Load, Book Load. Returns '' or what went wrong.
-  const runAssistantAction = async (action, { customer, load }) => {
+  const runAssistantAction = async (action, target) => {
+    // 🎤 The same change on every load of a search (Daniel 2026-12-09): set rate, post, off Landstar
+    // or delete, through the same code as one load. Booked loads are never changed this way.
+    if (action.type === 'change_loads') {
+      const list = (Array.isArray(target) ? target : []).map(({ customer: account, load: item }) => ({
+        customer: account, load: (customerOrdersMap[account] || []).find(current => String(current.id) === String(item.id)) || item
+      }));
+      const open = list.filter(({ load: item }) => String(item.status || '').toUpperCase() !== 'BOOKED');
+      if (!open.length) return 'Those loads are booked; nothing was changed.';
+      const keys = new Set(open.map(({ customer: account, load: item }) => `${account}|${item.id}`));
+      const withPosting = open.filter(({ load: item }) => item.landstarPosting && !item.landstarRemoval);
+      const unpost = () => {
+        if (!withPosting.length) return;
+        addToUnpostQueue(withPosting.map(({ customer: account, load: item }) => ({ customer: account, loadId: String(item.id), posting: item.landstarPosting, landstarLoadId: String(item.landstarLoadId || '') })));
+        void sendUnpostQueueToBot();
+      };
+      if (action.bulk === 'set_rate') {
+        const rate = String(action.rate || '').replace(/[^\d.]/g, '');
+        if (!(Number(rate) > 0)) return 'No rate was given.';
+        setCustomerOrdersMap(prev => Object.fromEntries(Object.entries(prev).map(([account, loads]) => [account, Array.isArray(loads)
+          ? loads.map(item => (keys.has(`${account}|${item.id}`) ? { ...item, rateInput: rate, rateSource: 'user-entered' } : item)) : loads])));
+      } else if (action.bulk === 'post') {
+        const byAccount = {};
+        open.forEach(({ customer: account, load: item }) => { (byAccount[account] = byAccount[account] || []).push(String(item.id)); });
+        setShowAssistant(false);
+        Object.entries(byAccount).forEach(([account, ids], index) => setTimeout(() => queueAutoExport(account, { force: true, ids }), 400 * index));
+      } else if (action.bulk === 'unpost') {
+        if (!withPosting.length) return 'None of those loads has a saved Landstar posting.';
+        unpost();
+        withPosting.forEach(({ customer: account, load: item }) => patchParamountLoad(account, String(item.id), current => markRemovalQueued(current, 'covered')));
+      } else if (action.bulk === 'delete') {
+        unpost();
+        setCustomerOrdersMap(prev => Object.fromEntries(Object.entries(prev).map(([account, loads]) => [account, Array.isArray(loads)
+          ? loads.filter(item => !keys.has(`${account}|${item.id}`)) : loads])));
+        setSelectedOrder(selected => (selected && open.some(({ load: item }) => String(item.id) === String(selected.id)) ? null : selected));
+      } else {
+        return 'I did not understand what to change.';
+      }
+      if (open.length < list.length) pushNotice(`🎤 ${list.length - open.length} booked load(s) were left as they are.`, 'info');
+      return '';
+    }
+    const { customer, load } = target || {};
     // 🎤 "post one for every day next week" (Daniel 2026-12-09): copies on the new pickup days,
     // added by hand (imports keep them), then posted when he asked for that.
     if (action.type === 'copy_load') {

@@ -388,3 +388,14 @@ test("the caller's name is said at most twice in a call (Daniel 2026-11-29)", as
   assert.equal(withoutRepeatedName('Thanks, Rodney.', 'Rodney', said.slice(0, 1)), 'Thanks, Rodney.', 'second time is fine');
   assert.equal(withoutRepeatedName('Okay.', '', said), 'Okay.');
 });
+
+test('a caller can ask about every account Daniel works, never Ivan\'s SNB list (12/10)', async () => {
+  const { loadCallOrders } = await import('./voice.js');
+  const orders = await loadCallOrders({}, {
+    own: async () => ({ 'Para 1522166 - HAZ': [{ id: '1' }] }),
+    shared: async () => ({ 'AMERI 18347- ATZ': [{ id: '2' }], 'COOLM 2698845 - FLAT': [{ id: '3' }], 'R X O 2429200 - VAN': [{ id: '4' }], 'R X O 2429200 - SNB': [{ id: '5' }] })
+  });
+  assert.deepEqual(Object.keys(orders).sort(), ['AMERI 18347- ATZ', 'COOLM 2698845 - FLAT', 'Para 1522166 - HAZ', 'R X O 2429200 - VAN']);
+  const down = await loadCallOrders({}, { own: async () => ({ A: [] }), shared: async () => { throw new Error('down'); } });
+  assert.deepEqual(Object.keys(down), ['A'], 'shared accounts down: his own list still answers');
+});

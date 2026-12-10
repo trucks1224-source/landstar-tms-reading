@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import { getServiceClient, secretsMatch } from './_lib/server.js';
 import { waitUntil } from '@vercel/functions';
 import { greeting, nextCallTurn, nextCallReply } from './_lib/callAgent.js';
+import { loadSharedOrders } from './assistant.js';
+import { TMS_OWNER_ID } from '../src/lib/teamAdmin.js';
 import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall, loadNumbersIn, findLoadByNumber, lanesFromSpeech } from './_lib/driverText.js';
 import { dueCheckins, checkinText, isUrgentText, loadKey } from './_lib/checkins.js';
 import { laneTextsDue, laneText, sentKey } from '../src/lib/laneTexts.js';
@@ -51,7 +53,18 @@ export function ringFirstTwiml(number) {
 // agent: the fast spoken reply. extract: the call details (name, offer, lanes), read after the reply
 // is sent (later = Vercel's waitUntil), so the caller never waits for them. Tests pass their own agent,
 // which returns the details itself.
-export async function processVoice({ params, url, signature }, { getClient = getServiceClient, agent = nextCallReply, extract = agent === nextCallReply ? nextCallTurn : null, later = waitUntil, text = sendSms, loadOrders = loadOwnerOrders } = {}) {
+// The loads a caller can ask about (Daniel 2026-12-10, "do these three ideas": "Phone line knows every
+// account"): his own list plus the shared accounts he owns or is in (AMERI, COOLM, RXO VAN...), but
+// never Ivan's SNB list. Check-in and lane texts still use his own list only.
+export async function loadCallOrders(db, { own = loadOwnerOrders, shared = loadSharedOrders } = {}) {
+  const mine = await own(db);
+  let others = {};
+  try { others = await shared(db, TMS_OWNER_ID); } catch { others = {}; }
+  const notSnb = Object.fromEntries(Object.entries(others || {}).filter(([name]) => !/\bSNB\b/i.test(name)));
+  return { ...notSnb, ...mine };
+}
+
+export async function processVoice({ params, url, signature }, { getClient = getServiceClient, agent = nextCallReply, extract = agent === nextCallReply ? nextCallTurn : null, later = waitUntil, text = sendSms, loadOrders = loadCallOrders } = {}) {
   if (!isFromTwilio(process.env.TWILIO_AUTH_TOKEN, url, params, signature)) return { status: 403, xml: '<Response><Reject/></Response>' };
   const forwardTo = String(process.env.FORWARD_TO_NUMBER || '').trim();
   const afterRing = /[?&]stage=after-ring\b/.test(url);

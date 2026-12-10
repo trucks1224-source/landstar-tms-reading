@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { describeAction, describeBulkAction, findActionLoad, needsConfirm, APP_ACTIONS } from '../lib/assistantActions.js';
 import { smsLink } from './LoadQuickActions.jsx';
 import { fixVoiceWords, spokenAnswer } from './voiceWords.js';
+import { instantFind } from './instantFind.js';
 
 const Recognition = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 
@@ -59,6 +60,24 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
       return;
     }
     const history = messages.map(item => ({ who: item.who, text: item.text }));
+    // ⚡ A load number, lane, truck, driver or phone: found here at once, no wait for the AI (12/10).
+    let quick = null;
+    try { quick = pending ? null : instantFind(customerOrdersMap, text); } catch { quick = null; }
+    if (quick) {
+      setDraft('');
+      if (quick.open) {
+        const { customer, load } = quick.open;
+        const line = `Opened #${load.id} ${load.origCity || ''} → ${load.destCity || ''} (${customer}).`;
+        setMessages(current => [...current, { who: 'me', text }, { who: 'tms', text: line }]);
+        say(line);
+        onOpenLoad(customer, load);
+      } else {
+        const line = `${quick.count} loads match${quick.count > quick.list.length ? `; the first ${quick.list.length}` : ''}. Tap one to open it.`;
+        setMessages(current => [...current, { who: 'me', text }, { who: 'tms', text: line }, { who: 'tms', text: '', loads: quick.list }]);
+        say(line);
+      }
+      return;
+    }
     setMessages(current => [...current, { who: 'me', text }]);
     setDraft('');
     setPending(null);

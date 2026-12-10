@@ -94,3 +94,25 @@ test('a Chat bot whose checks keep failing shows as stuck after 10 minutes, even
   assert.equal(findProblems({ chatBot: { ...stuck, failingSince: now - 5 * 60 * 1000 }, now }).length, 0, 'a short hiccup is not shown');
   assert.equal(findProblems({ chatBot: { state: 'running', message: 'Watching', failingSince: 0 }, now }).length, 0);
 });
+
+test('the review list works in a process that still holds an older review-settle (the watchdog after an update)', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const XLSX = require('xlsx');
+  const { readReviews } = require('./today');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'today-review-'));
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Origin ZipCode', 'Destination ZipCode', 'Pickup Date (Thru)', 'Weight'], ['30303', '33801', '12/10/26 16:00', 6000]]), 'Sheet1');
+  XLSX.writeFile(workbook, path.join(dir, 'Landstar_Bulk_Para_1522166___VAN_1of3.xlsx'));
+  fs.writeFileSync(path.join(dir, 'Landstar_Bulk_Para_1522166___VAN_1of3 - Landstar sending.json'), '{}');
+  // 2026-12-10: the watchdog had loaded review-settle before the update; that copy had no wasRetried,
+  // and every alert check failed with "wasRetried is not a function".
+  const file = require.resolve('./review-settle');
+  require('./review-settle');
+  require.cache[file].exports = { readRetried: () => new Set() };
+  const list = readReviews(dir);
+  assert.deepEqual(list.map(item => [item.file, item.retried]), [['Landstar_Bulk_Para_1522166___VAN_1of3.xlsx', false]]);
+  assert.equal(typeof require('./review-settle').wasRetried, 'function', 'the current file is loaded again');
+  assert.deepEqual(readReviews(path.join(dir, 'missing')), []);
+});

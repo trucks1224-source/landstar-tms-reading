@@ -169,16 +169,34 @@ function readText(file) {
   try { return fs.readFileSync(file, 'utf8'); } catch { return ''; }
 }
 
+// This file is loaded fresh on every check by processes that run for days (the watchdog's alert
+// check, bot/alerts.js; the TMS server). What it loads must be fresh too: after the update of
+// 2026-12-10 the watchdog still held the older bot/review-settle.js, and its alert check failed
+// every minute with "wasRetried is not a function". These few files keep nothing in memory.
+function freshReviewSettle() {
+  for (const name of ['./bot-postings', './removal-requests', './upload-safety', './review-settle']) {
+    try { delete require.cache[require.resolve(name)]; } catch { /* not loaded yet */ }
+  }
+  return require('./review-settle');
+}
+
 // Upload files waiting for review (the .xlsx files; their screenshots and replies sit beside them).
-function readReviews(dir = REVIEW_DIR, retried = require('./review-settle').readRetried()) {
+function readReviews(dir = REVIEW_DIR, retried = null) {
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return []; }
-  const { wasRetried } = require('./review-settle');
-  return names.filter(name => /\.xlsx$/i.test(name)).map(name => {
+  names = names.filter(name => /\.xlsx$/i.test(name));
+  if (!names.length) return [];
+  let wasRetried = () => false;
+  try {
+    const settle = freshReviewSettle();
+    const marks = retried || settle.readRetried();
+    if (typeof settle.wasRetried === 'function') wasRetried = file => settle.wasRetried(file, marks);
+  } catch { /* the list still shows; nothing is marked "sent twice" */ }
+  return names.map(name => {
     let at = 0;
     try { at = fs.statSync(path.join(dir, name)).mtimeMs; } catch { /* unknown */ }
     // Sent a second time already (by its name and its loads: file names repeat every day).
-    return { file: name, at, account: accountFromFile(name), retried: wasRetried(path.join(dir, name), retried) };
+    return { file: name, at, account: accountFromFile(name), retried: wasRetried(path.join(dir, name)) };
   }).sort((a, b) => a.at - b.at);
 }
 
@@ -209,4 +227,4 @@ function readToday({ health = null, chatBot = null, now = Date.now() } = {}) {
   return { day, at: now, uploads, rates, reviews, chat, problems: findProblems({ uploads, reviews, health, chatBot, now }) };
 }
 
-module.exports = { accountFromFile, parseUploadLog, parseRatesLog, findProblems, readToday, UPLOAD_FAILING_AFTER_MS };
+module.exports = { accountFromFile, parseUploadLog, parseRatesLog, findProblems, readToday, readReviews, UPLOAD_FAILING_AFTER_MS };

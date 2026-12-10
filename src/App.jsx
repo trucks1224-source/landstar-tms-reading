@@ -41,7 +41,6 @@ import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, acc
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
-import { isDatResultsText, parseDatResultsText, datRowsToLoads } from './app/datPaste.js';
 import { rateLockKeysOf } from './app/rateLocks.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
@@ -4476,7 +4475,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // coming in as screenshots, they're just coming in as an email"), read by the same city reader.
   // presetLoads: loads already read (📡 Get from DAT, 12/09); they go through the same import steps.
   // quiet (12/09, the automatic 📡 Get from DAT): no screen change and no summary window, a short notice only.
-  // removeGoneDat (DAT paste, the complete list): DAT loads missing from it come off.
+  // removeGoneDat (a complete DAT answer): DAT loads missing from it come off.
   const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null, presetLoads = null, quiet = false, removeGoneDat = false } = {}) => {
     const files = (Array.isArray(fileInput) ? fileInput : [fileInput]).filter(Boolean);
     if (!files.length && !textLines && !presetLoads) return;
@@ -5133,9 +5132,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       // A load matched to a different lane must not keep that lane's Landstar link (12/09 Ranchester).
       let finalLoads = (replacement ? replacement.loads : Array.from(mergedOrders.values())).map(dropForeignPosting);
-      // 📋 DAT paste (12/09, the complete list): loads from earlier DAT imports that are not on it come off
-      // (off Landstar too when posted). Email or hand-added loads, and worked ones, stay. The automatic
-      // DAT search sees only part of a company's loads, so it never removes any.
+      // 📡 A complete DAT answer (12/09): loads from earlier DAT imports that are no longer on DAT come off
+      // (off Landstar too when posted). Email or hand-added loads, and worked ones, stay. Never more than
+      // half of the DAT loads at once: an answer that odd is not trusted.
       if (presetLoads && removeGoneDat) {
         const onDat = new Set((replacement?.processedLoads || recognizedLoads).map(load => String(load.id)));
         const worked = load => ['BOOKED', 'OFFER'].includes(String(load.status || '').toUpperCase()) || load.offer || load.manualEntry
@@ -5146,7 +5145,10 @@ export default function App({ sharing = null, userId = null } = {}) {
           addToUnpostQueue(posted.map(load => ({ customer: brokerName, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
           void sendUnpostQueueToBot();
         }
-        if (gone.length) {
+        const datLoadCount = finalLoads.filter(load => load.fromDat).length;
+        if (gone.length > 10 && gone.length > datLoadCount / 2) {
+          pushNotice(`📡 ${brokerName}: DAT's answer would take ${gone.length} of ${datLoadCount} DAT loads off at once. That is unusual, so none were taken off.`, 'warn');
+        } else if (gone.length) {
           const goneIds = new Set(gone.map(load => String(load.id)));
           finalLoads = finalLoads.filter(load => !goneIds.has(String(load.id)));
           pushNotice(`📡 ${gone.length} load(s) are no longer on DAT and came off ${brokerName}${posted.length ? ` (${posted.length} taken off Landstar)` : ''}.`, 'info');
@@ -5253,8 +5255,9 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (!quiet) notify(`DAT has no loads from ${company} right now. Nothing changed.`);
         return;
       }
-      if (!quiet) pushNotice(`📡 ${result.loads.length} load(s) from ${company} on DAT: importing into ${customer}.`, 'info');
-      await importScreenshotFile([], 'ai', customer, { presetLoads: result.loads, quiet });
+      if (!quiet) pushNotice(`📡 ${company} has ${result.postings || result.loads.length} posting(s) on DAT = ${result.loads.length} load(s) (one per lane and pickup day): importing into ${customer}.`, 'info');
+      // A complete answer is the whole list: DAT loads no longer on it come off.
+      await importScreenshotFile([], 'ai', customer, { presetLoads: result.loads, quiet, removeGoneDat: Boolean(result.complete) });
     } catch (error) {
       if (quiet) pushNotice(`📡 ${customer}: getting the loads from DAT did not work (${error.message}). It tries again in 15 minutes.`, 'warn');
       else notify(`📡 Get from DAT did not work: ${error.message}`);
@@ -5309,21 +5312,6 @@ export default function App({ sharing = null, userId = null } = {}) {
       const tableLines = pastedText.split(/\r?\n/).map(line => line.replace(/\t+/g, ' | ').trim()).filter(Boolean);
       const tableRows = tableLines.filter(line => (line.match(/\d{1,2}\/\d{1,2}\/\d{2,4}/g) || []).length >= 2);
       const typing = event.target && (event.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName));
-      // 📋 DAT's copied results (Ctrl+A, Ctrl+C on Search Loads; Daniel 2026-12-09): every row of the
-      // open customer's company on DAT (⚙ Rules), read as text (src/app/datPaste.js).
-      if (!typing && selectedBroker && !isImportingScreenshot && isDatResultsText(pastedText)) {
-        event.preventDefault();
-        const company = getCustomerRules(profile.customerRules, selectedBroker).datCompany;
-        const { rows } = parseDatResultsText(pastedText);
-        const loads = datRowsToLoads(rows, { company });
-        if (!loads.length) {
-          notify(`No ${company ? `${company} ` : ''}loads were found in the copied DAT list. ${company ? `Check the company name on DAT in ⚙ Rules (now "${company}").` : 'Copy the Search Loads results with Ctrl+A, Ctrl+C.'}`);
-          return;
-        }
-        pushNotice(`📋 ${loads.length} load(s) from the copied DAT list (${rows.length} rows${company ? `, ${company} only` : ''}): importing into ${selectedBroker}.`, 'info');
-        void importScreenshotFile([], 'ai', selectedBroker, { presetLoads: loads, removeGoneDat: true });
-        return;
-      }
       if (!typing && tableRows.length && isAmeriCustomer(selectedBroker) && !isImportingScreenshot) {
         event.preventDefault();
         void importScreenshotFile([], 'ai', selectedBroker, { textLines: tableLines });
@@ -9598,7 +9586,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                       disabled={isImportingScreenshot}
                       className="tms-tool"
                       data-accent="sky"
-                      title={`Bring in the loads ${getCustomerRules(profile.customerRules, selectedBroker).datCompany} has posted on DAT that DAT's search can see (it also runs by itself every 15 minutes). For their complete list: in DAT press Ctrl+A, Ctrl+C, then Ctrl+V here.`}
+                      title={`Bring in every load ${getCustomerRules(profile.customerRules, selectedBroker).datCompany} has on DAT (postings of the last 24 hours, one load per lane and pickup day). It also runs by itself every 15 minutes; loads gone from DAT come off.`}
                     >
                       📡 Get from DAT
                     </button>

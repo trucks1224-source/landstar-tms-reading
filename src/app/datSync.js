@@ -301,3 +301,11 @@ export function missingDatAccounts(accounts = [], existing = []) {
   }
   return out;
 }
+// Sections of one customer (Daniel 2026-12-10, RXO on DAT): every account with the same customer number
+// ("R X O 2429200 - VAN", "- Panels", "- SNB"), so a load already on one of its lists is not added again
+// from DAT to another.
+export const customerNumberKey = name => (String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '').match(/^[A-Z]*\d{4,}/) || [''])[0];
+export function sisterAccounts(customer, names = []) {
+  const key = customerNumberKey(customer);
+  return key ? names.filter(name => name !== customer && customerNumberKey(name) === key) : [];
+}

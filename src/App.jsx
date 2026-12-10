@@ -42,7 +42,7 @@ import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
 import { rateLockKeysOf } from './app/rateLocks.js';
-import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder } from './app/datSync.js';
+import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
@@ -5324,9 +5324,13 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       // A lane and day a sister account already has (a COOLM van posted before the split) is not added again.
       const ordersNow = paramountLatest.map || customerOrdersMap;
-      const elsewhere = new Set(datAccounts()
-        .filter(item => item.name !== customer && item.datCompany.toLowerCase() === company.toLowerCase())
-        .flatMap(item => (ordersNow[item.name] || []).filter(load => String(load.status || '').toUpperCase() !== 'ENT')));
+      // Also every section of the same customer number (RXO's Panels, UPS and SNB lists, 12/10).
+      const elsewhereNames = new Set([
+        ...datAccounts().filter(item => item.name !== customer && item.datCompany.toLowerCase() === company.toLowerCase()).map(item => item.name),
+        ...sisterAccounts(customer, Object.keys(ordersNow))
+      ]);
+      const elsewhere = new Set([...elsewhereNames]
+        .flatMap(name => (ordersNow[name] || []).filter(load => String(load.status || '').toUpperCase() !== 'ENT')));
       const findElsewhere = laneDayFinder([...elsewhere]);
       const mine = allLoads.filter(load => groups.includes(load.datGroup) && !findElsewhere(load).length).map(load => {
         const ruled = applyDatRateRule(load, customer);

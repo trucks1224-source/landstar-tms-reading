@@ -206,3 +206,12 @@ test('a DAT load here takes its reference ID as its number; a posted one keeps i
   const again = planDatSync({ existing: applied.loads, datLoads: dat, complete: true, now });
   assert.deepEqual(again.renames, [], 'done once');
 });
+
+test('sections of one customer number are sisters (RXO Panels and SNB lists count for DAT dedupe)', async () => {
+  const { sisterAccounts, customerNumberKey } = await import('./datSync.js');
+  const names = ['R X O 2429200 - VAN', 'R X O 2429200 - Panels', 'R X O 2429200 - SNB', 'RXO 2429200 - UPS', 'Nolan 965974 - VAN', 'AMERI 18347- ATZ', 'AMERI 18347- ATZ - FLAT'];
+  assert.deepEqual(sisterAccounts('R X O 2429200 - VAN', names), ['R X O 2429200 - Panels', 'R X O 2429200 - SNB', 'RXO 2429200 - UPS']);
+  assert.deepEqual(sisterAccounts('AMERI 18347- ATZ - FLAT', names), ['AMERI 18347- ATZ']);
+  assert.equal(customerNumberKey('Square 2570577'), 'SQUARE2570577');
+  assert.deepEqual(sisterAccounts('No number', names), []);
+});

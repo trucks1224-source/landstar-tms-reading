@@ -163,3 +163,12 @@ test('a posted load of another account\'s equipment comes off once it leaves DAT
   const second = planDatSync({ existing, datLoads: [], allDatLoads: [], groups: ['flatbed'], complete: true, missingSince: first.missingSince, now: now + DAT_GONE_WAIT_MS });
   assert.deepEqual(second.gone, ['DAT-VP']);
 });
+
+test('one lane and day spelled two ways by DAT is one load (12/09 PLEASANT PR / PLEASANT PRAIRIE)', () => {
+  const posted = lane('DAT-A', 'PLEASANT PRAIRIE', 'INDIANAPOLIS', '12/16/2026', { fromDat: true, origZip: '53158', destZip: '46201', landstarPosting: { a: 1 } });
+  const copy = lane('DAT-B', 'PLEASANT PR', 'INDIANAPOLIS', '12/16/2026', { fromDat: true, origZip: '53158', destZip: '46201' });
+  const plan = planDatSync({ existing: [posted, copy], datLoads: [{ ...copy, id: 'DAT-C' }], complete: true, now });
+  assert.deepEqual(plan.fresh, []);
+  assert.deepEqual(plan.superseded, ['DAT-B']);
+  assert.deepEqual(plan.missingSince, {});
+});

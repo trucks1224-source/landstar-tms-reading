@@ -26,34 +26,49 @@ export function isDatLoadWorked(load) {
 
 // allDatKeys: lane-days the company has on DAT in any equipment (a load of another account's
 // equipment is not gone). groups: the equipment this account takes (null = all).
+// A load's lane-day keys: by city names (the TMS's usual key) and by ZIP codes, because DAT spells the
+// same city two ways ("PLEASANT PR" / "PLEASANT PRAIRIE", "N BRUNSWICK" / "NORTH BRUNSWICK", 12/09).
+const zip5 = value => String(value || '').replace(/\D/g, '').slice(0, 5);
+export function laneDayKeys(load) {
+  const city = createLaneDayKey(load);
+  if (!city) return [];
+  const date = JSON.parse(city)[4];
+  const from = zip5(load?.origZip);
+  const to = zip5(load?.destZip);
+  return from.length === 5 && to.length === 5 ? [city, `zip|${from}|${to}|${date}`] : [city];
+}
+const keySet = loads => new Set((loads || []).flatMap(laneDayKeys));
+
+// allDatKeys: lane-days the company has on DAT in any equipment (a load of another account's
+// equipment is not gone). groups: the equipment this account takes (null = all).
 export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, groups = null, complete = false, missingSince = {}, now = Date.now(), waitMs = DAT_GONE_WAIT_MS }) {
-  const datKeys = new Set(datLoads.map(createLaneDayKey).filter(Boolean));
-  const anyDatKeys = allDatLoads ? new Set(allDatLoads.map(createLaneDayKey).filter(Boolean)) : datKeys;
+  const datKeys = keySet(datLoads);
+  const anyDatKeys = allDatLoads ? keySet(allDatLoads) : datKeys;
   const misfiled = [];
   const misfiledPosted = [];
   const byKey = new Map();
-  existing.forEach(load => {
-    const key = createLaneDayKey(load);
-    if (!key) return;
+  existing.forEach(load => laneDayKeys(load).forEach(key => {
     if (!byKey.has(key)) byKey.set(key, []);
     byKey.get(key).push(load);
-  });
+  }));
   const seenFresh = new Set();
   const fresh = datLoads.filter(load => {
-    const key = createLaneDayKey(load);
-    if (!key || byKey.has(key) || seenFresh.has(key)) return false;
-    seenFresh.add(key);
+    const keys = laneDayKeys(load);
+    if (!keys.length || keys.some(key => byKey.has(key) || seenFresh.has(key))) return false;
+    keys.forEach(key => seenFresh.add(key));
     return true;
   });
   const restore = [];
   const adopt = [];
   const superseded = [];
   const missing = [];
+  const posted = load => Boolean(load.landstarPosting || load.landstarExportedAt);
   for (const load of existing) {
-    const key = createLaneDayKey(load);
-    if (!key) continue;
+    const keys = laneDayKeys(load);
+    if (!keys.length) continue;
     const id = String(load.id);
-    const onDat = datKeys.has(key);
+    const onDat = keys.some(key => datKeys.has(key));
+    const onAnyDat = keys.some(key => anyDatKeys.has(key));
     if (load.datGoneAt) {
       if (onDat) restore.push(id);
       continue;
@@ -66,16 +81,19 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
     if (ent || isDatLoadWorked(load)) continue;
     // Another account's equipment (the account's DAT pick changed): never-posted loads go, posted ones stay
     // while still on DAT (off DAT they come off like any DAT load).
-    if (groups && load.datGroup && !groups.includes(load.datGroup) && anyDatKeys.has(key)) {
-      if (load.landstarPosting || load.landstarExportedAt) misfiledPosted.push(id); else misfiled.push(id);
+    if (groups && load.datGroup && !groups.includes(load.datGroup) && onAnyDat) {
+      if (posted(load)) misfiledPosted.push(id); else misfiled.push(id);
       continue;
     }
-    const listTwin = (byKey.get(key) || []).some(other => other !== load && !other.fromDat && !GENERATED_ID.test(String(other.id)) && statusOf(other) !== 'ENT');
-    if (listTwin) {
+    const twins = [...new Set(keys.flatMap(key => byKey.get(key) || []))].filter(other => other !== load);
+    const listTwin = twins.some(other => !other.fromDat && !GENERATED_ID.test(String(other.id)) && statusOf(other) !== 'ENT');
+    // The same lane and day twice from DAT (two city spellings): the never-posted copy goes.
+    const datTwin = !posted(load) && twins.some(other => other.fromDat && statusOf(other) !== 'ENT' && (posted(other) || existing.indexOf(other) < existing.indexOf(load)));
+    if (listTwin || datTwin) {
       superseded.push(id);
       continue;
     }
-    if (complete && !anyDatKeys.has(key)) missing.push(id);
+    if (complete && !onAnyDat) missing.push(id);
   }
   const nextMissing = Object.fromEntries(missing.map(id => [id, Number(missingSince[id]) || now]));
   let gone = missing.filter(id => now - nextMissing[id] >= waitMs);

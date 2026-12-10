@@ -90,7 +90,10 @@ export function groupDatMatches(matches, { groups } = {}) {
     // Equipment the TMS does not post is not imported.
     const group = datLoadGroup(datType(match));
     if (!group || (wanted && !wanted.has(group))) continue;
-    const key = datLaneDayKey(match);
+    // By ZIP codes when DAT gives them: DAT spells one city two ways ("PLEASANT PR" / "PLEASANT PRAIRIE").
+    const { origin, destination } = placeOf(match);
+    const zips = [origin.postalCode, destination.postalCode].map(zip => String(zip || '').replace(/\D/g, '').slice(0, 5));
+    const key = zips.every(zip => zip.length === 5) ? `${zips.join('|')}|${datDay(match?.availability?.earliestWhen)}` : datLaneDayKey(match);
     if (!byLaneDay.has(key)) byLaneDay.set(key, []);
     byLaneDay.get(key).push(match);
   }

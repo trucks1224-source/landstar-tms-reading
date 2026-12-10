@@ -583,10 +583,18 @@ export function isStandalonePaperworkSubject(subject, freightBill) {
 // I send the paperwork?") do not count. Only stops the reminders; nothing is forwarded on it.
 export function driverSaysPaperworkSent(text) {
   const own = String(text || '').replace(/\r/g, '').split(/(?:\bOn\b[^\n]{0,200}\bwrote:|-{2,}\s*(?:Original|Forwarded) Message|(?:^|\n)\s*(?:From:|>))/i)[0];
-  const done = /\b(sent|uploaded|submitted|turned\s+in|scanned(?:\s+in)?|emailed|faxed|dropped\s+off)\b/i;
+  const done = /\b(re-?sent|sent|re-?uploaded|uploaded|updated|submitted|turned\s+(?:it\s+|them\s+)?in|scanned(?:\s+in)?|emailed|faxed|dropped\s+off)\b/i;
   const papers = /\b(pod|pods|bol|bols|paper\s*work|papers|docs?|documents?|bills?\s+of\s+lading|receipts?)\b/i;
-  return own.split(/(?<=[.!?\n])/).some(sentence => done.test(sentence) && papers.test(sentence)
-    && !/\?|\b(will|gonna|going\s+to|tomorrow|later|tonight|soon|asap|when\s+i|where|how|can\s+(?:you|i)|could|should|need\s+to|have\s+to|not\s+yet|haven'?t|didn'?t|don'?t)\b/i.test(sentence));
+  // Where drivers turn paperwork in besides email (2026-12-10: "it was updated to Lanstar the same time it
+  // was delivered", "turned it in on the app" got three more reminders): Landstar's app, Transflo, TripPak.
+  const landstar = /\b(land?star|the\s+app|portal|maximizer|transflo|trip\s*pak|imaging)\b/i;
+  // "The paperwork is in the portal", "it is in Landstar already" (not "tracking is on in the app").
+  const papersAreIn = /\b(?:pod|pods|bol|bols|paper\s*work|papers|docs?|documents?)\b[^.!?\n]{0,40}\b(?:is|are|was|were)\s+(?:already\s+)?(?:in|on)\b/i;
+  const itIsIn = /\b(?:it|they)(?:'?s|'?re)?\s+(?:(?:is|are|was|were)\s+)?(?:already\s+)?in\b/i;
+  return own.split(/(?<=[.!?\n])/).some(sentence => (done.test(sentence)
+    ? (papers.test(sentence) || landstar.test(sentence))
+    : ((papersAreIn.test(sentence) || itIsIn.test(sentence)) && landstar.test(sentence)))
+    && !/\?|\b(will|gonna|going\s+to|tomorrow|later|tonight|soon|asap|when\s+i|where|how|can\s+(?:you|i)|could|should|need\s+to|have\s+to|not\s+yet|haven'?t|didn'?t|don'?t|can'?t|cannot|won'?t)\b/i.test(sentence));
 }
 
 // Separate "Load# ..." messages must come from the driver on the selected BCO dispatch.

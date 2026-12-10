@@ -372,3 +372,44 @@ test('a load without a real order number is named with its lane in customer emai
   assert.match(markParamountEmail(coolmLoad, 'initial', { customerName: 'Coolmore' }).notes, /^Coolmore email sent: tracking link/);
   assert.match(markParamountEmail(coolmLoad, 'initial').notes, /^Paramount email sent: tracking link/);
 });
+
+import { isRxoOwnSection, getTrackingAppName, findRxoLoadForRequest, getRxoEmailPostingCodes, isArrivalConfirmedByGps, mustAskBeforeSending, ARRIVED_CONFIRM_MILES } from './trackingEmails.js';
+
+test('every RXO section of Daniel\'s is tracked the same: POD to RXO, update requests answered, MacroPoint (not Ivan\'s SNB list)', () => {
+  for (const account of ['R X O 2429200 - ATZ', 'R X O 2429200 - VAN', 'R X O 2429200 - Panels', 'R X O 2429200 - REEFER', 'R X O 2429200 - Flat', 'R X O 2429200 - Haz', 'R X O 2429200 - UPS']) {
+    assert.equal(isRxoOwnSection(account), true, account);
+    assert.equal(getPaperworkTarget(account), 'rxo', account);
+    assert.equal(getTrackingAppName(account), 'MacroPoint', account);
+  }
+  assert.equal(isRxoOwnSection('R X O 2429200 - SNB'), false);
+  assert.equal(getPaperworkTarget('R X O 2429200 - SNB'), '');
+  assert.equal(isRxoOwnSection('Para 1522166 - VAN'), false);
+  const map = {
+    'R X O 2429200 - Flat': [{ id: '24860525', status: 'BOOKED' }, { id: '24860526', status: 'OPEN' }],
+    'R X O 2429200 - REEFER': [{ id: '24940025', status: 'BOOKED', postingCode: 'SNB' }],
+    'R X O 2429200 - SNB': [{ id: '24811111', status: 'BOOKED' }]
+  };
+  // 2026-12-05: Flat load 24860525's POD came in with "no customer tracking email to send it to".
+  assert.equal(findRxoLoadForRequest(map, '24860525').customer, 'R X O 2429200 - Flat');
+  assert.equal(findRxoLoadForRequest(map, '24860526'), null, 'not booked');
+  assert.equal(findRxoLoadForRequest(map, '24811111'), null, 'Ivan\'s list keeps its own handling');
+  assert.deepEqual(getRxoEmailPostingCodes(map, 'ANQ'), { 24860525: 'ANQ', 24860526: 'ANQ', 24940025: 'SNB' });
+});
+
+test('"arrived at the shipper" goes by itself only when the truck\'s GPS confirms the check-in', () => {
+  const pickupPoint = { lat: 35.9273, lng: -89.9190 }; // Blytheville, AR
+  const milesNorthOf = miles => ({ lat: pickupPoint.lat + miles / 69, lng: pickupPoint.lng });
+  const arrivedShipperAt = '2026-12-11T15:00:00.000Z';
+  const at = minutes => new Date(Date.parse(arrivedShipperAt) + minutes * 60000).toISOString();
+  const info = { arrivedShipperAt, pickupPoint, truckPoint: milesNorthOf(0.4), lastLocationAt: at(5) };
+  assert.equal(isArrivalConfirmedByGps(info), true, 'a ping at the shipper after the check-in');
+  assert.equal(mustAskBeforeSending('arrived', info), false);
+  assert.equal(isArrivalConfirmedByGps({ ...info, lastLocationAt: at(-10) }), true, 'a ping from just before the check-in counts');
+  assert.equal(isArrivalConfirmedByGps({ ...info, lastLocationAt: at(-40) }), false, 'an old ping says nothing about now');
+  assert.equal(isArrivalConfirmedByGps({ ...info, truckPoint: milesNorthOf(ARRIVED_CONFIRM_MILES + 1) }), false, 'the truck is not at the shipper');
+  assert.equal(isArrivalConfirmedByGps({ ...info, truckPoint: null }), false, 'no GPS from Clarity');
+  assert.equal(isArrivalConfirmedByGps({ ...info, arrivedShipperAt: null }), false);
+  assert.equal(mustAskBeforeSending('arrived', { ...info, truckPoint: null }), true, 'then it waits for Send, as before');
+  assert.equal(mustAskBeforeSending('ameriAvailability', info), true, 'AMERICO\'s question always waits');
+  assert.equal(mustAskBeforeSending('departed', info), false);
+});

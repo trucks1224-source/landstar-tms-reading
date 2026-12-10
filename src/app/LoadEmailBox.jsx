@@ -147,7 +147,7 @@ function LoadEmailBox({ drafts = [], replies = [], onChangeText, onChangeManual,
           <div className="flex flex-wrap gap-2 mt-1 items-center">
             <button type="button" disabled={draft.sending || (draft.kind === 'ameriAvailability' && !draft.mcConfirmed)} onClick={() => onSend(draft)} className="bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white px-3 py-0.5 rounded font-semibold cursor-pointer">{draft.sending ? 'Sending…' : 'Send'}</button>
             <button type="button" disabled={draft.sending} onClick={() => onSkip(draft)} className="bg-slate-700 hover:bg-slate-600 text-white px-2 py-0.5 rounded cursor-pointer">Don&apos;t send</button>
-            <span className="text-gray-400">{draft.warning || draft.kind === 'manualUpdate' ? 'Waits for your Send' : paramountAlwaysAskKinds.has(draft.kind) ? 'Always waits for your Send' : approvalsLeft(draft) ? `${approvalsLeft(draft)} more approval${approvalsLeft(draft) === 1 ? '' : 's'}, then these send automatically` : 'Sending automatically'}</span>
+            <span className="text-gray-400">{draft.warning || draft.kind === 'manualUpdate' ? 'Waits for your Send' : draft.kind === 'arrived' ? 'Waits for your Send: GPS has not shown the truck at the shipper yet' : paramountAlwaysAskKinds.has(draft.kind) ? 'Always waits for your Send' : approvalsLeft(draft) ? `${approvalsLeft(draft)} more approval${approvalsLeft(draft) === 1 ? '' : 's'}, then these send automatically` : 'Sending automatically'}</span>
           </div>
         </div>
       ))}

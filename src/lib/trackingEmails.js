@@ -82,7 +82,8 @@ export const paramountTrackingCustomers = new Set(['PARA1522166ATZ', 'PARA152216
 
 export const PARAMOUNT_AUTO_SEND_AFTER = 3;
 
-// Arrived at the shipper: always waits for Daniel's Send click (his rule, 2026-11-06).
+// Arrived at the shipper waits for Daniel's Send click (his rule, 2026-11-06) unless the truck's GPS
+// confirms it (2026-12-10: mustAskBeforeSending below).
 export const paramountAlwaysAskKinds = new Set(['arrived', 'ameriAvailability']);
 
 // Loaded / left the shipper (rule 2026-11-07): sent automatically with the loaded time, unless
@@ -216,6 +217,27 @@ export function getNearStopWarning(kind, info = {}) {
   const place = stop === 'pickup' ? info.pickupCity : info.deliveryCity;
   const asOf = info.lastLocationAt ? ` (as of ${formatParamountTime(info.lastLocationAt, stop === 'pickup' ? info.pickupTimezone : info.deliveryTimezone)})` : '';
   return `The truck's last GPS ping is ${miles.toFixed(1)} mi from the ${stop === 'pickup' ? 'shipper' : 'receiver'}${place ? ` in ${place}` : ''}${asOf}. Is this ${kind === 'arrived' || kind === 'arrivedDelivery' ? 'check-in' : 'check-out'} correct?`;
+}
+
+// "Arrived at the shipper" waited for Daniel's Send every time (his rule, 2026-11-06). Review
+// 2026-12-10: in two weeks it went out 3 times and was skipped 24 times, because the truck had left
+// before he saw it. It now sends itself when the truck's GPS confirms the check-in: a ping taken
+// no more than ARRIVED_PING_BEFORE_MINUTES before the check-in (or any time after it), within
+// ARRIVED_CONFIRM_MILES of the shipper. Without such a ping it still waits for Send.
+export const ARRIVED_CONFIRM_MILES = 2;
+export const ARRIVED_PING_BEFORE_MINUTES = 15;
+export function isArrivalConfirmedByGps(info = {}) {
+  const arrivedAt = Date.parse(info.arrivedShipperAt);
+  const pingAt = Date.parse(info.lastLocationAt);
+  if (!Number.isFinite(arrivedAt) || !Number.isFinite(pingAt) || pingAt < arrivedAt - ARRIVED_PING_BEFORE_MINUTES * 60 * 1000) return false;
+  const miles = milesBetween(info.truckPoint, info.pickupPoint);
+  return miles !== null && miles <= ARRIVED_CONFIRM_MILES;
+}
+
+// An email that waits for Send however many were approved before: "arrived at the shipper" without
+// that GPS confirmation, and AMERICO's "is the load still available?".
+export function mustAskBeforeSending(kind, info = {}) {
+  return paramountAlwaysAskKinds.has(kind) && !(kind === 'arrived' && isArrivalConfirmedByGps(info));
 }
 
 // ---------- Delivered ----------
@@ -651,7 +673,7 @@ export function getDeliveredAt(load, tracking = load?.paramountTracking || {}) {
 // The customer email thread a driver's POD is forwarded to (Paramount or RXO), or ''.
 export function getPaperworkTarget(customer) {
   if (isParamountTrackingCustomer(customer)) return 'paramount';
-  if (isRxoTrackingCustomer(customer)) return 'rxo';
+  if (isRxoOwnSection(customer)) return 'rxo';
   return isCoolmAccount(customer) ? 'coolm' : '';
 }
 
@@ -724,7 +746,7 @@ export function getDueDriverEmails(load, tracking = {}, now = Date.now()) {
 
 // The tracking app each customer uses: RXO = MacroPoint, Paramount = Trucker Tools.
 export function getTrackingAppName(customer) {
-  if (isRxoTrackingCustomer(customer)) return 'MacroPoint';
+  if (isRxoOwnSection(customer)) return 'MacroPoint';
   if (isParamountTrackingCustomer(customer)) return 'Trucker Tools';
   return '';
 }
@@ -944,6 +966,14 @@ export function isRxoAccount(name) {
   return normalizeCustomerName(name).toUpperCase().replace(/[^A-Z0-9]/g, '').startsWith('RXO2429200');
 }
 
+// Daniel's own RXO sections: every R X O 2429200 section except Ivan's SNB list. The driver's POD goes
+// to RXO, RXO's "Update Request" emails are answered and driver emails name MacroPoint for all of them
+// (Daniel 2026-12-10: only ATZ, Panels and VAN did; Flat, REEFER and Haz loads got none of it, and a
+// Flat POD came in with "no customer tracking email to send it to").
+export function isRxoOwnSection(name) {
+  return isRxoAccount(name) && accountKey(normalizeCustomerName(name)) !== 'RXO2429200SNB';
+}
+
 // Coolmore (COOLM 2698845 - FLAT / - VAN / - REEFER / - HAZ): tracked like Paramount and RXO
 // (Daniel 2026-12-10). Coolmore sends no rate confirmation with a load number, so its emails go
 // on the email conversation with Coolmore about that load, found by its lane
@@ -1002,7 +1032,7 @@ export function getEmailPostingCode(load, profilePostingCode = '') {
 export function getRxoEmailPostingCodes(map, profilePostingCode = '') {
   const codes = {};
   for (const [customer, loads] of Object.entries(map || {})) {
-    if (!isRxoTrackingCustomer(customer)) continue;
+    if (!isRxoOwnSection(customer)) continue;
     for (const load of loads || []) {
       const order = String(load.id).trim();
       const code = getEmailPostingCode(load, profilePostingCode);
@@ -1015,7 +1045,7 @@ export function getRxoEmailPostingCodes(map, profilePostingCode = '') {
 export function findRxoLoadForRequest(customerOrdersMap, orderNumber) {
   const order = String(orderNumber || '').trim();
   for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
-    if (!isRxoTrackingCustomer(customer)) continue;
+    if (!isRxoOwnSection(customer)) continue;
     const load = (loads || []).find(item => String(item.id).trim() === order && item.status === 'BOOKED');
     if (load) return { customer, load };
   }

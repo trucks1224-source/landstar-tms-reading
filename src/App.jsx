@@ -26,7 +26,7 @@ import { applyBackgroundBrightness, readBackgroundBrightness } from './lib/backg
 import { isUploadedLogo, nflTeams, normalizeTeamLogo, teamLogoName, teamLogoSrc } from './lib/teamLogos.js';
 import { getTeamRateRaise, newerHotLanes, teamHotLanesKey } from './lib/teamData.js';
 import {
-  splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, trackingThreadParams, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
+  splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, trackingThreadParams, mustAskBeforeSending, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
   trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail
 } from './lib/trackingEmails.js';
 import Prospects from './Prospects.jsx';
@@ -2123,11 +2123,12 @@ function getPostingErrorText(load) {
 const BOT_TRACKING_URL = 'http://127.0.0.1:47615/tracking';
 const PARAMOUNT_EMAIL_URL = '/api/paramount-email';
 
-const paramountMaySendItself = kind => !paramountAlwaysAskKinds.has(kind) && readParamountApprovedCount() >= PARAMOUNT_AUTO_SEND_AFTER;
+// info: the Clarity result ("arrived at the shipper" may go by itself once the truck's GPS confirms it).
+const paramountMaySendItself = (kind, info) => !mustAskBeforeSending(kind, info) && readParamountApprovedCount() >= PARAMOUNT_AUTO_SEND_AFTER;
 // Coolmore (Daniel 2026-12-10: "COOLM tracked just like Paramount and RXO"): its own count, so its
 // first emails wait for Send whatever Paramount's count is; notes on the load name Coolmore.
 const trackingApprovedKey = customer => (isCoolmAccount(customer) ? coolmApprovedKey : paramountApprovedKey);
-const trackingMaySendItself = (kind, customer) => !paramountAlwaysAskKinds.has(kind) && readApprovedCount(trackingApprovedKey(customer)) >= PARAMOUNT_AUTO_SEND_AFTER;
+const trackingMaySendItself = (kind, customer, info) => !mustAskBeforeSending(kind, info) && readApprovedCount(trackingApprovedKey(customer)) >= PARAMOUNT_AUTO_SEND_AFTER;
 const trackingNoteName = customer => (isCoolmAccount(customer) ? { customerName: 'Coolmore' } : {});
 // The App's latest loads/profile for the email timers, and drafts already being handled.
 const paramountLatest = {};
@@ -6811,7 +6812,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       // "delivered" while nothing confirms the truck is unloaded.
       const warning = getTrackingEmailWarning(kind, info, load);
       // Coolmore: nothing goes out by itself until its first emails were approved with Send.
-      const sendsItself = !warning && (isCoolmAccount(customer) ? trackingMaySendItself(kind, customer) : (kind === 'departed' || paramountMaySendItself(kind)));
+      const sendsItself = !warning && (isCoolmAccount(customer) ? trackingMaySendItself(kind, customer, info) : (kind === 'departed' || paramountMaySendItself(kind, info)));
       // Already drafted and waiting for Send: kept in step with the latest Clarity result, so it
       // never goes out with old text. A draft that waited because of a question Clarity has
       // answered since (e.g. the real delivery time came in), or whose automatic send failed,
@@ -6830,7 +6831,8 @@ export default function App({ sharing = null, userId = null } = {}) {
             return { ...rest, text: item.edited ? item.text : text, ...(warning ? { warning } : {}) };
           }));
         }
-        if (sendsItself && !waiting.edited && (oldWarning || waiting.error)) {
+        // "Arrived at the shipper" that waited for the truck's GPS goes once a ping shows it there.
+        if (sendsItself && !waiting.edited && (oldWarning || waiting.error || waiting.awaitsGps)) {
           try {
             await sendParamountDraft({ ...kept, text }, { auto: true });
           } catch (error) {
@@ -6852,7 +6854,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         const draft = {
           id, customer, loadId: String(load.id), kind, text, greetingName, to: thread.to || [], cc: thread.cc || [],
           // Coolmore: which email conversation it goes on, shown on the card before Send.
-          ...(isCoolmAccount(customer) && thread.subject ? { threadSubject: thread.subject } : {}), ...(warning ? { warning } : {})
+          ...(isCoolmAccount(customer) && thread.subject ? { threadSubject: thread.subject } : {}), ...(warning ? { warning } : {}),
+          ...(kind === 'arrived' && !sendsItself && !warning ? { awaitsGps: true } : {})
         };
         if (sendsItself) {
           await sendParamountDraft(draft, { auto: true });

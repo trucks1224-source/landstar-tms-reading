@@ -939,3 +939,35 @@ test('Coolmore: the tracking email goes on the conversation that names the load,
   // A short number without the Coolmore broker is still refused (Paramount and RXO need real order numbers).
   assert.equal((await handleParamountEmail({ action: 'thread', orderNumber: '45' })).status, 400);
 });
+
+import { driverSaysPaperworkSent as saysPaperworkIsIn } from './_lib/gmailThread.js';
+
+test('a driver saying the paperwork is already in (Landstar app, portal, sent again) stops the reminders', () => {
+  // Real replies of 2026-12-05 to 12-09: the first two got three more reminders each.
+  for (const text of [
+    'And it was updated to Lanstar the same time it was delivered',
+    'I just Resent POD Please Confirm that you Received it! Thanks!',
+    'I uploaded the pod to Landstar same day as delivery as well',
+    'I have sent POD 3 times!',
+    'POD was scanned in through the Landstar app at delivery',
+    'Already turned it in on the app',
+    'paperwork is in the portal',
+    'it is in landstar already',
+    'I submitted it thru trip pak / transflo'
+  ]) assert.equal(saysPaperworkIsIn(text), true, text);
+  for (const text of [
+    'will send it tomorrow',
+    'where do I send the paperwork?',
+    'I did not get a POD from the receiver',
+    'I will upload it to Landstar tonight',
+    'Can I upload it on the app?',
+    'The app is not letting me upload',
+    'I updated my ETA, be there at 3',
+    'Tracking is on in the app',
+    "it's on in the app",
+    'Truck is in the shop',
+    'uploaded'
+  ]) assert.equal(saysPaperworkIsIn(text), false, text);
+  // Quoted text of Daniel's own reminder never counts.
+  assert.equal(saysPaperworkIsIn('Ok\n\nOn Wed, Dec 9, 2026 at 7:32 AM Daniel wrote:\n> Reminder: I still need the signed POD. If you uploaded it to Landstar...'), false);
+});

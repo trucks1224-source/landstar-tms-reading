@@ -269,3 +269,11 @@ test('RXO takes only hazmat from DAT; its other sections take nothing and no new
   // Other customers are as before.
   assert.deepEqual(datGroupsFor('Nolan 965974 - VAN', customers), ['van']);
 });
+
+test('RXO export: a DAT load needs a reference ID (12/10)', async () => {
+  const { isDatLoadWithoutReference } = await import('./datSync.js');
+  assert.equal(isDatLoadWithoutReference({ id: 'DAT-1TVI5JK', fromDat: true }), true);
+  assert.equal(isDatLoadWithoutReference({ id: '32309099', fromDat: true, datReference: '32309099' }), false);
+  assert.equal(isDatLoadWithoutReference({ id: 'DAT-1TVI5JK', fromDat: true, datReference: '32309099' }), false, 'posted under its old number, reference in the notes');
+  assert.equal(isDatLoadWithoutReference({ id: '24951577', status: 'OPEN' }), false, 'list loads always have their order number');
+});

@@ -46,7 +46,7 @@ import SpeedLogger from './app/SpeedLogger.jsx';
 import LaneRateTidy from './app/LaneRateTidy.jsx';
 import { slimOrders } from './app/slimLoads.js';
 import { speedTimer, speedUntilDrawn } from './app/speedLog.js';
-import { planDatSync, applyDatSync, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
+import { planDatSync, applyDatSync, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, isDatLoadWithoutReference, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
@@ -8089,8 +8089,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     const ameriUnpriced = load => ameriAccount && (isAmeriDatRate(load) || !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0));
     // Nolan (Daniel 2026-12-09): a load with no rate on DAT stays at $0 and is never exported until you type a rate.
     const nolanUnpriced = load => isNolanAccount(exportBroker) && !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0);
-    const pricedLoads = notSkippableEquipment.filter(o => !nolanUnpriced(o));
-    const skippedNolanNoRateCount = notSkippableEquipment.length - pricedLoads.length;
+    // RXO (Daniel 2026-12-10): DAT loads with no reference ID (RXO order number) are never exported.
+    const withReference = notSkippableEquipment.filter(o => !(rxoAccount && isDatLoadWithoutReference(o)));
+    const skippedNoReferenceCount = notSkippableEquipment.length - withReference.length;
+    const pricedLoads = withReference.filter(o => !nolanUnpriced(o));
+    const skippedNolanNoRateCount = withReference.length - pricedLoads.length;
     const loadsToExport = checkedIds.length > 0 ? pricedLoads : pricedLoads.filter(o => !ameriUnpriced(o));
     const skippedAmeriNoRateCount = pricedLoads.length - loadsToExport.length;
     if (skippedNolanNoRateCount) pushNotice(`${skippedNolanNoRateCount} Nolan load(s) with no rate were left out: type a rate to export them.`, 'info');
@@ -8100,10 +8103,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       return;
     }
     if (loadsToExport.length === 0) {
-      say(skippedNolanNoRateCount && !skippedBookedCount ? `Nothing to export: ${skippedNolanNoRateCount} Nolan load(s) have no rate. Type a rate to export them.` : removalPendingCount || skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount || skippedPowerOnlyCount
+      say(skippedNolanNoRateCount && !skippedBookedCount ? `Nothing to export: ${skippedNolanNoRateCount} Nolan load(s) have no rate. Type a rate to export them.` : removalPendingCount || skippedNoReferenceCount || skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount || skippedPowerOnlyCount
         ? `Nothing to export: ${[
           removalPendingCount && `${removalPendingCount} load(s) still being removed from Landstar by the bot`,
           skippedPowerOnlyCount && `${skippedPowerOnlyCount} RXO power-only (UPS) load(s)`,
+          skippedNoReferenceCount && `${skippedNoReferenceCount} RXO DAT load(s) with no reference ID`,
           skippedBookedCount && `${skippedBookedCount} booked load(s)`,
           skippedRxoVanCount && `${skippedRxoVanCount} RXO van load(s) picking up in WI, IN, OH, MI, MN, SD, ND, UT or ID`,
           skippedSameCityCount && `${skippedSameCityCount} RXO load(s) picking up and delivering in the same city`,
@@ -8842,6 +8846,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     if (skippedEquipmentExportCount) {
       skippedNotes.push(`Left out ${skippedEquipmentExportCount} intermodal (INT) or oversized load(s) (never posted).`);
+    }
+    if (skippedNoReferenceCount) {
+      skippedNotes.push(`Left out ${skippedNoReferenceCount} RXO DAT load(s) with no reference ID (only DAT loads with RXO's order number are posted).`);
     }
     if (skippedPowerOnlyCount) {
       skippedNotes.push(`Left out ${skippedPowerOnlyCount} RXO power-only (UPS) load(s): UPS loads are never posted.`);

@@ -294,6 +294,10 @@ export function applyDatRateRule(load, customer) {
 // RXO from DAT (Daniel 2026-12-09: "when it imports from DAT it splits the load to SNB and AHP"): the
 // big list's rule (src/lib/bigListSplit.js): Texas in or out and over 900 miles stay here, 450-900 go
 // to SNB's shared list, 0-450 stay here until AHP starts. Only when this TMS has SNB's list.
+// A load from DAT whose poster gave no reference ID (its number is one the TMS made, DAT-xxxx).
+// RXO (Daniel 2026-12-10: "export the RXO loads but I only want the ones that have a reference ID"):
+// such loads are never exported. A reference ID is RXO's own order number.
+export const isDatLoadWithoutReference = load => Boolean(load?.fromDat) && !String(load?.datReference || '').trim() && /^(DAT|IMG)-/i.test(String(load?.id || ''));
 export const isRxoAccount = name => /^RXO2429200/.test(String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
 export function splitRxoDatLoads(customer, loads, { snbAccount = '', hasSnb = false } = {}) {
   if (!isRxoAccount(customer) || !hasSnb || !snbAccount || customer === snbAccount) return { mine: loads, snb: [], forSnb: false };

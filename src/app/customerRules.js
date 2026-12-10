@@ -34,7 +34,7 @@ export const EXCEL_FIELDS = [
   ['deliveryLate', 'Delivery late time'], ['weight', 'Weight'], ['miles', 'Miles'], ['rate', 'Rate']
 ];
 
-const EMPTY = { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '' };
+const EMPTY = { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '', datCompany: '' };
 const key = name => String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 // The rules for one customer (all rules default to "as usual").
@@ -63,7 +63,9 @@ export function normalizeCustomerRules(raw) {
       .filter(([field, header]) => EXCEL_FIELDS.some(([id]) => id === field) && String(header || '').trim())
       .map(([field, header]) => [field, String(header).trim()])),
     capacity: CAPACITY_CHOICES.some(([id]) => id === rules.capacity) ? rules.capacity : 'bco',
-    screenshotInstructions: String(rules.screenshotInstructions || '').trim().slice(0, 3000)
+    screenshotInstructions: String(rules.screenshotInstructions || '').trim().slice(0, 3000),
+    // 📡 Get from DAT (12/09): the company name exactly as DAT shows it ("Coolmore Logistics").
+    datCompany: String(rules.datCompany || '').trim().slice(0, 120)
   };
 }
 
@@ -71,7 +73,8 @@ export function normalizeCustomerRules(raw) {
 export function hasCustomerRules(rules) {
   const normal = normalizeCustomerRules(rules);
   return Boolean(normal.importEquipment.length || normal.equipment2 !== EMPTY.equipment2 || normal.rateSource !== EMPTY.rateSource
-    || normal.laneRates.length || Object.keys(normal.excelColumns).length || normal.capacity !== EMPTY.capacity || Boolean(normal.screenshotInstructions));
+    || normal.laneRates.length || Object.keys(normal.excelColumns).length || normal.capacity !== EMPTY.capacity || Boolean(normal.screenshotInstructions)
+    || Boolean(normal.datCompany));
 }
 
 // van / reefer / flatbed / stepdeck / other, from a TMS equipment code.

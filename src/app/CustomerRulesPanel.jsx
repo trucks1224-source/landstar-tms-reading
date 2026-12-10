@@ -145,6 +145,18 @@ export default function CustomerRulesPanel({ customer, rules, onSave, onClose })
         </section>
 
         <section className="mb-4">
+          <h3 className="text-xs font-bold text-gray-200 mb-1">📡 This customer's company name on DAT</h3>
+          <p className="text-[10px] text-gray-500 mb-1">Exactly as DAT shows it (for example Coolmore Logistics). Then 📡 Get from DAT brings in every load they have posted on DAT, no screenshots.</p>
+          <input
+            value={draft.datCompany || ''}
+            onChange={event => set('datCompany', event.target.value)}
+            placeholder="Coolmore Logistics"
+            aria-label="Company name on DAT"
+            className={`${input} w-full`}
+          />
+        </section>
+
+        <section className="mb-4">
           <h3 className="text-xs font-bold text-gray-200 mb-1">Excel columns for this customer's files</h3>
           <p className="text-[10px] text-gray-500 mb-1">Only needed when this customer's spreadsheets don't import right. Pick one of their files: the TMS reads its column names, then you say which column is which. Every later file in that layout imports by itself.</p>
           <label className="inline-block text-xs bg-slate-700 hover:bg-slate-600 rounded px-2 py-1 cursor-pointer mb-1">

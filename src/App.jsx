@@ -4473,9 +4473,10 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   // textLines: an AMERI table copied out of an email as text (Daniel 2026-12-07: "they're not
   // coming in as screenshots, they're just coming in as an email"), read by the same city reader.
-  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null } = {}) => {
+  // presetLoads: loads already read (📡 Get from DAT, 12/09); they go through the same import steps.
+  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null, presetLoads = null } = {}) => {
     const files = (Array.isArray(fileInput) ? fileInput : [fileInput]).filter(Boolean);
-    if (!files.length && !textLines) return;
+    if (!files.length && !textLines && !presetLoads) return;
     const brokerName = customerOverride || selectedBroker;
     let worker;
     let imageUrl;
@@ -4492,9 +4493,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
 
       // ⚙ Rules say how to read this customer's screenshots: read by AI, no OCR engine needed.
-      const aiInstructions = importMode === 'ai' && !textLines ? getCustomerRules(profile.customerRules, brokerName).screenshotInstructions : '';
+      const aiInstructions = importMode === 'ai' && !textLines && !presetLoads ? getCustomerRules(profile.customerRules, brokerName).screenshotInstructions : '';
       let createWorker = null;
-      if (!aiInstructions && !textLines) {
+      if (!aiInstructions && !textLines && !presetLoads) {
         setScreenshotImportProgress('Loading OCR module...');
         const tesseractModule = await import('tesseract.js');
         createWorker = tesseractModule.createWorker || tesseractModule.default?.createWorker;
@@ -4844,6 +4845,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         recognizedLoads = applyEmailTableNotes(table.loads, textLines);
         gridSkippedRows.push(...table.skippedRows);
       }
+      if (presetLoads) recognizedLoads = presetLoads.map(load => ({ ...load }));
       const isDatImport = importMode === 'dat';
       const isNtgImport = importMode === 'ntg';
       const isChImport = importMode === 'ch';
@@ -5119,7 +5121,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       const unreadLoadRows = gridSkippedRows.filter(row => !/equipment unreadable for load \d{7}\b/.test(String(row)));
       const replacement = replaceImportedCustomerLoads(brokerName, isDatImport ? importedLoads : recognizedLoads, existingOrders,
         isDatImport ? { additive: true, allowGeneratedIds: true, reportDroppedPostings: false }
-          : unreadLoadRows.length || addOnly || smallPicture || ameriAddOnly
+          : unreadLoadRows.length || addOnly || smallPicture || ameriAddOnly || presetLoads
             ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false }
             : { keepManualEnt: true, keepLoadIds: skippedLoadIds });
       queueDroppedPostings(replacement, existingOrders);
@@ -5127,7 +5129,25 @@ export default function App({ sharing = null, userId = null } = {}) {
         pushNotice(`📷 ${brokerName}: ${recognizedLoads.length} load(s) read from ${textLines ? 'the email table' : `${files.length} picture(s)`}. New loads were added; loads already in the list stay as they are and nothing is removed.`, 'info');
       }
       // A load matched to a different lane must not keep that lane's Landstar link (12/09 Ranchester).
-      const finalLoads = (replacement ? replacement.loads : Array.from(mergedOrders.values())).map(dropForeignPosting);
+      let finalLoads = (replacement ? replacement.loads : Array.from(mergedOrders.values())).map(dropForeignPosting);
+      // 📡 Get from DAT (12/09): loads an earlier DAT search brought in that are no longer on DAT come off
+      // (off Landstar too when posted). Email or hand-added loads, and worked ones, stay.
+      if (presetLoads) {
+        const onDat = new Set(recognizedLoads.map(load => String(load.id)));
+        const worked = load => ['BOOKED', 'OFFER'].includes(String(load.status || '').toUpperCase()) || load.offer || load.manualEntry
+          || ['driver', 'truck', 'carrier'].some(field => String(load[field] || '').trim());
+        const gone = finalLoads.filter(load => /^DAT-(?!\d{13}-)/.test(String(load.id)) && !onDat.has(String(load.id)) && !worked(load));
+        const posted = gone.filter(load => load.landstarPosting && !load.landstarRemoval);
+        if (posted.length) {
+          addToUnpostQueue(posted.map(load => ({ customer: brokerName, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
+          void sendUnpostQueueToBot();
+        }
+        if (gone.length) {
+          const goneIds = new Set(gone.map(load => String(load.id)));
+          finalLoads = finalLoads.filter(load => !goneIds.has(String(load.id)));
+          pushNotice(`📡 ${gone.length} load(s) are no longer on DAT and came off ${brokerName}${posted.length ? ` (${posted.length} taken off Landstar)` : ''}.`, 'info');
+        }
+      }
       // From the current accounts, not the copy from when this import started (2026-11-30).
       const keptLoads = keepNewerDriverInfo(finalLoads, (paramountLatest.map || {})[brokerName]);
       const nextOrders = {
@@ -5201,6 +5221,29 @@ export default function App({ sharing = null, userId = null } = {}) {
       setIsImportingScreenshot(false);
       setScreenshotImportMode('');
       setScreenshotImportProgress('');
+    }
+  };
+
+  // 📡 Get from DAT (Daniel 2026-12-09): every load this customer's company has on DAT (⚙ Rules →
+  // company name on DAT), read by the TMS server's DAT search (api/_lib/datSearch.js), imported like a
+  // screenshot list.
+  const handleGetFromDat = async () => {
+    const company = getCustomerRules(profile.customerRules, selectedBroker).datCompany;
+    if (!company) { notify("Put this customer's company name on DAT in ⚙ Rules first."); return; }
+    if (!canStartBotHere()) { notify('📡 Get from DAT works on the TMS on your computer.'); return; }
+    setScreenshotImportProgress(`Getting ${company}'s loads from DAT...`);
+    try {
+      const response = await fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company }) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || `The TMS server answered HTTP ${response.status}.`);
+      if (!Array.isArray(result.loads) || !result.loads.length) {
+        notify(`DAT has no loads from ${company} right now. Nothing changed.`);
+        return;
+      }
+      pushNotice(`📡 ${result.loads.length} load(s) from ${company} on DAT: importing into ${selectedBroker}.`, 'info');
+      await importScreenshotFile([], 'ai', selectedBroker, { presetLoads: result.loads });
+    } catch (error) {
+      notify(`📡 Get from DAT did not work: ${error.message}`);
     }
   };
 
@@ -9499,6 +9542,18 @@ export default function App({ sharing = null, userId = null } = {}) {
                   >
                     ＋ Add Load
                   </button>
+                  {getCustomerRules(profile.customerRules, selectedBroker).datCompany && (
+                    <button
+                      type="button"
+                      onClick={handleGetFromDat}
+                      disabled={isImportingScreenshot}
+                      className="tms-tool"
+                      data-accent="sky"
+                      title={`Bring in every load ${getCustomerRules(profile.customerRules, selectedBroker).datCompany} has posted on DAT (no screenshots). Getting it again updates them; loads gone from DAT come off.`}
+                    >
+                      📡 Get from DAT
+                    </button>
+                  )}
                   <label className={`tms-tool cursor-pointer ${isImportingScreenshot ? 'opacity-60 cursor-wait' : ''}`} data-accent="emerald" title="Import the customer's list from one or more screenshots. Pick several pictures at once (Ctrl+click) when the list is longer than one screen; they are imported together as one list.">
                     <span>{isImportingScreenshot && screenshotImportMode === 'ai' ? screenshotImportProgress : 'Customer Screenshot'}</span>
                     <input type="file" accept="image/*" multiple onChange={handleScreenshotImport} className="hidden" disabled={isImportingScreenshot} />

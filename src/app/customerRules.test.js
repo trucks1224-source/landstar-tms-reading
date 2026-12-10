@@ -7,7 +7,7 @@ import {
 
 test('no rules: everything as usual', () => {
   const rules = getCustomerRules({}, 'Anything');
-  assert.deepEqual(rules, { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '' });
+  assert.deepEqual(rules, { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '', datCompany: '' });
   assert.equal(hasCustomerRules(rules), false);
   assert.equal(ruleEquipment2(rules), undefined);
   assert.deepEqual(filterByImportEquipment([{ eCode: 'R' }], rules), { kept: [{ eCode: 'R' }], skipped: 0 });

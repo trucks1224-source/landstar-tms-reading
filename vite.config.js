@@ -13,7 +13,8 @@ import { findListedAccount, accountKey } from './src/lib/accountAliases.js'
 import { TMS_OWNER_ID } from './src/lib/teamAdmin.js'
 import { buildBotStatusSummary } from './src/lib/botStatusSummary.js'
 import { processRoadMilesRequest } from './api/road-miles.js'
-import { processDatRateRequest, getDatConfig } from './api/dat-rate.js'
+import { processDatRateRequest, getDatConfig, getDatUserToken, forgetDatUserToken, datPartnerHeaders } from './api/dat-rate.js'
+import { searchCompanyLoads, datMatchToLoad } from './api/_lib/datSearch.js'
 import { createDatPostingService, createDatRequest, getDatPostingConfig, DAT_REPOST_MINUTES } from './api/_lib/datPosting.js'
 import { handleParamountEmail, runAmeriDispatchNotices } from './api/_lib/gmailThread.js'
 import { readScreenshotLoads } from './api/_lib/readScreenshot.js'
@@ -958,6 +959,33 @@ export default defineConfig(({ mode }) => {
             } catch (error) {
               res.statusCode = 500
               res.end(JSON.stringify({ error: error.message }))
+            }
+          })
+          // 📡 Get from DAT (Daniel 2026-12-09): POST { company } -> every load that company has on DAT,
+          // as TMS loads (api/_lib/datSearch.js). Local TMS only; uses the shared DAT sign-in.
+          server.middlewares.use('/api/dat-search', async (req, res) => {
+            res.setHeader('Content-Type', 'application/json')
+            const send = (status, body) => { res.statusCode = status; res.end(JSON.stringify(body)) }
+            const origin = req.headers.origin
+            if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return send(403, { error: 'Only the local TMS can search DAT.' })
+            if (req.method !== 'POST') return send(405, { error: 'Use POST.' })
+            let raw = ''
+            for await (const chunk of req) { raw += chunk; if (raw.length > 4000) return send(413, { error: 'Too long.' }) }
+            let body = {}
+            try { body = JSON.parse(raw || '{}') } catch { return send(400, { error: 'Send JSON.' }) }
+            try {
+              const config = getDatConfig()
+              const token = await getDatUserToken(config)
+              let found
+              try {
+                found = await searchCompanyLoads({ company: body.company, token, headers: datPartnerHeaders() })
+              } catch (error) {
+                if (error.status === 401) await forgetDatUserToken(token)
+                throw error
+              }
+              send(200, { total: found.total, loads: found.matches.map(match => datMatchToLoad(match, { company: body.company })) })
+            } catch (error) {
+              send(502, { error: error.message })
             }
           })
           server.middlewares.use('/api/dat-post', async (req, res) => {

@@ -847,3 +847,95 @@ test('AMERI carrier emails: DAT inquiries, the reply recipients, and what the ca
   const notDat = withBody(msg('b1', 1000, { From: 'x@y.com', Subject: 'Hello' }), 'posted on DAT');
   assert.deepEqual(summarizeCarrierThreads([{ id: 't2', messages: [notDat] }], me), []);
 });
+
+import { laneThreadScore, laneRecipients, LANE_THREAD_DOMAINS } from './_lib/gmailThread.js';
+
+const coolmLane = { order: '45', origCity: 'BLYTHEVILLE', destCity: 'GRAPELAND', pickupDay: '12/11/2026' };
+const coolmSubject = '45 BLYTHEVILLE, AR → GRAPELAND, TX | PU: 12/11/2026 0800 - 1600 | DEL: 12/14/2026 0800 - 1600';
+
+test('Coolmore: a thread subject names the load by its two cities, pickup day and number', () => {
+  assert.equal(LANE_THREAD_DOMAINS.coolm, 'coolmorelogistics.com');
+  assert.ok(laneThreadScore(coolmSubject, coolmLane) > laneThreadScore('Blytheville, AR to Grapeland, TX- Coils', coolmLane), 'number and date make it surer');
+  assert.ok(laneThreadScore(`RE: ${coolmSubject}`, coolmLane) > 0, 'replies count');
+  assert.ok(laneThreadScore('Blytheville, AR to Grapeland, TX- Coils', coolmLane) > 0, 'both cities alone are enough');
+  assert.equal(laneThreadScore('45 BLYTHEVILLE, AR → GRAPELAND, TX | PU: 12/15/2026 0000', coolmLane), 0, 'another pickup day is another load');
+  assert.equal(laneThreadScore('46 BLYTHEVILLE, AR → GRAPELAND, TX', coolmLane), 0, 'another load number');
+  assert.equal(laneThreadScore('572 Memphis, TN Houston, TX 12/11', coolmLane), 0, 'another lane');
+  assert.equal(laneThreadScore('Available Flatbed Loads', coolmLane), 0);
+  assert.equal(laneThreadScore('Blytheville, AR to Prince George, VA- Coils', coolmLane), 0, 'one city is not enough');
+  assert.ok(laneThreadScore('45-ALTB BLYTHEVILLE, AR → GRAPELAND, TX | PU: 12/15/2026', { ...coolmLane, order: '45-ALTB', pickupDay: '12/15/2026' }) > 0);
+  assert.equal(laneThreadScore(coolmSubject, { ...coolmLane, origCity: '' }), 0, 'no cities, no match');
+});
+
+test('Coolmore: reply-all only when Coolmore is on the thread and nobody is a no-reply address', () => {
+  const thread = [
+    msg('a', 1, { From: me, To: 'Kevin Presley <Kevin@coolmorelogistics.com>, Ivan Lopez <ivan.lopez@landstarmail.com>', Subject: coolmSubject }),
+    msg('b', 2, { From: 'Kevin Presley <Kevin@coolmorelogistics.com>', To: me, Cc: 'Ivan Lopez <ivan.lopez@landstarmail.com>', Subject: `RE: ${coolmSubject}` }),
+    msg('c', 3, { From: me, To: 'Kevin Presley <Kevin@coolmorelogistics.com>', Cc: 'Ivan Lopez <ivan.lopez@landstarmail.com>', Subject: `Re: ${coolmSubject}` })
+  ];
+  assert.deepEqual(laneRecipients(thread, me, 'coolmorelogistics.com'), {
+    to: ['Kevin Presley <Kevin@coolmorelogistics.com>'], cc: ['Ivan Lopez <ivan.lopez@landstarmail.com>']
+  });
+  assert.deepEqual(laneRecipients([msg('x', 1, { From: 'someone@other.com', To: me })], me, 'coolmorelogistics.com'), { to: [], cc: [] });
+  assert.deepEqual(laneRecipients([msg('y', 1, { From: 'noreply@coolmorelogistics.com', To: me })], me, 'coolmorelogistics.com'), { to: [], cc: [] });
+});
+
+test('Coolmore: the tracking email goes on the conversation that names the load, found by its lane', async t => {
+  const env = {
+    SUPABASE_URL: 'https://tms-test.example', SUPABASE_SERVICE_ROLE_KEY: 'test-key',
+    GOOGLE_CLIENT_ID: 'test-client', GOOGLE_CLIENT_SECRET: 'test-secret'
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(name => [name, process.env[name]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  const threads = {
+    other: { id: 'other', messages: [msg('o1', 5, { From: 'Kevin Presley <Kevin@coolmorelogistics.com>', To: me, Subject: '45 BLYTHEVILLE, AR → GRAPELAND, TX | PU: 12/15/2026 0000', 'Message-ID': '<o1@x>' })] },
+    right: { id: 'right', messages: [
+      msg('r1', 1, { From: me, To: 'Kevin Presley <Kevin@coolmorelogistics.com>, Ivan Lopez <ivan.lopez@landstarmail.com>', Subject: coolmSubject, 'Message-ID': '<r1@x>' }),
+      msg('r2', 2, { From: 'Kevin Presley <Kevin@coolmorelogistics.com>', To: me, Cc: 'Ivan Lopez <ivan.lopez@landstarmail.com>', Subject: `RE: ${coolmSubject}`, 'Message-ID': '<r2@x>' })
+    ] }
+  };
+  const queries = [];
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const path = String(url);
+    if (path.includes('/rest/v1/gmail_connection')) return Response.json({ refresh_token: 'test-refresh', email: me });
+    if (path.includes('oauth2.googleapis.com/token')) return Response.json({ access_token: 'test-access' });
+    if (path.includes('/threads?')) {
+      queries.push(decodeURIComponent(path.split('q=')[1].split('&')[0]));
+      return Response.json({ threads: [{ id: 'other' }, { id: 'right' }] });
+    }
+    if (path.includes('/threads/other?')) return Response.json(threads.other);
+    if (path.includes('/threads/right?')) return Response.json(threads.right);
+    if (path.endsWith('/messages/send')) {
+      sent.push(JSON.parse(options.body));
+      return Response.json({ id: 'sent-1', threadId: 'right' });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  const request = { orderNumber: '45', broker: 'coolm', lane: { origCity: 'BLYTHEVILLE', destCity: 'GRAPELAND', pickupDay: '12/11/2026' } };
+  const found = await handleParamountEmail({ action: 'thread', ...request });
+  assert.equal(found.status, 200);
+  assert.equal(found.body.threadId, 'right', 'the 12/15 conversation is another load');
+  assert.deepEqual(found.body.to, ['Kevin Presley <Kevin@coolmorelogistics.com>']);
+  assert.deepEqual(found.body.cc, ['Ivan Lopez <ivan.lopez@landstarmail.com>'], 'plain reply-all: no Paramount or RXO copies, Ivan stays as he is on the thread');
+  assert.match(queries[0], /coolmorelogistics\.com/);
+  assert.match(queries[0], /subject:\("BLYTHEVILLE" "GRAPELAND"\)/);
+  const reply = await handleParamountEmail({ action: 'send', text: 'Quick update on load 45.', ...request });
+  assert.equal(reply.status, 200);
+  assert.equal(sent[0].threadId, 'right');
+  const raw = Buffer.from(sent[0].raw, 'base64url').toString('utf8');
+  assert.match(raw, /To: Kevin Presley <Kevin@coolmorelogistics\.com>/);
+  assert.doesNotMatch(raw, /rlglobal|rxo\.com/);
+  // No conversation about the lane: nothing is sent, and the message says why.
+  const none = await handleParamountEmail({ action: 'thread', orderNumber: '45', broker: 'coolm', lane: { origCity: 'MEMPHIS', destCity: 'HOUSTON', pickupDay: '12/11/2026' } });
+  assert.equal(none.status, 404);
+  assert.match(none.body.error, /Coolmore about MEMPHIS → HOUSTON/);
+  // A short number without the Coolmore broker is still refused (Paramount and RXO need real order numbers).
+  assert.equal((await handleParamountEmail({ action: 'thread', orderNumber: '45' })).status, 400);
+});

@@ -742,6 +742,89 @@ async function findRxoRateConThread(accessToken, orderNumber) {
   return null;
 }
 
+// ---------- Customers tracked on the load's own email conversation (Coolmore) ----------
+// Daniel 2026-12-10: "COOLM tracked just like Paramount and RXO". Coolmore (coolmorelogistics.com)
+// sends no rate confirmation with a load number, and its loads have short numbers ("45") or DAT
+// ones, so its tracking emails go on the email conversation about the load: the newest thread with
+// a Coolmore address whose subject names the load's two cities, e.g.
+// "45 BLYTHEVILLE, AR → GRAPELAND, TX | PU: 12/11/2026 0800 - 1600 | DEL: 12/14/2026 0800 - 1600".
+export const LANE_THREAD_DOMAINS = { coolm: 'coolmorelogistics.com' };
+const LANE_THREAD_NAMES = { coolm: 'Coolmore' };
+const laneWords = text => ` ${String(text || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()} `;
+const monthDay = (month, day) => `${Number(month)}/${Number(day)}`;
+
+// How surely a thread subject names this load; 0 = not this load. Both cities must be in it. Dates
+// in it ("PU: 12/11/2026", or any dates) must include the load's pickup day, and a load number at
+// its start must be the load's. A matching number or date makes it surer.
+export function laneThreadScore(subject, { order = '', origCity = '', destCity = '', pickupDay = '' } = {}) {
+  const raw = String(subject || '').replace(/^(?:\s*(?:re|fw|fwd)\s*:\s*|\s*\[external\]\s*)+/i, '').trim();
+  const words = laneWords(raw);
+  const from = laneWords(origCity);
+  const to = laneWords(destCity);
+  if (from.trim().length < 3 || to.trim().length < 3 || !words.includes(from) || !words.includes(to)) return 0;
+  let score = 1;
+  const wanted = String(pickupDay || '').match(/^(\d{1,2})\/(\d{1,2})/);
+  const pickupInSubject = raw.match(/\bPU\b\s*:?\s*(\d{1,2})\/(\d{1,2})/i);
+  const dates = [...raw.matchAll(/(?<![\d/])(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?(?![\d/])/g)].map(match => monthDay(match[1], match[2]));
+  if (pickupInSubject || dates.length) {
+    if (!wanted) return 0;
+    const day = monthDay(wanted[1], wanted[2]);
+    if (pickupInSubject ? monthDay(pickupInSubject[1], pickupInSubject[2]) !== day : !dates.includes(day)) return 0;
+    score += 2;
+  }
+  const id = String(order || '').trim().toUpperCase();
+  const lead = raw.match(/^#?\s*((?:[A-Za-z]{1,5}-)?\d[\w-]*)(?![\w/-])/);
+  if (lead) {
+    const number = lead[1].toUpperCase();
+    if (number === id) score += 4;
+    else if (id && number === id.replace(/-ALT[A-Z]+$/, '')) score += 1;
+    else return 0;
+  } else if (/^\d{4,}$/.test(id) && words.includes(` ${id} `)) {
+    score += 4;
+  }
+  return score;
+}
+
+const isNoReply = address => /^(?:do[._-]?not[._-]?reply|no[._-]?reply)@/i.test(emailOf(address));
+
+// Reply-all on a lane thread: only when the customer is on it and nobody is a no-reply address.
+export function laneRecipients(messages, myEmail, domain) {
+  const replyAll = buildReplyAll(messages, myEmail);
+  const all = [...replyAll.to, ...replyAll.cc];
+  if (!all.some(address => emailOf(address).endsWith(`@${domain}`)) || all.some(isNoReply)) return { to: [], cc: [] };
+  return replyAll;
+}
+
+// The newest email conversation with the customer (broker 'coolm') that names this load.
+// lane: { origCity, destCity, pickupDay 'MM/DD/YYYY' } (src/lib/trackingEmails.js trackingLane).
+async function findLaneThread(accessToken, broker, orderNumber, lane = {}) {
+  const domain = LANE_THREAD_DOMAINS[broker];
+  const wanted = {
+    order: String(orderNumber || '').trim(), origCity: String(lane?.origCity || '').trim(),
+    destCity: String(lane?.destCity || '').trim(), pickupDay: String(lane?.pickupDay || '').trim()
+  };
+  if (!domain || !wanted.origCity || !wanted.destCity) return null;
+  const quote = text => `"${text.replace(/"/g, '')}"`;
+  const query = `{from:${domain} to:${domain} cc:${domain}} subject:(${quote(wanted.origCity)} ${quote(wanted.destCity)}) newer_than:21d`;
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(query)}&maxResults=15`);
+  const found = [];
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=metadata${THREAD_HEADERS}`);
+    const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+    if (!messages.length) continue;
+    const withCustomer = messages.some(message => [header(message, 'From'), header(message, 'To'), header(message, 'Cc')]
+      .flatMap(splitAddresses).some(address => emailOf(address).endsWith(`@${domain}`)));
+    const score = withCustomer ? laneThreadScore(header(messages[0], 'Subject'), wanted) : 0;
+    if (score) found.push({ threadId: thread.id, messages, score, at: Number(messages[messages.length - 1].internalDate) || 0 });
+  }
+  found.sort((a, b) => b.score - a.score || b.at - a.at);
+  return found[0] ? { threadId: found[0].threadId, messages: found[0].messages } : null;
+}
+
+const laneThreadMissing = (broker, lane = {}) => `No email conversation with ${LANE_THREAD_NAMES[broker]} about `
+  + `${String(lane?.origCity || '?').trim()} → ${String(lane?.destCity || '?').trim()} found in Gmail `
+  + '(an email to or from them whose subject names both cities).';
+
 // ---------- Any customer asking for an update on a booked load ----------
 // Daniel's rule (2026-11-20): when a customer emails about a load number asking for an update,
 // the TMS answers on that thread with the Clarity update. RXO "Update Request" emails keep their
@@ -841,10 +924,11 @@ export function matchesDailyCustomerThread(thread, order, customer) {
 }
 
 const dailySends = new Set();
-async function handleDailyCustomerUpdate({ orderNumber, customer, day, text, postingCode, checkCallAt }, driverUpdate = null) {
+async function handleDailyCustomerUpdate({ orderNumber, customer, day, text, postingCode, checkCallAt, broker, lane }, driverUpdate = null) {
   const order = String(orderNumber || '').trim();
   const checkCall = checkCallAt !== undefined;
-  if (!/^\d{4,}$/.test(order) || (checkCall ? !Number.isFinite(Date.parse(checkCallAt))
+  const laneBroker = LANE_THREAD_DOMAINS[broker] ? broker : '';
+  if ((laneBroker ? !order || order.length > 60 : !/^\d{4,}$/.test(order)) || (checkCall ? !Number.isFinite(Date.parse(checkCallAt))
     : !driverUpdate && !/^\d{4}-\d{2}-\d{2}$/.test(day || '')) || !String(customer || '').trim()
     || !String(text || '').trim() || String(text).length > 20000) {
     return { status: 400, body: { error: 'Daily update requires an order, customer, date and message.' } };
@@ -857,7 +941,15 @@ async function handleDailyCustomerUpdate({ orderNumber, customer, day, text, pos
   try {
     const { accessToken, myEmail } = driverUpdate?.connection || await connect();
     const threads = [];
-    if (driverUpdate && /^(para|paramount)\b/i.test(customer)) {
+    if (laneBroker) {
+      const found = await findLaneThread(accessToken, laneBroker, order, lane);
+      if (found) {
+        // Read in full: the "already sent" marks below are in the messages' headers.
+        const full = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(found.threadId)}?format=full`);
+        full.messages = (full.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+        threads.push(full);
+      }
+    } else if (driverUpdate && /^(para|paramount)\b/i.test(customer)) {
       const found = await findThread(accessToken, order);
       if (found) threads.push({ id: found.threadId, messages: found.messages });
     } else {
@@ -874,7 +966,9 @@ async function handleDailyCustomerUpdate({ orderNumber, customer, day, text, pos
       return { status: 200, body: { ok: true, alreadySent: true } };
     }
     let thread;
-    if (/^(para|paramount)\b/i.test(customer)) {
+    if (laneBroker) {
+      thread = threads[0];
+    } else if (/^(para|paramount)\b/i.test(customer)) {
       thread = threads.find(item => isRateConfirmationSubject(header(item.messages[0], 'Subject'), order));
     } else if (/\br\s*x\s*o\b/i.test(customer)) {
       thread = pickRxoPaperworkThread(threads, order, myEmail) || newRxoFallbackThread(order, myEmail);
@@ -894,7 +988,9 @@ async function handleDailyCustomerUpdate({ orderNumber, customer, day, text, pos
       && emailOf(header(message, 'From')) === myEmail)) continue;
     const replyAll = buildReplyAll(thread.messages, myEmail);
     const baseRecipients = withLoadIvanCopy(replyAll, postingCode);
-    const recipients = /^(para|paramount)\b/i.test(customer) ? withParamountCopies(baseRecipients) : baseRecipients;
+    const recipients = laneBroker
+      ? laneRecipients(thread.messages, myEmail, LANE_THREAD_DOMAINS[laneBroker])
+      : /^(para|paramount)\b/i.test(customer) ? withParamountCopies(baseRecipients) : baseRecipients;
     if (!recipients.to.length || [...recipients.to, ...recipients.cc].some(address =>
       /^(?:do[._-]?not[._-]?reply|no[._-]?reply)@/i.test(emailOf(address)))) {
       return { status: 409, body: { error: `Customer chain has no safe reply-all recipients. ${updateName} not sent.` } };
@@ -918,7 +1014,8 @@ async function handleDailyCustomerUpdate({ orderNumber, customer, day, text, pos
 async function handleDriverStatusUpdate(request) {
   const { freightBill, messageId, since, orderNumber } = request;
   if (!/^\d{5,}$/.test(String(freightBill || '')) || !/^[a-zA-Z0-9_-]+$/.test(String(messageId || ''))
-    || !/^\d{4,}$/.test(String(orderNumber || '')) || !Number.isFinite(Date.parse(since))) {
+    || !(LANE_THREAD_DOMAINS[request.broker] ? String(orderNumber || '').trim() : /^\d{4,}$/.test(String(orderNumber || '')))
+    || !Number.isFinite(Date.parse(since))) {
     return { status: 400, body: { error: 'Driver update requires the exact freight bill, order, message and booking date.' } };
   }
   const connection = await connect();
@@ -951,7 +1048,7 @@ async function sendLargeMessage(accessToken, raw, threadId) {
   return result;
 }
 
-async function handlePaperwork({ action, freightBill, since, orderNumber, target, text, postingCode }) {
+async function handlePaperwork({ action, freightBill, since, orderNumber, target, text, postingCode, lane }) {
   const bill = String(freightBill || '').trim();
   if (!/^\d{5,}$/.test(bill)) return { status: 400, body: { error: 'A Landstar freight bill number is needed.' } };
   const { accessToken, myEmail } = await connect();
@@ -959,13 +1056,23 @@ async function handlePaperwork({ action, freightBill, since, orderNumber, target
   if (action === 'driverPaperwork') return { status: 200, body: { files, saidSent } };
   // sendPaperwork: reply-all on the customer's tracking thread with the driver's files.
   const order = String(orderNumber || '').trim();
-  if (!/^\d{4,}$/.test(order) || !['paramount', 'rxo'].includes(target)) return { status: 400, body: { error: 'Which customer thread to send the paperwork to is missing.' } };
+  const laneTarget = LANE_THREAD_DOMAINS[target] ? target : '';
+  if (laneTarget ? !order : !/^\d{4,}$/.test(order) || !['paramount', 'rxo'].includes(target)) return { status: 400, body: { error: 'Which customer thread to send the paperwork to is missing.' } };
   if (!files.length) return { status: 404, body: { error: `No paperwork from the driver for freight bill ${bill} in Gmail.` } };
-  const thread = await findTrackingThread(accessToken, target, order, myEmail);
+  let thread;
+  if (laneTarget) {
+    const found = await findLaneThread(accessToken, laneTarget, order, lane);
+    thread = found ? { id: found.threadId, messages: found.messages } : null;
+    if (!thread) return { status: 404, body: { error: `${laneThreadMissing(laneTarget, lane)} Paperwork was not sent.` } };
+  } else {
+    thread = await findTrackingThread(accessToken, target, order, myEmail);
+  }
   if (!thread) return { status: 404, body: { error: `No replyable ${target === 'rxo' ? 'RXO customer' : 'Paramount rate confirmation'} email thread for order ${order}: paperwork was not sent.` } };
   const replyAll = buildReplyAll(thread.messages, myEmail);
   const baseRecipients = withLoadIvanCopy(replyAll, postingCode);
-  const recipients = target === 'paramount' ? withParamountCopies(baseRecipients) : baseRecipients;
+  const recipients = laneTarget
+    ? laneRecipients(thread.messages, myEmail, LANE_THREAD_DOMAINS[laneTarget])
+    : target === 'paramount' ? withParamountCopies(baseRecipients) : baseRecipients;
   if (!recipients.to.length) return { status: 409, body: { error: 'Nobody to reply to on the customer email thread.' } };
   let total = 0;
   const attachments = [];
@@ -1308,21 +1415,29 @@ export async function handleParamountEmail(request = {}) {
 export async function handleTrackingOrderEmail(request = {}, { connectGmail = connect } = {}) {
   const { action, orderNumber, since, text } = request;
   const order = String(orderNumber || '').trim();
-  if (!/^\d{4,}$/.test(order)) return { status: 400, body: { error: 'A Paramount order number is needed.' } };
+  // Coolmore: the email conversation about the load (found by its lane), whatever its number.
+  const laneBroker = LANE_THREAD_DOMAINS[request.broker] ? request.broker : '';
+  if (laneBroker ? !order || order.length > 60 : !/^\d{4,}$/.test(order)) return { status: 400, body: { error: 'A Paramount order number is needed.' } };
   const { accessToken, myEmail } = await connectGmail();
   // RXO loads: the tracking emails go on RXO's "RXO - Rate Confirmation - Load <order>" email.
   const rxo = request.broker === 'rxo';
-  const found = rxo
-    ? await findRxoRateConThread(accessToken, order)
-    : await findThread(accessToken, order) || await findParamountThreadByOrder(accessToken, order);
+  const found = laneBroker
+    ? await findLaneThread(accessToken, laneBroker, order, request.lane)
+    : rxo
+      ? await findRxoRateConThread(accessToken, order)
+      : await findThread(accessToken, order) || await findParamountThreadByOrder(accessToken, order);
   if (!found) {
-    return { status: 404, body: { error: rxo
-      ? `No "RXO - Rate Confirmation - Load ${order}" email found in Gmail.`
-      : `No "Rate Confirmation for order: ${order}" email (or Paramount email mentioning ${order}) found in Gmail.` } };
+    return { status: 404, body: { error: laneBroker
+      ? laneThreadMissing(laneBroker, request.lane)
+      : rxo
+        ? `No "RXO - Rate Confirmation - Load ${order}" email found in Gmail.`
+        : `No "Rate Confirmation for order: ${order}" email (or Paramount email mentioning ${order}) found in Gmail.` } };
   }
   const { threadId, messages } = found;
   const replyAll = withLoadIvanCopy(buildReplyAll(messages, myEmail), request.postingCode);
-  const recipients = withRxoTrackingCopy(rxo ? replyAll : withParamountCopies(replyAll));
+  const recipients = laneBroker
+    ? laneRecipients(messages, myEmail, LANE_THREAD_DOMAINS[laneBroker])
+    : withRxoTrackingCopy(rxo ? replyAll : withParamountCopies(replyAll));
   const subject = header(messages[0], 'Subject');
   if (action === 'rateConPdf') {
     // The newest PDF attached in the thread (Paramount's "has been Accepted" email: semail.pdf).

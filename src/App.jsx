@@ -26,7 +26,7 @@ import { applyBackgroundBrightness, readBackgroundBrightness } from './lib/backg
 import { isUploadedLogo, nflTeams, normalizeTeamLogo, teamLogoName, teamLogoSrc } from './lib/teamLogos.js';
 import { getTeamRateRaise, newerHotLanes, teamHotLanesKey } from './lib/teamData.js';
 import {
-  splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
+  splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, trackingThreadParams, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
   trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail
 } from './lib/trackingEmails.js';
 import Prospects from './Prospects.jsx';
@@ -265,6 +265,7 @@ import {
   driverApprovedKey,
   paperworkApprovedKey,
   rxoApprovedKey,
+  coolmApprovedKey,
   carrierOfferApprovedKey,
   CarrierOffersPanel,
   readApprovedCount
@@ -2119,6 +2120,11 @@ const BOT_TRACKING_URL = 'http://127.0.0.1:47615/tracking';
 const PARAMOUNT_EMAIL_URL = '/api/paramount-email';
 
 const paramountMaySendItself = kind => !paramountAlwaysAskKinds.has(kind) && readParamountApprovedCount() >= PARAMOUNT_AUTO_SEND_AFTER;
+// Coolmore (Daniel 2026-12-10: "COOLM tracked just like Paramount and RXO"): its own count, so its
+// first emails wait for Send whatever Paramount's count is; notes on the load name Coolmore.
+const trackingApprovedKey = customer => (isCoolmAccount(customer) ? coolmApprovedKey : paramountApprovedKey);
+const trackingMaySendItself = (kind, customer) => !paramountAlwaysAskKinds.has(kind) && readApprovedCount(trackingApprovedKey(customer)) >= PARAMOUNT_AUTO_SEND_AFTER;
+const trackingNoteName = customer => (isCoolmAccount(customer) ? { customerName: 'Coolmore' } : {});
 // The App's latest loads/profile for the email timers, and drafts already being handled.
 const paramountLatest = {};
 // A chat list is importing (Daniel 2026-11-30): the next list waits until it is saved. Lists for the
@@ -6321,6 +6327,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     const isPaperwork = draft.kind === 'paperwork';
     try {
       const currentLoad = findParamountLoad(draft.customer, draft.loadId);
+      // Coolmore: its email conversation is found by the load's lane (lib trackingThreadParams).
+      const laneParams = getTrackingEmailBroker(draft.customer) === 'coolm' ? trackingThreadParams(draft.customer, currentLoad) : {};
       const initialDriverConfirmation = isDriver && draft.driverKind === 'dispatch';
       if (initialDriverConfirmation && (!currentLoad
         || String(currentLoad.paramountTracking?.freightBill) !== String(draft.freightBill)
@@ -6339,11 +6347,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (isPaperwork) {
         const sent = await sendEmail({
           action: 'sendPaperwork', freightBill: draft.freightBill, since: draft.since,
-          orderNumber: draft.loadId, target: draft.target, text: draft.text, postingCode
+          orderNumber: draft.loadId, target: draft.target, text: draft.text, postingCode, ...laneParams
         });
         patchParamountLoad(draft.customer, draft.loadId, load => ({
           ...load, paperworkDone: true, paperworkSentAt: new Date().toISOString(),
-          notes: [load.notes, `Paperwork sent to ${draft.target === 'rxo' ? 'RXO' : 'Paramount'}: ${(sent.files || draft.files || []).join(', ')}`].filter(Boolean).join('\n')
+          notes: [load.notes, `Paperwork sent to ${draft.target === 'rxo' ? 'RXO' : draft.target === 'coolm' ? 'Coolmore' : 'Paramount'}: ${(sent.files || draft.files || []).join(', ')}`].filter(Boolean).join('\n')
         }));
       } else if (draft.kind === 'driverStatus') {
         const load = findParamountLoad(draft.customer, draft.loadId);
@@ -6355,7 +6363,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         }
         await sendEmail({
           action: 'driverStatusSend', customer: draft.customer, orderNumber: draft.loadId,
-          freightBill: draft.freightBill, messageId: draft.messageId, since: draft.since, postingCode
+          freightBill: draft.freightBill, messageId: draft.messageId, since: draft.since, postingCode, ...laneParams
         });
         patchParamountLoad(draft.customer, draft.loadId, current => {
           const noted = {
@@ -6368,7 +6376,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           // delivered, and the automatic delivered email doesn't repeat it (2026-12-08).
           if (draft.status !== 'delivered') return noted;
           return confirmDelivered(getTrackingEmailBroker(draft.customer) && !noted.paramountTracking?.emails?.delivered
-            ? markParamountEmail(noted, 'delivered', { skipped: true }) : noted, draft.reportedAt);
+            ? markParamountEmail(noted, 'delivered', { skipped: true, ...trackingNoteName(draft.customer) }) : noted, draft.reportedAt);
         });
         if (draft.status === 'delivered') dropReplacedTrackingDrafts(draft, markParamountEmail(load, 'delivered', { skipped: true }));
       } else if (draft.kind === 'dailyCustomer') {
@@ -6379,22 +6387,22 @@ export default function App({ sharing = null, userId = null } = {}) {
         }
         await sendEmail({
           action: 'dailyCustomerSend', customer: draft.customer, orderNumber: draft.loadId,
-          day: draft.day, text: draft.text, postingCode
+          day: draft.day, text: draft.text, postingCode, ...laneParams
         });
-        patchParamountLoad(draft.customer, draft.loadId, load => markParamountEmail(load, 'location'));
+        patchParamountLoad(draft.customer, draft.loadId, load => markParamountEmail(load, 'location', trackingNoteName(draft.customer)));
       } else if (draft.kind === 'manualUpdate') {
         // Same customer-thread send as a check call (Paramount rate con, RXO threads, or the
         // customer's own chain); a fresh time makes each update its own email.
         await sendEmail({
           action: 'checkCallSend', customer: draft.customer, orderNumber: draft.loadId,
-          checkCallAt: new Date(Number(draft.id.split('|').pop()) || Date.now()).toISOString(), text: draft.text, postingCode
+          checkCallAt: new Date(Number(draft.id.split('|').pop()) || Date.now()).toISOString(), text: draft.text, postingCode, ...laneParams
         });
         const label = (manualUpdateKinds.find(([value]) => value === draft.updateKind) || [])[1] || 'Update';
         patchParamountLoad(draft.customer, draft.loadId, load => {
           const noted = { ...load, notes: [load.notes, `Customer update sent by hand: ${label}${draft.updateTime ? ` (${draft.updateTime})` : ''}`].filter(Boolean).join('\n') };
           // Sent by hand: the automatic email for the same step doesn't go out again.
           return ['arrived', 'departed', 'arrivedDelivery', 'delivered'].includes(draft.updateKind) && getTrackingEmailBroker(draft.customer)
-            ? markParamountEmail(noted, draft.updateKind) : noted;
+            ? markParamountEmail(noted, draft.updateKind, trackingNoteName(draft.customer)) : noted;
         });
         if (currentLoad && ['arrived', 'departed', 'arrivedDelivery', 'delivered'].includes(draft.updateKind) && getTrackingEmailBroker(draft.customer)) {
           dropReplacedTrackingDrafts(draft, markParamountEmail(currentLoad, draft.updateKind));
@@ -6402,7 +6410,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       } else if (draft.kind === 'checkCall') {
         await sendEmail({
           action: 'checkCallSend', customer: draft.customer, orderNumber: draft.loadId,
-          checkCallAt: draft.checkCallAt, text: draft.text, postingCode
+          checkCallAt: draft.checkCallAt, text: draft.text, postingCode, ...laneParams
         });
         patchParamountLoad(draft.customer, draft.loadId, load => ({
           ...load, checkCalls: (load.checkCalls || []).map(call => call.at === draft.checkCallAt
@@ -6461,8 +6469,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         markRxoHandled(draft.messageId);
         patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, notes: [load.notes, 'RXO update request answered'].filter(Boolean).join('\n') }));
       } else if (draft.kind === 'driverEta') {
-        await sendEmail({ action: 'send', orderNumber: draft.loadId, text: draft.text, postingCode });
-        patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, notes: [load.notes, 'Paramount email sent: driver ETA'].filter(Boolean).join('\n') }));
+        await sendEmail({ action: 'send', orderNumber: draft.loadId, text: draft.text, postingCode, ...laneParams });
+        patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, notes: [load.notes, `${isCoolmAccount(draft.customer) ? 'Coolmore' : 'Paramount'} email sent: driver ETA`].filter(Boolean).join('\n') }));
       } else {
         // An update that a later one has replaced since it was drafted is not sent (2026-12-08:
         // an "arrived at the shipper" draft went out 22 minutes after "left the shipper").
@@ -6473,13 +6481,13 @@ export default function App({ sharing = null, userId = null } = {}) {
         }
         await sendEmail({
           action: 'send', orderNumber: draft.loadId, text: draft.text, postingCode,
-          ...(getTrackingEmailBroker(draft.customer) === 'rxo' ? { broker: 'rxo' } : {})
+          ...trackingThreadParams(draft.customer, currentLoad)
         });
-        patchParamountLoad(draft.customer, draft.loadId, load => markParamountEmail(load, draft.kind));
+        patchParamountLoad(draft.customer, draft.loadId, load => markParamountEmail(load, draft.kind, trackingNoteName(draft.customer)));
         if (currentLoad) dropReplacedTrackingDrafts(draft, markParamountEmail(currentLoad, draft.kind));
       }
       if (!auto && draft.kind !== 'manualUpdate' && draft.kind !== 'ameriAvailability') {
-        const key = draft.kind === 'carrierOffer' ? carrierOfferApprovedKey : isPaperwork ? paperworkApprovedKey : isDriver ? driverApprovedKey : isRxo || draft.kind === 'customerUpdate' ? rxoApprovedKey : paramountApprovedKey;
+        const key = draft.kind === 'carrierOffer' ? carrierOfferApprovedKey : isPaperwork ? paperworkApprovedKey : isDriver ? driverApprovedKey : isRxo || draft.kind === 'customerUpdate' ? rxoApprovedKey : trackingApprovedKey(draft.customer);
         try { localStorage.setItem(key, String(readApprovedCount(key) + 1)); } catch { /* counts again next time */ }
       }
       setParamountDrafts(current => current.filter(item => item.id !== draft.id));
@@ -6545,9 +6553,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     else if (draft.kind === 'paperwork') patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, paperworkDone: true, notes: [load.notes, 'Paperwork not sent to the customer (skipped)'].filter(Boolean).join('\n') }));
     else if (draft.kind === 'driver') patchParamountLoad(draft.customer, draft.loadId, load => markDriverEmail(load, draft.driverKind, { skipped: true }));
     // Today's daily location update skipped: tomorrow's still goes out.
-    else if (draft.kind === 'dailyCustomer') patchParamountLoad(draft.customer, draft.loadId, load => markParamountEmail(load, 'location', { skipped: true }));
+    else if (draft.kind === 'dailyCustomer') patchParamountLoad(draft.customer, draft.loadId, load => markParamountEmail(load, 'location', { skipped: true, ...trackingNoteName(draft.customer) }));
     // A draft whose update is already on record (a later email covered it) is only cleared.
-    else patchParamountLoad(draft.customer, draft.loadId, load => (load.paramountTracking?.emails?.[draft.kind] ? load : markParamountEmail(load, draft.kind, { skipped: true })));
+    else patchParamountLoad(draft.customer, draft.loadId, load => (load.paramountTracking?.emails?.[draft.kind] ? load : markParamountEmail(load, draft.kind, { skipped: true, ...trackingNoteName(draft.customer) })));
     setParamountDrafts(current => current.filter(item => item.id !== draft.id));
   };
 
@@ -6786,7 +6794,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       // the truck more than 10 miles from the stop waits for Daniel's Send too, and so does
       // "delivered" while nothing confirms the truck is unloaded.
       const warning = getTrackingEmailWarning(kind, info, load);
-      const sendsItself = !warning && (kind === 'departed' || paramountMaySendItself(kind));
+      // Coolmore: nothing goes out by itself until its first emails were approved with Send.
+      const sendsItself = !warning && (isCoolmAccount(customer) ? trackingMaySendItself(kind, customer) : (kind === 'departed' || paramountMaySendItself(kind)));
       // Already drafted and waiting for Send: kept in step with the latest Clarity result, so it
       // never goes out with old text. A draft that waited because of a question Clarity has
       // answered since (e.g. the real delivery time came in), or whose automatic send failed,
@@ -6818,13 +6827,17 @@ export default function App({ sharing = null, userId = null } = {}) {
       paramountBusy.add(id);
       try {
         const thread = await callParamountEmail({
-          action: 'thread', orderNumber: String(load.id),
-          ...(getTrackingEmailBroker(customer) === 'rxo' ? { broker: 'rxo', postingCode: getEmailPostingCode(load, paramountLatest.postingCode) } : {})
+          action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load),
+          ...(getTrackingEmailBroker(customer) === 'rxo' ? { postingCode: getEmailPostingCode(load, paramountLatest.postingCode) } : {})
         });
         if (cancelled) return;
         const greetingName = greetingNameFrom(thread.to?.[0]);
         const text = buildParamountEmail(kind, load, info, { greetingName, phone: paramountLatest.phone });
-        const draft = { id, customer, loadId: String(load.id), kind, text, greetingName, to: thread.to || [], cc: thread.cc || [], ...(warning ? { warning } : {}) };
+        const draft = {
+          id, customer, loadId: String(load.id), kind, text, greetingName, to: thread.to || [], cc: thread.cc || [],
+          // Coolmore: which email conversation it goes on, shown on the card before Send.
+          ...(isCoolmAccount(customer) && thread.subject ? { threadSubject: thread.subject } : {}), ...(warning ? { warning } : {})
+        };
         if (sendsItself) {
           await sendParamountDraft(draft, { auto: true });
         } else {
@@ -6902,20 +6915,23 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     const checkReplies = async () => {
       if (!canStartBotHere()) return;
-      for (const entry of getParamountWatchList(paramountLatest.map)) {
+      const coolmWatch = getBookedLoads(paramountLatest.map)
+        .filter(({ customer, load }) => isCoolmAccount(customer) && isTrackedBookedLoad(load))
+        .map(({ customer, load }) => ({ customer, loadId: String(load.id) }));
+      for (const entry of [...getParamountWatchList(paramountLatest.map), ...coolmWatch]) {
         const load = findParamountLoad(entry.customer, entry.loadId);
         const tracking = load?.paramountTracking;
         const firstSent = Object.values(tracking?.emails || {}).filter(item => !item.skipped).map(item => item.at).sort()[0];
         if (!firstSent) continue;
         try {
-          const result = await callParamountEmail({ action: 'thread', orderNumber: entry.loadId, since: tracking.repliesSeenAt || firstSent });
+          const result = await callParamountEmail({ action: 'thread', orderNumber: entry.loadId, since: tracking.repliesSeenAt || firstSent, ...trackingThreadParams(entry.customer, load) });
           const replies = (result.replies || []).filter(reply => !(tracking.replyIds || []).includes(reply.id));
           if (cancelled || !replies.length) continue;
           setParamountReplies(current => [...current, ...replies
             .filter(reply => !current.some(item => item.id === reply.id))
             .map(reply => ({ ...reply, customer: entry.customer, loadId: entry.loadId, threadId: result.threadId }))]);
           patchParamountLoad(entry.customer, entry.loadId, current => {
-            const lines = replies.map(reply => `Paramount reply from ${reply.from.replace(/<[^>]*>/, '').trim()}: ${reply.snippet}`);
+            const lines = replies.map(reply => `${isCoolmAccount(entry.customer) ? 'Coolmore' : 'Paramount'} reply from ${reply.from.replace(/<[^>]*>/, '').trim()}: ${reply.snippet}`);
             const seen = current.paramountTracking || {};
             return {
               ...current,
@@ -7218,8 +7234,8 @@ export default function App({ sharing = null, userId = null } = {}) {
           }
           if (!target || cancelled) continue;
           let greetingName = '';
-          if (target === 'paramount') {
-            const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id) }).catch(() => ({}));
+          if (target === 'paramount' || target === 'coolm') {
+            const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) }).catch(() => ({}));
             greetingName = greetingNameFrom(thread.to?.[0]);
           }
           const draft = {
@@ -7281,8 +7297,8 @@ export default function App({ sharing = null, userId = null } = {}) {
           }));
           replies.forEach(reply => alertDriverReply(`Driver replied · load #${load.id}`, `${reply.from.replace(/<[^>]*>/, '').trim()}: ${reply.snippet}`, result.threadId));
           }
-          // An ETA in the driver's reply on a Paramount load goes to Paramount's email thread.
-          if (isParamountTrackingCustomer(customer)) {
+          // An ETA in the driver's reply on a Paramount (or Coolmore) load goes to that customer's email thread.
+          if (isParamountTrackingCustomer(customer) || isCoolmAccount(customer)) {
             for (const reply of etaReplies) {
               const eta = findDriverEta(reply.snippet);
               if (!eta) continue;
@@ -7291,13 +7307,13 @@ export default function App({ sharing = null, userId = null } = {}) {
               paramountBusy.add(id);
               patchParamountLoad(customer, load.id, current => ({ ...current, etaReplyIds: [...(current.etaReplyIds || []), reply.id].slice(-30) }));
               try {
-                const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id) });
+                const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) });
                 const draft = {
                   id, kind: 'driverEta', customer, loadId: String(load.id), request: reply.snippet,
                   text: buildParamountEtaEmail(load, load.paramountTracking || {}, eta, { greetingName: greetingNameFrom(thread.to?.[0]), phone: paramountLatest.phone }),
                   to: thread.to || [], cc: thread.cc || []
                 };
-                if (readParamountApprovedCount() >= PARAMOUNT_AUTO_SEND_AFTER) await sendParamountDraft(draft, { auto: true });
+                if (readApprovedCount(trackingApprovedKey(customer)) >= PARAMOUNT_AUTO_SEND_AFTER) await sendParamountDraft(draft, { auto: true });
                 else setParamountDrafts(current => (current.some(item => item.id === id) ? current : [...current, draft]));
               } catch (error) {
                 emailIssue(`Could not prepare the ETA email for order ${load.id}`, error);

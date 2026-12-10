@@ -328,3 +328,47 @@ test('pickup ETA in emails: the time from what was typed or dictated, nothing wh
   assert.match(buildRxoUpdateEmail({ ...booked, id: '24816336' }, { freightBill: '1', trackingLink: 'https://t', lastLocation: 'Waco, TX' }).text, /Pickup ETA: 10:00 AM\n/);
   assert.equal(buildRxoUpdateEmail({ ...noTime, id: '24816336' }, { freightBill: '1', trackingLink: 'https://t', lastLocation: 'Waco, TX' }).complete, false, 'no ETA to give: waits for Daniel');
 });
+
+import { getTrackingEmailBroker, getPaperworkTarget, isCoolmAccount, isParamountTrackingCustomer, trackingThreadParams, orderReference, getTrackingWatchList } from './trackingEmails.js';
+
+const coolmLoad = {
+  id: '45', status: 'BOOKED', truck: '433225', driver: 'LAZERICK', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX',
+  pickupTime: '12/11/2026 0800 - 1600', deliveryTime: '12/14/2026 0800 - 1600', bookedAt: '2026-12-10T14:10:00.000Z'
+};
+
+test('Coolmore (COOLM) is tracked like Paramount and RXO, on the conversation found by the lane', () => {
+  for (const account of ['COOLM 2698845 - FLAT', 'COOLM 2698845 - VAN', 'COOLM 2698845 - REEFER', 'COOLM 2698845 - HAZ']) {
+    assert.equal(isCoolmAccount(account), true);
+    assert.equal(getTrackingEmailBroker(account), 'coolm');
+    assert.equal(getPaperworkTarget(account), 'coolm');
+  }
+  assert.equal(isCoolmAccount('Nolan 965974 - VAN'), false);
+  assert.equal(getTrackingEmailBroker('Nolan 965974 - VAN'), '');
+  assert.deepEqual(trackingThreadParams('COOLM 2698845 - FLAT', coolmLoad), {
+    broker: 'coolm', lane: { origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX', pickupDay: '12/11/2026' }
+  });
+  assert.deepEqual(trackingThreadParams('R X O 2429200 - VAN', coolmLoad), { broker: 'rxo' });
+  assert.deepEqual(trackingThreadParams('Para 1522166 - HAZ', coolmLoad), {});
+  // The truck is still found in Clarity like any other booked load.
+  assert.equal(getTrackingWatchList({ 'COOLM 2698845 - FLAT': [coolmLoad] }, Date.parse('2026-12-10T15:00:00Z'))[0].billTo, 'any');
+});
+
+test('Paramount equipment sections (VAN, FLAT, REEFER) are Paramount tracking customers too', () => {
+  for (const account of ['Para 1522166 - HAZ', 'Para 1522166 - VAN', 'Para 1522166 - FLAT', 'Para 1522166 - REEFER', 'Para 1522166 - ATZ']) {
+    assert.equal(isParamountTrackingCustomer(account), true, account);
+    assert.equal(getTrackingEmailBroker(account), 'paramount', account);
+  }
+});
+
+test('a load without a real order number is named with its lane in customer emails', () => {
+  assert.equal(orderReference({ id: '2295507' }), 'order 2295507');
+  assert.equal(orderReference({ id: 'MANUAL-1796579901542-aaoqpqh1' }), 'order MANUAL-1796579901542-aaoqpqh1');
+  assert.equal(orderReference(coolmLoad), 'load 45 (Blytheville, AR to Grapeland, TX)');
+  assert.equal(orderReference({ ...coolmLoad, id: '45-ALTB' }), 'load 45 (Blytheville, AR to Grapeland, TX)');
+  assert.equal(orderReference({ ...coolmLoad, id: 'DAT-13SGF1Q' }), 'the Blytheville, AR to Grapeland, TX load');
+  const first = buildParamountEmail('initial', coolmLoad, { ok: true, trackingLink: 'https://clarity.example/t' }, { greetingName: 'Kevin' });
+  assert.match(first, /trusting us with load 45 \(Blytheville, AR to Grapeland, TX\)!/);
+  assert.match(buildParamountEmail('arrived', { ...coolmLoad, id: '2295507' }, { ok: true }), /Quick update on order 2295507:/);
+  assert.match(markParamountEmail(coolmLoad, 'initial', { customerName: 'Coolmore' }).notes, /^Coolmore email sent: tracking link/);
+  assert.match(markParamountEmail(coolmLoad, 'initial').notes, /^Paramount email sent: tracking link/);
+});

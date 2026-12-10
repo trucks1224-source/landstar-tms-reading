@@ -76,7 +76,9 @@ export function formatCheckTime(iso) {
   return new Date(time).toLocaleString('en-US', { month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit' });
 }
 
-export const paramountTrackingCustomers = new Set(['PARA1522166ATZ', 'PARA1522166ATZH']);
+// The equipment sections made on 2026-12-09 (Para 1522166 - VAN / - FLAT / - REEFER) are Paramount too:
+// without them a load booked there got no Paramount emails, MercuryGate entry or Trucker Tools check.
+export const paramountTrackingCustomers = new Set(['PARA1522166ATZ', 'PARA1522166ATZH', 'PARA1522166VAN', 'PARA1522166FLAT', 'PARA1522166REEFER']);
 
 export const PARAMOUNT_AUTO_SEND_AFTER = 3;
 
@@ -398,13 +400,26 @@ export function formatParamountTime(iso, timeZone) {
 
 export const titleCase = text => String(text || '').toLowerCase().replace(/\b[a-z]/g, letter => letter.toUpperCase());
 
+// How a customer email names the load: "order 2295507". A load without a real order number
+// (Coolmore's "45", a DAT number) is named with its lane, which is how the customer knows it:
+// "load 45 (Blytheville, AR to Grapeland, TX)" (Daniel 2026-12-10, COOLM tracking).
+export function orderReference(load) {
+  const id = String(load?.id ?? '').trim();
+  if (!/^(?:\d{1,3}(?:-ALT[A-Z]+)?|DAT-[A-Z0-9]+)$/i.test(id)) return `order ${id}`;
+  const place = (city, state) => [titleCase(city), String(state || '').toUpperCase()].filter(Boolean).join(', ');
+  const lane = [place(load?.origCity, load?.origSt), place(load?.destCity, load?.destSt)].filter(Boolean).join(' to ');
+  const number = /^DAT-/i.test(id) ? '' : id.replace(/-ALT[A-Z]+$/i, '');
+  if (!lane) return number ? `load ${number}` : 'your load';
+  return number ? `load ${number} (${lane})` : `the ${lane} load`;
+}
+
 export function paramountSignature(phone) {
   return ['Best regards,', paramountSignatureName, 'Landstar', formatPhone(phone) || '484-575-6486'].join('\n');
 }
 
 // The email text for one update. info = the bot's Clarity result; greetingName from the thread.
 export function buildParamountEmail(kind, load, info = {}, { greetingName = '', phone = '' } = {}) {
-  const order = String(load.id);
+  const order = orderReference(load);
   const hello = greetingName ? `Hi ${greetingName} and team,` : 'Hello team,';
   const driver = titleCase(info.driver || load.driver || '') || 'our driver';
   const pickupPlace = info.pickupCity || [titleCase(load.origCity), load.origSt].filter(Boolean).join(', ');
@@ -422,43 +437,43 @@ export function buildParamountEmail(kind, load, info = {}, { greetingName = '', 
     const status = hasLeftShipper(info)
       ? `Our driver, ${driver}, has already picked up in ${pickupPlace}${pickupTimes} and is on the way to ${deliveryPlace}${deliveryEta ? `, with an estimated arrival of ${deliveryEta}` : ''}.`
       : `Our driver, ${driver}, is scheduled to pick up in ${pickupPlace}${pickupEta ? `, with an estimated arrival of ${pickupEta}` : ''}.`;
-    return `${hello}\n\nThank you so much for trusting us with order ${order}! We truly appreciate the business.${link}\n\n${status}\n\n`
+    return `${hello}\n\nThank you so much for trusting us with ${order}! We truly appreciate the business.${link}\n\n${status}\n\n`
       + 'We will keep you updated right here on this thread when the driver arrives at the shipper and once the truck is loaded and rolling. '
       + 'If you need anything at all, please don\'t hesitate to reach out. We\'re always happy to help.\n\nThank you again, and have a wonderful day!'
       + sign;
   }
   if (kind === 'pickupEta') {
-    return `${hello}\n\nGood morning! Quick update on order ${order}: ${driver} is picking up in ${pickupPlace} today`
+    return `${hello}\n\nGood morning! Quick update on ${order}: ${driver} is picking up in ${pickupPlace} today`
       + `${pickupEta ? `, with an estimated arrival at the shipper of ${pickupEta}` : ''}. `
       + 'We\'ll confirm as soon as the driver checks in at the shipper.'
       + `${info.trackingLink ? `\n\nLive tracking: ${info.trackingLink}` : ''}\n\nThank you!${sign}`;
   }
   if (kind === 'arrived') {
-    return `${hello}\n\nQuick update on order ${order}: ${driver} has arrived at the shipper in ${pickupPlace}`
+    return `${hello}\n\nQuick update on ${order}: ${driver} has arrived at the shipper in ${pickupPlace}`
       + `${info.arrivedShipperAt ? ` (${formatParamountTime(info.arrivedShipperAt, info.pickupTimezone)})` : ''}. `
       + 'We\'ll let you know as soon as the truck is loaded and on the way.'
       + `${info.trackingLink ? `\n\nLive tracking: ${info.trackingLink}` : ''}\n\nThank you!${sign}`;
   }
   if (kind === 'arrivedDelivery') {
-    return `${hello}\n\nQuick update on order ${order}: ${driver} has arrived at the receiver in ${deliveryPlace}`
+    return `${hello}\n\nQuick update on ${order}: ${driver} has arrived at the receiver in ${deliveryPlace}`
       + `${info.arrivedReceiverAt ? ` (${formatParamountTime(info.arrivedReceiverAt, info.deliveryTimezone)})` : ''}. `
       + 'We\'ll let you know as soon as the truck is unloaded.'
       + `${info.trackingLink ? `\n\nLive tracking: ${info.trackingLink}` : ''}\n\nThank you!${sign}`;
   }
   if (kind === 'delivered') {
     const deliveredAt = formatParamountTime(info.deliveredAt, info.deliveryTimezone);
-    return `${hello}\n\nGreat news on order ${order}: the load has been delivered in ${deliveryPlace}`
+    return `${hello}\n\nGreat news on ${order}: the load has been delivered in ${deliveryPlace}`
       + `${deliveredAt ? ` (${deliveredAt})` : ''}. We'll send the signed POD as soon as we have it.`
       + `\n\nThank you so much for working with us, and please reach out if you need anything!${sign}`;
   }
   if (kind === 'location') {
     const where = String(info.lastLocation || '').trim();
     const when = info.lastLocationAt ? ` (as of ${formatParamountTime(info.lastLocationAt, info.deliveryTimezone || info.pickupTimezone)})` : '';
-    return `${hello}\n\nDaily update on order ${order}: the truck is in ${where}${when}, on the way to ${deliveryPlace}.`
+    return `${hello}\n\nDaily update on ${order}: the truck is in ${where}${when}, on the way to ${deliveryPlace}.`
       + `${deliveryEta ? ` The estimated arrival at delivery is ${deliveryEta}.` : ''}`
       + `${info.trackingLink ? `\n\nLive tracking: ${info.trackingLink}` : ''}\n\nThank you!${sign}`;
   }
-  return `${hello}\n\nGreat news on order ${order}: the truck is loaded and has left the shipper in ${pickupPlace}`
+  return `${hello}\n\nGreat news on ${order}: the truck is loaded and has left the shipper in ${pickupPlace}`
     + `${isTime(info.leftShipperAt) ? ` (${formatParamountTime(info.leftShipperAt, info.pickupTimezone)})` : ''}, heading to ${deliveryPlace}.`
     + `${deliveryEta ? ` The estimated arrival at delivery is ${deliveryEta}.` : ''}`
     + `${info.trackingLink ? `\n\nLive tracking: ${info.trackingLink}` : ''}\n\nThank you for working with us, and please reach out if you need anything!${sign}`;
@@ -476,7 +491,7 @@ export const manualUpdateKinds = [
 ];
 
 export function buildManualUpdateEmail(kind, load, { time = '', phone = '' } = {}) {
-  const order = String(load?.id || '');
+  const order = orderReference(load);
   const driver = titleCase(load?.driver || '') || 'our driver';
   const pickupPlace = [titleCase(load?.origCity), load?.origSt].filter(Boolean).join(', ') || 'the shipper';
   const deliveryPlace = [titleCase(load?.destCity), load?.destSt].filter(Boolean).join(', ') || 'the receiver';
@@ -484,14 +499,14 @@ export function buildManualUpdateEmail(kind, load, { time = '', phone = '' } = {
   const when = at ? ` (${at})` : '';
   const sign = `\n\n${paramountSignature(phone)}`;
   const body = {
-    arrived: `Quick update on order ${order}: ${driver} has arrived at the shipper in ${pickupPlace}${when}. We'll let you know as soon as the truck is loaded and on the way.`,
-    departed: `Great news on order ${order}: the truck is loaded and has left the shipper in ${pickupPlace}${when}, heading to ${deliveryPlace}.`,
-    arrivedDelivery: `Quick update on order ${order}: ${driver} has arrived at the receiver in ${deliveryPlace}${when}. We'll let you know as soon as the truck is unloaded.`,
-    delivered: `Great news on order ${order}: the load has been delivered in ${deliveryPlace}${when}. We'll send the signed POD as soon as we have it.`,
-    correction: `Correction on order ${order}: please disregard our earlier update. ${driver} has not loaded yet at the shipper in ${pickupPlace}`
+    arrived: `Quick update on ${order}: ${driver} has arrived at the shipper in ${pickupPlace}${when}. We'll let you know as soon as the truck is loaded and on the way.`,
+    departed: `Great news on ${order}: the truck is loaded and has left the shipper in ${pickupPlace}${when}, heading to ${deliveryPlace}.`,
+    arrivedDelivery: `Quick update on ${order}: ${driver} has arrived at the receiver in ${deliveryPlace}${when}. We'll let you know as soon as the truck is unloaded.`,
+    delivered: `Great news on ${order}: the load has been delivered in ${deliveryPlace}${when}. We'll send the signed POD as soon as we have it.`,
+    correction: `Correction on ${order}: please disregard our earlier update. ${driver} has not loaded yet at the shipper in ${pickupPlace}`
       + `${at ? ` and is expected to be loaded by ${at}` : ''}. We'll confirm as soon as the truck is loaded and on the way.`,
-    custom: `Quick update on order ${order}: `
-  }[kind] ?? `Quick update on order ${order}: `;
+    custom: `Quick update on ${order}: `
+  }[kind] ?? `Quick update on ${order}: `;
   return `Hello team,\n\n${body}\n\nThank you!${sign}`;
 }
 
@@ -551,7 +566,7 @@ export function isDailyCustomerUpdateDue(load, tracking, now = Date.now()) {
 }
 
 // Records a sent (or skipped) email on the load, with a line in its notes.
-export function markParamountEmail(load, kind, { at = new Date().toISOString(), skipped = false } = {}) {
+export function markParamountEmail(load, kind, { at = new Date().toISOString(), skipped = false, customerName = 'Paramount' } = {}) {
   const tracking = load.paramountTracking || {};
   const emails = { ...(tracking.emails || {}), [kind]: { at, ...(skipped ? { skipped: true } : {}) } };
   // Sending "left the shipper" also settles the "arrived" email.
@@ -569,7 +584,7 @@ export function markParamountEmail(load, kind, { at = new Date().toISOString(), 
     emails.departed = emails.departed || { at, skipped: true };
   }
   const label = { initial: 'tracking link + pickup ETA', pickupEta: 'morning pickup ETA', arrived: 'arrived at shipper', departed: 'left shipper + delivery ETA', arrivedDelivery: 'arrived at receiver', delivered: 'delivered', location: 'daily location update' }[kind];
-  const line = `Paramount email ${skipped ? 'skipped' : 'sent'}: ${label}`;
+  const line = `${customerName} email ${skipped ? 'skipped' : 'sent'}: ${label}`;
   const marked = { ...load, paramountTracking: { ...tracking, emails }, notes: load.notes ? `${load.notes}\n${line}` : line };
   // The delivered email went out (Clarity confirmed it, or Daniel answered "is it unloaded?" with
   // Send, or wrote it himself): the load is delivered.
@@ -637,7 +652,7 @@ export function getDeliveredAt(load, tracking = load?.paramountTracking || {}) {
 export function getPaperworkTarget(customer) {
   if (isParamountTrackingCustomer(customer)) return 'paramount';
   if (isRxoTrackingCustomer(customer)) return 'rxo';
-  return '';
+  return isCoolmAccount(customer) ? 'coolm' : '';
 }
 
 export function getPaperworkSince(load, tracking = load.paramountTracking || {}) {
@@ -764,7 +779,8 @@ export function buildDriverEmail(kind, load, tracking = {}, { phone = '', custom
 export function buildPaperworkEmail(load, tracking = {}, { greetingName = '', phone = '' } = {}) {
   const hello = greetingName ? `Hi ${greetingName},` : 'Hi,';
   const place = tracking.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ');
-  return `${hello}\n\nAttached is the signed POD / paperwork for order #${load.id}${place ? `, delivered in ${place}` : ''}. `
+  const order = orderReference(load).replace(/^order /, 'order #');
+  return `${hello}\n\nAttached is the signed POD / paperwork for ${order}${place ? `, delivered in ${place}` : ''}. `
     + `Please let me know if you need anything else.\n\nThank you!\n\n${paramountSignature(phone)}`;
 }
 
@@ -903,7 +919,7 @@ export function buildParamountEtaEmail(load, tracking = {}, eta, { greetingName 
     ? tracking.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ')
     : tracking.pickupCity || [titleCase(load.origCity), load.origSt].filter(Boolean).join(', ');
   const link = tracking.trackingLink ? `\n\nLive tracking: ${tracking.trackingLink}` : '';
-  return `${hello}\n\nQuick update on order ${load.id}: our driver confirmed an ETA of ${eta} to the ${loaded ? 'receiver' : 'shipper'} in ${place}.`
+  return `${hello}\n\nQuick update on ${orderReference(load)}: our driver confirmed an ETA of ${eta} to the ${loaded ? 'receiver' : 'shipper'} in ${place}.`
     + `${link}\n\nWe'll keep you posted. Thank you!\n\n${paramountSignature(phone)}`;
 }
 
@@ -928,10 +944,45 @@ export function isRxoAccount(name) {
   return normalizeCustomerName(name).toUpperCase().replace(/[^A-Z0-9]/g, '').startsWith('RXO2429200');
 }
 
-// Which customer tracking-email thread a booked load uses: Paramount's or RXO's rate confirmation.
+// Coolmore (COOLM 2698845 - FLAT / - VAN / - REEFER / - HAZ): tracked like Paramount and RXO
+// (Daniel 2026-12-10). Coolmore sends no rate confirmation with a load number, so its emails go
+// on the email conversation with Coolmore about that load, found by its lane
+// (api/_lib/gmailThread.js findLaneThread).
+export function isCoolmAccount(name) {
+  return normalizeCustomerName(name).toUpperCase().replace(/[^A-Z0-9]/g, '').startsWith('COOLM2698845');
+}
+
+// Which customer tracking-email thread a booked load uses: Paramount's or RXO's rate confirmation,
+// or Coolmore's email conversation about the load.
 export function getTrackingEmailBroker(customer) {
   if (isParamountTrackingCustomer(customer)) return 'paramount';
-  return isRxoAccount(customer) ? 'rxo' : '';
+  if (isRxoAccount(customer)) return 'rxo';
+  return isCoolmAccount(customer) ? 'coolm' : '';
+}
+
+// The customer's name in notes and on the email cards.
+export function getTrackingCustomerName(customer) {
+  return { paramount: 'Paramount', rxo: 'RXO', coolm: 'Coolmore' }[getTrackingEmailBroker(customer)] || '';
+}
+
+// What names a load in a lane conversation: its cities and pickup day ('MM/DD/YYYY').
+export function trackingLane(load) {
+  const pickupAt = parseScheduleStart(load?.pickupTime);
+  const day = Number.isFinite(pickupAt) ? new Date(pickupAt) : null;
+  return {
+    origCity: String(load?.origCity || '').trim(), origSt: String(load?.origSt || '').trim(),
+    destCity: String(load?.destCity || '').trim(), destSt: String(load?.destSt || '').trim(),
+    pickupDay: day ? `${String(day.getMonth() + 1).padStart(2, '0')}/${String(day.getDate()).padStart(2, '0')}/${day.getFullYear()}` : ''
+  };
+}
+
+// What the email server needs, on top of the order number, to find the load's customer thread:
+// RXO's rate confirmation, Coolmore's conversation (by lane); nothing more for Paramount.
+export function trackingThreadParams(customer, load) {
+  const broker = getTrackingEmailBroker(customer);
+  if (broker === 'rxo') return { broker };
+  if (broker === 'coolm') return { broker, lane: trackingLane(load) };
+  return {};
 }
 
 // Booked RXO loads with a truck, for the bot to find in Clarity.

@@ -4474,7 +4474,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   // textLines: an AMERI table copied out of an email as text (Daniel 2026-12-07: "they're not
   // coming in as screenshots, they're just coming in as an email"), read by the same city reader.
   // presetLoads: loads already read (📡 Get from DAT, 12/09); they go through the same import steps.
-  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null, presetLoads = null } = {}) => {
+  // quiet (12/09, the automatic 📡 Get from DAT): no screen change and no summary window, a short notice only.
+  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null, presetLoads = null, quiet = false } = {}) => {
     const files = (Array.isArray(fileInput) ? fileInput : [fileInput]).filter(Boolean);
     if (!files.length && !textLines && !presetLoads) return;
     const brokerName = customerOverride || selectedBroker;
@@ -5160,10 +5161,12 @@ export default function App({ sharing = null, userId = null } = {}) {
       // (Daniel 2026-12-02: a Para picture at 10:33 left #2292682's driver boxes empty on screen,
       // though LJ / truck 582212 stayed saved).
       const firstImported = replacement.processedLoads[0];
-      setSelectedOrder(keptLoads.find(load => String(load.id) === String(firstImported?.id)) || firstImported);
-      setSelectedIds(getImportedLoadSelection(brokerName, replacement.processedLoads));
-      showImportedList(brokerName, replacement.processedLoads);
-      setFilter(replacement.usesScreenshotStatus ? 'ALL' : 'OPEN');
+      if (!quiet) {
+        setSelectedOrder(keptLoads.find(load => String(load.id) === String(firstImported?.id)) || firstImported);
+        setSelectedIds(getImportedLoadSelection(brokerName, replacement.processedLoads));
+        showImportedList(brokerName, replacement.processedLoads);
+        setFilter(replacement.usesScreenshotStatus ? 'ALL' : 'OPEN');
+      }
       // A picture with rows the TMS could not read only adds loads (a missing load and an unreadable
       // row look the same): say so, so old loads left in the list are not a surprise (2026-11-30).
       if (smallPicture && !ameriAddOnly) {
@@ -5182,6 +5185,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       const newLoadCount = replacement.processedLoads.filter(load => !existingIds.has(load.id)).length;
       const updatedLoads = replacement.processedLoads.length - newLoadCount;
 
+      if (quiet) {
+        if (newLoadCount) pushNotice(`📡 ${brokerName}: ${newLoadCount} new load(s) from DAT.`, 'auto');
+        if (!saved) pushNotice(`⚠ ${brokerName}: the loads from DAT could not be saved.`, 'warn');
+        return;
+      }
       notify(
         `📸 ${isDatImport ? 'DAT' : isNtgImport ? 'NTG' : isChImport ? 'CH' : 'Customer'} Screenshot Import Complete for ${brokerName}:\n` +
         (files.length > 1 ? `• Pictures read: ${files.length}\n` : '') +
@@ -5214,7 +5222,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     } catch (error) {
       const source = importMode === 'ntg' ? 'NTG screenshot' : importMode === 'dat' ? 'DAT screenshot' : 'Customer screenshot';
       console.error(`${source} import failed:`, error);
-      notify(`${source} import failed: ${error.message || 'Could not read the image.'}`);
+      if (quiet) pushNotice(`📡 ${brokerName}: the loads from DAT could not be imported (${error.message || 'unknown error'}).`, 'warn');
+      else notify(`${source} import failed: ${error.message || 'Could not read the image.'}`);
     } finally {
       if (worker) await worker.terminate();
       if (imageUrl) URL.revokeObjectURL(imageUrl);
@@ -5227,25 +5236,47 @@ export default function App({ sharing = null, userId = null } = {}) {
   // 📡 Get from DAT (Daniel 2026-12-09): every load this customer's company has on DAT (⚙ Rules →
   // company name on DAT), read by the TMS server's DAT search (api/_lib/datSearch.js), imported like a
   // screenshot list.
-  const handleGetFromDat = async () => {
-    const company = getCustomerRules(profile.customerRules, selectedBroker).datCompany;
-    if (!company) { notify("Put this customer's company name on DAT in ⚙ Rules first."); return; }
-    if (!canStartBotHere()) { notify('📡 Get from DAT works on the TMS on your computer.'); return; }
-    setScreenshotImportProgress(`Getting ${company}'s loads from DAT...`);
+  const getFromDat = async (customer, { quiet = false } = {}) => {
+    const company = getCustomerRules(profile.customerRules, customer).datCompany;
+    if (!company) { if (!quiet) notify("Put this customer's company name on DAT in ⚙ Rules first."); return; }
+    if (!canStartBotHere()) { if (!quiet) notify('📡 Get from DAT works on the TMS on your computer.'); return; }
+    if (!quiet) setScreenshotImportProgress(`Getting ${company}'s loads from DAT...`);
     try {
       const response = await fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company }) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || `The TMS server answered HTTP ${response.status}.`);
+      // None on DAT right now: nothing changes (an empty answer never takes loads off).
       if (!Array.isArray(result.loads) || !result.loads.length) {
-        notify(`DAT has no loads from ${company} right now. Nothing changed.`);
+        if (!quiet) notify(`DAT has no loads from ${company} right now. Nothing changed.`);
         return;
       }
-      pushNotice(`📡 ${result.loads.length} load(s) from ${company} on DAT: importing into ${selectedBroker}.`, 'info');
-      await importScreenshotFile([], 'ai', selectedBroker, { presetLoads: result.loads });
+      if (!quiet) pushNotice(`📡 ${result.loads.length} load(s) from ${company} on DAT: importing into ${customer}.`, 'info');
+      await importScreenshotFile([], 'ai', customer, { presetLoads: result.loads, quiet });
     } catch (error) {
-      notify(`📡 Get from DAT did not work: ${error.message}`);
+      if (quiet) pushNotice(`📡 ${customer}: getting the loads from DAT did not work (${error.message}). It tries again in 15 minutes.`, 'warn');
+      else notify(`📡 Get from DAT did not work: ${error.message}`);
     }
   };
+  const handleGetFromDat = () => getFromDat(selectedBroker);
+  // 📡 Automatically (Daniel 2026-12-09: "do it without me pushing that button"): every 15 minutes this
+  // computer's TMS gets the DAT loads of every customer with a company name on DAT, quietly. It waits
+  // while another import or an export is running.
+  const autoDatRef = useRef(null);
+  autoDatRef.current = async () => {
+    if (isImportingScreenshot || chatImportGuard.running || exportGuard.running || pendingChatSheet) return;
+    const customers = brokers.filter(name => getCustomerRules(profile.customerRules, name).datCompany);
+    for (const customer of customers) {
+      // eslint-disable-next-line no-await-in-loop
+      await getFromDat(customer, { quiet: true });
+    }
+  };
+  useEffect(() => {
+    if (!canStartBotHere()) return undefined;
+    const run = () => { void autoDatRef.current?.(); };
+    const first = setTimeout(run, 2 * 60 * 1000);
+    const timer = setInterval(run, 15 * 60 * 1000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, []);
 
   const handlePasteScreenshot = async (importMode) => {
     if (isImportingScreenshot) return;

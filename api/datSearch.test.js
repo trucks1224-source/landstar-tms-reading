@@ -119,3 +119,12 @@ test('a company with more postings than one search gives is asked for in pieces'
   assert.equal(matches.length, 8);
   assert.equal(complete, true);
 });
+
+test('the poster\'s reference ID on DAT is the load number (Daniel 2026-12-09)', () => {
+  const load = datMatchToLoad(posting({ postersReferenceId: ' 1209ott1 ' }));
+  assert.equal(load.id, '1209OTT1');
+  assert.equal(load.datReference, '1209OTT1');
+  assert.match(datMatchToLoad(posting()).id, /^DAT-/, 'no reference: a DAT- number');
+  const two = datGroupToLoad([posting({ postersReferenceId: 'A1' }), posting({ postersReferenceId: 'B2' })]);
+  assert.match(two.notes, /Reference IDs: A1, B2/);
+});

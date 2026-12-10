@@ -149,7 +149,21 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
     heldBack = gone.length;
     gone = [];
   }
-  return { fresh, restore, adopt, superseded, gone, heldBack, misfiled, misfiledPosted, missingSince: nextMissing };
+  // DAT's reference ID is the load number (Daniel 2026-12-09): a load already here takes it, unless it is
+  // posted or worked (the Landstar link stays on its number; the reference goes in its notes).
+  const findDat = laneDayFinder(datLoads);
+  const used = new Set(existing.map(load => String(load.id).toUpperCase()));
+  const renames = [];
+  for (const load of existing) {
+    if (!load.fromDat || statusOf(load) === 'ENT' || load.datGoneAt) continue;
+    const match = datLoads.find(item => item.datReference && laneDayKeys(item).some(key => laneDayKeys(load).includes(key))) || findDat(load).find(item => item.datReference);
+    const reference = match?.datReference;
+    if (!reference || String(load.id).toUpperCase() === reference || load.datReference === reference) continue;
+    const keep = posted(load) || isDatLoadWorked(load) || used.has(reference);
+    renames.push({ id: String(load.id), to: keep ? '' : reference, reference });
+    if (!keep) used.add(reference);
+  }
+  return { fresh, restore, adopt, superseded, gone, heldBack, misfiled, misfiledPosted, renames, missingSince: nextMissing };
 }
 
 const POSTED_FIELDS = ['landstarRemoval', 'landstarExportedAt', 'landstarPosting', 'landstarConfirmedAt', 'landstarLoadId', 'landstarOffBoardAt', 'landstarError'];
@@ -160,6 +174,11 @@ export function applyDatSync(loads, plan, { now = Date.now() } = {}) {
   const off = new Set([...(plan?.gone || []), ...(plan?.superseded || []), ...(plan?.misfiled || [])]);
   const restore = new Set(plan?.restore || []);
   const adopt = new Set(plan?.adopt || []);
+  const renames = new Map((plan?.renames || []).map(item => [item.id, item]));
+  let renamed = 0;
+  // old load number -> the changed load, or null when it came off (App.jsx applies it to the latest list).
+  const changed = new Map();
+  const put = (id, next) => { changed.set(id, next); if (next) out.push(next); };
   const at = new Date(now).toISOString();
   const unpost = [];
   const out = [];
@@ -172,9 +191,10 @@ export function applyDatSync(loads, plan, { now = Date.now() } = {}) {
     if (off.has(id) && load.fromDat && !load.datGoneAt && !isDatLoadWorked(load)) {
       if (load.landstarPosting && !load.landstarRemoval) {
         unpost.push({ loadId: id, posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') });
-        out.push({ ...load, landstarRemoval: { state: 'queued', at, reason: 'covered' }, status: 'ENT', tag: 'ENT', coveredAt: at, datGoneAt: at });
+        put(id, { ...load, landstarRemoval: { state: 'queued', at, reason: 'covered' }, status: 'ENT', tag: 'ENT', coveredAt: at, datGoneAt: at });
         covered += 1;
       } else {
+        put(id, null);
         deleted += 1;
       }
       continue;
@@ -182,18 +202,25 @@ export function applyDatSync(loads, plan, { now = Date.now() } = {}) {
     if (restore.has(id) && load.datGoneAt) {
       const rest = { ...load };
       [...POSTED_FIELDS, 'coveredAt', 'datGoneAt'].forEach(field => { delete rest[field]; });
-      out.push({ ...rest, status: 'OPEN', tag: 'OPEN' });
+      put(id, { ...rest, status: 'OPEN', tag: 'OPEN' });
       restored += 1;
       continue;
     }
+    if (renames.has(id)) {
+      const { to, reference } = renames.get(id);
+      put(id, to ? { ...load, id: to, sourceLoadId: to, datReference: reference }
+        : { ...load, datReference: reference, notes: [load.notes, `DAT reference ID ${reference}`].filter(Boolean).join(' · ') });
+      renamed += 1;
+      continue;
+    }
     if (adopt.has(id) && !load.fromDat) {
-      out.push({ ...load, fromDat: true });
+      put(id, { ...load, fromDat: true });
       adopted += 1;
       continue;
     }
     out.push(load);
   }
-  return { loads: out, unpost, covered, deleted, restored, adopted };
+  return { loads: out, unpost, covered, deleted, restored, adopted, renamed, changed };
 }
 
 // 📡 Which DAT loads an account takes (Daniel 2026-12-09: "a separate equipment for each customer just

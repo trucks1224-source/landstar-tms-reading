@@ -107,6 +107,8 @@ function stableId(key) {
   return `DAT-${hash.toString(36).toUpperCase()}`;
 }
 
+const datReferenceOf = match => String(match?.postersReferenceId || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+
 const mostCommon = values => {
   const counts = new Map();
   values.filter(Boolean).forEach(value => counts.set(value, (counts.get(value) || 0) + 1));
@@ -135,6 +137,9 @@ export function datGroupToLoad(group, { company = '' } = {}) {
   const shipments = new Set(comments.flatMap(text => text.match(/shipment\s*#\s*[\w-]+/gi) || []).map(text => text.toUpperCase()));
   const saidLoads = Math.max(0, ...comments.map(text => Number(text.match(/\b(\d{1,3})\s+loads?\b/i)?.[1]) || 0));
   const trucks = Math.max(shipments.size, saidLoads);
+  // The poster's reference ID on DAT is the load number (Daniel 2026-12-09); several on one lane and day
+  // go in the notes.
+  const references = [...new Set(postings.map(posting => String(posting?.postersReferenceId || '').trim().toUpperCase()).filter(Boolean))];
   // Equipment: a hazmat posting makes the load hazmat; otherwise what most dispatchers posted.
   const types = postings.map(datType).filter(datEquipment);
   const hazmatType = mostCommon(types.filter(type => HAZMAT_TYPES.has(type)));
@@ -144,12 +149,14 @@ export function datGroupToLoad(group, { company = '' } = {}) {
     TEAM_TYPES.has(type) ? 'Team' : '',
     TYPE_NOTES[type] || '',
     trucks > 1 ? `⚠ ${trucks} loads on this lane and day` : '',
+    references.length > 1 ? `Reference IDs: ${references.join(', ')}` : '',
     comments.length ? `DAT: ${comments.slice(0, 4).join(' | ')}` : '',
     company ? `${company}${postings.length > 1 ? `: posted ${postings.length} times by ${dispatchers || 1} dispatcher(s)` : ''}${contacts.length ? ` ${contacts.slice(0, 3).join(', ')}` : ''}` : '',
     best?.maximumLengthFeet ? `${best.maximumLengthFeet} ft` : ''
   ].filter(Boolean).join(' · ');
   return {
-    id: stableId(datLaneDayKey(best)),
+    id: datReferenceOf(best) || stableId(datLaneDayKey(best)),
+    ...(references.length ? { datReference: datReferenceOf(best) || references[0] } : {}),
     fromDat: true,
     eCode: datEquipment(type) || 'V',
     // DAT's own code, so the TMS can show what DAT said (VF, FT, VZ...).

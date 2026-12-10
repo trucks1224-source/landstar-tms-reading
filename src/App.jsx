@@ -5251,9 +5251,10 @@ export default function App({ sharing = null, userId = null } = {}) {
         addToUnpostQueue(changes.unpost.map(item => ({ customer, ...item })));
         void sendUnpostQueueToBot();
       }
-      if (changes.covered || changes.deleted || changes.restored || changes.adopted) {
-        const ids = new Set([...plan.gone, ...plan.superseded, ...plan.misfiled, ...plan.restore, ...plan.adopt]);
-        const byId = new Map(changes.loads.map(load => [String(load.id), load]));
+      if (changes.covered || changes.deleted || changes.restored || changes.adopted || changes.renamed) {
+        // Changed loads by their old number: the new load, or null when it came off.
+        const ids = changes.changed;
+        const byId = new Map([...changes.changed].filter(([, next]) => next));
         setCustomerOrdersMap(prev => {
           const list = (prev[customer] || []).flatMap(load => {
             const id = String(load.id);

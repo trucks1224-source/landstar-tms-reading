@@ -192,3 +192,17 @@ test('DAT spellings with different ZIPs are the same lane and day (PLEASANT PR /
   const plan = planDatSync({ existing: [{ ...a, fromDat: true, landstarPosting: { x: 1 } }], datLoads: [b], complete: true, now });
   assert.deepEqual(plan.fresh, []);
 });
+
+test('a DAT load here takes its reference ID as its number; a posted one keeps its number with the reference in the notes', () => {
+  const free = lane('DAT-AAA', 'OSCEOLA', 'DALLAS', '12/10/2026', { fromDat: true });
+  const live = lane('DAT-BBB', 'HELENA', 'DALLAS', '12/10/2026', { fromDat: true, landstarPosting: { a: 1 }, notes: 'x' });
+  const dat = [lane('R1', 'OSCEOLA', 'DALLAS', '12/10/2026', { datReference: 'R1' }), lane('R2', 'HELENA', 'DALLAS', '12/10/2026', { datReference: 'R2' })];
+  const plan = planDatSync({ existing: [free, live], datLoads: dat, complete: true, now });
+  assert.deepEqual(plan.renames, [{ id: 'DAT-AAA', to: 'R1', reference: 'R1' }, { id: 'DAT-BBB', to: '', reference: 'R2' }]);
+  const applied = applyDatSync([free, live], plan, { now });
+  assert.deepEqual(applied.loads.map(load => load.id), ['R1', 'DAT-BBB']);
+  assert.equal(applied.loads[1].notes, 'x · DAT reference ID R2');
+  assert.equal(applied.changed.get('DAT-AAA').id, 'R1');
+  const again = planDatSync({ existing: applied.loads, datLoads: dat, complete: true, now });
+  assert.deepEqual(again.renames, [], 'done once');
+});

@@ -5321,8 +5321,13 @@ export default function App({ sharing = null, userId = null } = {}) {
         .flatMap(item => (ordersNow[item.name] || []).filter(load => String(load.status || '').toUpperCase() !== 'ENT').flatMap(laneDayKeys)));
       const mine = allLoads.filter(load => groups.includes(load.datGroup) && !laneDayKeys(load).some(key => elsewhere.has(key))).map(load => {
         const ruled = applyDatRateRule(load, customer);
-        // AMERI: rate-sheet rates only, never a DAT rate. Nolan with no rate on DAT: $0.
-        if (isAmeriCustomer(customer) || (isNolanAccount(customer) && !ruled.rateLocked)) return { ...ruled, rateInput: '', rateSource: undefined };
+        // AMERI: rate-sheet rates only, never a DAT rate; DAT's Aladdin, WY is Colony, WY (the sheet, hours,
+        // commodity). Nolan with no rate on DAT: $0.
+        if (isAmeriCustomer(customer)) {
+          const colony = ruled.origCity === 'ALADDIN' && ruled.origSt === 'WY';
+          return { ...ruled, rateInput: '', rateSource: undefined, ...(colony ? { origCity: 'COLONY', route: ruled.route.replace(/^ALADDIN, WY/, 'COLONY, WY') } : {}) };
+        }
+        if (isNolanAccount(customer) && !ruled.rateLocked) return { ...ruled, rateInput: '', rateSource: undefined };
         return ruled;
       });
       // RXO (Daniel 2026-12-09): DAT loads split like the big list: 450-900 miles to SNB (Ivan), the rest here.

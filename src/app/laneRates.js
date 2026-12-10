@@ -160,13 +160,20 @@ function getFixedLaneRate(customer, order) {
 
 const isFlatbedCode = value => ['F', 'F,SD', 'FH', 'FV'].includes(String(value || '').replace(/\s/g, '').toUpperCase());
 
+// Aladdin, WY is Colony, WY: the same plant and ZIP 82710; DAT shows Colony's loads as Aladdin (Daniel 2026-12-09:
+// "Aladdin Wyoming is the same thing as colony Wyoming").
+function ameriOrigin(order) {
+  const city = String(order?.origCity || '').trim().toUpperCase();
+  return city === 'ALADDIN' && String(order?.origSt || '').trim().toUpperCase() === 'WY' ? 'COLONY' : order?.origCity;
+}
+
 function matchingFixedLanes(customer, order) {
   const text = value => String(value || '').trim().toUpperCase();
   return fixedLaneRates.filter(lane =>
     (!lane.customer || fixedRateCustomerKey(lane.customer) === fixedRateCustomerKey(customer))
     && (!lane.origSt || text(order.origSt) === lane.origSt)
     && (!lane.destSt || text(order.destSt) === lane.destSt)
-    && (!lane.origCity || normalizeFixedLaneCity(order.origCity) === normalizeFixedLaneCity(lane.origCity))
+    && (!lane.origCity || normalizeFixedLaneCity(ameriOrigin(order)) === normalizeFixedLaneCity(lane.origCity))
     && (!lane.destCity || normalizeFixedLaneCity(order.destCity) === normalizeFixedLaneCity(lane.destCity)));
 }
 

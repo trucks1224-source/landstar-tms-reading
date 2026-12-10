@@ -246,6 +246,7 @@ import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
+import { IMPORT_RECORDS_KEY, addImportRecord, readImportRecords } from './app/importRecords.js';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
 import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex, rulesFor } from './lib/settlement.js';
 import { applyAssistantAction, planLoadCopies, nextCopyId, planNewLoads } from './lib/assistantActions.js';
@@ -4333,6 +4334,21 @@ export default function App({ sharing = null, userId = null } = {}) {
     return result;
   };
 
+  // 📥 One import record (src/app/importRecords.js): this browser, and its own row in the database.
+  const [importRecords, setImportRecords] = useState(() => readImportRecords());
+  const saveImportRecord = rec => {
+    try {
+      const next = addImportRecord(readImportRecords(), rec);
+      localStorage.setItem(IMPORT_RECORDS_KEY, JSON.stringify(next));
+      setImportRecords(next);
+      if (supabase?.from && userId) {
+        supabase.from('app_data').upsert([{ user_id: userId, key: IMPORT_RECORDS_KEY, value: JSON.stringify(next), updated_at: new Date().toISOString() }], { onConflict: 'user_id,key' })
+          .then(({ error }) => { if (error) console.error('Import record not saved:', error.message); }, () => {});
+      }
+    } catch (error) {
+      console.error('Import record not saved:', error);
+    }
+  };
   const handleExcelImport = (e, options = {}) => {
     let files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -4359,6 +4375,12 @@ export default function App({ sharing = null, userId = null } = {}) {
         for (const file of files) workbooks.push(XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellDates: false }));
         const read = readExcelLoadRows(workbooks, XLSX, { customer: selectedBroker, importRules, laneRates });
         const { sheetCount, skippedEquipmentCount, anyRxoDateTimeFormat } = read;
+        // 📥 The file's rows, for the import record (src/app/importRecords.js).
+        const rowsInFile = read.importedRows.length + (Number(skippedEquipmentCount) || 0);
+        const recordImport = details => saveImportRecord({
+          account: selectedBroker, source: options.fromChat ? 'chat' : 'file', label: options.label || '',
+          files: files.map(file => file.name), rows: rowsInFile, ...details
+        });
         let { importedRows } = read;
 
         if (!sheetCount) {
@@ -4437,6 +4459,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           persistAppData(brokers, nextOrders);
           setCustomerOrdersMap(prev => ({ ...prev, [snbAccount]: snbFrom(prev) }));
           notify(`📂 Big list: every load was for ${snbAccount} (outside Texas, ${AHP_MAX_MILES}-${SNB_MAX_MILES} miles). Added there: ${sentToSnb}.`);
+          recordImport({ listed: 0, toSnb: snbShare?.length || sentToSnb, skipped: { 'oversized equipment': skippedEquipmentCount, "left out by Rules": skippedByRules, 'not flatbed': skippedNotFlatbed } });
           return true;
         }
 
@@ -4525,6 +4548,19 @@ export default function App({ sharing = null, userId = null } = {}) {
 
         const duplicatesRemoved = replacement ? 0 : duplicateImportCount + duplicateExistingCount;
 
+        recordImport({
+          listed: replacement ? replacement.processedLoads.length : importedLoads.length,
+          toSnb: snbShare?.length || sentToSnb,
+          removed: replacement?.removedCount || 0,
+          skipped: {
+            duplicates: duplicatesRemoved + (replacement?.laneDayDuplicateCount || replacement?.duplicateCount || 0),
+            'oversized equipment': skippedEquipmentCount + (replacement?.skippedEquipmentCount || 0),
+            'left out by Rules': skippedByRules,
+            'not flatbed': skippedNotFlatbed,
+            'RXO van states (WI, IN, OH...)': replacement?.skippedRxoVanCount || 0,
+            Mexico: replacement?.skippedMexicoCount || 0
+          }
+        });
         (options.quiet ? message => pushNotice(message.replace(/\s*\n+\s*/g, ' '), 'info') : notify)(
           `📂 Excel Import Complete for ${selectedBroker}:\n` +
           (files.length > 1 || sheetCount > 1
@@ -5988,7 +6024,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
     }
     if (customer !== selectedBroker) handleSelectBroker(customer);
-    setPendingChatSheet({ file: sheet.file, customer, snbList: snbListOf(sheet.item.label), panelList: panelListOf(sheet.item.label) });
+    setPendingChatSheet({ file: sheet.file, customer, snbList: snbListOf(sheet.item.label), panelList: panelListOf(sheet.item.label), label: sheet.item.label || '' });
   };
   // 🚨 / 📅 What the bots did today and what needs Daniel (GET /api/today, bot/today.js),
   // checked every 30 seconds on the bot PC only (the website has no bots to ask).
@@ -6104,11 +6140,11 @@ export default function App({ sharing = null, userId = null } = {}) {
   };
   useEffect(() => {
     if (!pendingChatSheet || pendingChatSheet.customer !== selectedBroker) return;
-    const { file, customer, snbList, panelList } = pendingChatSheet;
+    const { file, customer, snbList, panelList, label = '' } = pendingChatSheet;
     const autoExport = isChatAutoExportAccount(customer);
     setPendingChatSheet(null);
     chatImportGuard.running = true;
-    Promise.resolve(handleExcelImport({ target: { files: [file], value: '' } }, { quiet: autoExport || isDanielsChatAccount(customer), snbList, panelList }))
+    Promise.resolve(handleExcelImport({ target: { files: [file], value: '' } }, { quiet: autoExport || isDanielsChatAccount(customer), snbList, panelList, fromChat: true, label }))
       .then(imported => { if (autoExport && imported) queueAutoExport(customer); })
       .catch(error => console.error('Chat list import failed:', error))
       .finally(() => { chatImportGuard.running = false; });
@@ -6237,7 +6273,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             finishChatItem(item.name);
             pushNotice(`💬 Para list from Google Chat${item.sender ? ` (${item.sender})` : ''} imported into ${paraAccount}.`, 'auto');
             if (paraAccount !== selectedBroker) handleSelectBroker(paraAccount);
-            if (item.type === 'spreadsheet') setPendingChatSheet({ file, customer: paraAccount, snbList: snbListOf(''), panelList: panelListOf('') });
+            if (item.type === 'spreadsheet') setPendingChatSheet({ file, customer: paraAccount, snbList: snbListOf(''), panelList: panelListOf(''), label: item.label || item.sender || 'Para chat' });
             // Only the chat's small preview: it adds loads but removes none (rows may be unread).
             else await importScreenshotFile(file, 'ai', paraAccount, { addOnly: Boolean(item.preview) });
             return;
@@ -6252,7 +6288,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             finishChatItem(item.name);
             pushNotice(`💬 "${item.label}" list from Google Chat${item.chat ? ` (${item.chat})` : ''} imported into ${known}.`, 'auto');
             if (known !== selectedBroker) handleSelectBroker(known);
-            setPendingChatSheet({ file, customer: known, snbList: snbListOf(item.label), panelList: panelListOf(item.label) });
+            setPendingChatSheet({ file, customer: known, snbList: snbListOf(item.label), panelList: panelListOf(item.label), label: item.label || '' });
             return;
           }
           // Needs you: ask, unless a question is already open (then it waits its turn).
@@ -10970,6 +11006,7 @@ export default function App({ sharing = null, userId = null } = {}) {
               <TodayPanel
                 today={today}
                 ordersMap={customerOrdersMap}
+                importRecords={importRecords}
                 isHotLane={load => Boolean(getHotLane(load, hotLanes))}
                 onOpenAccount={name => { handleSelectBroker(name); setView('loads'); }}
               />

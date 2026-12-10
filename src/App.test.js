@@ -127,7 +127,7 @@ export {
   getBookedLoads, getTrackingAlert, logCheckCall, parseScheduleStart, loadMatchesSearch, isExactNumberMatch, isBookedLoadComplete, getPaperworkStatus, getDeliveredAt, buildPaperworkEmail, getPaperworkTarget, getPaperworkSince, checkBeforePodRequest, isDailyCustomerUpdateDue, getLoadedTimeWarning, getNearStopWarning, getTrackingEmailWarning, milesBetween, createStatusStore, emailCheckRow, mergeSystemCheck, toUsPhoneE164, getGoogleVoiceUrl, buildDriverText, rememberLaneRate, fetchDatRateForImport,
   buildInquiryDetails, getInquiryUrl, getLandstarExportComment, getExportPlace, addRateHistoryEntries,
   getEarliestPickupSerial, adjustPickupWindow, adjustDeliveryEnd, removeCapacity, formatDriverInfo, formatOrderCopy, describeBotProgress, isNolanCustomer, isParaCustomer, createManualLoad, copyLoadDetails, estimateRoadMilesFromZips, getGoogleRoadMiles, getRoadMilesLaneKey, buildAssignRequest, applyAssignResult, getRxoAtzDatVanDiscount, isRxoSameCityLoad, getParamountWatchList, buildParamountEmail, getDueParamountEmails, markParamountEmail, applyParamountTrackingInfo, greetingNameFrom, isParamountTrackingCustomer, formatParamountTime, getRxoWatchList, findRxoLoadForRequest, getTrackingEmailBroker, getCustomerRequestOrders, buildRxoUpdateEmail, getDueDriverEmails, buildDriverEmail, markDriverEmail, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getTrackingWatchList, findDriverEta, buildParamountEtaEmail, getDueMercuryGateStep, applyMercuryGateResult, paramountMaySendItself,
-  buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory, mayPostFirst
+  buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory, mayPostFirst, isLiveOnLandstar
 };`, { loader: 'jsx', format: 'cjs', supported: { 'dynamic-import': false } }); // import() -> the harness require (xlsx loads on first use)
 // Test loads are dated October 2026, so "today" inside the TMS code is 10/1/2026:
 // those pickups are still ahead, and past-date rules use September dates.
@@ -5512,6 +5512,20 @@ test('export: a ZIP that lost its leading zero in Excel gets it back, in its own
   assert.equal(policy.toExportUsZip('75844-1234', 'TX', lookupZip), '75844');
   assert.equal(policy.toExportUsZip('2766', 'TX', lookupZip), '2766', 'not a Texas ZIP: left for the city lookup');
   assert.equal(policy.toExportUsZip('', 'MA', lookupZip), '');
+});
+
+test('export: loads not on Landstar yet go in the first files, already-posted ones (refresh) after', () => {
+  const live = { landstarLoadId: '193815811', landstarConfirmedAt: '2026-12-10T13:30:00Z' };
+  assert.equal(policy.isLiveOnLandstar(live), true);
+  assert.equal(policy.isLiveOnLandstar({ landstarConfirmedAt: '2026-12-10T13:30:00Z' }), true);
+  assert.equal(policy.isLiveOnLandstar({}), false, 'never posted');
+  assert.equal(policy.isLiveOnLandstar({ landstarExportedAt: '2026-12-10T13:30:00Z' }), false, 'sent, not confirmed yet');
+  assert.equal(policy.isLiveOnLandstar({ ...live, landstarOffBoardAt: '2026-12-10T15:00:00Z' }), false, 'left the board');
+  assert.equal(policy.isLiveOnLandstar({ ...live, landstarRemoval: { state: 'gone' } }), false, 'taken off');
+  const sorter = source.slice(source.indexOf('    readyEntries.sort('), source.indexOf('\n', source.indexOf('    readyEntries.sort(')));
+  const readyEntries = [{ ord: { id: 'A', ...live } }, { ord: { id: 'B' } }, { ord: { id: 'C', ...live } }, { ord: { id: 'D' } }];
+  vm.runInNewContext(sorter, { readyEntries, isLiveOnLandstar: policy.isLiveOnLandstar, Number });
+  assert.deepEqual(readyEntries.map(entry => entry.ord.id), ['B', 'D', 'A', 'C'], 'new first, each group in list order');
 });
 
 test('Book Load on a load that is not on Landstar: the bot is asked, and the load is posted first once per booking', () => {

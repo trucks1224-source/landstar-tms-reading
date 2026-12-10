@@ -34,6 +34,14 @@ async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOU
           return { state: 'confirmed', byBatch: true };
         }
         if (state === 'partial') return { state: 'partial', byBatch: true };
+        if (state === 'handoff') {
+          // Landstar's post step failed and the bot's own try did not finish it (Daniel 2026-12-10:
+          // files waited 12 minutes each): the file goes to review and the next file goes now.
+          await closeOpenResult(page);
+          const handoff = new Error(`Landstar's post step did not finish (it answered ${batchCheck.lastStatus ? `HTTP ${batchCheck.lastStatus}` : 'with an error'}); the bot moved on after ${Math.round((Date.now() - (deadline - timeout)) / 1000)} seconds. Its loads are posted by the draft check and confirmed from the board.`);
+          handoff.handedOff = true;
+          throw handoff;
+        }
         if (state === 'not-sent') {
           // Landstar never received the file (no upload request went out): close its upload
           // window; the file goes back and is tried again (upload-safety.js notSubmitted).
@@ -45,7 +53,7 @@ async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOU
       }
     }
   } catch (error) {
-    if (error.notSubmitted || !/timeout|timed out/i.test(error.message)) throw error;
+    if (error.notSubmitted || error.handedOff || !/timeout|timed out/i.test(error.message)) throw error;
     // Say what Landstar did show (an error window or message), so the real reason is in the
     // log before the page is reloaded (Daniel, 2026-11-25: AMERI uploads hung with no reason).
     const shown = await readShownMessages(page);

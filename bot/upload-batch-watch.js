@@ -14,6 +14,17 @@
 //     (or failed)                                  -> the bot sends that post step itself once
 //     (the same call bot/batch-post.js repeats for stuck batches), then keeps checking.
 const NUDGE_AFTER_MS = 4 * 60 * 1000;
+// Daniel 2026-12-10 ("how can you make my exports go faster"): five files that day waited the full
+// 12 minutes because Landstar's post step (createAvailableLoads) answered 504. Now:
+//   - the post step FAILED: the bot sends it itself after FAILED_NUDGE_AFTER_MS (not 4 minutes);
+//   - the post step is still running with no answer: sent after HANGING_NUDGE_AFTER_MS;
+//   - after the bot's own try, good drafts still there: HANDOFF_AFTER_MS later (or at once when
+//     that try failed too) the bot moves on to the next file. The file waits in the upload-review
+//     folder; the draft check (batch-post.js) repeats the post step and review-settle.js clears the
+//     file from the board, or sends only its missing loads again.
+const FAILED_NUDGE_AFTER_MS = 60 * 1000;
+const HANGING_NUDGE_AFTER_MS = 2 * 60 * 1000;
+const HANDOFF_AFTER_MS = 2 * 60 * 1000;
 // Landstar's upload window can stay open with the file attached and nothing sent (AMERI, 12/08:
 // "Upload your spreadsheet here..." still on screen 12 minutes later, no Landstar reply at all).
 // Nothing sent after RECLICK_AFTER_MS: click its Upload button once more. Still nothing after
@@ -29,17 +40,23 @@ function decideSend({ uploadRequestedAt = 0, id = '', startedAt, reclicked = fal
   return 'waiting';
 }
 
-// -> 'posted' | 'partial' | 'nudge' | 'waiting'
-function decideBatch({ drafts, sawDrafts, createStatus = 0, createRequestedAt = 0, startedAt, nudged = false, now = Date.now() }) {
+// -> 'posted' | 'partial' | 'nudge' | 'handoff' | 'waiting'
+function decideBatch({ drafts, sawDrafts, createStatus = 0, createRequestedAt = 0, startedAt, nudged = false, nudgedAt = 0, nudgeStatus = 0, now = Date.now() }) {
   const createOk = createStatus >= 200 && createStatus < 300;
   if (!drafts.length) return sawDrafts || createOk ? 'posted' : 'waiting';
   const clean = drafts.filter(draft => !draft.reasons.length);
   if (!clean.length) return 'partial';
-  if (nudged || createOk || now - startedAt < NUDGE_AFTER_MS) return 'waiting';
-  const neverAsked = !createRequestedAt;
+  if (createOk) return 'waiting';
+  if (nudged) {
+    const nudgeFailed = nudgeStatus >= 500 || nudgeStatus === 0 || (nudgeStatus >= 400 && nudgeStatus !== 409);
+    return nudgeFailed || now - nudgedAt >= HANDOFF_AFTER_MS ? 'handoff' : 'waiting';
+  }
   const failed = createStatus >= 500 || (createStatus >= 400 && createStatus !== 409);
-  const hanging = createRequestedAt && !createStatus && now - createRequestedAt >= NUDGE_AFTER_MS;
-  return neverAsked || failed || hanging ? 'nudge' : 'waiting';
+  if (failed) return now - startedAt >= FAILED_NUDGE_AFTER_MS ? 'nudge' : 'waiting';
+  if (now - startedAt < NUDGE_AFTER_MS && !createRequestedAt) return 'waiting';
+  const neverAsked = !createRequestedAt;
+  const hanging = createRequestedAt && !createStatus && now - createRequestedAt >= HANGING_NUDGE_AFTER_MS;
+  return neverAsked || hanging ? 'nudge' : 'waiting';
 }
 
 // The drafts of one batch with their Landstar error reasons, read in the Bulk Postings page.
@@ -100,7 +117,7 @@ async function sendCreate(page, batch) {
 
 // What the upload bot tracks for the file being uploaded (filled from Landstar's replies).
 function newBatchTracker(now = Date.now()) {
-  return { id: '', count: 0, startedAt: now, uploadRequestedAt: 0, reclicked: false, sawDrafts: false, createStatus: 0, createRequestedAt: 0, createBody: null, createType: '', nudged: false };
+  return { id: '', count: 0, startedAt: now, uploadRequestedAt: 0, reclicked: false, sawDrafts: false, createStatus: 0, createRequestedAt: 0, createBody: null, createType: '', nudged: false, nudgedAt: 0, nudgeStatus: 0 };
 }
 
 // Landstar's reply/request for the upload -> the tracker.
@@ -141,14 +158,21 @@ async function checkBatch(page, batch, log = console.log, { clickUpload = null }
   const decision = decideBatch({ ...batch, drafts });
   if (decision === 'nudge') {
     batch.nudged = true;
+    batch.nudgedAt = Date.now();
+    const why = batch.createStatus ? `failed (HTTP ${batch.createStatus})` : 'had not finished';
     const answer = await sendCreate(page, batch);
-    log(`    Batch #${batch.id}: Landstar's post step had not finished after 4 minutes; the bot sent it -> ${answer.status}${answer.status >= 200 && answer.status < 300 ? '' : ` ${answer.text}`}`);
+    batch.nudgeStatus = answer.status;
+    log(`    Batch #${batch.id}: Landstar's post step ${why}; the bot sent it -> ${answer.status}${answer.status >= 200 && answer.status < 300 ? '' : ` ${answer.text}`}`);
     if (answer.status >= 200 && answer.status < 300) batch.createStatus = answer.status;
     return 'waiting';
+  }
+  if (decision === 'handoff') {
+    log(`    Batch #${batch.id}: ${drafts.length} load(s) still waiting on Landstar's post step; the next file goes now (the draft check posts them, the review check confirms them on the board).`);
+    return 'handoff';
   }
   if (decision === 'posted') log(`    Batch #${batch.id}: Landstar has no drafts left for it; its ${batch.count ? `${batch.count} ` : ''}load(s) are posted.`);
   if (decision === 'partial') log(`    Batch #${batch.id}: only drafts with Landstar errors are left (${drafts.length}); the error bot reports them.`);
   return decision === 'posted' || decision === 'partial' ? decision : 'waiting';
 }
 
-module.exports = { decideBatch, decideSend, RECLICK_AFTER_MS, NOT_SENT_AFTER_MS, readBatchDrafts, sendCreate, newBatchTracker, noteRequest, noteResponse, checkBatch, NUDGE_AFTER_MS };
+module.exports = { decideBatch, decideSend, RECLICK_AFTER_MS, NOT_SENT_AFTER_MS, readBatchDrafts, sendCreate, newBatchTracker, noteRequest, noteResponse, checkBatch, NUDGE_AFTER_MS, FAILED_NUDGE_AFTER_MS, HANGING_NUDGE_AFTER_MS, HANDOFF_AFTER_MS };

@@ -628,6 +628,11 @@ function isRemovalFinished(removal) {
   return ['gone', 'removed'].includes(removal?.state);
 }
 
+// On the Landstar board now (the board check linked its posting, and it has not left since).
+function isLiveOnLandstar(load) {
+  return Boolean(load?.landstarLoadId || load?.landstarConfirmedAt) && !load?.landstarOffBoardAt && !load?.landstarRemoval;
+}
+
 function markLoadsExported(loads, exportedIds, exportedAt) {
   return loads.map(load => {
     if (!exportedIds.has(String(load.id))) return load;
@@ -8397,6 +8402,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     const hasAllZips = record => Boolean(record['Origin Zipcode(Required)'] && record['Destination Zipcode(Required)']);
     const missingZipEntries = exportEntries.filter(({ record }) => !hasAllZips(record));
     const readyEntries = exportEntries.filter(({ record }) => hasAllZips(record));
+    // New loads first (Daniel 2026-12-10, "make my exports go faster"): loads not on Landstar yet fill
+    // the first files, which the posting bot sends first; loads already live there (a refresh) follow.
+    // At 11:17 that day 536 of 721 REEFER loads were already posted, and the 170 new ones were spread
+    // through all 29 files.
+    readyEntries.sort((a, b) => Number(isLiveOnLandstar(a.ord)) - Number(isLiveOnLandstar(b.ord)));
     // Export errors stay on the load until it exports (they used to vanish on reload).
     const exportErrorsById = new Map();
     validationErrors.forEach(error => {

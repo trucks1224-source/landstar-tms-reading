@@ -57,3 +57,18 @@ test('real files: only today\'s finished exports, and a claimed file is never pi
   fs.utimesSync(files[0], yesterday, yesterday);
   assert.equal(waitingExports(folder).includes(files[0]), false);
 });
+
+// Daniel 2026-12-10 ("make my exports go faster"): helpers join from 4 waiting files and leave the
+// posting bot only its next file.
+test('from 4 waiting files a helper takes the last one; the posting bot keeps its next file', () => {
+  const { postingHelpWanted } = require('./helper-upload');
+  assert.equal(HELPER_UPLOAD_MIN_READY, 4);
+  const list = names(4);
+  assert.equal(pickFileForHelper(list, { prechecked: () => true, locked: () => false }), list[3]);
+  // The posting bot holds files 1-3 (its round): the helper still finds nothing it may take but 4.
+  assert.equal(pickFileForHelper(list, { prechecked: () => true, locked: f => list.indexOf(f) < 3 }), list[3]);
+  // Only the posting bot's next file left unlocked: nothing for a helper.
+  assert.equal(pickFileForHelper(list, { prechecked: () => true, locked: f => f !== list[0] }), null);
+  assert.equal(pickFileForHelper(names(3), { prechecked: () => true, locked: () => false }), null, 'three files: the posting bot alone');
+  assert.equal(postingHelpWanted(fs.mkdtempSync(path.join(root, 'none-'))), false, 'empty folder');
+});

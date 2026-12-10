@@ -56,6 +56,12 @@ async function main() {
     let hazmatError = '';
     let pauseRefreshDueAt = Date.now() + 60 * 1000;
     let pauseRefreshError = '';
+    // Posting help (Daniel 2026-12-10: "make my exports go faster"): with nothing left to check, the
+    // rate worker posts checked files from the back of a long list, like the helper (helper-upload.js).
+    // If its window cannot post (not signed in to Bulk Postings), it stops trying for a while.
+    const postingHelp = require('./helper-upload');
+    const mayPost = !sweepOnly && !assist;
+    let postingRetryAt = 0;
     const report = (state, message) => setStatus(hazmatError && state === 'logged-in' ? 'blocked' : state,
       hazmatError ? `${message}. Hazmat check needs attention: ${hazmatError}` : message);
     while (!closed) {
@@ -79,7 +85,21 @@ async function main() {
         const task = nextRateTask({ files: files.length, hazmatEnabled, hazmatDueAt, intervalMs: HAZMAT_INTERVAL_MS, lastTask });
         lastTask = task;
         const hazmatOverdue = task === 'sweep-overdue';
-        if (task === 'sweep' || hazmatOverdue) {
+        // Never starts a file while "Update Landstar TMS" waits to restart the bots (bot/update-hold.js).
+        if (mayPost && !files.length && !hazmatOverdue && Date.now() >= postingRetryAt && !require('./update-hold').updateHoldActive()
+          && postingHelp.postingHelpWanted(sourceFolder)) {
+          setStatus('working', 'Posting an export file');
+          try {
+            const line = await postingHelp.uploadForPostingBot(context, text => console.log(text), sourceFolder, { who: 'rate worker' });
+            if (line) console.log(`[${new Date().toLocaleTimeString()}] ${line}`);
+          } catch (error) {
+            if (closed) break;
+            postingRetryAt = Date.now() + 30 * 60 * 1000;
+            console.error(`Posting help stopped for 30 minutes: ${error.message}`);
+          }
+          report('logged-in', 'Waiting for exports to rate-check');
+          lastActivity = Date.now();
+        } else if (task === 'sweep' || hazmatOverdue) {
           setStatus('working', 'Checking PARA and RXO board rates (hazmat first)');
           try {
             // Always makes way for new exports (overdue or not): the pass keeps its place in
@@ -88,6 +108,7 @@ async function main() {
               apply: true,
               progress: sweepProgress,
               shouldYield: sweepOnly ? undefined : () => waitingFiles(sourceFolder).length > 0
+                || (mayPost && Date.now() >= postingRetryAt && postingHelp.postingHelpWanted(sourceFolder))
             });
             // Interrupted for new exports: it stays due (same due time, so the overdue limit still
             // counts) and runs again as soon as they are prepared.

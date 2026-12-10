@@ -228,7 +228,9 @@ async function uploadOne(page, filePath) {
     if (up && !up.disabled) { up.click(); return true; }
     return false;
   });
-  await waitForUploadToFinish(page, { batchCheck: () => batchWatch.checkBatch(page, batch, console.log, { clickUpload }) });
+  const batchCheck = () => batchWatch.checkBatch(page, batch, console.log, { clickUpload });
+  Object.defineProperty(batchCheck, 'lastStatus', { get: () => batch.nudgeStatus || batch.createStatus });
+  await waitForUploadToFinish(page, { batchCheck });
   console.log(`  Done: ${fileName}`);
   return { batchId: batch.id };
   } catch (error) {

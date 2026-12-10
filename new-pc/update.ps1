@@ -28,6 +28,9 @@ function Test-UploadInProgress([string]$Url = 'http://127.0.0.1:47615/status') {
   if ("$($status.state)" -eq 'uploading') { return $true }
   $helper = $status.helper
   if ($helper -and "$($helper.state)" -eq 'working' -and "$($helper.message)" -match 'Posting an export file|Uploading|Assigning capacity|Filling in MercuryGate') { return $true }
+  # The rate worker posts export files too (2026-12-10).
+  $rates = $status.rates
+  if ($rates -and "$($rates.state)" -eq 'working' -and "$($rates.message)" -match 'Posting an export file') { return $true }
   return $false
 }
 

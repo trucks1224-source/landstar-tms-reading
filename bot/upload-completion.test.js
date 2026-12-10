@@ -122,11 +122,44 @@ test('decideBatch: posted, partial, waiting, and when the bot sends the post ste
   assert.equal(decideBatch({ drafts: bad, sawDrafts: true, startedAt, now: 1 }), 'partial');
   assert.equal(decideBatch({ drafts: clean, startedAt, now: NUDGE_AFTER_MS - 1 }), 'waiting', 'too early');
   assert.equal(decideBatch({ drafts: clean, startedAt, now: NUDGE_AFTER_MS }), 'nudge', 'page never sent the post step');
-  assert.equal(decideBatch({ drafts: clean, startedAt, createRequestedAt: 10, createStatus: 504, now: NUDGE_AFTER_MS }), 'nudge', 'post step failed');
-  assert.equal(decideBatch({ drafts: clean, startedAt, createRequestedAt: 10, now: NUDGE_AFTER_MS }), 'waiting', 'post step still running, not 4 minutes yet');
-  assert.equal(decideBatch({ drafts: clean, startedAt, createRequestedAt: 10, now: NUDGE_AFTER_MS + 10 }), 'nudge', 'post step hanging 4 minutes');
-  assert.equal(decideBatch({ drafts: clean, startedAt, createStatus: 200, now: NUDGE_AFTER_MS * 2 }), 'waiting', 'Landstar said OK: keep waiting');
-  assert.equal(decideBatch({ drafts: clean, startedAt, nudged: true, now: NUDGE_AFTER_MS * 2 }), 'waiting', 'sent once only');
+  assert.equal(decideBatch({ drafts: clean, startedAt, createRequestedAt: 10, createStatus: 200, now: NUDGE_AFTER_MS * 2 }), 'waiting', 'Landstar said OK: keep waiting');
+});
+
+// Daniel 2026-12-10: five files waited the full 12 minutes on a Landstar 504 ("make my exports go faster").
+test('decideBatch: a failed post step is sent again after a minute, and the bot moves on soon after', () => {
+  const { decideBatch, FAILED_NUDGE_AFTER_MS, HANGING_NUDGE_AFTER_MS, HANDOFF_AFTER_MS } = require('./upload-batch-watch');
+  const clean = [{ draftId: '1', reasons: [] }];
+  const MIN = 60 * 1000;
+  // Landstar's own post step answered 504.
+  assert.equal(decideBatch({ drafts: clean, startedAt: 0, createRequestedAt: 10, createStatus: 504, now: FAILED_NUDGE_AFTER_MS - 1 }), 'waiting');
+  assert.equal(decideBatch({ drafts: clean, startedAt: 0, createRequestedAt: 10, createStatus: 504, now: FAILED_NUDGE_AFTER_MS }), 'nudge');
+  // Still running with no answer: sent after 2 minutes (was 4).
+  assert.equal(decideBatch({ drafts: clean, startedAt: 0, createRequestedAt: 10, now: HANGING_NUDGE_AFTER_MS }), 'waiting');
+  assert.equal(decideBatch({ drafts: clean, startedAt: 0, createRequestedAt: 10, now: HANGING_NUDGE_AFTER_MS + 10 }), 'nudge');
+  // After the bot's own try: its 504 -> move on now; no answer yet -> wait 2 minutes, then move on.
+  assert.equal(decideBatch({ drafts: clean, startedAt: 0, createStatus: 504, nudged: true, nudgedAt: MIN, nudgeStatus: 504, now: MIN + 30000 }), 'handoff');
+  assert.equal(decideBatch({ drafts: clean, startedAt: 0, createStatus: 504, nudged: true, nudgedAt: MIN, nudgeStatus: 0, now: MIN + 30000 }), 'handoff', 'the call itself failed');
+  assert.equal(decideBatch({ drafts: clean, startedAt: 0, createStatus: 504, nudged: true, nudgedAt: MIN, nudgeStatus: 409, now: MIN + 30000 }), 'waiting', '409: already being posted');
+  assert.equal(decideBatch({ drafts: clean, startedAt: 0, createStatus: 504, nudged: true, nudgedAt: MIN, nudgeStatus: 409, now: MIN + HANDOFF_AFTER_MS }), 'handoff');
+  // The bot's try worked: keep waiting for the drafts to clear (the 12-minute limit still applies).
+  assert.equal(decideBatch({ drafts: clean, startedAt: 0, createStatus: 200, nudged: true, nudgedAt: MIN, nudgeStatus: 200, now: MIN * 5 }), 'waiting');
+  // Every draft gone, or only error drafts: as before.
+  assert.equal(decideBatch({ drafts: [], sawDrafts: true, createStatus: 504, nudged: true, nudgeStatus: 504, startedAt: 0, now: MIN * 3 }), 'posted');
+  assert.equal(decideBatch({ drafts: [{ draftId: '2', reasons: ['Invalid Destination'] }], createStatus: 504, nudged: true, nudgeStatus: 504, startedAt: 0, now: MIN * 3 }), 'partial');
+});
+
+test('a handed-off upload ends the wait at once and is not reported as a timeout', async () => {
+  const { closeSuccessfulUploadConfirmation } = require('./upload-completion');
+  const page = {
+    waitForFunction: async () => { throw new Error('Timeout 1ms exceeded'); },
+    evaluate: async () => {}, waitForTimeout: async () => {}, $: async () => null, keyboard: { press: async () => {} }
+  };
+  const batchCheck = async () => 'handoff';
+  batchCheck.lastStatus = 504;
+  const started = Date.now();
+  await assert.rejects(closeSuccessfulUploadConfirmation(page, { timeout: 60000, checkEvery: 1, batchCheck }),
+    error => error.handedOff === true && /HTTP 504/.test(error.message) && !/never showed/.test(error.message));
+  assert.ok(Date.now() - started < 5000);
 });
 
 test('the batch tracker reads Landstar replies', () => {

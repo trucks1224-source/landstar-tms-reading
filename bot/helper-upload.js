@@ -21,8 +21,12 @@ const { reviewFiles, assertUploadReady, submitFileOnce } = require('./upload-saf
 
 const DOWNLOADS = path.join(os.homedir(), 'Downloads');
 const FILE_PATTERN = /^Landstar_Bulk_.*\.(xlsx|xls)$/i;
-const MAIN_BATCH_FILES = 5; // = upload.js WATCH_BATCH_FILES: the posting bot's next round
-const HELPER_UPLOAD_MIN_READY = 8; // only a long list is worth a second uploader
+// Daniel 2026-12-10 ("make my exports go faster"): helpers join from 4 waiting files (was 8) and leave
+// the posting bot only its next file (was its next 5). The posting bot claims the files of its round
+// before it starts them (rate-work.js withExportOwnership) and skips files a helper holds, so a file
+// is never sent by two bots. The rate worker posts this way too once it has nothing to check (rates.js).
+const MAIN_BATCH_FILES = 1; // the posting bot's next file is always left to it
+const HELPER_UPLOAD_MIN_READY = 4; // only a list this long is worth more than one uploader
 const FILE_SETTLE_MS = 5000;
 
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
@@ -77,6 +81,11 @@ function nextHelperUpload(folder = DOWNLOADS) {
   return pickFileForHelper(waitingExports(folder), { uploaded });
 }
 
+// Cheap check (no file reads): is there a file another bot could post now?
+function postingHelpWanted(folder = DOWNLOADS) {
+  try { return Boolean(pickFileForHelper(waitingExports(folder))); } catch { return false; }
+}
+
 // Opens Bulk Postings in the helper's window. The helper is already signed in (openBoard); if
 // Landstar shows no upload button in 3 minutes, nothing is sent and the helper does other work.
 async function openHelperBulkPostings(page) {
@@ -90,7 +99,8 @@ async function openHelperBulkPostings(page) {
 
 // Posts one waiting export file (from the back of a long list). Returns the result line, or null
 // when there was nothing for the helper to post.
-async function uploadForPostingBot(context, log = console.log, folder = DOWNLOADS) {
+// who: the bot doing it, for the log ('helper' or 'rate worker').
+async function uploadForPostingBot(context, log = console.log, folder = DOWNLOADS, { who = 'helper' } = {}) {
   const { uploadOne, assertPostingEnabled } = require('./bulk-upload');
   const file = nextHelperUpload(folder);
   if (!file || !claim(file)) return null;
@@ -126,10 +136,10 @@ async function uploadForPostingBot(context, log = console.log, folder = DOWNLOAD
       log(`  ! ${path.basename(file)}: ${result.message}`);
       return `${path.basename(file)}: ${result.message}`;
     }
-    return `${path.basename(file)}: posted by the helper.`;
+    return `${path.basename(file)}: posted by the ${who}.`;
   } finally {
     release(file);
   }
 }
 
-module.exports = { waitingExports, pickFileForHelper, nextHelperUpload, uploadForPostingBot, HELPER_UPLOAD_MIN_READY, MAIN_BATCH_FILES };
+module.exports = { waitingExports, pickFileForHelper, nextHelperUpload, uploadForPostingBot, postingHelpWanted, HELPER_UPLOAD_MIN_READY, MAIN_BATCH_FILES };

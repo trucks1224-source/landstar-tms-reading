@@ -10810,6 +10810,20 @@ export default function App({ sharing = null, userId = null } = {}) {
                 {officeBusy ? '🚪 Taking loads off…' : profile.awayFromOffice ? '🏢 Back in office' : '🚪 Leaving office'}
               </button>
             )}
+            {/* 🧹 Unpost RXO (Daniel 2026-12-10: "remove all of my RXO loads off the Landstar board"):
+                the RXO-only mass unpost lost its button when Leaving office came in; it is back. */}
+            {!isTeammate && (
+              <button
+                type="button"
+                onClick={handleMassUnpostRxo}
+                disabled={massUnpostBusy || officeBusy}
+                title="Take every RXO posting under your codes off the Landstar board (hand-posted too; protected loads stay) and stop RXO posting by itself"
+                className="bg-rose-800 hover:bg-rose-700 text-white text-sm px-3 py-1 rounded font-medium cursor-pointer normal-case tracking-normal disabled:opacity-60"
+                style={{ minHeight: 38 }}
+              >
+                {massUnpostBusy ? '🧹 Taking RXO off…' : '🧹 Unpost RXO'}
+              </button>
+            )}
             {pausedPostingAccounts.includes(selectedBroker) && (
               <button
                 type="button"

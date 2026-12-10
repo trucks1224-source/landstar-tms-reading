@@ -192,9 +192,14 @@ export function accountsNamed(said, accountNames) {
 // and the TMS has thousands of loads. The loads matching what was said (load / Landstar #,
 // cities, states, driver, truck, customer) go first; then other current loads up to the limit.
 // totals: open / booked / offer counts per customer, so "how many" questions are right.
-export function relevantLoads(customerOrdersMap, text, now = new Date(), limit = 400) {
+// earlier: the last few messages. Their words count much less than the question's (Daniel 2026-12-10:
+// after "Lebanon TN to San Antonio TX", "post my Blytheville to Grapeland every day next week" got 80
+// San Antonio lines and no Blytheville one, and the assistant said there was no such load).
+export function relevantLoads(customerOrdersMap, question, now = new Date(), limit = 400, earlier = '') {
   const current = currentLoads(customerOrdersMap, now);
+  const text = `${question || ''} ${earlier || ''}`;
   const words = String(text || '').toLowerCase();
+  const questionWords = new Set(String(question || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean));
   const { long: numbers, short: shortIds, trucks: truckNumbers } = spokenNumbers(words);
   // Order ids with letters, typed or said in one piece ("1214HER1", "45-ALTA", "debbie").
   const idWords = new Set(String(text || '').toUpperCase().split(/[\s,;:!?()"']+/).map(word => word.replace(/^[#.]+|[.]+$/g, '')).filter(word => word.length >= 3));
@@ -249,16 +254,27 @@ export function relevantLoads(customerOrdersMap, text, now = new Date(), limit =
     if (driverWords.some(word => nameWords.has(word))) score += 20;
     // A name heard wrong ("Lazarick" for LAZERICK).
     else if (driverWords.length && soundTerms.some(term => driverWords.some(word => soundsLikeCity(term, word)))) score += 12;
+    // Both ends of the lane named in the question itself: that lane first.
+    let origNow = false;
+    let destNow = false;
     for (const term of terms) {
+      const weight = questionWords.has(term) ? 1 : 0.25;
       const origHit = orig && (orig === term || orig.split(/\s+/).includes(term));
       const destHit = dest && (dest === term || dest.split(/\s+/).includes(term));
-      if (origHit) score += 10;
-      if (destHit) score += 10;
+      if (origHit) score += 10 * weight;
+      if (destHit) score += 10 * weight;
+      let origSound = false;
+      let destSound = false;
       if (!origHit && !destHit && soundTerms.includes(term)) {
-        if (orig && soundsLikeCity(term, orig)) score += 8;
-        if (dest && soundsLikeCity(term, dest)) score += 8;
+        origSound = Boolean(orig && soundsLikeCity(term, orig));
+        destSound = Boolean(dest && soundsLikeCity(term, dest));
+        if (origSound) score += 8 * weight;
+        if (destSound) score += 8 * weight;
       }
+      if (weight === 1 && (origHit || origSound)) origNow = true;
+      if (weight === 1 && (destHit || destSound)) destNow = true;
     }
+    if (origNow && destNow) score += 60;
     if (stateCodes.has(String(load.origSt || '').toUpperCase())) score += 3;
     if (stateCodes.has(String(load.destSt || '').toUpperCase())) score += 3;
     return { ...item, score };

@@ -37,7 +37,7 @@ export async function processAssistant({ method, authorization, body }, { getCli
   // Searches no longer depend on these lines (searchLoads below), so a short sample is enough and
   // the answer comes back faster.
   const recent = history.slice(-4).map(item => String(item?.text || '')).join(' ');
-  const { lines, totals, places } = relevantLoads(orders, `${question} ${recent}`, now, 80);
+  const { lines, totals, places } = relevantLoads(orders, question, now, 80, recent);
   // Daniel only: what his bots are doing (team_data 'botStatus', written by his bot computer).
   const bots = owner ? await loadBots(db).catch(() => []) : [];
   const answer = await ask({ question, history, loads: lines, totals, places, bots, now, name });

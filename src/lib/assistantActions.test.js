@@ -337,3 +337,13 @@ test('copies: one pickup day each, delivery as said, the customer\'s rate, earli
   const { places } = relevantLoads(map, 'boost my livelihood Arkansas to gravel Texas', new Date(2026, 11, 10));
   assert.match(places[0], /Blytheville, AR -> Grapeland, TX \(3; customer=COOLM 2698845 - FLAT id=DAT-12UD69C\)/);
 });
+
+test('the question\'s own lane goes first; earlier messages count less (12/10: Lebanon->San Antonio hid Blytheville->Grapeland)', () => {
+  const day = new Date(2026, 11, 10, 13, 0);
+  const many = Array.from({ length: 120 }, (_, i) => ({ id: String(30000000 + i), status: 'OPEN', origCity: i % 2 ? 'SAN ANTONIO' : 'LEBANON', origSt: i % 2 ? 'TX' : 'TN', destCity: 'SAN ANTONIO', destSt: 'TX', pickupTime: '12/11/2026 0800' }));
+  const map = { 'R X O 2429200 - VAN': many, 'COOLM 2698845 - FLAT': [{ id: 'DAT-12UD69C', status: 'OPEN', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX', pickupTime: '12/11/2026 0800' }] };
+  const { lines } = relevantLoads(map, 'post my Blytheville to Grapeland every day next week', day, 80, 'Lebanon TN to San Antonio TX Found 2 loads from Lebanon, TN to San Antonio, TX.');
+  assert.match(lines[0], /id=DAT-12UD69C/);
+  // An earlier message still brings its loads in when the question names none ("book it").
+  assert.match(relevantLoads(map, 'book it for Steve', day, 5, 'Blytheville to Grapeland').lines[0], /id=DAT-12UD69C/);
+});

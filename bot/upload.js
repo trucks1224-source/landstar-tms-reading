@@ -46,7 +46,7 @@ let ratesDown = { since: 0, takeOver: false };
 const crypto = require('crypto');
 const { removeDuplicatePostings } = require('./dedupe');
 const { processUnpostQueue } = require('./unpost');
-const { readQueue: readUnpostQueue, readAssignQueue } = require('./status-server');
+const { readQueue: readUnpostQueue, dueAssignQueue } = require('./status-server');
 const { processAssignQueue } = require('./assign');
 const { checkTracking } = require('./clarity');
 const { readTrackingWatch, reportTrackingResults, readTrackingBills } = require('./status-server');
@@ -74,7 +74,7 @@ async function trackingSafely(context, log = console.log) {
 // Loads booked in the TMS: assign the truck on Landstar (see assign.js). A problem is
 // reported and retried; it never stops the bot.
 async function assignSafely(context, log = console.log) {
-  if (!readAssignQueue().length) return;
+  if (!dueAssignQueue().length) return;
   try {
     await processAssignQueue(context, { log });
   } catch (error) {
@@ -669,7 +669,7 @@ async function watchSession(context, isStopping) {
       .slice(0, WATCH_BATCH_FILES);
 
     const helperOn = helperActive();
-    if (!helperOn && hasDueMercuryGateJob() && !readAssignQueue().length) {
+    if (!helperOn && hasDueMercuryGateJob() && !dueAssignQueue().length) {
       console.log(`
 [${timeNow()}] MercuryGate: filling in a booked Paramount load...`);
       setStatus('logged-in', 'Filling in MercuryGate');
@@ -682,8 +682,9 @@ async function watchSession(context, isStopping) {
         if (!closed) console.error(`[${timeNow()}] Could not return to Bulk Postings: ${err.message}`);
       }
       lastActivity = Date.now();
-    } else if (!helperOn && readAssignQueue().length) {
-      // Loads just booked in the TMS come first: put the truck on them in Landstar.
+    } else if (!helperOn && dueAssignQueue().length) {
+      // Loads just booked in the TMS come first: put the truck on them in Landstar. (A booking that
+      // waits for its posting is not due: this bot has to post its export file first.)
       console.log(`\n[${timeNow()}] Assigning capacity on booked loads...`);
       await assignSafely(context, line => console.log(line));
       if (closed) break;
@@ -694,7 +695,7 @@ async function watchSession(context, isStopping) {
         if (!closed) console.error(`[${timeNow()}] Could not return to Bulk Postings: ${err.message}`);
       }
       lastActivity = Date.now();
-    } else if (!readAssignQueue().length && !reviewFiles(reviewFolder).length && await processRefresh(context, {
+    } else if (!dueAssignQueue().length && !reviewFiles(reviewFolder).length && await processRefresh(context, {
       uploadedFolder, reviewFolder, submit: uploadOne,
       openUpload: target => openBulkPostings(context, target, { waitForever: false })
     })) {

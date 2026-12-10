@@ -128,3 +128,5 @@ bot/raise-history.json
 bot/raise-history.json.tmp
 bot/manual-exports.json
 bot/manual-exports.json.tmp
+bot/booking-posts.json
+bot/booking-posts.json.*.tmp

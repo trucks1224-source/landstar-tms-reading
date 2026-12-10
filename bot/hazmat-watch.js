@@ -233,6 +233,12 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
       log(`  #${posting.LoadId} ${posting.OriginCityStateForDisplay} -> ${posting.DestinationCityStateForDisplay}: rate locked by Daniel, not raised`);
       continue;
     }
+    // Booked in the TMS and posted only so its truck can be assigned (bot/booking-posts.js): the
+    // rate is the one agreed with the truck, never raised.
+    if (require('./booking-posts').isBookingPost(postingSignature(posting))) {
+      log(`  #${posting.LoadId} ${posting.OriginCityStateForDisplay} -> ${posting.DestinationCityStateForDisplay}: booked in the TMS, not raised`);
+      continue;
+    }
     const date = boardPickupDate(posting);
     const key = `${posting.OriginState}|${posting.DestinationState}|${date}`;
     if (!searches.has(key)) searches.set(key, await searchBoard(board, posting.OriginState, posting.DestinationState, date));

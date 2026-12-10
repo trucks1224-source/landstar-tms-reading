@@ -92,9 +92,30 @@ function buildAssignRequest(customer, load) {
     item: {
       customer, loadId: String(load.id), truck: carrierMc ? '' : truck,
       ...(carrierMc ? { carrierMc } : {}),
-      driver: String(load.driver || '').trim(), posting, recoverPosting
+      driver: String(load.driver || '').trim(), posting, recoverPosting,
+      // The bot says at once when the load is not on Landstar, so the TMS can post it first
+      // (Daniel 2026-12-10; bot/assign.js judgeMissingPosting, App.jsx startPostFirst).
+      askToPost: true
     }
   };
+}
+
+// How long one "post it first" counts for a booking: a second "not on Landstar" answer in that time
+// is shown as it is (the load is never posted in a loop).
+const POST_FIRST_ONCE_MS = 12 * 60 * 60 * 1000;
+
+// Book Load on a load that is not on Landstar (Daniel 2026-12-10: order #45 was booked after its
+// posting had left the board, and nothing showed on the Landstar side). May the TMS post it now and
+// book it again? Only while the load is still booked with the same truck (or carrier) the bot
+// answered about, and once per booking. result: the bot's answer { truck, carrierMc }.
+function mayPostFirst(load, result, now = Date.now()) {
+  if (!load || String(load.status || '').toUpperCase() !== 'BOOKED') return false;
+  const triedAt = Date.parse(load.landstarPostFirst?.at || '');
+  if (Number.isFinite(triedAt) && now - triedAt < POST_FIRST_ONCE_MS) return false;
+  const carrierMc = getCarrierMc(load);
+  if (carrierMc) return carrierMc === String(result?.carrierMc || '').replace(/\D/g, '');
+  const truck = String(load.truck || '').trim();
+  return Boolean(truck) && truck === String(result?.truck || '').trim();
 }
 
 // The approved carrier's MC number typed on the load (digits only; "MC-547847" -> "547847").
@@ -147,6 +168,32 @@ async function sendAssignQueueToBot() {
   return 0;
 }
 
+// Posting a booked load first: this one booking goes straight to the bot on this computer, and the
+// answer says whether the bot has it and can wait for the posting (postFirst; an older bot cannot).
+// The export file is sent only after a yes, so the bot already knows the load is booked when it
+// checks the file's rates (bot/booking-posts.js: its rate is never raised).
+async function sendAssignToBotNow(item) {
+  if (!item) return false;
+  try {
+    const response = await fetch(BOT_ASSIGN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookings: [item] }),
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) return false;
+    const reply = await response.json().catch(() => ({}));
+    if (reply.ok !== true || reply.postFirst !== true) return false;
+    // An older request for this load still waiting in this browser must not replace it later.
+    const key = `${item.customer}|${item.loadId}`;
+    const left = readAssignQueue().filter(existing => `${existing.customer}|${existing.loadId}` !== key);
+    try { localStorage.setItem(assignQueueKey, JSON.stringify(left)); } catch { /* it is sent again; the bot keeps the newest */ }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // When the website cannot reach this computer's bot (Daniel 2026-12-04: Jorge's Chrome blocks
 // 127.0.0.1), the queue goes to the bot through the cloud instead (App.jsx sets this; api/_lib/teamBotRequest.js).
 let unpostCloudSender = null;
@@ -195,6 +242,9 @@ export {
   BOT_ASSIGN_URL,
   assignQueueKey,
   buildAssignRequest,
+  mayPostFirst,
+  POST_FIRST_ONCE_MS,
+  sendAssignToBotNow,
   getCarrierMc,
   readAssignQueue,
   sendAssignQueueToBot,

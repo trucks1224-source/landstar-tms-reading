@@ -7,6 +7,7 @@
         "automation-policy.json",
         "batch-post.js",
         "board-snapshot.js",
+        "booking-posts.js",
         "bot-postings.js",
         "bounded.js",
         "bulk-upload.js",

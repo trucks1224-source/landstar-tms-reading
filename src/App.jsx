@@ -304,6 +304,8 @@ import {
   BOT_ASSIGN_URL,
   assignQueueKey,
   buildAssignRequest,
+  mayPostFirst,
+  sendAssignToBotNow,
   getCarrierMc,
   readAssignQueue,
   sendAssignQueueToBot,
@@ -588,7 +590,7 @@ function removeCapacity(load) {
   const { bookedAt, trackingStage, checkCalls, paramountTracking, driverEmails, trackingStartedAt,
     trackingStartedByHand, paperworkReceivedAt, paperworkFiles, paperworkSince, paperworkDone,
     paperworkSentAt, driverReplyIds, driverRepliesSeenAt, etaReplyIds, customerStatusReplyIds,
-    customerStatusReportedAt, ...rest } = load || {};
+    customerStatusReportedAt, landstarPostFirst, ...rest } = load || {};
   return { ...rest, manualEntry: true, needsCapacity: 'true', status: 'OPEN', tag: 'OPEN', driver: '', driverPhone: '', truck: '', trailer: '', pickupEta: '', emptyLocation: '' };
 }
 
@@ -2065,6 +2067,9 @@ const LARGE_DROP_MIN = 10;
 
 // One export at a time (see handleExportToLandstar). Outside the App so it never shifts App state.
 const exportGuard = { running: false, finishedAt: 0 };
+// The newest "post a booked load first" starter (App.jsx startPostFirst), for the bot-result listener
+// that is set up once.
+const bookingPostLatest = { start: null };
 // Accounts whose new chat list waits to be exported, oldest first (see queueAutoExport).
 const autoExportQueue = [];
 // RXO posting stopped? (read by the repost loop, which lives in an older effect).
@@ -5548,6 +5553,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     const assignTimer = setInterval(() => { void sendAssignQueueToBot(); }, 5 * 1000);
     const onAssignResult = event => {
       const result = event.detail || {};
+      // Not on Landstar at all: the TMS posts the load first and books it again (startPostFirst).
+      // Nothing is written on the load for this answer; the outcome of the second try is.
+      if (!result.ok && result.notPosted && bookingPostLatest.start && bookingPostLatest.start(result)) return;
       setCustomerOrdersMap(prev => {
         const loads = prev[result.customer];
         if (!Array.isArray(loads) || !loads.some(load => String(load.id) === String(result.loadId))) return prev;
@@ -7947,25 +7955,39 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   // options.quiet (automatic exports of Google Chat lists, Daniel 2026-11-27): messages show as
   // TMS notices instead of pop-ups, so the export never waits for a click.
+  // options.booking ({ customer, load, messages, beforeSave }; Daniel 2026-12-10: "Make Book Load post
+  // the load first when it isn't on Landstar"): posts that one BOOKED load, whatever account, filter or
+  // check marks are on screen, like a load checked and exported by hand. What it would say goes into
+  // booking.messages (the reason when the load cannot be posted) instead of pop-ups. beforeSave(posting)
+  // hands the booking to the bot before the file is sent. Returns { ok: true, posting } once the file
+  // went to the bot.
   const runExportToLandstar = async (options = {}) => {
-    const say = message => (options.quiet ? pushNotice(`🚀 Auto-export: ${String(message).replace(/\s*\n+\s*/g, ' ')}`, noticeLevel(message) === 'warn' ? 'warn' : 'auto') : notify(message));
+    const booking = options.booking || null;
+    const exportBroker = booking ? booking.customer : selectedBroker;
+    const brokerOrders = booking ? [booking.load] : orders;
+    const checkedIds = booking ? [selectionKey(exportBroker, booking.load.id)] : selectedIds;
+    const say = message => {
+      if (booking) booking.messages.push(String(message).replace(/\s*\n+\s*/g, ' ').trim());
+      else if (options.quiet) pushNotice(`🚀 Auto-export: ${String(message).replace(/\s*\n+\s*/g, ' ')}`, noticeLevel(message) === 'warn' ? 'warn' : 'auto');
+      else notify(message);
+    };
     try {
       await loadXlsx();
     } catch (error) {
       say(`The spreadsheet part of the TMS could not load (${error.message}). Check the connection and export again.`);
       return;
     }
-    setExportErrorIds([]);
+    if (!booking) setExportErrorIds([]);
     const exportPhone = profile.phone.replace(/\D/g, '');
     // UPS never posts (Daniel 2026-12-03: "do not export any UPS loads"). The list still imports.
-    if (isUpsAccount(normalizeCustomerName(selectedBroker))) {
+    if (isUpsAccount(normalizeCustomerName(exportBroker))) {
       say('UPS loads are not exported to Landstar (turned off by Daniel on 12/03). The list still imports.');
       return;
     }
     const exportVisibilityGroup = profile.visibilityGroup.trim().toUpperCase();
     if (exportPhone.length !== 10 || !profile.postingCode.trim() || !exportVisibilityGroup) {
       say('Open ⚙ My Settings and enter your 10-digit phone number, posting code and visibility group before exporting.');
-      openProfileSettings();
+      if (!booking) openProfileSettings();
       return;
     }
     // Export everything on the current list, including loads already exported
@@ -7976,24 +7998,25 @@ export default function App({ sharing = null, userId = null } = {}) {
     // posted yet go out; checked loads export even when already posted (a deliberate repost).
     // An automatic export (options.quiet) sends the whole account, whatever filter is on screen
     // (Daniel 2026-12-02: the Today filter was on, so a UPS re-export sent 3 of 130 loads).
-    const exportScope = options.quiet ? orders : filteredOrders;
+    const exportScope = options.quiet ? brokerOrders : filteredOrders;
     // A checked load that was removed from Landstar (removal finished) is posted again on purpose;
     // one still waiting on the removal bot stays out.
-    const checkedLoads = selectedIds.length > 0 ? orders.filter(o => selectedIds.includes(selectionKey(selectedBroker, o.id))) : [];
+    const checkedLoads = checkedIds.length > 0 ? brokerOrders.filter(o => checkedIds.includes(selectionKey(exportBroker, o.id))) : [];
     const removalPendingCount = checkedLoads.filter(o => o.landstarRemoval && !isRemovalFinished(o.landstarRemoval)).length;
-    const candidateLoads = (selectedIds.length > 0
+    const candidateLoads = (checkedIds.length > 0
       ? checkedLoads.filter(o => !o.landstarRemoval || isRemovalFinished(o.landstarRemoval))
       // Exported loads that are off the board again (taken down by a mass unpost, Daniel 2026-12-02:
       // "Why is it just not exporting all my loads when I removed all my RXO loads") count as not posted.
       : exportScope.filter(o => (!o.landstarExportedAt || o.landstarOffBoardAt) && !o.landstarRemoval));
-    // Booked loads already have a truck; never post them to the Landstar board.
-    const unbookedLoads = candidateLoads.filter(o => o.status !== 'BOOKED');
+    // Booked loads already have a truck; never post them to the Landstar board. (Only Book Load
+    // itself posts one, so that its truck can be assigned: options.booking.)
+    const unbookedLoads = booking ? candidateLoads : candidateLoads.filter(o => o.status !== 'BOOKED');
     const skippedBookedCount = candidateLoads.length - unbookedLoads.length;
     // RXO ATZ van loads picking up in skipped states are never posted.
-    const notRxoSkipped = unbookedLoads.filter(o => !isRxoSkippedVanLoad(selectedBroker, o));
+    const notRxoSkipped = unbookedLoads.filter(o => !isRxoSkippedVanLoad(exportBroker, o));
     const skippedRxoVanCount = unbookedLoads.length - notRxoSkipped.length;
     // RXO ATZ loads that pick up and deliver in the same city are never posted.
-    const notSameCity = notRxoSkipped.filter(o => !isRxoSameCityLoad(selectedBroker, o));
+    const notSameCity = notRxoSkipped.filter(o => !isRxoSameCityLoad(exportBroker, o));
     const skippedSameCityCount = notRxoSkipped.length - notSameCity.length;
     // Loads to or from Mexico are never posted.
     const notMexico = notSameCity.filter(o => !isMexicoLoad(o));
@@ -8002,7 +8025,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     // RXO power-only loads are UPS loads and never post (Daniel 2026-12-03 "do not export any UPS
     // loads"; 2026-12-07: a chat file labeled "panels" held 59 power-only loads and the Panels list
     // auto-exported them), whichever RXO list they landed in.
-    const rxoAccount = /^RXO2429200/.test(accountKey(selectedBroker));
+    const rxoAccount = /^RXO2429200/.test(accountKey(exportBroker));
     const isRxoPowerOnly = o => rxoAccount && getLandstarEquipmentCode(o.eCode) === 'POWR';
     const notPowerOnly = notMexico.filter(o => !isRxoPowerOnly(o));
     const skippedPowerOnlyCount = notMexico.length - notPowerOnly.length;
@@ -8010,19 +8033,19 @@ export default function App({ sharing = null, userId = null } = {}) {
     const skippedEquipmentExportCount = notPowerOnly.length - notSkippableEquipment.length;
     // AMERI (Daniel 2026-12-04): a lane not on the rate sheet stays at $0 and only goes out when you
     // check it and export it by hand. With nothing checked, $0 AMERI loads are left out.
-    const ameriAccount = isAmeriCustomer(selectedBroker);
+    const ameriAccount = isAmeriCustomer(exportBroker);
     // A DAT rate on an AMERI load counts as no rate (Daniel 2026-12-07: #1214BAT1 Colony -> Baton Rouge
     // was imported with a $5,963 DAT rate minutes before the $0 rule and posted at it).
     const ameriUnpriced = load => ameriAccount && (isAmeriDatRate(load) || !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0));
     // Nolan (Daniel 2026-12-09): a load with no rate on DAT stays at $0 and is never exported until you type a rate.
-    const nolanUnpriced = load => isNolanAccount(selectedBroker) && !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0);
+    const nolanUnpriced = load => isNolanAccount(exportBroker) && !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0);
     const pricedLoads = notSkippableEquipment.filter(o => !nolanUnpriced(o));
     const skippedNolanNoRateCount = notSkippableEquipment.length - pricedLoads.length;
-    const loadsToExport = selectedIds.length > 0 ? pricedLoads : pricedLoads.filter(o => !ameriUnpriced(o));
+    const loadsToExport = checkedIds.length > 0 ? pricedLoads : pricedLoads.filter(o => !ameriUnpriced(o));
     const skippedAmeriNoRateCount = pricedLoads.length - loadsToExport.length;
     if (skippedNolanNoRateCount) pushNotice(`${skippedNolanNoRateCount} Nolan load(s) with no rate were left out: type a rate to export them.`, 'info');
 
-    if (loadsToExport.length === 0 && selectedIds.length === 0 && exportScope.some(o => o.landstarExportedAt && !o.landstarOffBoardAt)) {
+    if (loadsToExport.length === 0 && checkedIds.length === 0 && exportScope.some(o => o.landstarExportedAt && !o.landstarOffBoardAt)) {
       pushNotice('Nothing new to export: every open load on this list is already posted on Landstar. Check loads to post them again.', 'auto');
       return;
     }
@@ -8048,22 +8071,23 @@ export default function App({ sharing = null, userId = null } = {}) {
     let inquiryTokens = new Map();
     let inquiryLinkError = '';
     try {
-      inquiryTokens = await ensureInquiryLinks(selectedBroker, loadsToExport);
+      // A booked load needs no driver link.
+      inquiryTokens = booking ? new Map() : await ensureInquiryLinks(exportBroker, loadsToExport);
     } catch (error) {
       console.error('Could not create driver links for the export:', error);
       inquiryLinkError = describeLinkError(error);
     }
     const reExportCount = loadsToExport.filter(o => o.status === 'ENT').length;
 
-    const normalizedBroker = normalizeCustomerName(selectedBroker).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const normalizedBroker = normalizeCustomerName(exportBroker).toUpperCase().replace(/[^A-Z0-9]/g, '');
     const customerIdVal = normalizedBroker.includes('593772')
       ? '593772'
       : normalizedBroker.includes('1522166')
         ? '1522166'
-        : isRxoCustomer(selectedBroker)
+        : isRxoCustomer(exportBroker)
           ? '2429200'
-          : (String(selectedBroker).match(/\b\d{5,8}\b/)?.[0] || '9999999');
-    const isChCustomer = isCh593772Customer(selectedBroker);
+          : (String(exportBroker).match(/\b\d{5,8}\b/)?.[0] || '9999999');
+    const isChCustomer = isCh593772Customer(exportBroker);
     const allowMissingMiles = isChCustomer;
     let zipModule = null;
     try {
@@ -8234,7 +8258,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       const puParts = splitScheduleRange(ord.pickupTime);
       const delParts = splitScheduleRange(ord.deliveryTime);
       // UPS: fixed windows, pickup 00:00-23:00 and delivery 01:00-23:59 (src/app/upsRules.js).
-      const upsAccount = isUpsAccount(normalizeCustomerName(selectedBroker));
+      const upsAccount = isUpsAccount(normalizeCustomerName(exportBroker));
       let upsTimes = upsAccount ? upsSchedule(toExcelDateTime(puParts[0]), toExcelDateTime(delParts[0])) : null;
       let pickupThru = upsTimes ? upsTimes.pickupThru : toExcelDateTime(puParts[1] || puParts[0], puParts[0]);
       const pickupWindow = adjustPickupWindow(upsTimes ? upsTimes.pickupFrom : toExcelDateTime(puParts[0]), pickupThru, earliestPickupSerial);
@@ -8265,10 +8289,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       const weight = upsAccount ? UPS_WEIGHT : parseWeightPounds(ord.weight);
       const quotedRate = ameriAccount && isAmeriDatRate(ord) ? 0 : rateNumber(ord.rateInput);
       // RXO ATZ van loads priced from DAT post under the DAT rate (see getRxoAtzDatVanDiscount).
-      const rate = quotedRate - getRxoAtzDatVanDiscount(selectedBroker, ord, quotedRate);
+      const rate = quotedRate - getRxoAtzDatVanDiscount(exportBroker, ord, quotedRate);
       const postingCode = String(ord.postingCode || profile.postingCode).trim().toUpperCase();
       const visibilityCode = exportVisibilityGroup;
-      const brokerable = getLandstarBrokerable(selectedBroker, ord);
+      const brokerable = getLandstarBrokerable(exportBroker, ord);
       const today = new Date();
       const todaySerial = (Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) - Date.UTC(1899, 11, 30)) / 86400000;
 
@@ -8293,7 +8317,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         rowErrors.push('delivery start must be later than pickup start');
       }
       if (!equipment) rowErrors.push('valid equipment');
-      const equipment2 = getLandstarExportEquipment2(selectedBroker, ord, profile.postingCode, getCustomerRules(profile.customerRules, selectedBroker));
+      const equipment2 = getLandstarExportEquipment2(exportBroker, ord, profile.postingCode, getCustomerRules(profile.customerRules, exportBroker));
       const equipmentChoices = [equipment, equipment2, ord.equipment3].filter(Boolean);
       if (new Set(equipmentChoices).size !== equipmentChoices.length) rowErrors.push('distinct equipment choices (remove duplicate alternates)');
       if (equipment === 'D-LG' && equipmentChoices.includes('D-ST')) rowErrors.push('liftgate-required loads cannot offer D-ST as an alternate');
@@ -8306,7 +8330,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       const isChBinRate = ((isChCustomer && ord.rateSource === 'customer-bin') || ord.rateSource === 'customer-list')
         && String(ord.rateInput ?? '').trim() !== '' && Number.isFinite(rate) && rate >= 0;
       // An AMERI load checked and exported by hand with no rate posts at $0 (Daniel 2026-12-04).
-      const isAmeriZeroByHand = ameriAccount && selectedIds.length > 0 && !(rate > 0);
+      const isAmeriZeroByHand = ameriAccount && checkedIds.length > 0 && !(rate > 0);
       if (!isChBinRate && !isAmeriZeroByHand && (!(rate > 0) || !['user-entered', 'dat-screenshot', 'dat-api'].includes(ord.rateSource))) {
         rowErrors.push('rate (enter a current DAT quote or import one via DAT API/screenshot)');
       }
@@ -8350,8 +8374,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         "Rate(Required)": linehaulRate,
         "Commodity": getLandstarCommodityValue(commodity),
         "Brokerable": brokerable,
-        "Carrier Amt": getLandstarCarrierAmount(selectedBroker, rate),
-        "Carrier Load Alerts": getLandstarCarrierLoadAlerts(selectedBroker),
+        "Carrier Amt": getLandstarCarrierAmount(exportBroker, rate),
+        "Carrier Load Alerts": getLandstarCarrierLoadAlerts(exportBroker),
         // The Landstar template has no Team column; team is set through this attribute.
         "Load Attributes": [isHazmatLoad(ord) && 'Hazmat', isTeamLoad(ord) && 'Team Required'].filter(Boolean).join(', '),
         "Comments": getLandstarExportComment(ord),
@@ -8364,7 +8388,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     const failedIds = validationErrors
       .map(error => error.match(/^Order\s+([^:]+):/)?.[1])
       .filter(Boolean);
-    if (failedIds.length) {
+    if (failedIds.length && !booking) {
       setExportErrorIds(failedIds);
       const firstFailedOrder = loadsToExport.find(order => failedIds.includes(String(order.id)));
       if (firstFailedOrder) setSelectedOrder(firstFailedOrder);
@@ -8398,9 +8422,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       say(`No loads could be exported.\n\n${problems.join('\n\n')}`);
       if (exportErrorsById.size) {
         const latestOrders = paramountLatest.map || customerOrdersMap;
-        const withErrors = { ...latestOrders, [selectedBroker]: withExportErrors(latestOrders[selectedBroker] || orders) };
+        const withErrors = { ...latestOrders, [exportBroker]: withExportErrors(latestOrders[exportBroker] || brokerOrders) };
         persistAppData(brokers, withErrors);
-        setCustomerOrdersMap(prev => ({ ...prev, [selectedBroker]: withExportErrors(prev[selectedBroker] || []) }));
+        setCustomerOrdersMap(prev => ({ ...prev, [exportBroker]: withExportErrors(prev[exportBroker] || []) }));
       }
       return;
     }
@@ -8631,8 +8655,22 @@ export default function App({ sharing = null, userId = null } = {}) {
       return;
     }
 
+    // Book Load posting a load first: the bot takes the booking before it gets the file, so it knows
+    // the load is booked when it checks the file's rates (bot/booking-posts.js: never raised). Without
+    // the bot's yes nothing is sent.
+    let bookingPosting = null;
+    if (booking) {
+      bookingPosting = buildLandstarPosting(readyEntries[0].record);
+      let taken = false;
+      try { taken = await booking.beforeSave(bookingPosting); } catch { taken = false; }
+      if (!taken) {
+        say('this TMS could not hand the booking to the bot on this computer (the bot is off, cannot be reached from here, or still needs its update)');
+        return;
+      }
+    }
+
     try {
-      const brokerSlug = selectedBroker.replace(/[^a-zA-Z0-9]/g, '_');
+      const brokerSlug = exportBroker.replace(/[^a-zA-Z0-9]/g, '_');
       // Bots on another computer (Daniel 2026-12-04): the TMS server saves the file straight into
       // that computer's Downloads for its posting bot. If that fails, it downloads here as before.
       const toServer = await getServerExportMode();
@@ -8646,6 +8684,11 @@ export default function App({ sharing = null, userId = null } = {}) {
             continue;
           } catch (error) {
             console.error('Could not send the export to the bot computer:', error);
+            // A booked load's file is never left on a computer where no bot posts it.
+            if (booking) {
+              say(`its export file could not be sent to the bot computer (${error.message})`);
+              return;
+            }
             say(`⚠ ${fileName} could not be sent to the bot computer (${error.message}); it was downloaded on this computer instead, where no bot posts it.`);
           }
         }
@@ -8660,7 +8703,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         // Browsers may drop rapid consecutive downloads; space them out slightly.
         if (index < exportBlobs.length - 1) await new Promise(resolve => setTimeout(resolve, 400));
       }
-      playExportSound();
+      if (!booking) playExportSound();
       if (exportBlobs.length > 1) {
         say(`${exportBlobs.length} spreadsheets were created (up to ${landstarExportChunkSize} loads each). If your browser asks, allow multiple downloads for this site.`);
       }
@@ -8675,9 +8718,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
 
     const exportedAt = new Date().toISOString();
-    const registryKey = normalizeCustomerName(selectedBroker);
+    const registryKey = normalizeCustomerName(exportBroker);
     const latestRegistry = getLatestExportedRegistry();
-    const previousRecords = getExportedRecordsForCustomer(latestRegistry, selectedBroker);
+    const previousRecords = getExportedRecordsForCustomer(latestRegistry, exportBroker);
     const nextExportedRecords = {
       ids: Array.from(new Set([
         ...previousRecords.ids,
@@ -8711,17 +8754,23 @@ export default function App({ sharing = null, userId = null } = {}) {
     // export takes seconds; a chat list, board sync or driver typed meanwhile was saved over with the
     // older copy, and the posting links of other loads were lost).
     const latestOrders = paramountLatest.map || customerOrdersMap;
-    const nextOrders = { ...latestOrders, [selectedBroker]: markExported(latestOrders[selectedBroker] || orders) };
+    const nextOrders = { ...latestOrders, [exportBroker]: markExported(latestOrders[exportBroker] || brokerOrders) };
     const saved = persistAppData(brokers, nextOrders);
-    setRateHistory(recordExportedRates(selectedBroker, readyEntries.map(({ ord }) => ord)));
-    setExportErrorIds(failedIds);
-    setCustomerOrdersMap(prev => ({ ...prev, [selectedBroker]: markExported(prev[selectedBroker] || []) }));
-    setSelectedIds(prev => prev.filter(id => !exportedIds.has(String(id))));
-    setSelectedOrder(
-      selectedOrder && exportedIds.has(String(selectedOrder.id))
-        ? nextOrders[selectedBroker].find(order => String(order.id) === String(selectedOrder.id)) || selectedOrder
-        : selectedOrder || nextOrders[selectedBroker][0] || null
-    );
+    setRateHistory(recordExportedRates(exportBroker, readyEntries.map(({ ord }) => ord)));
+    setCustomerOrdersMap(prev => ({ ...prev, [exportBroker]: markExported(prev[exportBroker] || []) }));
+    if (booking) {
+      // Only the booked load changes: the list, the check marks and the load on screen stay as they are.
+      setSelectedOrder(current => (current && paramountLatest.selectedBroker === exportBroker && exportedIds.has(String(current.id))
+        ? markExported([current])[0] : current));
+    } else {
+      setExportErrorIds(failedIds);
+      setSelectedIds(prev => prev.filter(id => !exportedIds.has(String(id))));
+      setSelectedOrder(
+        selectedOrder && exportedIds.has(String(selectedOrder.id))
+          ? nextOrders[exportBroker].find(order => String(order.id) === String(selectedOrder.id)) || selectedOrder
+          : selectedOrder || nextOrders[exportBroker][0] || null
+      );
+    }
 
     const skippedNotes = [];
     if (skippedRxoVanCount) {
@@ -8765,7 +8814,64 @@ export default function App({ sharing = null, userId = null } = {}) {
       exportedRegistrySaved ? '' : 'Warning: exported-load history could not be saved, so duplicate imports may occur after refresh.'
     ].filter(Boolean).join('\n\n');
     if (exportWarnings) say(exportWarnings);
+    if (booking) return { ok: true, posting: bookingPosting };
   };
+
+  // Book Load on a load that is not on Landstar (Daniel 2026-12-10: order #45 was booked after its
+  // posting had left the board, and nothing showed on the Landstar side). The bot says so (notPosted,
+  // bot/assign.js judgeMissingPosting). The TMS then posts that one load - booked, at its own rate -
+  // and hands the booking to the bot again, which assigns the truck as soon as the posting shows.
+  // Once per booking (mayPostFirst). Whatever stops it is shown like any other failed assignment.
+  const runPostFirst = async (customer, loadId, result) => {
+    const capacity = result.carrierMc ? `carrier MC ${result.carrierMc}` : `truck ${result.truck}`;
+    const fail = reason => window.dispatchEvent(new CustomEvent('landstar-assign-result', {
+      detail: { ...result, ok: false, notPosted: false, message: `it is not posted on Landstar and the TMS could not post it (${reason})`, at: Date.now() }
+    }));
+    // One export at a time (the Export button and the automatic exports use the same guard).
+    for (let waited = 0; exportGuard.running && waited < 180; waited += 1) await new Promise(resolve => setTimeout(resolve, 1000));
+    if (exportGuard.running) { fail('another export was still running after 3 minutes'); return; }
+    exportGuard.running = true;
+    try {
+      const load = (paramountLatest.map?.[customer] || []).find(item => String(item.id) === loadId);
+      // Un-booked or given another truck while it waited: that booking gets its own answer.
+      if (!mayPostFirst(load, result)) return;
+      const booking = {
+        customer, load, messages: [],
+        beforeSave: posting => {
+          const request = buildAssignRequest(customer, { ...load, landstarPosting: posting });
+          if (!request.item) return false;
+          const { askToPost, ...item } = request.item;
+          return sendAssignToBotNow({ ...item, waitForPosting: true });
+        }
+      };
+      const outcome = await runExportToLandstar({ booking });
+      if (!outcome?.ok) {
+        fail((booking.messages.join(' ').replace(/[\s.]+$/, '') || 'the export did not finish').slice(0, 500));
+        return;
+      }
+      const line = `Landstar: it was not posted - posted now for this booking; ${capacity} is assigned as soon as it shows on Landstar.`;
+      patchParamountLoad(customer, loadId, current => ({
+        ...current,
+        landstarPostFirst: { at: new Date().toISOString(), truck: result.truck || '', ...(result.carrierMc ? { carrierMc: result.carrierMc } : {}) },
+        notes: current.notes ? `${current.notes}\n${line}` : line
+      }));
+      pushNotice(`📦 Load #${loadId} (${customer}) was not on Landstar. It is being posted now, and ${capacity} is assigned as soon as it shows there (a few minutes).`, 'auto');
+    } catch (error) {
+      console.error('Could not post the booked load first:', error);
+      fail(error.message || 'the export failed');
+    } finally {
+      exportGuard.running = false;
+    }
+  };
+  const startPostFirst = result => {
+    const customer = String(result.customer || '');
+    const load = (paramountLatest.map?.[customer] || []).find(item => String(item.id) === String(result.loadId));
+    if (!mayPostFirst(load, result)) return false;
+    void runPostFirst(customer, String(load.id), result);
+    return true;
+  };
+  bookingPostLatest.start = startPostFirst;
+
 
   const isGlobalSearch = Boolean(searchQuery.trim());
   const isAllCustomersView = isGlobalSearch || filter === 'OFFER';

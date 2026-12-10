@@ -513,6 +513,8 @@ async function checkFiles(page, files, { apply, log = console.log }) {
   for (const filePath of files) {
     const fileName = path.basename(filePath);
     const manualExport = require('./manual-exports').isManualExport(fileName);
+    // Rows Book Load posts only so the truck can be assigned (bot/booking-posts.js).
+    const bookedRows = require('./booking-posts').bookingRows(filePath);
     log(`\nRate check: ${fileName}`);
     setStatus('logged-in', `Rate-checking ${fileName.replace(/^Landstar_Bulk_/, '').replace(/\.xlsx$/i, '')}`);
     const { loads, rateColumn, carrierAmtColumn } = readLoads(filePath);
@@ -530,6 +532,13 @@ async function checkFiles(page, files, { apply, log = console.log }) {
       // (Daniel 2026-12-05: faster exports; the search result was never used).
       if (isContractRateFile(fileName)) {
         log(`  row ${load.rowNumber}: ${lane}  $${load.rate}  (AMERI: contract rate, posted even if ATZ has it)`);
+        continue;
+      }
+      // Booked in the TMS at an agreed rate and posted only so its truck can be assigned (Daniel
+      // 2026-12-10): posted exactly as typed. No board search, never raised, and it posts even when
+      // ATZ has the lane, like an export Daniel makes by hand.
+      if (bookedRows.has(load.rowNumber)) {
+        log(`  row ${load.rowNumber}: ${lane}  $${load.rate}  (booked in the TMS: posted as it is, so the truck can be assigned)`);
         continue;
       }
       const boardLoads = await boardForLoad(page, load, log);

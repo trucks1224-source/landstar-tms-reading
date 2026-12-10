@@ -127,7 +127,7 @@ export {
   getBookedLoads, getTrackingAlert, logCheckCall, parseScheduleStart, loadMatchesSearch, isExactNumberMatch, isBookedLoadComplete, getPaperworkStatus, getDeliveredAt, buildPaperworkEmail, getPaperworkTarget, getPaperworkSince, checkBeforePodRequest, isDailyCustomerUpdateDue, getLoadedTimeWarning, getNearStopWarning, getTrackingEmailWarning, milesBetween, createStatusStore, emailCheckRow, mergeSystemCheck, toUsPhoneE164, getGoogleVoiceUrl, buildDriverText, rememberLaneRate, fetchDatRateForImport,
   buildInquiryDetails, getInquiryUrl, getLandstarExportComment, getExportPlace, addRateHistoryEntries,
   getEarliestPickupSerial, adjustPickupWindow, adjustDeliveryEnd, removeCapacity, formatDriverInfo, formatOrderCopy, describeBotProgress, isNolanCustomer, isParaCustomer, createManualLoad, copyLoadDetails, estimateRoadMilesFromZips, getGoogleRoadMiles, getRoadMilesLaneKey, buildAssignRequest, applyAssignResult, getRxoAtzDatVanDiscount, isRxoSameCityLoad, getParamountWatchList, buildParamountEmail, getDueParamountEmails, markParamountEmail, applyParamountTrackingInfo, greetingNameFrom, isParamountTrackingCustomer, formatParamountTime, getRxoWatchList, findRxoLoadForRequest, getTrackingEmailBroker, getCustomerRequestOrders, buildRxoUpdateEmail, getDueDriverEmails, buildDriverEmail, markDriverEmail, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getTrackingWatchList, findDriverEta, buildParamountEtaEmail, getDueMercuryGateStep, applyMercuryGateResult, paramountMaySendItself,
-  buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory
+  buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory, mayPostFirst
 };`, { loader: 'jsx', format: 'cjs', supported: { 'dynamic-import': false } }); // import() -> the harness require (xlsx loads on first use)
 // Test loads are dated October 2026, so "today" inside the TMS code is 10/1/2026:
 // those pickups are still ahead, and past-date rules use September dates.
@@ -325,7 +325,7 @@ test('zero BIN export is allowed only for CH, not missing, invalid, or unrelated
   const validation = source.slice(source.indexOf('      const isChBinRate ='), source.indexOf('      if (rowErrors.length)', source.indexOf('      const isChBinRate =')));
   const validate = (customer, rateInput, rateSource, { ameriAccount = false, selectedIds = [] } = {}) => vm.runInNewContext(
     `${validation}; rowErrors`, {
-      isChCustomer: policy.isCh593772Customer(customer), ord: { rateInput, rateSource }, ameriAccount, selectedIds,
+      isChCustomer: policy.isCh593772Customer(customer), ord: { rateInput, rateSource }, ameriAccount, checkedIds: selectedIds,
       rate: Number(rateInput), rowErrors: []
     }
   );
@@ -5512,4 +5512,34 @@ test('export: a ZIP that lost its leading zero in Excel gets it back, in its own
   assert.equal(policy.toExportUsZip('75844-1234', 'TX', lookupZip), '75844');
   assert.equal(policy.toExportUsZip('2766', 'TX', lookupZip), '2766', 'not a Texas ZIP: left for the city lookup');
   assert.equal(policy.toExportUsZip('', 'MA', lookupZip), '');
+});
+
+test('Book Load on a load that is not on Landstar: the bot is asked, and the load is posted first once per booking', () => {
+  // Order #45 (COOLM flatbed), booked 12/10 with truck 433225 after its posting had left the board.
+  const coolm = 'COOLM 2698845 - FLAT';
+  const posting = { originZip: '72315', destZip: '75844', pickupThru: '12/11/26 23:59', deliveryThru: '12/12/26 12:00', weight: 43300 };
+  const booked = { ...policy.createManualLoad('45'), id: '45', status: 'BOOKED', truck: ' 433225 ', driver: 'LAZERICK', landstarPosting: posting };
+  // Every booking asks the bot to say at once when the load has no posting.
+  assert.equal(policy.buildAssignRequest(coolm, booked).item.askToPost, true);
+  const answer = { customer: coolm, loadId: '45', truck: '433225', ok: false, notPosted: true };
+  const now = new Date(2026, 11, 10, 10, 21).getTime();
+  assert.equal(policy.mayPostFirst(booked, answer, now), true);
+  // Not when the load is no longer booked, or has another truck than the bot answered about.
+  assert.equal(policy.mayPostFirst({ ...booked, status: 'OPEN' }, answer, now), false);
+  assert.equal(policy.mayPostFirst({ ...booked, truck: '572203' }, answer, now), false);
+  assert.equal(policy.mayPostFirst({ ...booked, truck: '' }, { ...answer, truck: '' }, now), false, 'no truck and no carrier: nothing to assign');
+  assert.equal(policy.mayPostFirst(undefined, answer, now), false, 'the load was deleted meanwhile');
+  // Once per booking: after it was posted for this booking, a second "not on Landstar" is shown as it is.
+  const posted = { ...booked, landstarPostFirst: { at: new Date(now - 31 * 60 * 1000).toISOString(), truck: '433225' } };
+  assert.equal(policy.mayPostFirst(posted, answer, now), false);
+  assert.equal(policy.mayPostFirst({ ...booked, landstarPostFirst: { at: new Date(now - 13 * 60 * 60 * 1000).toISOString() } }, answer, now), true, 'an old one no longer counts');
+  // Taking the truck off ends the booking: the next booking may post the load first again.
+  const reopened = policy.removeCapacity(posted);
+  assert.equal('landstarPostFirst' in reopened, false);
+  assert.equal(policy.mayPostFirst({ ...policy.bookLoad({ ...reopened, driver: 'LAZERICK', truck: '433225' }) }, answer, now), true);
+  // An approved carrier (MC #) instead of a BCO truck.
+  const carrier = { ...booked, truck: '', carrierMc: 'MC-547847' };
+  assert.equal(policy.mayPostFirst(carrier, { ...answer, truck: '', carrierMc: '547847' }, now), true);
+  assert.equal(policy.mayPostFirst(carrier, { ...answer, truck: '', carrierMc: '111111' }, now), false);
+  assert.equal(policy.mayPostFirst(carrier, answer, now), false, 'the answer was about a truck, the load now has a carrier');
 });

@@ -16,7 +16,7 @@ process.env.BOT_ROLE = 'helper'; // before status-server is loaded: no server, o
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
-const { setStatus, readHelperStatus, readAssignQueue, readTrackingWatch, readTrackingBills, reportTrackingResults, readMercuryGateQueue, reportDuplicateBills, HELPER_STATUS_FILE } = require('./status-server');
+const { setStatus, readHelperStatus, dueAssignQueue, readTrackingWatch, readTrackingBills, reportTrackingResults, readMercuryGateQueue, reportDuplicateBills, HELPER_STATUS_FILE } = require('./status-server');
 const { openBoard } = require('./rate-check');
 const { readBotControl } = require('./local-bot-control');
 const { updateHoldActive } = require('./update-hold');
@@ -190,7 +190,9 @@ const off = () => {
         await sleep(LOOP_MS);
         continue;
       }
-      if (readAssignQueue().length && Date.now() >= assignRetryAt) {
+      // Only bookings that are due: one waiting for its posting (Book Load posted it first) is looked
+      // at again later, and the other tasks run meanwhile.
+      if (dueAssignQueue().length && Date.now() >= assignRetryAt) {
         setStatus('working', 'Assigning capacity');
         console.log(`\n[${timeNow()}] Assigning capacity on booked loads...`);
         // A round that assigned nothing (the assign lock is held or stuck) or failed lets Clarity

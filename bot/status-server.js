@@ -211,17 +211,32 @@ function enqueueAssign(bookings) {
       customer: String(item.customer || ''), loadId: String(item.loadId || ''), truck: carrierMc ? '' : truck,
       ...(carrierMc ? { carrierMc } : {}),
       driver: String(item.driver || ''), attempts: 0, recoverPosting: item.recoverPosting === true,
+      // Book Load posts a load that is not on Landstar first (Daniel 2026-12-10; bot/assign.js
+      // judgeMissingPosting). askToPost: say so at once when the load has no posting, so the TMS posts
+      // it. waitForPosting: the TMS just sent the load to Landstar - keep looking for its posting.
+      ...(item.askToPost === true ? { askToPost: true } : {}),
+      ...(item.waitForPosting === true ? { waitForPosting: true, queuedAt: Date.now() } : {}),
       posting: {
         originZip: String(posting.originZip), destZip: String(posting.destZip),
         pickupThru: String(posting.pickupThru), deliveryThru: String(posting.deliveryThru || ''),
         weight: Number(posting.weight) || 0
       }
     };
+    // The load is booked at an agreed rate: its posting is never raised (bot/booking-posts.js).
+    if (entry.waitForPosting) {
+      try { require('./booking-posts').noteBookingPost(entry.posting); } catch (error) { console.error(`Could not note a booked load's posting: ${error.message}`); }
+    }
     const index = queue.findIndex(existing => `${existing.customer}|${existing.loadId}` === key);
     if (index >= 0) queue[index] = entry; else queue.push(entry);
   });
   writeAssignQueue(queue);
   return queue.length;
+}
+
+// The bookings to work on now: one that waits for its posting to show on Landstar (nextTryAt, set by
+// bot/assign.js) is left out until then, so the bots go on posting and checking meanwhile.
+function dueAssignQueue(now = Date.now()) {
+  return readAssignQueue().filter(item => !(Number(item && item.nextTryAt) > now));
 }
 
 // Finished assignments for the TMS to show: { customer, loadId, truck, ok, message, at }.
@@ -661,7 +676,8 @@ function start() {
           if (!Array.isArray(bookings)) throw new Error('bookings must be a list');
           const queued = enqueueAssign(bookings);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: true, received: bookings.length, queued }));
+          // postFirst: this bot waits for the posting of a load Book Load posts first (waitForPosting).
+          res.end(JSON.stringify({ ok: true, received: bookings.length, queued, postFirst: true }));
         } catch (error) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: error.message }));
@@ -797,7 +813,7 @@ module.exports = {
   readRefreshStatus, REFRESH_STATUS_FILE,
   readHelperStatus, helperActive, HELPER_STATUS_FILE, readResults,
   setStatus, setProgress, PORT, readQueue, writeQueue, enqueue, QUEUE_FILE,
-  readAssignQueue, writeAssignQueue, enqueueAssign, reportAssignResult, ASSIGN_QUEUE_FILE,
+  readAssignQueue, dueAssignQueue, writeAssignQueue, enqueueAssign, reportAssignResult, ASSIGN_QUEUE_FILE,
   readTrackingWatch, setTrackingWatch, reportTrackingResults, TRACKING_WATCH_FILE, readTrackingBills,
   readDuplicateBills, reportDuplicateBills,
   readMercuryGateQueue, writeMercuryGateQueue, enqueueMercuryGate, reportMercuryGateResult,

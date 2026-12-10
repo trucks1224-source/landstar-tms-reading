@@ -17,7 +17,7 @@ const { openBoard, OWN_POSTING_CODES } = require('./rate-check');
 const { listPostings, cancelPostings } = require('./dedupe');
 const { findMatchingPostings, statesFor } = require('./unpost');
 const { isBotPosting, uploadedSignatures } = require('./bot-postings');
-const { readAssignQueue, writeAssignQueue, reportAssignResult, setStatus, ASSIGN_QUEUE_FILE } = require('./status-server');
+const { readAssignQueue, dueAssignQueue, writeAssignQueue, reportAssignResult, setStatus, ASSIGN_QUEUE_FILE } = require('./status-server');
 
 // The lock is taken over when its worker is gone, or when it is older than STALE_LOCK_MS (Windows
 // reuses process numbers, so a lock left by a closed bot can name a running program - 12/09: Book
@@ -107,6 +107,27 @@ const MAX_ATTEMPTS = 3;
 const STOP_DIALOGS = 'agent-assign-capacity-disqualified-dlg, agent-tractor-assign-warning-dialog, agent-trailer-assign-warning-dialog';
 
 const postedAt = load => Number(String(load.OrderDate || '').match(/-?\d+/)?.[0] || 0);
+
+// A booked load with no posting on the board (Daniel 2026-12-10: "Make Book Load post the load first
+// when it isn't on Landstar"; load 45 was booked 12/10 after its posting had left the board):
+//   waitForPosting - the TMS just sent the load to Landstar: keep looking for POSTING_WAIT_MS;
+//   askToPost      - tell the TMS at once (notPosted), so it posts the load and books it again;
+//   otherwise      - as before: three looks, then "assign it by hand".
+// similar: postings with the load's ZIPs, times and weight that the bot did not upload (posted by hand
+// on Landstar). With one of those the load is never posted again: Daniel assigns it by hand.
+const POSTING_WAIT_MS = 30 * 60 * 1000;
+const POSTING_LOOK_EVERY_MS = 20 * 1000;
+function judgeMissingPosting(item, similar = 0, now = Date.now()) {
+  if (item.waitForPosting) {
+    const since = Number(item.queuedAt) || 0;
+    if (since && now - since < POSTING_WAIT_MS) return { wait: true, nextTryAt: now + POSTING_LOOK_EVERY_MS };
+    return { ok: false, retry: false, message: `it was sent to Landstar, but its posting did not show on the board in ${POSTING_WAIT_MS / 60000} minutes` };
+  }
+  if (item.askToPost && !similar) return { ok: false, retry: false, notPosted: true, message: 'it is not posted on Landstar' };
+  return { ok: false, retry: true, message: item.recoverPosting
+    ? 'no matching bot-uploaded posting was verified using ZIPs, pickup/delivery times and weight'
+    : 'its Landstar posting was not found on the board' };
+}
 
 // The newest posting of the load (older copies are removed after the assignment).
 function pickPosting(matches) {
@@ -399,7 +420,8 @@ async function processAssignQueue(context, { log = console.log } = {}) {
 }
 
 async function processClaimedAssignQueue(context, { log }) {
-  const queue = readAssignQueue();
+  // A booking that waits for its posting is looked at again only when it is due (judgeMissingPosting).
+  const queue = dueAssignQueue();
   if (!queue.length) return 0;
   setStatus('logged-in', `Assigning capacity on ${queue.length} booked load(s)`);
   log(`Assigning capacity on Landstar for ${queue.length} booked load(s)...`);
@@ -417,9 +439,12 @@ async function processClaimedAssignQueue(context, { log }) {
     const posting = pickPosting(matches);
     let result;
     if (!posting) {
-      result = { ok: false, retry: true, message: item.recoverPosting
-        ? 'no matching bot-uploaded posting was verified using ZIPs, pickup/delivery times and weight'
-        : 'its Landstar posting was not found on the board' };
+      result = judgeMissingPosting(item, candidates.length - matches.length);
+      if (result.wait) {
+        done.set(key, { request: JSON.stringify(item), state: 'wait', nextTryAt: result.nextTryAt });
+        log(`  ${item.customer} #${item.loadId}: Book Load sent it to Landstar; waiting for its posting to show on the board`);
+        continue;
+      }
     } else {
       const capacity = item.carrierMc ? `carrier MC ${item.carrierMc}` : `truck ${item.truck}`;
       setStatus('logged-in', `Assigning ${capacity} to load ${item.loadId}`);
@@ -441,6 +466,8 @@ async function processClaimedAssignQueue(context, { log }) {
       reportAssignResult({
         customer: item.customer, loadId: item.loadId, truck: item.truck || '', ...(item.carrierMc ? { carrierMc: item.carrierMc } : {}), ok: result.ok,
         ...(result.ok ? { posting: item.posting } : {}),
+        // Not on Landstar at all: the TMS posts the load and books it again (judgeMissingPosting).
+        ...(result.notPosted ? { notPosted: true } : {}),
         landstarLoadId: posting?.LoadId ? String(posting.LoadId) : '', message: result.message, unconfirmed: Boolean(result.unconfirmed)
       });
     }
@@ -467,11 +494,13 @@ function reconcileAssignQueue(queue, done) {
     const processed = done.get(`${item.customer}|${item.loadId}`);
     if (!processed || processed.request !== JSON.stringify(item)) return [item];
     if (processed.state === 'done') return [];
+    // Waiting for its posting: looked at again later, and the wait is not one of its three tries.
+    if (processed.state === 'wait') return [{ ...item, nextTryAt: processed.nextTryAt }];
     return [{ ...item, attempts: (item.attempts || 0) + 1 }];
   });
 }
 
-module.exports = { processAssignQueue, assignOnLandstar, assignOnLandstarOnce, reserveSecondTry, assignCarrierOnLandstar, pickCarrierOption, isTractorOption, findTractorOption, pickPosting, claimAssignQueue, reserveAssignment, reconcileAssignQueue, judgeAssignCheck, checkUnconfirmedAssign };
+module.exports = { processAssignQueue, assignOnLandstar, assignOnLandstarOnce, reserveSecondTry, assignCarrierOnLandstar, pickCarrierOption, isTractorOption, findTractorOption, pickPosting, claimAssignQueue, reserveAssignment, reconcileAssignQueue, judgeAssignCheck, checkUnconfirmedAssign, judgeMissingPosting, POSTING_WAIT_MS };
 
 if (require.main === module) {
   const { chromium } = require('playwright');

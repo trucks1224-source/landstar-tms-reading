@@ -49,11 +49,13 @@ export function withSearchResults(answer, orders, now = new Date()) {
     const { search, ...rest } = answer || {};
     return { ...rest, reply: String(rest.reply || '').replace(/\{count\}/g, '').trim() };
   }
-  const { results, count } = searchLoads(orders, answer.search || {}, now);
+  const { results, count, cityFix = [] } = searchLoads(orders, answer.search || {}, now);
   const shown = results.slice(0, MAX_RESULTS);
   const number = String(count);
   let reply = String(answer.reply || '');
   reply = reply.includes('{count}') ? reply.replace(/\{count\}/g, number) : `${number} load${count === 1 ? '' : 's'} found. ${reply}`;
+  // A city that was heard wrong ("blightville"): say which city the search used instead.
+  if (cityFix.length) reply = `${reply.trim()} ${cityFix.map(fix => `(Nothing for "${fix.said}", so I searched ${fix.used.join(' and ')}.)`).join(' ')}`;
   if (count > MAX_RESULTS) reply = `${reply.trim()} Showing the first ${MAX_RESULTS}.`;
   const { search, ...rest } = answer;
   return {
@@ -83,16 +85,50 @@ export async function loadBotStatus(db, now = Date.now()) {
 }
 
 // The shared customers this person owns or was added to: { customer: [loads] }.
-export async function loadSharedOrders(db, userId) {
+// Every row is read, 1,000 at a time: the database never answers more than 1,000 rows at once. Daniel
+// 2026-12-10 ("it says the loads are not there"): one request got the first 1,000 of 8,447 shared
+// loads (6 of 123 AMERI, 31 of 117 COOLM FLAT, 272 of 4,895 RXO VAN), so for the assistant most
+// shared loads did not exist. Kept for a minute, so a conversation does not read them again for
+// every question.
+const SHARED_PAGE = 1000;
+const SHARED_CACHE_MS = 60 * 1000;
+const sharedCache = new Map();
+export async function loadSharedOrders(db, userId, now = Date.now()) {
+  const cached = sharedCache.get(userId);
+  if (cached && now - cached.at < SHARED_CACHE_MS) return cached.value;
   const { data: owned } = await db.from('shared_customers').select('name').eq('owner_id', userId);
   const { data: member } = await db.from('shared_customer_members').select('customer_name').eq('user_id', userId);
   const names = [...new Set([...(owned || []).map(row => row.name), ...(member || []).map(row => row.customer_name)])];
   if (!names.length) return {};
-  const { data: rows } = await db.from('shared_loads').select('customer_name, data').in('customer_name', names);
+  const page = from => db.from('shared_loads').select('customer_name, data').in('customer_name', names)
+    .order('customer_name').order('load_id').range(from, from + SHARED_PAGE - 1);
+  const rows = [];
+  let pages = 0;
+  try {
+    const counted = await db.from('shared_loads').select('load_id', { count: 'exact', head: true }).in('customer_name', names);
+    if (!counted.error && Number.isInteger(counted.count)) pages = Math.max(1, Math.ceil(counted.count / SHARED_PAGE));
+  } catch { /* read page by page */ }
+  if (pages) {
+    const answers = await Promise.all(Array.from({ length: pages }, (_, index) => page(index * SHARED_PAGE)));
+    for (const { data, error } of answers) {
+      if (error) throw error;
+      rows.push(...(data || []));
+    }
+  }
+  // No count, or rows added since it (the last page came back full): read on until a short page.
+  if (!pages || rows.length >= pages * SHARED_PAGE) {
+    for (let from = rows.length; ; from += SHARED_PAGE) {
+      const { data, error } = await page(from);
+      if (error) throw error;
+      rows.push(...(data || []));
+      if (!data || data.length < SHARED_PAGE) break;
+    }
+  }
   const orders = Object.fromEntries(names.map(name => [name, []]));
-  for (const row of rows || []) {
+  for (const row of rows) {
     try { orders[row.customer_name].push(JSON.parse(row.data)); } catch { /* skip a broken row */ }
   }
+  sharedCache.set(userId, { at: now, value: orders });
   return orders;
 }
 

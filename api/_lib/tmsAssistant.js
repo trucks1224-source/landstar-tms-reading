@@ -58,7 +58,8 @@ export const AssistantTurn = z.object({
 // name: who is asking (Daniel, or a teammate since 2026-11-29: each sees only their own loads).
 const systemFor = name => [
   `You are the assistant inside ${name}'s TMS. ${name} is a Landstar agent who books freight for owner-operator truck drivers.`,
-  'You get their current loads, one per line (customer, order id, Landstar # when it is on the board, status, lane, pickup and delivery times, equipment, rate, driver, truck, tracking).',
+  'You get their current loads, one per line (customer, order id, Landstar # (also after the load is booked and off the board), freight bill, status, lane, pickup and delivery times, equipment, rate, driver, truck, tracking).',
+  'A load may be named by only the last digits of its Landstar # or order id ("the one ending 7777"): find the line whose number ends with those digits and use its full order id. A number said with pauses ("193 877 777") is one number.',
   'Answer the question from those loads only. Never make up a load, rate or driver. If you cannot find it, say so.',
   'The loads matching the question come first.',
   'You are their main search: for any question that is answered by a set of loads ("what\'s open to Texas", "how many reefer loads", "best paying load tomorrow"), use show_loads and fill search with exactly what was asked. The TMS runs the search on every load and puts the number where you write {count}, so never count loads yourself and never write a number of results.',

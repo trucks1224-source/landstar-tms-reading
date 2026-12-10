@@ -102,3 +102,37 @@ test('change_loads gets its loads from the same search as show_loads', async () 
   assert.deepEqual(result.action.results, [{ customer: 'C', loadId: '1' }]);
   assert.equal(result.reply, '1 loads will change.');
 });
+
+// Daniel 2026-12-10 ("it says the loads are not there"): the database answers 1,000 rows at a time, and
+// the assistant used to read only the first answer (1,000 of 8,447 shared loads).
+test('every shared load is read, however many there are', async () => {
+  const { loadSharedOrders } = await import('./assistant.js');
+  const rows = Array.from({ length: 2350 }, (_, i) => ({ customer_name: i % 2 ? 'R X O 2429200 - VAN' : 'COOLM 2698845 - FLAT', load_id: String(i), data: JSON.stringify({ id: String(i) }) }));
+  let requests = 0;
+  const table = name => {
+    const builder = {
+      select: (_columns, options) => { builder.head = Boolean(options?.head); return builder; },
+      eq: () => builder, in: () => builder, order: () => builder,
+      range: async (from, to) => { requests += 1; return { data: rows.slice(from, to + 1).slice(0, 1000), error: null }; },
+      then: resolve => resolve(name === 'shared_customers' ? { data: [{ name: 'R X O 2429200 - VAN' }, { name: 'COOLM 2698845 - FLAT' }] }
+        : name === 'shared_customer_members' ? { data: [] }
+          : builder.head ? { count: rows.length, error: null } : { data: rows.slice(0, 1000), error: null })
+    };
+    return builder;
+  };
+  const db = { from: table };
+  const orders = await loadSharedOrders(db, 'user-all-pages', 1000);
+  assert.equal(orders['R X O 2429200 - VAN'].length + orders['COOLM 2698845 - FLAT'].length, 2350);
+  assert.equal(requests, 3, 'three pages of 1,000');
+  // A second question within a minute does not read them again; later it does.
+  await loadSharedOrders(db, 'user-all-pages', 30 * 1000);
+  assert.equal(requests, 3);
+  await loadSharedOrders(db, 'user-all-pages', 62 * 1000);
+  assert.equal(requests, 6);
+  // No count from the database: page after page until a short one.
+  const noCount = { from: name => { const b = table(name); const then = b.then; b.then = resolve => (b.head ? resolve({ count: null, error: null }) : then(resolve)); return b; } };
+  requests = 0;
+  const again = await loadSharedOrders(noCount, 'user-no-count', 1000);
+  assert.equal(Object.values(again).flat().length, 2350);
+  assert.equal(requests, 3);
+});

@@ -35,10 +35,20 @@ const postedState = load => {
   return 'not posted';
 };
 
+// The numbers a driver may give for a load: its Landstar # (on the board, or the one its truck was
+// assigned on: a booked load has left the board but drivers still know it by that number) and its
+// freight bill (Daniel 2026-12-10: "the one ending 77777" was not found once the load was booked).
+export function landstarNumbers(load) {
+  const numbers = [load?.landstarLoadId, load?.landstarAssignment?.landstarLoadId].map(value => String(value || '').replace(/\D/g, '')).filter(Boolean);
+  const freightBill = String(load?.paramountTracking?.freightBill || load?.landstarFreightBill || '').replace(/\D/g, '');
+  return { landstar: [...new Set(numbers)], freightBill };
+}
+
 function loadLine(customer, load) {
   const status = String(load.status || '').toUpperCase();
+  const { landstar, freightBill } = landstarNumbers(load);
   return [
-    `customer=${customer}`, `id=${load.id}`, load.landstarLoadId && !load.landstarOffBoardAt ? `landstar=${load.landstarLoadId}` : '',
+    `customer=${customer}`, `id=${load.id}`, landstar.length ? `landstar=${landstar.join('/')}` : '', freightBill ? `freightbill=${freightBill}` : '',
     `status=${status || 'OPEN'}`, `posting=${postedState(load)}`, `lane=${load.origCity || ''}, ${load.origSt || ''} -> ${load.destCity || ''}, ${load.destSt || ''}`,
     `pickup=${load.pickupTime || ''}`, `delivery=${load.deliveryTime || ''}`, `equipment=${load.eCode || ''}`,
     load.rateInput ? `rate=${load.rateInput}` : '', load.driver ? `driver=${load.driver}` : '', load.truck ? `truck=${load.truck}` : '',
@@ -78,6 +88,64 @@ const STOP_WORDS = new Set(['the', 'and', 'for', 'from', 'with', 'load', 'loads'
   'that', 'this', 'are', 'was', 'have', 'has', 'can', 'you', 'please', 'off', 'landstar', 'post', 'unpost', 'remove', 'delete', 'cancel', 'book', 'driver', 'truck',
   'rate', 'today', 'tomorrow', 'my', 'me', 'out', 'into', 'there', 'where', 'who', 'how', 'many', 'much', 'some', 'it', 'its', 'covered', 'note', 'add']);
 
+// Numbers the way they are said (Daniel 2026-12-10, "it says the loads are not there"):
+//   long:  every number of 4+ digits, and groups said with a pause joined together
+//          ("193 877 777" = 193877777), when together they make 6 to 12 digits;
+//   short: a 1-3 digit load number said right after "load", "order" or "#" ("load 45").
+export function spokenNumbers(text) {
+  const value = String(text || '').toLowerCase();
+  const long = new Set([...value.matchAll(/\d{4,}/g)].map(match => match[0]));
+  for (const match of value.matchAll(/\d+(?:[\s,.-]+\d+)+/g)) {
+    const joined = match[0].replace(/\D/g, '');
+    if (joined.length >= 6 && joined.length <= 12) long.add(joined);
+  }
+  const short = new Set([...value.matchAll(/(?:\bload|\border|\bnumber|#)\s*(?:number|no\.?|#)?\s*(\d{1,3})(?![\s,.-]*\d)/g)].map(match => match[1]));
+  return { long: [...long], short: [...short] };
+}
+
+// City names the same way on both sides: "Saint James" = "ST JAMES", "Fort Worth" = "FT WORTH".
+export const cityKey = value => String(value || '').toLowerCase().replace(/\bsaint\b/g, 'st').replace(/\bfort\b/g, 'ft')
+  .replace(/\bmount\b/g, 'mt').replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Roughly how a city name sounds, for names heard wrong: "blightville" and "Blytheville", "okala"
+// and "Ocala" give the same key.
+const soundKeys = new Map();
+export function soundKey(value) {
+  const name = cityKey(value).replace(/[^a-z]/g, '');
+  if (soundKeys.has(name)) return soundKeys.get(name);
+  const text = name.replace(/ph/g, 'f').replace(/gh/g, '').replace(/ck/g, 'k').replace(/c(?=[eiy])/g, 's').replace(/[cq]/g, 'k')
+    .replace(/x/g, 'ks').replace(/z/g, 's').replace(/th/g, 't').replace(/y/g, 'i');
+  const key = text ? (text[0] + text.slice(1).replace(/[aeiouhw]/g, '')).replace(/(.)\1+/g, '$1') : '';
+  if (soundKeys.size > 20000) soundKeys.clear();
+  soundKeys.set(name, key);
+  return key;
+}
+
+// How many letters differ between two words (insert, drop or change one letter = 1).
+export function letterDistance(a, b) {
+  const left = String(a || '');
+  const right = String(b || '');
+  if (Math.abs(left.length - right.length) > 3) return 99;
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= left.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= right.length; j += 1) {
+      row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (left[i - 1] === right[j - 1] ? 0 : 1));
+    }
+    previous = row;
+  }
+  return previous[right.length];
+}
+
+// A said city name against a real one: sounds the same, or one letter off (two for long names).
+export function soundsLikeCity(said, city) {
+  const a = cityKey(said).replace(/[^a-z]/g, '');
+  const b = cityKey(city).replace(/[^a-z]/g, '');
+  if (a.length < 4 || b.length < 4) return false;
+  if (soundKey(a) === soundKey(b)) return true;
+  return letterDistance(a, b) <= (Math.min(a.length, b.length) >= 9 ? 2 : 1);
+}
+
 // Daniel 2026-11-30 ("this is my main search"): the assistant can only read a few hundred lines,
 // and the TMS has thousands of loads. The loads matching what was said (load / Landstar #,
 // cities, states, driver, truck, customer) go first; then other current loads up to the limit.
@@ -85,25 +153,38 @@ const STOP_WORDS = new Set(['the', 'and', 'for', 'from', 'with', 'load', 'loads'
 export function relevantLoads(customerOrdersMap, text, now = new Date(), limit = 400) {
   const current = currentLoads(customerOrdersMap, now);
   const words = String(text || '').toLowerCase();
-  const numbers = [...words.matchAll(/\d{4,}/g)].map(match => match[0]);
+  const { long: numbers, short: shortIds } = spokenNumbers(words);
   const stateCodes = new Set([
     ...Object.entries(STATES).filter(([name]) => new RegExp(`\\b${name}\\b`).test(words)).map(([, code]) => code),
     ...[...String(text || '').matchAll(/\b([A-Z]{2})\b/g)].map(match => match[1]).filter(code => Object.values(STATES).includes(code))
   ]);
   const terms = [...new Set(words.replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(word => word.length >= 3 && !STOP_WORDS.has(word)))];
+  // A city that was heard wrong still brings its loads to the top: words of 5+ letters that are no
+  // city or state name as said are also compared by sound.
+  const stateNames = new Set(Object.keys(STATES).flatMap(name => name.split(' ')));
+  const soundTerms = terms.filter(term => term.length >= 5 && !stateNames.has(term));
   const scored = current.map(item => {
     const { customer, load } = item;
     let score = 0;
-    const ids = [String(load.id || ''), String(load.landstarLoadId || ''), String(load.landstarFreightBill || '')].map(id => id.replace(/\D/g, ''));
+    const known = landstarNumbers(load);
+    const ids = [String(load.id || '').replace(/\D/g, ''), ...known.landstar, known.freightBill];
     if (numbers.some(number => ids.some(id => id && (id === number || id.includes(number))))) score += 100;
     if (numbers.some(number => String(load.truck || '').replace(/\D/g, '') === number)) score += 40;
+    // "load 45": a short load number, matched whole.
+    if (shortIds.length && shortIds.includes(String(load.id || '').trim())) score += 100;
     const orig = String(load.origCity || '').toLowerCase();
     const dest = String(load.destCity || '').toLowerCase();
     const driver = String(load.driver || '').toLowerCase();
     const account = customer.toLowerCase();
     for (const term of terms) {
-      if (orig && (orig === term || orig.split(/\s+/).includes(term))) score += 10;
-      if (dest && (dest === term || dest.split(/\s+/).includes(term))) score += 10;
+      const origHit = orig && (orig === term || orig.split(/\s+/).includes(term));
+      const destHit = dest && (dest === term || dest.split(/\s+/).includes(term));
+      if (origHit) score += 10;
+      if (destHit) score += 10;
+      if (!origHit && !destHit && soundTerms.includes(term)) {
+        if (orig && soundsLikeCity(term, orig)) score += 8;
+        if (dest && soundsLikeCity(term, dest)) score += 8;
+      }
       if (driver && driver.split(/\s+/).includes(term)) score += 20;
       if (account.split(/[^a-z]+/).includes(term)) score += 4;
     }
@@ -158,7 +239,7 @@ function pickupDays(load) {
   return [Math.min(first, last), Math.max(first, last)];
 }
 const rateOf = load => Number(String(load?.rateInput || '').replace(/[$,]/g, '').match(/^\s*(\d+(?:\.\d+)?)/)?.[1]) || 0;
-const cityMatch = (city, wanted) => !wanted.length || wanted.some(name => String(city || '').toLowerCase().includes(String(name).toLowerCase().trim()));
+const cityMatch = (city, wanted) => !wanted.length || wanted.some(name => { const key = cityKey(name); return Boolean(key) && cityKey(city).includes(key); });
 const stateMatch = (state, wanted) => !wanted.length || wanted.map(code => String(code).toUpperCase().trim()).includes(String(state || '').toUpperCase().trim());
 
 // search: { statuses, originStates, destStates, originCities, destCities, pickupDates ("12/01/2026"),
@@ -173,11 +254,12 @@ export function searchLoads(customerOrdersMap, search = {}, now = new Date()) {
   const minRate = Number(String(search.minRate || '').replace(/[^\d.]/g, '')) || 0;
   const maxRate = Number(String(search.maxRate || '').replace(/[^\d.]/g, '')) || 0;
   const driver = String(search.driver || '').toLowerCase().trim();
-  const results = currentLoads(customerOrdersMap, now).filter(({ customer: account, load }) => {
+  const current = currentLoads(customerOrdersMap, now);
+  const run = (originCities, destCities) => current.filter(({ customer: account, load }) => {
     const status = String(load.status || 'OPEN').toUpperCase();
     if (statuses.length && !statuses.includes(status)) return false;
     if (!stateMatch(load.origSt, list(search.originStates)) || !stateMatch(load.destSt, list(search.destStates))) return false;
-    if (!cityMatch(load.origCity, list(search.originCities)) || !cityMatch(load.destCity, list(search.destCities))) return false;
+    if (!cityMatch(load.origCity, originCities) || !cityMatch(load.destCity, destCities)) return false;
     if (days.length) {
       const window = pickupDays(load);
       if (!window || !days.some(day => day >= window[0] && day <= window[1])) return false;
@@ -192,10 +274,29 @@ export function searchLoads(customerOrdersMap, search = {}, now = new Date()) {
     if (driver && !String(load.driver || '').toLowerCase().includes(driver) && String(load.truck || '') !== driver) return false;
     return true;
   });
+  let results = run(list(search.originCities), list(search.destCities));
+  // Nothing found and a city was named: it may have been heard wrong ("blightville"). The search runs
+  // again with the real city names that sound like it; cityFix says which ones (for the reply).
+  const cityFix = [];
+  if (!results.length && (list(search.originCities).length || list(search.destCities).length)) {
+    const real = field => [...new Set(current.map(({ load }) => String(load[field] || '').trim()).filter(Boolean).map(name => name.toUpperCase()))];
+    const closest = (wanted, names) => wanted.map(said => {
+      if (names.some(name => cityKey(name).includes(cityKey(said)))) return { said, used: [said], exact: true };
+      const used = names.filter(name => soundsLikeCity(said, name)).slice(0, 4);
+      return { said, used, exact: false };
+    });
+    const origins = closest(list(search.originCities), real('origCity'));
+    const dests = closest(list(search.destCities), real('destCity'));
+    const changed = [...origins, ...dests].filter(item => !item.exact && item.used.length);
+    if (changed.length) {
+      results = run(origins.flatMap(item => (item.used.length ? item.used : [item.said])), dests.flatMap(item => (item.used.length ? item.used : [item.said])));
+      if (results.length) cityFix.push(...changed.map(({ said, used }) => ({ said, used: used.map(name => name.toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase())) })));
+    }
+  }
   if (search.sort === 'rate_high') results.sort((a, b) => rateOf(b.load) - rateOf(a.load));
   else if (search.sort === 'rate_low') results.sort((a, b) => rateOf(a.load) - rateOf(b.load));
   else if (search.sort === 'pickup_soon') results.sort((a, b) => (pickupDays(a.load)?.[0] ?? Infinity) - (pickupDays(b.load)?.[0] ?? Infinity));
-  return { results, count: results.length };
+  return { results, count: results.length, ...(cityFix.length ? { cityFix } : {}) };
 }
 
 // The load an action points at: customer + id, or a Landstar # / order # anywhere.
@@ -209,11 +310,20 @@ export function findActionLoad(customerOrdersMap, action) {
   const named = action?.customer && customerOrdersMap?.[action.customer];
   const accounts = named ? [[action.customer, customerOrdersMap[action.customer]]] : Object.entries(customerOrdersMap || {});
   const all = accounts.flatMap(([customer, loads]) => (loads || []).filter(Boolean).map(load => ({ customer, load })));
-  const exact = all.find(({ load }) => String(load.id) === raw) || all.find(({ load }) => String(load.landstarLoadId || '') === id);
+  const exact = all.find(({ load }) => String(load.id) === raw) || all.find(({ load }) => String(load.landstarLoadId || '') === id)
+    // ...or the Landstar # its truck was assigned on, or its freight bill (a booked load).
+    || all.find(({ load }) => landstarNumbers(load).landstar.includes(id))
+    || all.find(({ load }) => landstarNumbers(load).freightBill === id);
   if (exact) return exact;
   const loose = all.filter(({ load }) => String(load.id || '').replace(/\D/g, '') === id);
   // Several copies (other pickup days): the plain load number itself.
-  return loose.length === 1 ? loose[0] : loose.find(({ load }) => String(load.id) === id) || null;
+  const plain = loose.length === 1 ? loose[0] : loose.find(({ load }) => String(load.id) === id) || null;
+  if (plain || id.length < 4) return plain;
+  // Only the last digits were said ("the one ending 7777", Daniel 2026-12-10): the load whose Landstar #
+  // or order # ends with them, when exactly one does.
+  const tails = all.filter(({ load }) => [...landstarNumbers(load).landstar, String(load.id || '').replace(/\D/g, '')]
+    .some(number => number.length > id.length && number.endsWith(id)));
+  return tails.length === 1 ? tails[0] : null;
 }
 
 const money = value => String(value ?? '').replace(/[^\d.]/g, '');

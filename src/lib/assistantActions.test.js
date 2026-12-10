@@ -184,3 +184,50 @@ test('change_loads: the card says what happens to how many loads; booked loads a
     'Set the rate to $2300 on 2 loads: BLYTHEVILLE → DALLAS 12/10; BLYTHEVILLE → DALLAS 12/11. 1 booked load left as is');
   assert.match(describeBulkAction({ bulk: 'unpost' }, found.slice(0, 1)), /^Take 1 load off Landstar/);
 });
+
+// Daniel 2026-12-10: "My assistant does not look up the correct loads ... it says the loads are not there".
+test('numbers the way they are said: with pauses, short load numbers, last digits, freight bills', async () => {
+  const { spokenNumbers, searchLoads } = await import('./assistantActions.js');
+  assert.deepEqual(spokenNumbers('open load 193 877 777'), { long: ['193877777'], short: [] });
+  assert.deepEqual(spokenNumbers('who is the driver on load 45'), { long: [], short: ['45'] });
+  assert.deepEqual(spokenNumbers('mark 2274611 booked with Mike truck 42 at 2900'), { long: ['2274611', '2900'], short: [] });
+  assert.deepEqual(spokenNumbers('order number 12').short, ['12']);
+
+  const day = new Date(2026, 11, 10, 13, 0);
+  const loads = {
+    'R X O 2429200 - REEFER': [
+      // Booked: assigned, so it is off the board, but the driver still knows it by its Landstar #.
+      { id: '24943649', status: 'BOOKED', driver: 'Steve', truck: '437029', origCity: 'MANSFIELD', origSt: 'TX', destCity: 'OCALA', destSt: 'FL',
+        pickupTime: '12/11/2026 2000', deliveryTime: '12/15/2026 1500', landstarLoadId: '193877777', landstarOffBoardAt: '2026-12-10T18:20:00Z',
+        landstarAssignment: { ok: true, landstarLoadId: '193877777' }, paramountTracking: { freightBill: '6990001' } },
+      ...Array.from({ length: 300 }, (_, i) => ({ id: `3220${1000 + i}`, status: 'OPEN', origCity: 'DALLAS', origSt: 'TX', destCity: 'MIAMI', destSt: 'FL', pickupTime: '12/11/2026 0800' }))
+    ],
+    'COOLM 2698845 - FLAT': [
+      { id: '45', status: 'BOOKED', driver: 'LAZERICK', truck: '433225', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX', pickupTime: '12/11/2026 0800', deliveryTime: '12/14/2026' },
+      { id: '4500', status: 'OPEN', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'SAINT JAMES', destSt: 'MO', pickupTime: '12/11/2026 0800' }
+    ]
+  };
+  const first = text => relevantLoads(loads, text, day, 5).lines[0];
+  assert.match(first('open load 193 877 777'), /id=24943649 \| landstar=193877777 \| freightbill=6990001 \| status=BOOKED/, 'the Landstar # shows after booking too');
+  assert.match(first('the one ending 77777'), /id=24943649/);
+  assert.match(first('what is freight bill 6990001'), /id=24943649/);
+  assert.match(first('who is the driver on load 45'), /id=45 \|/);
+  assert.match(first('what is out of blightville'), /lane=BLYTHEVILLE, AR/, 'a city heard wrong still brings its loads first');
+
+  // Acting on a load named by its last digits, its assigned Landstar # or its freight bill.
+  assert.equal(findActionLoad(loads, { loadId: '77777' }).load.id, '24943649');
+  assert.equal(findActionLoad(loads, { loadId: '193 877 777' }).load.id, '24943649');
+  assert.equal(findActionLoad(loads, { loadId: '6990001' }).load.id, '24943649');
+  assert.equal(findActionLoad(loads, { loadId: '45' }).load.id, '45', 'a short number is that load only');
+  assert.equal(findActionLoad(loads, { loadId: '2201' }), null, 'last digits that fit several loads fit none');
+  assert.equal(findActionLoad(loads, { loadId: '999' }), null);
+
+  // Searching by a city heard wrong, and "Saint" / "St".
+  const wrong = searchLoads(loads, { originCities: ['blightville'] }, day);
+  assert.equal(wrong.count, 2);
+  assert.deepEqual(wrong.cityFix, [{ said: 'blightville', used: ['Blytheville'] }]);
+  assert.equal(searchLoads(loads, { originCities: ['Blytheville'] }, day).cityFix, undefined, 'said right: nothing to mention');
+  assert.equal(searchLoads(loads, { destCities: ['St James'] }, day).count, 1);
+  assert.equal(searchLoads(loads, { destCities: ['okala'] }, day).count, 1);
+  assert.equal(searchLoads(loads, { originCities: ['Zzyzx'] }, day).count, 0, 'a city that is nowhere stays not found');
+});

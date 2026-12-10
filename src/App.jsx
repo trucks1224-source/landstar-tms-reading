@@ -619,12 +619,19 @@ function findKnownDriver(directory, name) {
 
 // Exported loads stay in their folder (OPEN stays OPEN, Daniel 2026-11-27) and remember when they
 // were posted; they move to ENT only when a new list no longer has them (covered).
+// The removal bot is done with this load: it is off the Landstar board and can be posted again.
+function isRemovalFinished(removal) {
+  return ['gone', 'removed'].includes(removal?.state);
+}
+
 function markLoadsExported(loads, exportedIds, exportedAt) {
   return loads.map(load => {
     if (!exportedIds.has(String(load.id))) return load;
     // A fresh export is on its way to the board: no longer "off the board".
-    const { exportError, landstarConfirmedAt, landstarOffBoardAt, ...rest } = load;
-    return { ...rest, landstarExportedAt: exportedAt };
+    // A finished removal (Daniel 2026-12-10: 4 checked AMERI loads removed 12/09 said "No loads
+    // selected for export") is over once the load is posted again.
+    const { exportError, landstarConfirmedAt, landstarOffBoardAt, landstarRemoval, ...rest } = load;
+    return { ...rest, landstarExportedAt: exportedAt, ...(landstarRemoval && !isRemovalFinished(landstarRemoval) ? { landstarRemoval } : {}) };
   });
 }
 
@@ -7931,11 +7938,15 @@ export default function App({ sharing = null, userId = null } = {}) {
     // An automatic export (options.quiet) sends the whole account, whatever filter is on screen
     // (Daniel 2026-12-02: the Today filter was on, so a UPS re-export sent 3 of 130 loads).
     const exportScope = options.quiet ? orders : filteredOrders;
+    // A checked load that was removed from Landstar (removal finished) is posted again on purpose;
+    // one still waiting on the removal bot stays out.
+    const checkedLoads = selectedIds.length > 0 ? orders.filter(o => selectedIds.includes(selectionKey(selectedBroker, o.id))) : [];
+    const removalPendingCount = checkedLoads.filter(o => o.landstarRemoval && !isRemovalFinished(o.landstarRemoval)).length;
     const candidateLoads = (selectedIds.length > 0
-      ? orders.filter(o => selectedIds.includes(selectionKey(selectedBroker, o.id)))
+      ? checkedLoads.filter(o => !o.landstarRemoval || isRemovalFinished(o.landstarRemoval))
       // Exported loads that are off the board again (taken down by a mass unpost, Daniel 2026-12-02:
       // "Why is it just not exporting all my loads when I removed all my RXO loads") count as not posted.
-      : exportScope.filter(o => !o.landstarExportedAt || o.landstarOffBoardAt)).filter(o => !o.landstarRemoval);
+      : exportScope.filter(o => (!o.landstarExportedAt || o.landstarOffBoardAt) && !o.landstarRemoval));
     // Booked loads already have a truck; never post them to the Landstar board.
     const unbookedLoads = candidateLoads.filter(o => o.status !== 'BOOKED');
     const skippedBookedCount = candidateLoads.length - unbookedLoads.length;
@@ -7977,8 +7988,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       return;
     }
     if (loadsToExport.length === 0) {
-      say(skippedNolanNoRateCount && !skippedBookedCount ? `Nothing to export: ${skippedNolanNoRateCount} Nolan load(s) have no rate. Type a rate to export them.` : skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount || skippedPowerOnlyCount
+      say(skippedNolanNoRateCount && !skippedBookedCount ? `Nothing to export: ${skippedNolanNoRateCount} Nolan load(s) have no rate. Type a rate to export them.` : removalPendingCount || skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount || skippedPowerOnlyCount
         ? `Nothing to export: ${[
+          removalPendingCount && `${removalPendingCount} load(s) still being removed from Landstar by the bot`,
           skippedPowerOnlyCount && `${skippedPowerOnlyCount} RXO power-only (UPS) load(s)`,
           skippedBookedCount && `${skippedBookedCount} booked load(s)`,
           skippedRxoVanCount && `${skippedRxoVanCount} RXO van load(s) picking up in WI, IN, OH, MI, MN, SD, ND, UT or ID`,

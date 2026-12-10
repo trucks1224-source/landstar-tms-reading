@@ -30,6 +30,8 @@ bot/tracking-bills.json
 bot/duplicate-bills.json
 bot/posting-maintenance.json
 bot/local-bot-control.json
+# "Update Landstar TMS" is waiting for an upload to finish (new-pc/update.ps1)
+bot/update-hold.json
 bot/local-bot-control.json.*.tmp
 bot/posting-maintenance.json.*.tmp
 bot/posting-refresh-state.json

@@ -6,11 +6,61 @@
 #      (vite.config.js, .env reading) or the TMS screens changed: it serves a prepared copy of the TMS
 #      (TMS Server.bat) and prepares it again when it restarts.
 #   4. Puts the "Update Landstar TMS" icon on the desktop if it is missing.
-param([switch]$Test)
+# Before it restarts the bots it waits for an upload to Landstar in progress to finish (2026-12-10).
+#   -WaitTestUrl <status address>: tests only that wait (nothing is downloaded, restarted or made).
+param([switch]$Test, [string]$WaitTestUrl = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $root
 function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color }
+
+# An upload to Landstar in progress (Daniel 2026-12-10: an update at 8:07 AM stopped the helper bot in the
+# middle of Para VAN file 1 of 3, and its loads stayed off Landstar for an hour). The upload bot answers on
+# http://127.0.0.1:47615/status: its own state "uploading", or the helper bot "Posting an export file".
+# No answer = the upload bot is not running: nothing to wait for.
+function Test-UploadInProgress([string]$Url = 'http://127.0.0.1:47615/status') {
+  try {
+    $status = (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 5).Content | ConvertFrom-Json
+  } catch {
+    return $false
+  }
+  if ("$($status.state)" -eq 'uploading') { return $true }
+  $helper = $status.helper
+  if ($helper -and "$($helper.state)" -eq 'working' -and "$($helper.message)" -match 'Posting an export file|Uploading') { return $true }
+  return $false
+}
+
+# Waits, at most $MaxSeconds, until no upload is in progress on two checks in a row. Returns the seconds waited.
+function Wait-ForUploads([string]$Url = 'http://127.0.0.1:47615/status', [int]$MaxSeconds = 600) {
+  $waited = 0
+  $quiet = 0
+  $told = $false
+  while ($waited -lt $MaxSeconds) {
+    if (Test-UploadInProgress $Url) {
+      $quiet = 0
+      if (-not $told) {
+        Say ("An upload to Landstar is in progress: waiting for it to finish before restarting the bots (at most {0} minutes)..." -f [math]::Max(1, [int][math]::Round($MaxSeconds / 60.0))) 'Yellow'
+        $told = $true
+      }
+    } else {
+      $quiet += 1
+      if ($quiet -ge 2) { break }
+    }
+    Start-Sleep -Seconds 3
+    $waited += 3
+  }
+  if ($told) {
+    if ($waited -ge $MaxSeconds) { Say 'Still uploading after the wait: restarting anyway (the bot sends a cut-off file again by itself).' 'Yellow' }
+    else { Say ("The upload finished after about {0} seconds." -f $waited) 'Green' }
+  }
+  return $waited
+}
+
+if ($WaitTestUrl) {
+  $seconds = Wait-ForUploads $WaitTestUrl 30
+  Say ("Wait test: upload in progress now = {0}; waited {1} second(s). Nothing was downloaded or restarted." -f (Test-UploadInProgress $WaitTestUrl), $seconds) 'Cyan'
+  exit 0
+}
 
 $git = (Get-Command git -ErrorAction SilentlyContinue).Source
 if (-not $git) { $git = 'C:\Program Files\Git\cmd\git.exe' }
@@ -58,9 +108,18 @@ $botScripts = 'upload\.js|helper\.js|removal\.js|rates\.js|refresh-bot\.js|email
 # watchdog starts the bots and the TMS server again by itself within about a minute.
 if ($changed -contains 'bot/watchdog.js') { $botScripts += '|watchdog\.js' }
 if ($botFiles.Count) {
-  Say 'Bot files changed: restarting the bots (the watchdog starts them again in about a minute; they sign in by themselves).' 'Yellow'
-  Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match $botScripts } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  # bot\update-hold.json asks the bots not to start another file while this waits (bot\update-hold.js);
+  # the file in progress is finished first, so no upload is cut off in the middle.
+  $holdFile = Join-Path $root 'bot\update-hold.json'
+  try {
+    Set-Content -Path $holdFile -Value ('{"at":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + '}') -Encoding ASCII
+    [void](Wait-ForUploads)
+    Say 'Bot files changed: restarting the bots (the watchdog starts them again in about a minute; they sign in by themselves).' 'Yellow'
+    Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match $botScripts } |
+      ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  } finally {
+    Remove-Item -Path $holdFile -Force -ErrorAction SilentlyContinue
+  }
 }
 # The email bot also loads TMS library files (src/lib, api/_lib: settlements, emails). 2026-12-06:
 # a settlement change reached the TMS but not the email bot, which kept the old one until restarted.

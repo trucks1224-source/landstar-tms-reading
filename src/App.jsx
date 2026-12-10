@@ -49,6 +49,7 @@ import { presplitBigList } from './app/bigListPresplit.js';
 import { isBigListLabel, backupDueAt, isOtherAgentsRxoList, BACKUP_WAIT_MS, SNB_ACCOUNT as BIG_LIST_SNB } from './app/bigListBackup.js';
 import { expandDatCity } from './app/datCities.js';
 import { readExcelLoadRows, getImportedHazmatTanker, isCircleCustomer, estimateRoadMilesFromZips } from './app/excelLoads.js';
+import { restoreZipZero } from './lib/usZip.js';
 import { normalizeCircleWorkbook } from './app/circleList.js';
 import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTruck, truckKey } from './lib/capacityBook.js';
 import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBigListLane } from './lib/bigListSplit.js';
@@ -738,6 +739,9 @@ const landstarCityPhrases = [
 // 01580 was rejected 8 times as "Invalid Destination", 2026-11-17 to 11-25).
 const landstarZipFixes = { '01580': '01581' };
 const toLandstarZip = zip => landstarZipFixes[zip] || zip;
+// The US ZIP the export sends: its digits, the leading zero an Excel list dropped put back when that ZIP
+// is in the load's state (src/lib/usZip.js; lookupZip = the ZIP data), then Landstar's own fixes.
+const toExportUsZip = (value, state, lookupZip) => toLandstarZip(restoreZipZero(String(value || '').replace(/\D/g, '').slice(0, 5), state, lookupZip));
 // A Canadian airport stop ("Edmonton International Airport", postal T9E 0V6 near Leduc): Landstar
 // matches the city with the postal code and rejected Edmonton + T9E (2026-11-28 Haz, Anzac -> Edmonton).
 // The export sends the city and that city's own postal code instead.
@@ -5361,9 +5365,21 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     return result;
   };
-  const handleGetFromDat = () => {
+  // The button brings the customer's whole DAT list (Daniel 2026-12-10: "does it bring every equipment
+  // ... or only the section I click"): the section on screen first, then the customer's other sections
+  // from the same DAT answer, each taking its own equipment, quietly.
+  const handleGetFromDat = async () => {
     if (ensureDatAccounts()) { setTimeout(() => void autoDatRef.current?.(), 3000); return; }
-    void getFromDat(selectedBroker);
+    const customer = selectedBroker;
+    const company = String(getCustomerRules(profile.customerRules, customer).datCompany || '').toLowerCase();
+    const result = await getFromDat(customer);
+    if (!result || !company) return;
+    const others = datAccounts().filter(item => item.name !== customer && item.datCompany.toLowerCase() === company);
+    for (const { name } of others) {
+      // eslint-disable-next-line no-await-in-loop
+      await getFromDat(name, { quiet: true, found: result });
+    }
+    if (others.length) pushNotice(`📡 ${others.map(item => item.name).join(', ')}: checked too, each with its own equipment.`, 'info');
   };
   // 📡 Automatically (Daniel 2026-12-09: "do it without me pushing that button"): every 15 minutes this
   // computer's TMS gets the DAT loads of every customer with a company name on DAT, quietly. It waits
@@ -8147,12 +8163,17 @@ export default function App({ sharing = null, userId = null } = {}) {
       const fuelSurchargeRate = getFuelSurchargeRate(profile.fuelSurcharge, originState);
       const originCountry = getCountryForRegion(originState);
       const destinationCountry = getCountryForRegion(destinationState);
+      // A ZIP that lost its leading zero in an Excel list ("1581" for Westboro, MA 01581) gets it back
+      // when that ZIP is in the load's state (src/lib/usZip.js; Daniel 2026-12-10). Before, such a load
+      // was posted with a ZIP guessed from its city: often another ZIP of that city, and for Westboro
+      // one Landstar rejects.
+      const usZip = (value, state) => toExportUsZip(value, state, lookupZip);
       const enteredOriginZip = originCountry === 'CA'
         ? (isAirportName(ord.origCity) ? '' : normalizeCanadianPostalCode(ord.origZip))
-        : toLandstarZip(String(ord.origZip || '').replace(/\D/g, '').slice(0, 5));
+        : usZip(ord.origZip, originState);
       const enteredDestinationZip = destinationCountry === 'CA'
         ? (isAirportName(ord.destCity) ? '' : normalizeCanadianPostalCode(ord.destZip))
-        : toLandstarZip(String(ord.destZip || '').replace(/\D/g, '').slice(0, 5));
+        : usZip(ord.destZip, destinationState);
       const enteredOriginLocation = originCountry === 'US' && enteredOriginZip.length === 5
         ? lookupZip(enteredOriginZip)
         : null;
@@ -8163,10 +8184,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       const destinationLocation = enteredDestinationLocation || (destinationCountry === 'US' ? lookupCityState(ord.destCity, destinationState) : null);
       const originZip = originCountry === 'CA'
         ? enteredOriginZip || lookupCanadianPostalCode(withoutAirport(ord.origCity), originState)
-        : originLocation?.zip || (enteredOriginLocation ? enteredOriginZip : '');
+        : toLandstarZip(originLocation?.zip || (enteredOriginLocation ? enteredOriginZip : ''));
       const destinationZip = destinationCountry === 'CA'
         ? enteredDestinationZip || lookupCanadianPostalCode(withoutAirport(ord.destCity), destinationState)
-        : destinationLocation?.zip || (enteredDestinationLocation ? enteredDestinationZip : '');
+        : toLandstarZip(destinationLocation?.zip || (enteredDestinationLocation ? enteredDestinationZip : ''));
       // A ZIP found from the city name means the postal spelling matched, so send that spelling to Landstar.
       // When a ZIP was entered directly, still correct the city to the ZIP's postal spelling when it is
       // clearly the same place (spacing/punctuation only, e.g. "McCordsville" -> "Mc Cordsville");
@@ -9712,7 +9733,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                       disabled={isImportingScreenshot}
                       className="tms-tool"
                       data-accent="sky"
-                      title={`Bring in every load ${getCustomerRules(profile.customerRules, selectedBroker).datCompany} has on DAT (postings of the last 24 hours, one load per lane and pickup day). It also runs by itself every 15 minutes; loads gone from DAT come off.`}
+                      title={`Bring in every load ${getCustomerRules(profile.customerRules, selectedBroker).datCompany} has on DAT (postings of the last 24 hours, one load per lane and pickup day), into this section and the customer's other sections, each with its own equipment. It also runs by itself every 15 minutes; loads gone from DAT come off.`}
                     >
                       📡 Get from DAT
                     </button>

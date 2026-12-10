@@ -8,6 +8,7 @@ import { isHazmatLoad } from './importRules.js';
 import { toExcelDateTime } from './dates.js';
 import { getRxoAtzDatVanDiscount } from './loadCards.js';
 import { rateNumber } from '../lib/rateText.js';
+import { restoreZipZero } from '../lib/usZip.js';
 
 // ==========================================
 // DAT LOAD BOARD POSTING
@@ -135,8 +136,8 @@ function buildDatPosting(customer, ord) {
     customer: String(customer || ''),
     referenceId: String(ord.id || ''),
     datReferenceId: datReferenceFor(ord, from),
-    origin: { city: ord.origCity, state: ord.origSt, zip: ord.origZip },
-    destination: { city: ord.destCity, state: ord.destSt, zip: ord.destZip },
+    origin: { city: ord.origCity, state: ord.origSt, zip: restoreZipZero(ord.origZip, ord.origSt) },
+    destination: { city: ord.destCity, state: ord.destSt, zip: restoreZipZero(ord.destZip, ord.destSt) },
     ...equipment,
     weightPounds: parseWeightPounds(ord.weight) || 0,
     earliestAvailabilityWhen: excelSerialToZonedIso(from, timeZone),

@@ -40,6 +40,7 @@ import * as teamBotKey from './lib/teamBotKey.js';
 import * as panelLists from './lib/panelLists.js';
 import * as carrierOffers from './lib/carrierOffers.js';
 import * as rateText from './lib/rateText.js';
+import * as usZipLib from './lib/usZip.js';
 import * as laneHistory from './lib/laneHistory.js';
 import * as laneTexts from './lib/laneTexts.js';
 import * as assistantActions from './lib/assistantActions.js';
@@ -111,7 +112,7 @@ export {
   preservesImportedLoadStatus, getReimportedLoadStatus, getPendingDriverStatusReply, getEmailPostingCode, getRxoEmailPostingCodes, isValidPostingCode, describeRateWorker, hasPickupDayStarted, getCitySuggestions, applyLocationInput,
   keepPreviouslyExportedLoadsOpen, markDifferentScheduleLoadsEnt,
   countPreviouslyExportedLoads, createLaneDayKey, replaceImportedCustomerLoads,
-  parseScreenshotLines, correctCitiesFromZip, getLandstarCity, toLandstarCity, toLandstarZip, withoutAirport, isAirportName,
+  parseScreenshotLines, correctCitiesFromZip, getLandstarCity, toLandstarCity, toLandstarZip, toExportUsZip, withoutAirport, isAirportName,
   normalizeCanadianPostalCode, getCountryForRegion, lookupCanadianPostalCode,
   createLaneRateKey, getSavedLaneRate, getFixedLaneRate, findCanadianPlace, getCarrierMc, parseCityGridScreenshotText, isCityGridScreenshot, applyAmeriLoadDefaults, isAmeriMenardsLoad, getTruckPay, buildDatPosting, getDatEquipment, isAmeriCustomer, getLandstarBrokerable, getLandstarCarrierAmount, getLandstarCarrierLoadAlerts, getEquipmentDescription, normalizeEquipmentCode, isSkippableEquipment,
   getLandstarEquipmentCode, getLandstarEquipment2, getLandstarExportEquipment2, getLoadCardRoute, getLoadCardDates, getChatSheetKey, getChatSheetAccount, rememberChatSheetAccount, getChatInboxChoices, isChatAutoExportAccount, isDanielsChatAccount, addMissingPhalanxHeader, noticeLevel, getLoadCardFacts, getLoadUrgency, isFlatbedOnlyPhalanx, isFlatbedLoad, getCustomerRules, getLandstarCommodity, getLandstarCommodityValue, isTeamEquipment, isTeamLoad, getRatePerMile, hasLoadRate, isHazmatLoad, isTankerLoad, getLoadCommodity, voteNtgLoadNumber, isFlatbedEquipment,
@@ -184,6 +185,7 @@ const context = {
       if (name === './lib/panelLists.js') return panelLists;
       if (name === './lib/carrierOffers.js') return carrierOffers;
       if (name === './lib/rateText.js') return rateText;
+      if (name === './lib/usZip.js') return usZipLib;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
@@ -1744,6 +1746,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/panelLists.js') return panelLists;
       if (name === './lib/carrierOffers.js') return carrierOffers;
       if (name === './lib/rateText.js') return rateText;
+      if (name === './lib/usZip.js') return usZipLib;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
@@ -1993,6 +1996,7 @@ function createSyncContext(storage) {
       if (name === './lib/panelLists.js') return panelLists;
       if (name === './lib/carrierOffers.js') return carrierOffers;
       if (name === './lib/rateText.js') return rateText;
+      if (name === './lib/usZip.js') return usZipLib;
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
@@ -5496,4 +5500,16 @@ test('a rate raise never matches loads by blank ZIPs', async () => {
   assert.equal(loadMatchesRateRaise(blankLoad, blankRaise), false);
   const real = { posting: { originZip: '82710', destZip: '95240', pickupThru: '12/14/26 23:00', weight: 41500 } };
   assert.equal(loadMatchesRateRaise({ landstarPosting: real.posting }, real), true);
+});
+
+test('export: a ZIP that lost its leading zero in Excel gets it back, in its own state only', () => {
+  const places = { '02766': { state: 'MA' }, '01581': { state: 'MA' }, '01580': { state: 'MA' }, '75844': { state: 'TX' } };
+  const lookupZip = zip => places[zip] || null;
+  assert.equal(policy.toExportUsZip('2766', 'MA', lookupZip), '02766');
+  // RXO load 24940032 (2026-12-10): "1581" was not a ZIP, so the export guessed 01580 from the city and Landstar rejected it.
+  assert.equal(policy.toExportUsZip('1581', 'MA', lookupZip), '01581');
+  assert.equal(policy.toExportUsZip(1580, 'MA', lookupZip), '01581', 'and Landstar\'s own fix still applies');
+  assert.equal(policy.toExportUsZip('75844-1234', 'TX', lookupZip), '75844');
+  assert.equal(policy.toExportUsZip('2766', 'TX', lookupZip), '2766', 'not a Texas ZIP: left for the city lookup');
+  assert.equal(policy.toExportUsZip('', 'MA', lookupZip), '');
 });

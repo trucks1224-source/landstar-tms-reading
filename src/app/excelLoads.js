@@ -11,6 +11,7 @@ import { getSavedLaneRate } from './laneRates.js';
 import { isRxoCustomer } from './customers.js';
 import { ruleLaneRate, startingRate } from './customerRules.js';
 import { normalizeCustomerName, rxoPayerCustomerName } from '../lib/trackingEmails.js';
+import { restoreZipZero } from '../lib/usZip.js';
 
 // Customer lists mark hazmat and tanker freight in the equipment type ("Van Hazmat",
 // "Tanker") or the commodity ("HAZMAT CHEMICALS"). "NON-HAZMAT ..." is not hazmat.
@@ -133,10 +134,11 @@ export function readExcelLoadRows(workbooks, XLSX, { customer, importRules, lane
     const loadId = String(row[colA] || `IMP-${now}-${idx}`).trim();
     const origC = String(row[colG] || 'UNKNOWN').toUpperCase().trim();
     const origS = String(row[colH] || '').toUpperCase().trim();
-    const origZ = String(row[colI] || '00000').trim();
+    // Excel gives ZIP codes as numbers: "2766" for Norton, MA 02766 gets its zero back (src/lib/usZip.js).
+    const origZ = restoreZipZero(String(row[colI] || '00000').trim(), origS);
     const destC = String(row[colL] || 'UNKNOWN').toUpperCase().trim();
     const destS = String(row[colM] || '').toUpperCase().trim();
-    const destZ = String(row[colN] || '00000').trim();
+    const destZ = restoreZipZero(String(row[colN] || '00000').trim(), destS);
     // "40000.0 LB" -> "40000 lbs"
     const rawWeight = String(row[colO] || '').trim();
     const weightVal = isRxoPayerImport ? '42000 lbs'

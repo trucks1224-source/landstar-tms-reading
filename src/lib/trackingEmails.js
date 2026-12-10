@@ -373,8 +373,14 @@ export function isParamountTrackingCustomer(name) {
 // loads still rolling days after booking stay on the list; only a load whose latest date (booked,
 // pickup or delivery) is over TRACKING_WATCH_DAYS old drops off, so a load never marked delivered
 // doesn't stay forever.
+// A load Clarity never found (no freight bill) 3 days after its pickup is not looked for any more
+// (Daniel 2026-12-10: SNB #24831417 was looked for every few minutes for 6 days); it shows on the
+// Today panel's "Can't track" list instead (src/app/trackingGaps.js).
+export const NEVER_FOUND_STOP_DAYS = 3;
 export function isTrackedBookedLoad(load, now = Date.now()) {
   if (load.status !== 'BOOKED' || !String(load.truck || '').trim() || load.trackingStage === 'Delivered') return false;
+  const pickupStart = parseScheduleStart(load.pickupTime);
+  if (!load.paramountTracking?.freightBill && Number.isFinite(pickupStart) && now - pickupStart > NEVER_FOUND_STOP_DAYS * 86400000) return false;
   const latest = Math.max(...[Date.parse(load.bookedAt), parseScheduleStart(load.pickupTime), parseScheduleStart(load.deliveryTime)]
     .filter(Number.isFinite));
   return !Number.isFinite(latest) || now - latest < TRACKING_WATCH_DAYS * 86400000;

@@ -12,6 +12,7 @@
 // timeline. Data: GET /api/today (bot/today.js) plus the TMS's own loads.
 import { useEffect, useRef, useState } from 'react';
 import { visibleProblems, newProblems, summarizeTodayByAccount, todayTotals, todayTimeline } from './lib/todayPanel';
+import { trackingGaps } from './app/trackingGaps.js';
 
 const hiddenKey = 'landstar_hiddenProblems';
 const timeOf = ms => (ms ? new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '');
@@ -202,6 +203,7 @@ export function TodayPanel({ today, ordersMap = {}, isHotLane = () => false, onO
   const totals = todayTotals(today, rows);
   const timeline = todayTimeline(today);
   const problems = today?.problems || [];
+  const gaps = trackingGaps(ordersMap);
 
   return (
     <>
@@ -248,6 +250,22 @@ export function TodayPanel({ today, ordersMap = {}, isHotLane = () => false, onO
                     <li key={problem.key} className={`text-xs rounded px-2 py-1 ${problem.level === 'bad' ? 'bg-red-950 text-red-100' : 'bg-amber-950 text-amber-100'}`}>
                       <b>{problem.title}</b>{problem.detail ? ` · ${problem.detail}` : ''}
                       {problem.reviewFiles?.length > 0 && <ReviewFileButtons files={problem.reviewFiles} />}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {gaps.length > 0 && (
+              <div className="mb-4">
+                <h3 className="text-xs font-bold text-amber-300 uppercase mb-1" title="Booked loads Clarity has no freight bill for, and why">📍 Can't track ({gaps.length})</h3>
+                <ul className="space-y-1">
+                  {gaps.map(gap => (
+                    <li key={`${gap.customer}|${gap.id}`} className="text-xs rounded px-2 py-1 bg-amber-950/70 text-amber-100">
+                      {onOpenAccount && ordersMap[gap.customer] ? (
+                        <button type="button" onClick={() => { onOpenAccount(gap.customer); setOpen(false); }} className="font-bold text-sky-300 hover:text-white cursor-pointer">{gap.customer} #{gap.id}</button>
+                      ) : <b>{gap.customer} #{gap.id}</b>}
+                      {gap.pickupTime ? <span className="opacity-80"> · pickup {gap.pickupTime}</span> : null} · {gap.reason}
                     </li>
                   ))}
                 </ul>

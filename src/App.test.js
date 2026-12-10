@@ -127,7 +127,7 @@ export {
   getBookedLoads, getTrackingAlert, logCheckCall, parseScheduleStart, loadMatchesSearch, isExactNumberMatch, isBookedLoadComplete, getPaperworkStatus, getDeliveredAt, buildPaperworkEmail, getPaperworkTarget, getPaperworkSince, checkBeforePodRequest, isDailyCustomerUpdateDue, getLoadedTimeWarning, getNearStopWarning, getTrackingEmailWarning, milesBetween, createStatusStore, emailCheckRow, mergeSystemCheck, toUsPhoneE164, getGoogleVoiceUrl, buildDriverText, rememberLaneRate, fetchDatRateForImport,
   buildInquiryDetails, getInquiryUrl, getLandstarExportComment, getExportPlace, addRateHistoryEntries,
   getEarliestPickupSerial, adjustPickupWindow, adjustDeliveryEnd, removeCapacity, formatDriverInfo, formatOrderCopy, describeBotProgress, isNolanCustomer, isParaCustomer, createManualLoad, copyLoadDetails, estimateRoadMilesFromZips, getGoogleRoadMiles, getRoadMilesLaneKey, buildAssignRequest, applyAssignResult, getRxoAtzDatVanDiscount, isRxoSameCityLoad, getParamountWatchList, buildParamountEmail, getDueParamountEmails, markParamountEmail, applyParamountTrackingInfo, greetingNameFrom, isParamountTrackingCustomer, formatParamountTime, getRxoWatchList, findRxoLoadForRequest, getTrackingEmailBroker, getCustomerRequestOrders, buildRxoUpdateEmail, getDueDriverEmails, buildDriverEmail, markDriverEmail, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getTrackingWatchList, findDriverEta, buildParamountEtaEmail, getDueMercuryGateStep, applyMercuryGateResult, paramountMaySendItself,
-  buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory, mayPostFirst, isLiveOnLandstar
+  buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory, mayPostFirst, isLiveOnLandstar, cleanWeightText
 };`, { loader: 'jsx', format: 'cjs', supported: { 'dynamic-import': false } }); // import() -> the harness require (xlsx loads on first use)
 // Test loads are dated October 2026, so "today" inside the TMS code is 10/1/2026:
 // those pickups are still ahead, and past-date rules use September dates.
@@ -5512,6 +5512,13 @@ test('export: a ZIP that lost its leading zero in Excel gets it back, in its own
   assert.equal(policy.toExportUsZip('75844-1234', 'TX', lookupZip), '75844');
   assert.equal(policy.toExportUsZip('2766', 'TX', lookupZip), '2766', 'not a Texas ZIP: left for the city lookup');
   assert.equal(policy.toExportUsZip('', 'MA', lookupZip), '');
+});
+
+test('voice words in the weight box are dropped; a weight being typed is left alone', () => {
+  assert.equal(policy.cleanWeightText("31309 lbs alright tell him that you'll be there or that's 8:00 PM"), '31309 lbs');
+  assert.equal(policy.cleanWeightText('31309 alright tell him that you will be there'), '31309');
+  assert.equal(policy.cleanWeightText('31309 pou'), '31309 pou', 'on the way to "pounds"');
+  for (const weight of ['31,309 lbs', '42000', '43,000 Pounds', '41500 lb', '']) assert.equal(policy.cleanWeightText(weight), weight);
 });
 
 test('export: loads not on Landstar yet go in the first files, already-posted ones (refresh) after', () => {

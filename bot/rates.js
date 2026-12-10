@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { chromium } = require('playwright');
-const { setStatus, readRatesStatus } = require('./status-server');
+const { setStatus, readRatesStatus, readHelperStatus, dueAssignQueue } = require('./status-server');
 const { openBoard, checkFiles } = require('./rate-check');
 const { checkHazmatRates } = require('./hazmat-watch');
 const { pendingRateFiles, assistRateFiles, prepareRateFile, dedicatedRatesReady, nextRateTask } = require('./rate-work');
@@ -85,8 +85,24 @@ async function main() {
         const task = nextRateTask({ files: files.length, hazmatEnabled, hazmatDueAt, intervalMs: HAZMAT_INTERVAL_MS, lastTask });
         lastTask = task;
         const hazmatOverdue = task === 'sweep-overdue';
+        // A booked truck waits for nobody (Daniel 2026-12-10: Book Load on #24943649 took 10 minutes
+        // while the helper sat on a slow upload): when the helper is busy with something else, the rate
+        // worker assigns it. Only one bot at a time can (assign.js claims the queue).
+        const helper = readHelperStatus();
+        const helperBusy = helper.state === 'working' && !/assign/i.test(String(helper.message || ''));
+        if (mayPost && helperBusy && dueAssignQueue().length && !require('./update-hold').updateHoldActive()) {
+          setStatus('working', 'Assigning capacity');
+          try {
+            const assigned = await require('./assign').processAssignQueue(context, { log: line => console.log(line) });
+            if (assigned) console.log(`[${new Date().toLocaleTimeString()}] Assigned ${assigned} booked load(s) while the helper was busy.`);
+          } catch (error) {
+            if (closed) break;
+            console.error(`Assigning capacity failed: ${error.message}`);
+          }
+          report('logged-in', 'Waiting for exports to rate-check');
+          lastActivity = Date.now();
         // Never starts a file while "Update Landstar TMS" waits to restart the bots (bot/update-hold.js).
-        if (mayPost && !files.length && !hazmatOverdue && Date.now() >= postingRetryAt && !require('./update-hold').updateHoldActive()
+        } else if (mayPost && !files.length && !hazmatOverdue && Date.now() >= postingRetryAt && !require('./update-hold').updateHoldActive()
           && postingHelp.postingHelpWanted(sourceFolder)) {
           setStatus('working', 'Posting an export file');
           try {
@@ -112,6 +128,7 @@ async function main() {
               apply: true,
               progress: sweepProgress,
               shouldYield: sweepOnly ? undefined : () => waitingFiles(sourceFolder).length > 0
+                || (mayPost && dueAssignQueue().length > 0)
                 || (mayPost && Date.now() >= postingRetryAt && postingHelp.postingHelpWanted(sourceFolder))
             });
             // Interrupted for new exports: it stays due (same due time, so the overdue limit still

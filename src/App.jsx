@@ -42,6 +42,10 @@ import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
 import { rateLockKeysOf } from './app/rateLocks.js';
+import SpeedLogger from './app/SpeedLogger.jsx';
+import LaneRateTidy from './app/LaneRateTidy.jsx';
+import { slimOrders } from './app/slimLoads.js';
+import { speedTimer, speedUntilDrawn } from './app/speedLog.js';
 import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
@@ -631,6 +635,15 @@ function isRemovalFinished(removal) {
 // On the Landstar board now (the board check linked its posting, and it has not left since).
 function isLiveOnLandstar(load) {
   return Boolean(load?.landstarLoadId || load?.landstarConfirmedAt) && !load?.landstarOffBoardAt && !load?.landstarRemoval;
+}
+
+// "31309 lbs alright tell him..." -> "31309 lbs". A weight without words is left exactly as typed, and
+// so is one being typed ("31309 pou" on the way to "pounds"): only 8+ letters besides lbs/pounds count.
+function cleanWeightText(value) {
+  const text = String(value ?? '');
+  if ((text.replace(/\b(lbs?|pounds?)\b/gi, '').match(/[a-z]/gi) || []).length < 8) return text;
+  const match = text.match(/(\d{1,3}(?:,\d{3})+|\d+)(\s*(?:lbs?|pounds?)\b)?/i);
+  return match ? `${match[1]}${match[2] ? ' lbs' : ''}` : '';
 }
 
 function markLoadsExported(loads, exportedIds, exportedAt) {
@@ -2845,6 +2858,8 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   const persistAppData = (nextBrokers = brokers, nextOrders = customerOrdersMap) => {
     dropPendingSave();
+    // How long each save takes on this computer goes in the TMS's speed record (src/app/speedLog.js).
+    const saveTimed = speedTimer('save');
     try {
       initSyncGuardFromStorage();
       const versions = readDataVersions();
@@ -2877,7 +2892,9 @@ export default function App({ sharing = null, userId = null } = {}) {
         console.warn(`Saved over newer data from another tab or device: kept this tab's ${merged.changed.join(', ') || 'customer list'}, took the rest from the saved copy.`);
       }
       const brokersValue = JSON.stringify(nextBrokers);
-      const ordersValue = JSON.stringify(nextOrders);
+      // Saved without what the loads carry for nothing (src/app/slimLoads.js; Daniel 2026-12-10). Shared
+      // accounts are left exactly as they are.
+      const ordersValue = JSON.stringify(slimOrders(nextOrders, name => Boolean(sharedCustomers[name])));
       // Nothing changed since the last save (an import saves, then its screen update asks again):
       // skip the browser write, the cloud upload and the version bump.
       if (brokersValue === lastSavedValues.landstar_brokers && ordersValue === lastSavedValues.landstar_customerOrdersMap) {
@@ -2901,6 +2918,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       console.error('Could not save customer loads in this browser:', error);
       setStorageError('Could not save changes in this browser. Keep this page open and check available storage.');
       return false;
+    } finally {
+      saveTimed();
     }
   };
 
@@ -3047,6 +3066,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   }, [selectedBroker, customerOrdersMap]);
 
   const handleSelectBroker = (brokerName) => {
+    speedUntilDrawn('switch customer');
     setSelectedBroker(brokerName);
     const brokerLoads = customerOrdersMap[brokerName] || [];
     if (brokerLoads.length > 0) {
@@ -3061,6 +3081,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (!selectedOrder) return;
     // Voice typing can put words in the rate box ("3200 alright that one"): keep only the number.
     if (field === 'rateInput' && hasRateWords(value)) value = cleanRateText(value);
+    // ...and in the weight box (Daniel 2026-12-10: "31309 lbs alright tell him that you'll be there..."):
+    // the number and "lbs" stay, the words go.
+    if (field === 'weight') value = cleanWeightText(value);
     if (field === 'id' && orders.some(order => order.id !== selectedOrder.id
       && normalizeLoadId(order.id) === normalizeLoadId(value))) {
       notify(`Load #${value} already exists in ${selectedBroker}. The order number was not changed.`);
@@ -10857,6 +10880,18 @@ export default function App({ sharing = null, userId = null } = {}) {
             <ToolbarMenu label="⚙ Status" alert={systemProblems > 0} badge={systemProblems || ''} title="Today's numbers, the system check, the bot light and keyboard shortcuts">
               <EmailWorkerStatus store={emailWorkerStatusStore} drafts={paramountDrafts} />
               {!sharing && <BotStatusLight />}
+              <SpeedLogger userId={userId} loadCount={Object.values(customerOrdersMap).reduce((count, list) => count + (Array.isArray(list) ? list.length : 0), 0)} />
+              <LaneRateTidy
+                userId={userId}
+                brokers={brokers}
+                laneRates={laneRates}
+                keyOf={name => accountKey(normalizeCustomerName(name))}
+                onKeep={(live, moved) => {
+                  setLaneRates(live);
+                  try { writeSyncedKey('landstar_laneRates', JSON.stringify(live)); } catch (error) { console.error('Could not save lane rates:', error); }
+                  console.info(`${moved} saved lane rate(s) of accounts no longer in the customer list were moved to the archive.`);
+                }}
+              />
               <TodayPanel
                 today={today}
                 ordersMap={customerOrdersMap}

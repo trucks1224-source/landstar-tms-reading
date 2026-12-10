@@ -37,10 +37,10 @@ export async function processAssistant({ method, authorization, body }, { getCli
   // Searches no longer depend on these lines (searchLoads below), so a short sample is enough and
   // the answer comes back faster.
   const recent = history.slice(-4).map(item => String(item?.text || '')).join(' ');
-  const { lines, totals } = relevantLoads(orders, `${question} ${recent}`, now, 80);
+  const { lines, totals, places } = relevantLoads(orders, `${question} ${recent}`, now, 80);
   // Daniel only: what his bots are doing (team_data 'botStatus', written by his bot computer).
   const bots = owner ? await loadBots(db).catch(() => []) : [];
-  const answer = await ask({ question, history, loads: lines, totals, bots, now, name });
+  const answer = await ask({ question, history, loads: lines, totals, places, bots, now, name });
   const result = withSearchResults(answer, orders, now);
   if (sharedMissing) result.reply = (String(result.reply || '').trim() + ' (I could not read your shared accounts just now, so their loads are missing from this answer. Ask again in a moment.)').trim();
   return { status: 200, body: result };

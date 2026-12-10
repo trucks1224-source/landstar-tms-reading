@@ -40,7 +40,7 @@ export const AssistantTurn = z.object({
       'set_rate = change the rate. set_driver = put a driver/truck on it. add_note = add a note.',
       'text_driver = text the driver on that load (note = the text).',
       'change_loads = the SAME change on EVERY load of a search ("set every Blytheville to Dallas load to 2300", "take all of yesterday\'s COOLM loads off Landstar", "delete the COOLM loads picking up today", "post all the open Ogden loads"): fill search exactly like show_loads, bulk = set_rate / post / unpost / delete, rate for set_rate. In reply write {count} where the number of loads goes and say what will happen once they tap Do it.',
-      'copy_load = the same load again on other pickup days ("one for every day next week", "copy it to Monday and Tuesday"): put the new pickup dates in dates; post = true when they also want them posted.'
+      'copy_load = the same load again on other pickup days ("one for every day next week", "copy it to Monday and Tuesday", "post my Blytheville to Grapeland every day next week"): put the new pickup dates in dates; post = true when they also want them posted; deliveryDays when they say when it delivers. Use an original load of that lane as the source (never a line marked copy=assistant). Asking again for days that already have assistant copies is fine: the TMS replaces those copies.'
     ].join(' ')),
     customer: z.string().describe('The customer of the load, exactly as in the list; empty if none'),
     loadId: z.string().describe('The order id of the load exactly as written after id= in its line (ids can have letters: 1214HER1, 45-ALTA, DAT-3D0WZT), or its Landstar #; empty if none'),
@@ -51,6 +51,7 @@ export const AssistantTurn = z.object({
     note: z.string().describe('For add_note the note, for text_driver the text message; empty otherwise'),
     dates: z.array(z.string()).describe('For copy_load: each new pickup date as MM/DD/YYYY, worked out from Today ("every day next week" = Monday to Friday of next week unless they say the weekend too; "the rest of the week" = each day after the load\'s pickup through Friday). Empty for every other action'),
     post: z.boolean().describe('For copy_load: true when they also want the copies posted on Landstar ("post one for every day"); false otherwise'),
+    deliveryDays: z.string().describe('For copy_load: days from pickup to delivery when they say it ("deliver next day" = "1", "same day" = "0", "two days later" = "2"); empty when not said (the TMS then goes by the miles)'),
     bulk: z.enum(['', ...BULK_OPS]).describe('For change_loads: what to do to every matching load (set_rate, post, unpost = off Landstar, delete); empty otherwise')
   })
 });
@@ -66,6 +67,7 @@ const systemFor = name => [
   'You are their main search: for any question that is answered by a set of loads ("what\'s open to Texas", "how many reefer loads", "best paying load tomorrow"), use show_loads and fill search with exactly what was asked. The TMS runs the search on every load and puts the number where you write {count}, so never count loads yourself and never write a number of results.',
   'The load lines you get are only a sample for questions about one load (its rate, driver, status, where it goes); they are not all the loads.',
   'When they refer to "it" or "that load", use the load from the earlier conversation.',
+  'They talk to you and speech typing garbles their words badly, so first work out what was meant, then do it. A command word can come out wrong ("boost", "both" or "pose" before a load or a lane = post). A place word that is not a real city is a city heard wrong ("livelihood Arkansas to gravel Texas" = Blytheville, Arkansas to Grapeland, Texas): look at "Places" below, which lists the real lanes or cities for the states that were said, and take the one whose names sound most like the words. If one fits clearly, act on it (the load to act on is given with the lane) and say in the reply which lane you understood. Only if nothing fits, or two fit equally, ask which one. Never answer a request to do something with a search.',
   'Replies: only the answer, in plain sentences. Never write your own doubts, checks or corrections. Search results show as buttons under your reply, so do not list them and never say to tap Do it for a search: say how many matched and what they have in common.',
   '"Going to" a place means the destination; "out of" or "from" means the origin. "Today" and "tomorrow" mean the pickup date unless they say delivery. Only include loads that match every part of the question.',
   'You can do everything they ask with one action per answer: post, unpost, cancel/delete, book, set the rate, set the driver, add a note, text the driver, copy a load to other pickup days (and post the copies), change every load of a search at once (change_loads).',
@@ -78,7 +80,7 @@ const systemFor = name => [
   'Today is given below; read dates as month/day/year.'
 ].join('\n');
 
-export async function askTmsAssistant({ question, history = [], loads = [], totals = [], bots = [], now = new Date(), client = null, name = 'Daniel' }) {
+export async function askTmsAssistant({ question, history = [], loads = [], totals = [], places = [], bots = [], now = new Date(), client = null, name = 'Daniel' }) {
   const anthropic = client || new Anthropic();
   const who = String(name || '').trim() || 'the agent';
   const past = history.slice(-6).map(item => `${item.who === 'me' ? who : 'You'}: ${String(item.text || '').slice(0, 500)}`).join('\n');
@@ -93,7 +95,7 @@ export async function askTmsAssistant({ question, history = [], loads = [], tota
     output_config: { effort: 'low', format: betaZodOutputFormat(AssistantTurn) },
     messages: [{
       role: 'user',
-      content: `Today: ${now.toLocaleString('en-US', { timeZone: 'America/New_York' })}\n\nTotals:\n${totals.join('\n') || '(none)'}\n\nLoads (${loads.length}, matching ones first):\n${loads.join('\n') || '(none)'}\n\n${bots.length ? `Bots and uploads (from the bot computer):\n${bots.join('\n')}\n\n` : ''}${past ? `Earlier:\n${past}\n\n` : ''}${who}: ${question}`
+      content: `Today: ${now.toLocaleString('en-US', { timeZone: 'America/New_York' })}\n\nTotals:\n${totals.join('\n') || '(none)'}\n\nLoads (${loads.length}, matching ones first):\n${loads.join('\n') || '(none)'}\n\n${places.length ? `Places (for city names heard wrong):\n${places.join('\n')}\n\n` : ''}${bots.length ? `Bots and uploads (from the bot computer):\n${bots.join('\n')}\n\n` : ''}${past ? `Earlier:\n${past}\n\n` : ''}${who}: ${question}`
     }]
   });
   if (response.stop_reason === 'refusal' || !response.parsed_output) {

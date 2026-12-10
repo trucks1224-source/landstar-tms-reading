@@ -3527,17 +3527,29 @@ export default function App({ sharing = null, userId = null } = {}) {
     // 🎤 "post one for every day next week" (Daniel 2026-12-09): copies on the new pickup days,
     // added by hand (imports keep them), then posted when he asked for that.
     if (action.type === 'copy_load') {
-      const plan = planLoadCopies(customerOrdersMap, { customer, load }, action.dates || [], Date.now());
+      const plan = planLoadCopies(customerOrdersMap, { customer, load }, action.dates || [], Date.now(), { deliveryDays: action.deliveryDays });
       const skippedText = plan.skipped.length ? ` Skipped: ${plan.skipped.map(item => `${item.date} (${item.reason})`).join(', ')}.` : '';
       if (!plan.copies.length) return `No copies were made.${skippedText || ' No pickup dates were given.'}`;
       // Exact ids: normalizeLoadId turns "IMG-…-0-ALTA" and "-ALTB" into the same digits (12/09 duplicate ids).
       const taken = new Set((customerOrdersMap[customer] || []).map(item => String(item.id).toUpperCase()));
+      // Copies the assistant made earlier for the same days (other hours or delivery, Daniel 2026-12-10)
+      // are replaced: off Landstar and out of the list. Their numbers are not used again, so the
+      // removal bot's answer about an old copy can never land on a new one.
+      const replacedIds = new Set(plan.copies.flatMap(copy => copy.replaces || []));
+      const replaced = (customerOrdersMap[customer] || []).filter(item => replacedIds.has(String(item.id)));
+      const replacedPosted = replaced.filter(item => item.landstarPosting && !item.landstarRemoval);
+      if (replacedPosted.length) {
+        addToUnpostQueue(replacedPosted.map(item => ({ customer, loadId: String(item.id), posting: item.landstarPosting, landstarLoadId: String(item.landstarLoadId || '') })));
+        void sendUnpostQueueToBot();
+      }
       const copies = plan.copies.map(copy => {
         const id = nextCopyId(load, copy.date, taken);
         taken.add(id.toUpperCase());
         return createManualLoad(id, { ...copy.fields, planningComment: [copy.fields.planningComment, `Copied from ${load.id} by the assistant`].filter(Boolean).join('; ') });
       });
-      setCustomerOrdersMap(prev => ({ ...prev, [customer]: [...copies, ...(prev[customer] || [])] }));
+      setCustomerOrdersMap(prev => ({ ...prev, [customer]: [...copies, ...(prev[customer] || []).filter(item => !replacedIds.has(String(item.id)))] }));
+      setSelectedOrder(selected => (selected && replacedIds.has(String(selected.id)) ? null : selected));
+      if (replaced.length) pushNotice('\uD83C\uDFA4 ' + replaced.length + ' earlier cop' + (replaced.length === 1 ? 'y' : 'ies') + ' of ' + load.id + ' replaced' + (replacedPosted.length ? ' (' + replacedPosted.length + ' coming off Landstar)' : '') + '.', 'info');
       if (action.post) {
         setShowAssistant(false);
         setTimeout(() => queueAutoExport(customer, { force: true, ids: copies.map(copy => copy.id) }), 500);

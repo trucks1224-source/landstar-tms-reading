@@ -1,4 +1,4 @@
-import { scheduledDelivery, DEFAULT_HOURS } from '../app/datSchedule.js';
+import { scheduledDelivery, deliveryDayFor, DEFAULT_HOURS } from '../app/datSchedule.js';
 // 🎤 Talk to the TMS (Daniel 2026-11-28): the loads the assistant may see, and what it may do. The
 // assistant (api/assistant.js) only answers and suggests one action; the TMS does it, and anything
 // that changes a load waits for Daniel's tap (needsConfirm). Texts only open the phone's Messages
@@ -44,6 +44,9 @@ export function landstarNumbers(load) {
   return { landstar: [...new Set(numbers)], freightBill };
 }
 
+// A copy the assistant made earlier ("Copied from <id> by the assistant" in its planning comment).
+export const isAssistantCopy = load => /Copied from \S+ by the assistant/.test(String(load?.planningComment || ''));
+
 function loadLine(customer, load) {
   const status = String(load.status || '').toUpperCase();
   const { landstar, freightBill } = landstarNumbers(load);
@@ -52,7 +55,8 @@ function loadLine(customer, load) {
     `status=${status || 'OPEN'}`, `posting=${postedState(load)}`, `lane=${load.origCity || ''}, ${load.origSt || ''} -> ${load.destCity || ''}, ${load.destSt || ''}`,
     `pickup=${load.pickupTime || ''}`, `delivery=${load.deliveryTime || ''}`, `equipment=${load.eCode || ''}`,
     load.rateInput ? `rate=${load.rateInput}` : '', load.driver ? `driver=${load.driver}` : '', load.truck ? `truck=${load.truck}` : '',
-    load.trackingStage ? `tracking=${load.trackingStage}` : ''
+    load.trackingStage ? `tracking=${load.trackingStage}` : '',
+    isAssistantCopy(load) ? 'copy=assistant' : ''
   ].filter(Boolean).join(' | ');
 }
 
@@ -268,7 +272,42 @@ export function relevantLoads(customerOrdersMap, text, now = new Date(), limit =
     totals[customer] = totals[customer] || {};
     totals[customer][status] = (totals[customer][status] || 0) + 1;
   }
+  // Places for the states that were said (Daniel 2026-12-10: speech typing wrote "boost my livelihood
+  // Arkansas to gravel Texas" for "post my Blytheville, Arkansas to Grapeland, Texas", and the assistant
+  // only searched Arkansas to Texas). With the real lanes between those states in front of it, with a
+  // load to act on for each, the assistant picks the lane that sounds like what was said. One state
+  // said: the cities of that state.
+  const places = [];
+  if (stateCodes.size) {
+    const title = value => String(value || '').toLowerCase().replace(/\b[a-z]/g, letter => letter.toUpperCase());
+    const lanes = new Map();
+    const cities = new Map();
+    for (const { customer, load } of current) {
+      const from = String(load.origSt || '').toUpperCase().trim();
+      const to = String(load.destSt || '').toUpperCase().trim();
+      if (stateCodes.has(from) && load.origCity) cities.set(title(load.origCity) + ', ' + from, (cities.get(title(load.origCity) + ', ' + from) || 0) + 1);
+      if (stateCodes.has(to) && load.destCity) cities.set(title(load.destCity) + ', ' + to, (cities.get(title(load.destCity) + ', ' + to) || 0) + 1);
+      if (stateCodes.size < 2 || from === to || !stateCodes.has(from) || !stateCodes.has(to)) continue;
+      const lane = title(load.origCity) + ', ' + from + ' -> ' + title(load.destCity) + ', ' + to;
+      const info = lanes.get(lane) || { count: 0, first: null, day: Infinity };
+      info.count += 1;
+      // A load to act on: open, not an assistant copy, the soonest pickup.
+      const day = pickupDays(load)?.[0] ?? Infinity;
+      if (String(load.status || 'OPEN').toUpperCase() === 'OPEN' && !isAssistantCopy(load) && (!info.first || day < info.day)) {
+        info.first = { customer, id: load.id };
+        info.day = day;
+      }
+      lanes.set(lane, info);
+    }
+    if (lanes.size) {
+      places.push('Lanes between the states said (loads; a load to act on): ' + [...lanes.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 60)
+        .map(([lane, info]) => lane + ' (' + info.count + (info.first ? '; customer=' + info.first.customer + ' id=' + info.first.id : '') + ')').join(' | '));
+    } else if (cities.size) {
+      places.push('Cities in the states said: ' + [...cities.entries()].sort((a, b) => b[1] - a[1]).slice(0, 150).map(([name]) => name).join('; '));
+    }
+  }
   return {
+    places,
     lines: picked.map(({ customer, load }) => loadLine(customer, load)),
     matched: matched.length,
     total: current.length,
@@ -428,7 +467,9 @@ export function describeAction(action, found) {
     case 'text_driver': return `Open a text to ${found?.load?.driver || 'the driver'} on ${which}: "${action.note}"`;
     case 'copy_load': {
       const dates = (action.dates || []).filter(Boolean);
-      return `Copy ${which} to ${dates.length} pickup day${dates.length === 1 ? '' : 's'} (${dates.map(shortDay).join(', ')})${action.post ? ' and post them on Landstar' : ''}`;
+      const after = /^\d{1,2}$/.test(String(action.deliveryDays ?? '').trim()) ? Number(action.deliveryDays) : null;
+      const delivering = after === null ? '' : after === 0 ? ', delivering the same day' : after === 1 ? ', delivering the next day' : `, delivering ${after} days later`;
+      return `Copy ${which} to ${dates.length} pickup day${dates.length === 1 ? '' : 's'} (${dates.map(shortDay).join(', ')})${delivering}${action.post ? ' and post them on Landstar' : ''}`;
     }
     default: return '';
   }
@@ -467,13 +508,36 @@ const laneOf = load => `${String(load?.origCity || '').toUpperCase()}|${String(l
 
 // -> { copies: [{ date, fields }], skipped: [{ date, reason }] }. Days already past, the load's own day
 // and days that already have a load on this lane are skipped.
-export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()) {
+//
+// Daniel 2026-12-10 ("post my Blytheville to Grapeland for next week every day to deliver next day": the
+// five copies came out with a five-day pickup window each and delivery a week later):
+//   - several days asked for ("every day") and the load's pickup window runs over more than one day
+//     (DAT's available-from / available-to): each copy picks up on its own day, with the window's hours;
+//   - deliveryDays ("deliver next day" = 1): the delivery is that many days after the copy's pickup
+//     (a weekend delivery moves to Monday, like the miles rule); not said = by the miles, as before;
+//   - a day that has an untouched copy the assistant made earlier is not skipped: the copy is replaced
+//     (replaces: its ids), so saying the request again with other details corrects it.
+export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now(), { deliveryDays = '' } = {}) {
   const load = found?.load;
   const base = parseDay(load?.pickupTime) || parseDay(load?.puDate);
   if (!load || !base) return { copies: [], skipped: [{ date: '', reason: 'the load has no pickup date' }] };
   const today = new Date(new Date(now).getFullYear(), new Date(now).getMonth(), new Date(now).getDate());
   const sameLane = (customerOrdersMap?.[found.customer] || []).filter(item => item && laneOf(item) === laneOf(load));
-  const takenDays = new Set(sameLane.map(item => parseDay(item.pickupTime) || parseDay(item.puDate)).filter(Boolean).map(dayKey));
+  const dayOf = item => { const day = parseDay(item.pickupTime) || parseDay(item.puDate); return day ? dayKey(day) : ''; };
+  const replaceable = item => item !== load && isAssistantCopy(item) && String(item.status || 'OPEN').toUpperCase() === 'OPEN' && !item.offer
+    && !['driver', 'truck', 'carrier', 'carrierMc', 'needsCapacity'].some(field => String(item[field] || '').trim());
+  const takenDays = new Set(sameLane.filter(item => !replaceable(item)).map(dayOf).filter(Boolean));
+  const earlier = new Map();
+  sameLane.filter(replaceable).forEach(item => {
+    const key = dayOf(item);
+    if (key && !takenDays.has(key)) earlier.set(key, [...(earlier.get(key) || []), item]);
+  });
+  const allDates = /(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g;
+  const windowDays = [...String(load.pickupTime || '').matchAll(allDates)].map(match => parseDay(match[0])).filter(Boolean).map(dayKey);
+  const wanted = new Set((dates || []).map(parseDay).filter(Boolean).map(dayKey));
+  const oneDayEach = wanted.size > 1 && new Set(windowDays).size > 1;
+  const asked = String(deliveryDays ?? '').trim();
+  const deliverAfter = /^\d{1,2}$/.test(asked) && Number(asked) <= 14 ? Number(asked) : null;
   const copies = [];
   const skipped = [];
   const seen = new Set();
@@ -485,6 +549,7 @@ export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()
     seen.add(key);
     if (date < today) { skipped.push({ date: key, reason: 'already past' }); continue; }
     if (takenDays.has(key)) { skipped.push({ date: key, reason: 'a load on this lane already picks up that day' }); continue; }
+    const prior = earlier.get(key) || [];
     const days = Math.round((date - base) / DAY_MS);
     const fields = {};
     COPY_FIELDS.forEach(field => {
@@ -493,20 +558,37 @@ export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()
     ['pickupTime', 'deliveryTime', 'puDate', 'delDate'].forEach(field => {
       if (fields[field]) fields[field] = shiftDates(fields[field], days);
     });
+    // The customer's rate, not a raise (Daniel 2026-12-10: "It also posted on my 2725, they only paid
+    // 2300": the source load had been raised from $2,300 to $2,725 to match the board, and every copy
+    // was posted at the raised rate).
+    const raisedFrom = Number(load.rateRaise?.from);
+    if (raisedFrom > 0) { fields.rateInput = String(Math.round(raisedFrom)); fields.rateSource = 'user-entered'; }
     // "PU: Today" has no date to move (12/09 Memphis copies): write the copy's own day.
     if (!parseDay(fields.puDate)) fields.puDate = `PU: ${key}`;
+    // One pickup day per copy: its own day, from the window's first hour to its last.
+    if (oneDayEach && fields.pickupTime) {
+      const times = [...String(load.pickupTime).replace(allDates, ' ').matchAll(/\b(\d{4})\b/g)].map(match => match[1]);
+      fields.pickupTime = times.length > 1 ? `${key} ${times[0]} - ${times[times.length - 1]}` : times.length ? `${key} ${times[0]}` : key;
+      fields.puDate = `PU: ${key}`;
+    }
     // Delivery by the miles (Daniel 2026-12-09): under 700 next day, 700-1200 two days, 1200+ three;
     // the weekend counts as transit, but a Saturday or Sunday delivery moves to Monday. The
     // original delivery hours stay. Without miles the delivery moves with the pickup, as before.
     const pickupDays = [...String(fields.pickupTime || '').matchAll(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g)].map(match => parseDay(match[0]));
     const hoursText = String(load.deliveryTime || '').replace(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g, '').replace(/\s+/g, ' ').trim();
     const hours = /^\d{4}( - \d{4})?$/.test(hoursText) ? hoursText : DEFAULT_HOURS;
-    const delivery = scheduledDelivery(pickupDays[pickupDays.length - 1] || date, load.miles, hours);
+    const lastPickup = pickupDays[pickupDays.length - 1] || date;
+    const saidDay = deliverAfter === null ? null : deliveryDayFor(lastPickup, deliverAfter);
+    const delivery = saidDay ? { day: dayKey(saidDay), text: `${dayKey(saidDay)} ${hours}` } : scheduledDelivery(lastPickup, load.miles, hours);
     if (delivery) {
       fields.deliveryTime = delivery.text;
       fields.delDate = `DFL: ${delivery.day}`;
     }
-    copies.push({ date: key, fields });
+    if (prior.length === 1 && prior[0].pickupTime === fields.pickupTime && prior[0].deliveryTime === fields.deliveryTime && String(prior[0].rateInput || '') === String(fields.rateInput || '')) {
+      skipped.push({ date: key, reason: 'that copy is already there' });
+      continue;
+    }
+    copies.push({ date: key, fields, ...(prior.length ? { replaces: prior.map(item => String(item.id)) } : {}) });
   }
   return { copies, skipped };
 }

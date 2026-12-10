@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { describeAction, describeBulkAction, findActionLoad, needsConfirm, APP_ACTIONS } from '../lib/assistantActions.js';
 import { smsLink } from './LoadQuickActions.jsx';
-import { fixVoiceWords } from './voiceWords.js';
+import { fixVoiceWords, spokenAnswer } from './voiceWords.js';
 
 const Recognition = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
 
@@ -42,6 +42,22 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
     // Daniel's words fixed (VAT -> DAT, SMB -> SNB, landslide -> Landstar...; src/app/voiceWords.js).
     const text = fixVoiceWords(String(question || '')).trim();
     if (!text || busy) return;
+    // Daniel 2026-12-10 ("I wanted to just talk and for it to do whatever I needed"): with an action
+    // waiting, "yes" / "do it" does it and "no" / "cancel" drops it, the same as the two buttons.
+    const answer = pending ? spokenAnswer(text) : '';
+    if (answer === 'yes') {
+      setMessages(current => [...current, { who: 'me', text }]);
+      setDraft('');
+      await doItRef.current();
+      return;
+    }
+    if (answer === 'no') {
+      setMessages(current => [...current, { who: 'me', text }, { who: 'tms', text: 'OK, nothing was changed.' }]);
+      setDraft('');
+      setPending(null);
+      say('OK, nothing was changed.');
+      return;
+    }
     const history = messages.map(item => ({ who: item.who, text: item.text }));
     setMessages(current => [...current, { who: 'me', text }]);
     setDraft('');
@@ -166,6 +182,9 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
     setMessages(current => [...current, { who: 'tms', text: error ? `⚠️ ${error}` : `✅ Done: ${pending.label}.` }]);
     if (!error) onOpenLoad(found.customer, found.load);
   };
+
+  const doItRef = useRef(doIt);
+  doItRef.current = doIt;
 
   const toggleSpeak = () => {
     const next = !speak;

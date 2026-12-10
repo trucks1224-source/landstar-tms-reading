@@ -309,3 +309,31 @@ test('found too: a driver named Mark, a 3-digit truck, ids with letters, the who
   assert.equal(findActionLoad(two, { loadId: '193600900' }).load.id, '24933333');
   assert.equal(findActionLoad(two, { loadId: '600900' }).load.id, '24933333');
 });
+
+// Daniel 2026-12-10: "post my Blytheville Arkansas to Grapeland Texas for next week every day to deliver next
+// day" (heard as "boost my livelihood Arkansas to gravel Texas"): five copies came out with five-day pickup
+// windows, delivery a week later, at the raised $2,725 instead of Coolmore's $2,300.
+test('copies: one pickup day each, delivery as said, the customer\'s rate, earlier assistant copies replaced', async () => {
+  const { planLoadCopies, relevantLoads, describeAction } = await import('./assistantActions.js');
+  const source = { id: 'DAT-12UD69C', status: 'OPEN', fromDat: true, eCode: 'F', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX', miles: '507',
+    pickupTime: '12/06/2026 0800 - 12/11/2026 1600', deliveryTime: '12/14/2026 0800 - 1600', puDate: 'PU: 12/06/2026', rateInput: '2725', rateSource: 'user-entered',
+    rateRaise: { from: 2300, to: 2725 }, landstarPosting: { key: 'k' } };
+  const oldCopy = { ...source, id: 'DAT-12UD69C-ALTA', fromDat: undefined, rateRaise: undefined, manualEntry: true,
+    pickupTime: '12/14/2026 0800 - 12/19/2026 1600', deliveryTime: '12/21/2026 0800 - 1600', planningComment: 'Copied from DAT-12UD69C by the assistant', landstarPosting: { key: 'a' } };
+  const booked = { ...oldCopy, id: 'DAT-12UD69C-ALTB', pickupTime: '12/15/2026 0800 - 12/20/2026 1600', driver: 'Joe' };
+  const map = { 'COOLM 2698845 - FLAT': [source, oldCopy, booked] };
+  const now = new Date(2026, 11, 10, 18).getTime();
+  const week = ['12/14/2026', '12/15/2026', '12/16/2026', '12/17/2026', '12/18/2026'];
+  const { copies, skipped } = planLoadCopies(map, { customer: 'COOLM 2698845 - FLAT', load: source }, week, now, { deliveryDays: '1' });
+  assert.deepEqual(copies.map(copy => copy.fields.pickupTime), ['12/14/2026 0800 - 1600', '12/16/2026 0800 - 1600', '12/17/2026 0800 - 1600', '12/18/2026 0800 - 1600']);
+  assert.deepEqual(copies.map(copy => copy.fields.deliveryTime), ['12/15/2026 0800 - 1600', '12/17/2026 0800 - 1600', '12/18/2026 0800 - 1600', '12/21/2026 0800 - 1600'], 'next day; Friday delivers Monday');
+  assert.ok(copies.every(copy => copy.fields.rateInput === '2300'), 'Coolmore\'s rate, not the raise');
+  assert.deepEqual(copies[0].replaces, ['DAT-12UD69C-ALTA'], 'the earlier copy for Monday is replaced');
+  assert.deepEqual(skipped.map(item => item.reason), ['a load on this lane already picks up that day'], 'a copy with a driver is left alone');
+  // Not said: delivery by the miles, as before.
+  assert.equal(planLoadCopies(map, { customer: 'COOLM 2698845 - FLAT', load: source }, ['12/16/2026', '12/17/2026'], now).copies[0].fields.deliveryTime, '12/17/2026 0800 - 1600');
+  assert.match(describeAction({ type: 'copy_load', loadId: source.id, dates: week, post: true, deliveryDays: '1' }, { customer: 'COOLM 2698845 - FLAT', load: source }), /delivering the next day and post them/);
+  // The places the assistant gets for "livelihood Arkansas to gravel Texas": the real lanes AR -> TX, with a load to act on.
+  const { places } = relevantLoads(map, 'boost my livelihood Arkansas to gravel Texas', new Date(2026, 11, 10));
+  assert.match(places[0], /Blytheville, AR -> Grapeland, TX \(3; customer=COOLM 2698845 - FLAT id=DAT-12UD69C\)/);
+});

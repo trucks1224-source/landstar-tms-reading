@@ -12,7 +12,7 @@
 //     the answer says nothing about those loads;
 //   - a DAT load whose lane and day a customer list now has is dropped for the list's load
 //     (superseded); one that comes back on DAT is live again (restore);
-//   - loads from DAT screenshots (IMG-/DAT- numbers) that are on DAT are taken over (adopt).
+//   - loads imported any other way are never touched (12/10; adopt stays empty).
 // Tested in datSync.test.js.
 import { createLaneDayKey } from './importRules.js';
 import { bigListShare } from '../lib/bigListSplit.js';
@@ -139,10 +139,11 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
       continue;
     }
     const ent = statusOf(load) === 'ENT';
-    if (!load.fromDat) {
-      if (onDat && GENERATED_ID.test(id) && !load.manualEntry && !ent) adopt.push(id);
-      continue;
-    }
+    // A load imported another way (list, screenshot, by hand) is never DAT's: DAT never takes it over and
+    // never takes it off (Daniel 2026-12-10: "When I import from DAT to any account it should not remove
+    // any load that I import in a different way"). Until then a screenshot load (IMG-) also on DAT was
+    // taken over, and came off when DAT dropped it.
+    if (!load.fromDat) continue;
     if (ent || isDatLoadWorked(load)) continue;
     const group = datGroupOfLoad(load);
     // Equipment DAT was not asked for: its answer does not say whether this load is still there.

@@ -103,7 +103,7 @@ test('back on DAT = live again; a customer list load on the same lane and day re
   const plan = planDatSync({ existing, datLoads, complete: true, now });
   assert.deepEqual(plan.restore, ['DAT-BACK']);
   assert.deepEqual(plan.superseded, ['DAT-TWIN']);
-  assert.deepEqual(plan.adopt, ['IMG-1796851985691-4'], 'not the copy added by hand');
+  assert.deepEqual(plan.adopt, [], 'a screenshot load is never taken over by DAT (12/10)');
   assert.deepEqual(plan.fresh, []);
   const applied = applyDatSync(existing, plan, { now });
   const back = applied.loads.find(load => load.id === 'DAT-BACK');
@@ -111,7 +111,7 @@ test('back on DAT = live again; a customer list load on the same lane and day re
   assert.equal(back.datGoneAt, undefined);
   assert.equal(back.landstarRemoval, undefined);
   assert.equal(applied.loads.some(load => load.id === 'DAT-TWIN'), false);
-  assert.equal(applied.loads.find(load => load.id === 'IMG-1796851985691-4').fromDat, true);
+  assert.equal(applied.loads.find(load => load.id === 'IMG-1796851985691-4').fromDat, undefined, 'stays a screenshot load (12/10)');
 });
 
 test('each account takes its own equipment: by ⚙ Rules, else by its name; a plain account takes the rest', async () => {

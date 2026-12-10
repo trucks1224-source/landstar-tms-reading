@@ -5177,7 +5177,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       const replacement = replaceImportedCustomerLoads(brokerName, isDatImport ? importedLoads : recognizedLoads, existingOrders,
         isDatImport ? { additive: true, allowGeneratedIds: true, reportDroppedPostings: false }
           : unreadLoadRows.length || addOnly || smallPicture || ameriAddOnly || presetLoads
-            ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false }
+            ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false, ...(presetLoads ? { keepOtherLoads: true } : {}) }
             : { keepManualEnt: true, keepLoadIds: skippedLoadIds });
       queueDroppedPostings(replacement, existingOrders);
       if (ameriAddOnly) {

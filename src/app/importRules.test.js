@@ -109,3 +109,28 @@ test('AMERI numbers keep their letters: 1210LOV1 is not 1210OTT1 (12/09 Ranchest
   assert.equal(byId['1210LOV1'].landstarLoadId, undefined, 'Ranchester gets no Landstar link of Ottawa');
   assert.equal(byId['1210LOV1'].inquiryToken, undefined);
 });
+
+// Daniel 2026-12-10: "When I import from DAT to any account it should not remove any load that I import in a different way".
+test('a DAT import keeps every load imported another way, even ones other clean-ups would drop', () => {
+  const pickup = futurePickup(2);
+  const existing = [
+    { id: '2294313', status: 'OPEN', origCity: 'BARTOW', origSt: 'FL', destCity: 'MIAMI', destSt: 'FL', pickupTime: pickup },
+    { id: 'IMG-1796851985691-4', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'MONTERREY', destSt: 'NL', pickupTime: pickup },
+    { id: '2290001', status: 'ENT', coveredAt: '2026-10-01T00:00:00Z', landstarExportedAt: '2026-10-01T00:00:00Z', origCity: 'A', origSt: 'GA', destCity: 'B', destSt: 'FL', pickupTime: pickup }
+  ];
+  const dat = [
+    { id: '2294313', fromDat: true, status: 'OPEN', origCity: 'TAMPA', origSt: 'FL', destCity: 'OCALA', destSt: 'FL', pickupTime: pickup, rateInput: '900' },
+    { id: 'DAT-NEW', fromDat: true, status: 'OPEN', origCity: 'DALLAS', origSt: 'TX', destCity: 'TULSA', destSt: 'OK', pickupTime: pickup }
+  ];
+  const result = replaceImportedCustomerLoads('Para 1522166 - VAN', dat, existing, { additive: true, allowGeneratedIds: true, reportDroppedPostings: false, keepOtherLoads: true });
+  const byId = id => result.loads.filter(load => load.id === id);
+  assert.equal(byId('2294313').length, 1);
+  assert.equal(byId('2294313')[0].origCity, 'BARTOW', 'the list load is not overwritten by a DAT load with its number');
+  assert.equal(byId('2294313')[0].fromDat, undefined);
+  assert.equal(byId('IMG-1796851985691-4').length, 1, 'a Mexico screenshot load stays');
+  assert.equal(byId('2290001').length, 1, 'an old covered load stays');
+  assert.equal(byId('DAT-NEW').length, 1, 'the new DAT load comes in');
+  // Without the DAT rule (a list import) the clean-ups still apply.
+  const list = replaceImportedCustomerLoads('Para 1522166 - VAN', dat, existing, { additive: true, allowGeneratedIds: true, reportDroppedPostings: false });
+  assert.equal(list.loads.some(load => load.id === 'IMG-1796851985691-4'), false);
+});

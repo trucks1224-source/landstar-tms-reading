@@ -216,6 +216,9 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
   additive = !preservesImportedLoadStatus(customer), allowGeneratedIds = additive, now = Date.now(), keepManualEnt = false,
   // false for partial lists (DAT rate screenshots, screenshots with unreadable rows)
   reportDroppedPostings = true,
+  // A DAT import (📡, Daniel 2026-12-10): every load that did not come from DAT stays, whatever the
+  // other clean-up rules say; only DAT loads are DAT's to change.
+  keepOtherLoads = false,
   // Load numbers read off rows that were skipped for another reason (e.g. equipment unreadable):
   // still on the list, so an existing load with one of these numbers is kept as it is.
   keepLoadIds = []
@@ -269,6 +272,8 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     const existing = existingLoads.find(order => loadKey(order) === loadKey(load) && !isNewDayForExistingLoad(order, load))
       || (allowGeneratedIds && existingLoads.find(order => laneDay && createLaneDayKey(order) === laneDay))
       || existingLoads.find(order => loadKey(order) === loadKey(load));
+    // DAT import: a load imported another way with the same number or lane and day stays exactly as it is.
+    if (keepOtherLoads && existing && !existing.fromDat) continue;
     const populatedFields = Object.fromEntries(Object.entries(load).filter(([, value]) =>
       value !== undefined && value !== null && String(value).trim() !== ''
     ));
@@ -360,6 +365,7 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
   const stillListedIds = new Set(keepLoadIds.map(id => normalizeLoadId(id)).filter(Boolean));
   const retained = existingLoads.filter(load => {
     if (matchedIds.has(String(load.id))) return false;
+    if (keepOtherLoads && !load.fromDat) return true;
     if (stillListedIds.has(normalizeLoadId(getBaseLoadId(load)))) return true;
     // Booked loads are covered; keep them even when the customer drops them from the list.
     if (load.status === 'BOOKED') return true;

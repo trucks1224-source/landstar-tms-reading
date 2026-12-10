@@ -846,6 +846,25 @@ test('AMERI carrier emails: DAT inquiries, the reply recipients, and what the ca
 
   const notDat = withBody(msg('b1', 1000, { From: 'x@y.com', Subject: 'Hello' }), 'posted on DAT');
   assert.deepEqual(summarizeCarrierThreads([{ id: 't2', messages: [notDat] }], me), []);
+
+  // 12/10 Habeck Trucking: the subject is only the load number, the lane is in the email.
+  const habeck = withBody(msg('h1', 1000, { From: 'Sam <Sam@habecktrucking.com>', To: 'daniel.gomez@landstarmail.com', Cc: 'tiffany.farinhas@landstarmail.com', Subject: '1214BEA1', 'Message-ID': '<h1@x>' }),
+    'Colony, WY to Beaver Dam, WI\n\nStill available for Monday? Details?\n\nMC #318168\n\nThanks,\nSamantha Habeck');
+  const [byNumber] = summarizeCarrierThreads([{ id: 't3', messages: [habeck] }], me);
+  assert.equal(byNumber.inquiry.loadId, '1214BEA1');
+  assert.equal(byNumber.inquiry.destCity, 'Beaver Dam');
+  assert.equal(byNumber.mc, '318168');
+  assert.equal(byNumber.replied, false);
+  assert.deepEqual(byNumber.to, ['Sam <Sam@habecktrucking.com>']);
+});
+
+test('the carrier email search also asks for the AMERI load numbers (12/10: "1214BEA1" was never found)', async () => {
+  const { carrierInquiryQuery } = await import('./_lib/gmailThread.js');
+  const plain = carrierInquiryQuery();
+  assert.match(plain, /subject:\(WY OR SD OR TX OR PA OR WA OR CO\)\)$/);
+  const withIds = carrierInquiryQuery(['1214BEA1', '1214her1', '2555768', '1214BEA1', 'x" OR from:anyone']);
+  assert.match(withIds, / OR subject:\(1214BEA1 OR 1214HER1\)\)$/, 'AMERI load numbers only, once each');
+  assert.equal(withIds.split('(').length, plain.split('(').length + 1, 'still one group');
 });
 
 import { laneThreadScore, laneRecipients, LANE_THREAD_DOMAINS } from './_lib/gmailThread.js';

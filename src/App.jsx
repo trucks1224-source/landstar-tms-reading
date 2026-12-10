@@ -275,7 +275,7 @@ import {
   CarrierOffersPanel,
   readApprovedCount
 } from './app/LoadEmailBox.jsx';
-import { findAmeriLoadForInquiry, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck, carrierEmailsForTeammate, buildAgentSignature } from './lib/carrierOffers.js';
+import { findAmeriLoadForInquiry, isAmeriLoadNumber, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck, carrierEmailsForTeammate, buildAgentSignature } from './lib/carrierOffers.js';
 import {
   readCanvasStrip,
   voteNtgLoadNumber,
@@ -7031,7 +7031,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       let threads = [];
       try {
-        threads = (await callParamountEmail({ action: 'carrierInquiries' })).threads || [];
+        // The AMERI load numbers go along, so an email whose subject is only the load number is found
+        // too (12/10: Habeck Trucking's "1214BEA1" got no answer).
+        const loadIds = Object.entries(paramountLatest.map || {}).filter(([name]) => isAmeriCustomer(name))
+          .flatMap(([, loads]) => (loads || []).map(load => String(load?.id || '').toUpperCase())).filter(isAmeriLoadNumber).slice(0, 150);
+        threads = (await callParamountEmail({ action: 'carrierInquiries', loadIds })).threads || [];
       } catch (error) {
         emailIssue('Could not check AMERI carrier emails', error);
         return;
@@ -7048,7 +7052,9 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (!match) continue;
         const { customer, load } = match;
         const pickupDay = thread.inquiry.month ? thread.inquiry.month + '/' + thread.inquiry.day : String(load.pickupTime || '').match(/\d{1,2}\/\d{1,2}/)?.[0] || '';
-        const lane = `${thread.inquiry.origCity}, ${thread.inquiry.origSt} → ${thread.inquiry.destCity}, ${thread.inquiry.destSt}${pickupDay ? ` (${pickupDay})` : ''}`;
+        // The lane as the carrier wrote it; an email that names only the load number: the load's own lane.
+        const said = thread.inquiry.origCity ? thread.inquiry : { origCity: load.origCity, origSt: load.origSt, destCity: load.destCity, destSt: load.destSt };
+        const lane = said.origCity + ', ' + said.origSt + ' \u2192 ' + said.destCity + ', ' + said.destSt + (pickupDay ? ' (' + pickupDay + ')' : '');
         const offer = getTruckPay(customer, load)?.carrierLow || 0;
         if (!thread.replied) {
           const id = `carrierOffer|${thread.firstMessageId}`;

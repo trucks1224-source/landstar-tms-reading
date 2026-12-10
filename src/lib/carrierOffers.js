@@ -88,11 +88,33 @@ export function isNotCarrierSender(from) {
   return !email || NOT_CARRIER_DOMAINS.test(email) || NOT_CARRIER_ADDRESSES.has(email);
 }
 
-// A carrier asking about a load: DAT's own inquiry, or a carrier's email whose subject names a lane.
+// What a carrier's email is about. The lane in the subject; or, when the subject names no lane, the AMERI
+// load number in it (Daniel 2026-12-10, "Why haven't the bots responded to this": Habeck Trucking wrote
+// "1214BEA1" and "Ref ID: 1214HER1" as the subject, the lane in the email itself, and got no answer).
+// The load number decides the load; the lane is read from the first lines of the email when it is there.
+export function parseCarrierInquiry(subject, body) {
+  const lane = parseLaneSubject(subject);
+  if (lane) return lane;
+  const loadId = findLoadIdInSubject(subject);
+  if (!loadId) return null;
+  const written = authoredText(body).split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 4)
+    .map(line => parseLaneSubject(line)).find(Boolean) || null;
+  return {
+    origCity: written?.origCity || '', origSt: written?.origSt || '', destCity: written?.destCity || '', destSt: written?.destSt || '',
+    month: written?.month ?? null, day: written?.day ?? null, loadId
+  };
+}
+
+// A carrier asking about a load: DAT's own inquiry, or a carrier's email whose subject names a lane or
+// an AMERI load number.
 export function isCarrierInquiry(subject, body, from) {
   if (isNotCarrierSender(from)) return false;
-  return isDatInquiry(subject, body) || Boolean(parseLaneSubject(subject));
+  return isDatInquiry(subject, body) || Boolean(parseCarrierInquiry(subject, body));
 }
+
+// AMERI load numbers as they stand in a subject ("1214BEA1"): what the email search is given, so an
+// email with only the load number as its subject is found.
+export const isAmeriLoadNumber = id => /^\d{4}[A-Z]{3}\d{1,2}$/.test(String(id || '').toUpperCase().trim());
 
 // A carrier's DAT inquiry: DAT's subject plus "From load posted on DAT" (or Pick Up / Drop Off) in the body.
 export function isDatInquiry(subject, body) {

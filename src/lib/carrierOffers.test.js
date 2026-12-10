@@ -169,3 +169,28 @@ test('MC numbers inside brackets or braces (12/09 Reznik "MC {{ 836389 }}")', as
   assert.equal(findMcNumber('MC# (441786)'), '441786');
   assert.equal(findMcNumber('Mc-1696729'), '1696729');
 });
+
+// Daniel 2026-12-10 ("Why haven't the bots responded to this"): Habeck Trucking's subjects were only the
+// AMERI load number ("1214BEA1", "Ref ID: 1214HER1"); the lane was in the email.
+test('an email whose subject is only the load number is a carrier inquiry about that load', async () => {
+  const { parseCarrierInquiry, isCarrierInquiry, isAmeriLoadNumber } = await import('./carrierOffers.js');
+  const body = 'Colony, WY to Beaver Dam, WI\n\nStill available for Monday? Details?\n\nMC #318168\n\nThanks,\nSamantha Habeck\n10689 SD Hwy 34\nBelle Fourche, SD 57717';
+  const from = 'Sam <Sam@habecktrucking.com>';
+  assert.equal(isCarrierInquiry('1214BEA1', body, from), true);
+  assert.equal(isCarrierInquiry('Ref ID: 1214HER1', body, from), true);
+  assert.deepEqual(parseCarrierInquiry('1214BEA1', body), { origCity: 'Colony', origSt: 'WY', destCity: 'Beaver Dam', destSt: 'WI', month: null, day: null, loadId: '1214BEA1' });
+  assert.deepEqual(parseCarrierInquiry('Ref ID: 1214HER1', 'Still available?\nMC 318168'),
+    { origCity: '', origSt: '', destCity: '', destSt: '', month: null, day: null, loadId: '1214HER1' }, 'no lane written: the load number alone');
+  assert.equal(isCarrierInquiry('1214BEA1', body, 'Tego <tego.grimes@mineralstech.com>'), false, 'never AMERICO or Landstar');
+  assert.equal(isCarrierInquiry('Invoice 2026', 'pay', from), false);
+  assert.equal(isAmeriLoadNumber('1214bea1'), true);
+  assert.equal(isAmeriLoadNumber('2555768'), false);
+  // The load number names the load, also when the lane in the email is a nearby city.
+  const map = { 'AMERI 18347- ATZ': [
+    { id: '1214BEA1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BEAVER DAM', destSt: 'WI', pickupTime: '12/14/2026 0700 - 1500' },
+    { id: '1215BEA1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BEAVER DAM', destSt: 'WI', pickupTime: '12/15/2026 0700 - 1500' }
+  ] };
+  assert.equal(findAmeriLoadForInquiry(map, parseCarrierInquiry('1214BEA1', body), new Date(2026, 11, 10)).load.id, '1214BEA1');
+  assert.equal(findAmeriLoadForInquiry(map, parseCarrierInquiry('Re: 1215BEA1', 'Belle Fourche, SD to Beaver Dam, WI'), new Date(2026, 11, 10)).load.id, '1215BEA1');
+  assert.equal(findAmeriLoadForInquiry(map, parseCarrierInquiry('Ref ID: 1299ZZZ1', 'Still available?'), new Date(2026, 11, 10)), null, 'a load number the TMS does not have finds nothing');
+});

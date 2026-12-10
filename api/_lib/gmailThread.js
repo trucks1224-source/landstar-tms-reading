@@ -9,7 +9,7 @@ import { buildAlertHtml } from './alertEmailHtml.js';
 import { checkCarrierMc } from './fmcsa.js';
 import { pushTeamFuel } from './teamFuel.js';
 import { DISPATCH_QUERY, parseDispatchSubject, parseDispatchPdf, isAmeriDispatch, dispatchRecipients, buildDispatchNotice, sentKey, AMERI_DISPATCH_MARK } from './ameriDispatch.js';
-import { parseLaneSubject, isCarrierInquiry, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
+import { parseCarrierInquiry, isCarrierInquiry, isAmeriLoadNumber, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const oneLine = value => String(value || '').replace(/[\r\n]+/g, ' ').trim();
@@ -352,6 +352,13 @@ export const LANDSTAR_CC = 'daniel.gomez@landstarmail.com';
 const CARRIER_INQUIRY_QUERY = 'newer_than:3d -from:me -from:mineralstech.com -from:landstarmail.com -from:landstar.com -from:rxo.com -from:rlglobal.com'
   + ' ("posted on DAT" OR subject:(WY OR SD OR TX OR PA OR WA OR CO))';
 
+// ...plus emails whose subject holds one of the TMS's AMERI load numbers (12/10: Habeck Trucking's
+// "1214BEA1" has no state in its subject and was never found).
+export function carrierInquiryQuery(loadIds = []) {
+  const ids = [...new Set((Array.isArray(loadIds) ? loadIds : []).map(id => String(id || '').toUpperCase().trim()).filter(isAmeriLoadNumber))].slice(0, 150);
+  return ids.length ? CARRIER_INQUIRY_QUERY.replace(/\)$/, ' OR subject:(' + ids.join(' OR ') + '))') : CARRIER_INQUIRY_QUERY;
+}
+
 export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_CC) {
   const me = String(myEmail || '').toLowerCase();
   return (threads || []).flatMap(({ id, messages }) => {
@@ -370,7 +377,7 @@ export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_
     const recipients = buildReplyAll(list, me);
     if (landstarCc && ![...recipients.to, ...recipients.cc].map(emailOf).includes(landstarCc)) recipients.cc.push(landstarCc);
     return [{
-      threadId: id, subject, inquiry: parseLaneSubject(subject), carrier: header(first, 'From'),
+      threadId: id, subject, inquiry: parseCarrierInquiry(subject, getMessageText(first.payload || {})), carrier: header(first, 'From'),
       firstMessageId: first.id, latestMessageId: latest.id, replied: mine.length > 0,
       mc: carrierTexts.map(findMcNumber).find(Boolean) || '',
       inquiryText: carrierTexts[0]?.slice(0, 400) || '',
@@ -387,10 +394,10 @@ export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_
 }
 
 // connectGmail / landstarCc: Daniel's by default; a teammate's own through api/prospect-email.js.
-export async function handleCarrierOffers({ action, threadId, text }, { connectGmail = connect, landstarCc = LANDSTAR_CC } = {}) {
+export async function handleCarrierOffers({ action, threadId, text, loadIds }, { connectGmail = connect, landstarCc = LANDSTAR_CC } = {}) {
   const { accessToken, myEmail } = await connectGmail();
   if (action === 'carrierInquiries') {
-    const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(CARRIER_INQUIRY_QUERY)}&maxResults=40`);
+    const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(carrierInquiryQuery(loadIds))}&maxResults=40`);
     const threads = [];
     for (const { id } of list.threads || []) {
       threads.push(await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`));

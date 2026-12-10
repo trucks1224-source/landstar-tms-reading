@@ -124,7 +124,7 @@ test('AMERI carrier emails from the website: own Gmail, own Landstar Cc, sends n
   });
   const headers = { authorization: 'Bearer x' };
   assert.equal((await call(handler, { headers, body: { action: 'carrierInquiries' } })).statusCode, 200);
-  assert.deepEqual(seen[0], { request: { action: 'carrierInquiries', threadId: '', text: '' }, landstarCc: 'olga.castro@landstarmail.com' });
+  assert.deepEqual(seen[0], { request: { action: 'carrierInquiries', threadId: '', text: '', loadIds: [] }, landstarCc: 'olga.castro@landstarmail.com' });
   assert.deepEqual(calls.connected, ['olga-id'], 'her own Gmail');
   assert.equal((await call(handler, { headers, body: { action: 'carrierOfferSend', threadId: 'abc123def', text: 'hi' } })).statusCode, 400, 'no record key');
   assert.equal((await call(handler, { headers, body: { action: 'carrierOfferSend', threadId: 'abc123def', text: 'hi', emailKey: 'carrierOffer|m1' } })).statusCode, 200);

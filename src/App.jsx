@@ -42,7 +42,7 @@ import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
 import { rateLockKeysOf } from './app/rateLocks.js';
-import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayKeys } from './app/datSync.js';
+import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
@@ -5318,8 +5318,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       const ordersNow = paramountLatest.map || customerOrdersMap;
       const elsewhere = new Set(datAccounts()
         .filter(item => item.name !== customer && item.datCompany.toLowerCase() === company.toLowerCase())
-        .flatMap(item => (ordersNow[item.name] || []).filter(load => String(load.status || '').toUpperCase() !== 'ENT').flatMap(laneDayKeys)));
-      const mine = allLoads.filter(load => groups.includes(load.datGroup) && !laneDayKeys(load).some(key => elsewhere.has(key))).map(load => {
+        .flatMap(item => (ordersNow[item.name] || []).filter(load => String(load.status || '').toUpperCase() !== 'ENT')));
+      const findElsewhere = laneDayFinder([...elsewhere]);
+      const mine = allLoads.filter(load => groups.includes(load.datGroup) && !findElsewhere(load).length).map(load => {
         const ruled = applyDatRateRule(load, customer);
         // AMERI: rate-sheet rates only, never a DAT rate; DAT's Aladdin, WY is Colony, WY (the sheet, hours,
         // commodity). Nolan with no rate on DAT: $0.

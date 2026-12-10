@@ -179,3 +179,16 @@ test('DAT loads saved without a group are sorted by their equipment (COOLM befor
   const plan = planDatSync({ existing: [van, flat], datLoads: [flat], allDatLoads: [van, flat], groups: ['flatbed'], complete: true, now });
   assert.deepEqual(plan.misfiled, ['DAT-OLDV']);
 });
+
+test('DAT spellings with different ZIPs are the same lane and day (PLEASANT PR / PLEASANT PRAIRIE, N BRUNSWICK, VLG)', async () => {
+  const { sameLaneDay, laneDayFinder } = await import('./datSync.js');
+  const a = lane('A', 'PLEASANT PRAIRIE', 'OAKWOOD VILLAGE', '12/16/2026', { origZip: '53158', destZip: '44146' });
+  const b = lane('B', 'PLEASANT PR', 'OAKWOOD VLG', '12/16/2026', { origZip: '53104', destZip: '44147' });
+  assert.equal(sameLaneDay(a, b), true);
+  assert.equal(sameLaneDay(lane('C', 'N BRUNSWICK', 'DALLAS', '12/16/2026'), lane('D', 'NORTH BRUNSWICK', 'DALLAS', '12/16/2026')), true);
+  assert.equal(sameLaneDay(a, lane('E', 'PLEASANT PRAIRIE', 'OAKWOOD VILLAGE', '12/17/2026')), false, 'another day');
+  assert.equal(sameLaneDay(lane('F', 'PARIS', 'DALLAS', '12/16/2026'), lane('G', 'PARISH', 'DALLAS', '12/16/2026')), false, 'short names must match whole');
+  assert.deepEqual(laneDayFinder([a])(b).map(load => load.id), ['A']);
+  const plan = planDatSync({ existing: [{ ...a, fromDat: true, landstarPosting: { x: 1 } }], datLoads: [b], complete: true, now });
+  assert.deepEqual(plan.fresh, []);
+});

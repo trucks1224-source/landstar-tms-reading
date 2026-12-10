@@ -47,6 +47,40 @@ export function datGroupOfLoad(load) {
   if (['V', 'VE', 'VR', 'V,R', 'VF', 'VM', 'VT'].includes(code)) return 'van';
   return '';
 }
+// The same lane and day with DAT's city spellings (12/09: "PLEASANT PR" vs "PLEASANT PRAIRIE" with different
+// ZIPs): same states and pickup day, and city names equal once short forms are spelled out, or one the
+// start of the other.
+const WORDS = { N: 'NORTH', S: 'SOUTH', E: 'EAST', W: 'WEST', FT: 'FORT', ST: 'SAINT', STE: 'SAINTE', MT: 'MOUNT', VLG: 'VILLAGE', HTS: 'HEIGHTS', SPGS: 'SPRINGS', CTR: 'CENTER', JCT: 'JUNCTION' };
+const cityWord = value => String(value || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
+  .map(word => WORDS[word] || word).join('');
+const sameCity = (a, b) => {
+  const x = cityWord(a);
+  const y = cityWord(b);
+  if (!x || !y) return false;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short === long || (short.length >= 6 && long.startsWith(short));
+};
+const dayKey = load => {
+  const key = createLaneDayKey(load);
+  if (!key) return '';
+  const parts = JSON.parse(key);
+  return `${parts[1]}|${parts[3]}|${parts[4]}`;
+};
+export function sameLaneDay(a, b) {
+  const day = dayKey(a);
+  return Boolean(day) && day === dayKey(b) && sameCity(a?.origCity, b?.origCity) && sameCity(a?.destCity, b?.destCity);
+}
+// loads -> (load) => the loads on the same lane and day.
+export function laneDayFinder(loads) {
+  const byDay = new Map();
+  (loads || []).forEach(load => {
+    const day = dayKey(load);
+    if (!day) return;
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(load);
+  });
+  return load => (byDay.get(dayKey(load)) || []).filter(other => other !== load && (laneDayKeys(other).some(key => laneDayKeys(load).includes(key)) || sameLaneDay(other, load)));
+}
 const keySet = loads => new Set((loads || []).flatMap(laneDayKeys));
 
 // allDatKeys: lane-days the company has on DAT in any equipment (a load of another account's
@@ -61,12 +95,13 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
     if (!byKey.has(key)) byKey.set(key, []);
     byKey.get(key).push(load);
   }));
-  const seenFresh = new Set();
-  const fresh = datLoads.filter(load => {
+  const findHere = laneDayFinder(existing);
+  const fresh = [];
+  datLoads.forEach(load => {
     const keys = laneDayKeys(load);
-    if (!keys.length || keys.some(key => byKey.has(key) || seenFresh.has(key))) return false;
-    keys.forEach(key => seenFresh.add(key));
-    return true;
+    if (!keys.length || keys.some(key => byKey.has(key)) || findHere(load).length) return;
+    if (laneDayFinder(fresh)(load).length || fresh.some(other => laneDayKeys(other).some(key => keys.includes(key)))) return;
+    fresh.push(load);
   });
   const restore = [];
   const adopt = [];
@@ -96,7 +131,7 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
       if (posted(load)) misfiledPosted.push(id); else misfiled.push(id);
       continue;
     }
-    const twins = [...new Set(keys.flatMap(key => byKey.get(key) || []))].filter(other => other !== load);
+    const twins = [...new Set([...keys.flatMap(key => byKey.get(key) || []), ...findHere(load)])].filter(other => other !== load);
     const listTwin = twins.some(other => !other.fromDat && !GENERATED_ID.test(String(other.id)) && statusOf(other) !== 'ENT');
     // The same lane and day twice from DAT (two city spellings): the never-posted copy goes.
     const datTwin = !posted(load) && twins.some(other => other.fromDat && statusOf(other) !== 'ENT' && (posted(other) || existing.indexOf(other) < existing.indexOf(load)));

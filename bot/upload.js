@@ -694,6 +694,17 @@ async function watchSession(context, isStopping) {
         uploadPauseMessage = err.message;
         uploadBlockedUntil = Date.now() + 30000;
         setStatus('logged-in', err.message);
+        // No upload window (Daniel 2026-12-10: 9 failures in a row from 7:45 AM after Landstar's sign-in
+        // timed out from 4 AM): the page is usually signed out. Open Bulk Postings the full way, which
+        // signs in again, before the next try.
+        if (err.notSubmitted) {
+          try {
+            console.log(`[${timeNow()}] Opening Bulk Postings again (signing in if Landstar signed the bot out)...`);
+            await openBulkPostings(context, page, { waitForever: true });
+          } catch (openErr) {
+            if (!closed) console.error(`[${timeNow()}] Could not return to Bulk Postings: ${openErr.message}`);
+          }
+        }
       }
       lastActivity = Date.now();
     } else if ((readUnpostQueue().length || require('./mass-unpost').readMassUnpost().pending) && !removalActive()) {

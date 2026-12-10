@@ -124,7 +124,9 @@ function findProblems({ uploads = [], reviews = [], health = null, chatBot = nul
       problems.push({
         key: `upload-failing-${firstFailure}`, level: 'bad',
         title: last.unknown ? `Upload of ${last.account.name || 'a file'} may not have posted` : `Uploads to Landstar are failing (${failures} in a row since ${new Date(firstFailure).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })})`,
-        detail: `${last.message}${last.file ? ` (${last.file})` : ''}`,
+        // 12/09: Daniel exported again after a cut-off upload. Its loads are finished by the bot's draft
+        // cleanup (posted, or deleted when already on the board) within about 10 minutes: say so.
+        detail: `${last.unknown ? 'No need to export again: loads left as drafts are posted (or deleted if already on the board) by the bot within about 10 minutes. ' : ''}${last.message}${last.file ? ` (${last.file})` : ''}`,
         go: 'upload'
       });
     }

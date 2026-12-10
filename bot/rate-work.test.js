@@ -232,3 +232,15 @@ test("teammates' rate worker checks from the back, leaving the posting bot's fir
     ['Landstar_Bulk_R_X_O_2429200___ATZ_7of8.xlsx'], 'files the posting bot holds do not count');
   release(path.join(folder, 'Landstar_Bulk_R_X_O_2429200___ATZ_1of8.xlsx'));
 });
+
+test('the upload bot takes over the rate check after 5 minutes without the rate worker (12/09)', () => {
+  const { rateWorkerFallback } = require('./rate-work');
+  const t0 = Date.parse('2026-12-09T23:40:00Z');
+  let down = rateWorkerFallback({ state: 'signing-in' }, 0, t0);
+  assert.deepEqual(down, { since: t0, takeOver: false }, 'waiting for a login counts as down');
+  down = rateWorkerFallback({ state: 'off' }, down.since, t0 + 4 * 60000);
+  assert.equal(down.takeOver, false);
+  down = rateWorkerFallback({ state: 'off' }, down.since, t0 + 5 * 60000);
+  assert.equal(down.takeOver, true);
+  assert.deepEqual(rateWorkerFallback({ state: 'working' }, down.since, t0 + 6 * 60000), { since: 0, takeOver: false }, 'back: it checks again');
+});

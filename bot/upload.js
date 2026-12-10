@@ -38,7 +38,10 @@ const {
 const runRateCheck = !process.argv.includes('--no-rate-check');
 const dedicatedRates = process.argv.includes('--dedicated-rates');
 if (dedicatedRates && !runRateCheck) throw new Error('--dedicated-rates cannot be combined with --no-rate-check.');
-const { withExportOwnership } = require('./rate-work');
+const { withExportOwnership, rateWorkerFallback } = require('./rate-work');
+const { readRatesStatus } = require('./status-server');
+// The rate worker down for 5 minutes: this bot checks the waiting exports itself (12/09).
+let ratesDown = { since: 0, takeOver: false };
 const crypto = require('crypto');
 const { removeDuplicatePostings } = require('./dedupe');
 const { processUnpostQueue } = require('./unpost');
@@ -301,13 +304,13 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
 // Rate-checks then submits each file once. Uncertain submissions stay in review
 // without replay; later files can proceed after the upload page is reopened.
 // Throws if the rate check fails, so nothing posts unchecked.
-async function processFiles(context, page, files, { waitForever = false } = {}) {
+async function processFiles(context, page, files, { waitForever = false, checkRatesHere = false } = {}) {
   // The helper bot may have just taken one of these (it posts from the back of long lists,
   // bot/helper-upload.js): leave those to it instead of stopping the round.
   files = files.filter(file => fs.existsSync(file) && !isLockedByHelper(file));
   if (!files.length) return [];
   return withExportOwnership(files, async () => {
-  if (dedicatedRates && files.some(file => !isPrechecked(file))) {
+  if (dedicatedRates && !checkRatesHere && files.some(file => !isPrechecked(file))) {
     throw new Error('Waiting for the dedicated rate worker. Unchecked exports will not be posted.');
   }
   await openBulkPostings(context, page, { waitForever });
@@ -315,7 +318,7 @@ async function processFiles(context, page, files, { waitForever = false } = {}) 
   // Files the helper bot already rate-checked (and that haven't changed since) skip the check.
   const toCheck = files.filter(file => !isPrechecked(file));
   if (toCheck.length < files.length) console.log(`  ${files.length - toCheck.length} file(s) already rate-checked by the helper bot.`);
-  if (runRateCheck && !dedicatedRates && toCheck.length) {
+  if (runRateCheck && (!dedicatedRates || checkRatesHere) && toCheck.length) {
     const boardPage = await openBoard(context);
     const checked = await checkFiles(boardPage, toCheck, { apply: true });
     if (checked.length !== toCheck.length) throw new Error('Rate check did not cover every file.');
@@ -628,9 +631,16 @@ async function watchSession(context, isStopping) {
     setProgress(waiting || uploadProgress.uploaded ? uploadProgress : null);
     // Hazmat first, then the shortest exports; each export's files in order, 3of108 before 10of108
     // (bot/export-order.js; Daniel 2026-11-29: hot lists no longer wait behind a 34-file batch).
+    if (dedicatedRates) {
+      const before = ratesDown.takeOver;
+      ratesDown = rateWorkerFallback(readRatesStatus(), ratesDown.since);
+      if (ratesDown.takeOver && !before && waiting) console.log(`[${timeNow()}] The rate worker has been down for 5 minutes: this bot checks the waiting exports itself until it is back.`);
+      if (!ratesDown.takeOver && before) console.log(`[${timeNow()}] The rate worker is back: it checks the exports again.`);
+    }
+    const checkRatesHere = dedicatedRates && ratesDown.takeOver;
     files = hotFirst(files
       .filter(file => !isLockedByHelper(file)) // the helper is rate-checking these right now
-      .filter(file => !dedicatedRates || isPrechecked(file)))
+      .filter(file => !dedicatedRates || checkRatesHere || isPrechecked(file)))
       .slice(0, WATCH_BATCH_FILES);
 
     const helperOn = helperActive();
@@ -671,7 +681,7 @@ async function watchSession(context, isStopping) {
       const keyOf = file => { try { return `${file}|${fs.statSync(file).mtimeMs}`; } catch { return file; } };
       const keys = new Map(files.map(file => [file, keyOf(file)]));
       try {
-        const failed = await processFiles(context, page, files, { waitForever: true });
+        const failed = await processFiles(context, page, files, { waitForever: true, checkRatesHere });
         uploadPauseMessage = '';
         failed.forEach(file => failures.set(keys.get(file), (failures.get(keys.get(file)) || 0) + 1));
         const uploaded = files.length - failed.length;
@@ -771,7 +781,7 @@ async function watchSession(context, isStopping) {
     if (uploadPauseMessage) {
       setStatus('logged-in', uploadPauseMessage);
     } else if (dedicatedRates && waiting && !files.length) {
-      setStatus('logged-in', `Waiting for the rate worker: ${waiting} export(s) pending. Unchecked files are not posted.`);
+      setStatus('logged-in', `Waiting for the rate worker: ${waiting} export(s) pending. Unchecked files are not posted; after 5 minutes without the rate worker this bot checks them itself.`);
     } else if (reviewFiles(reviewFolder).length) {
       setStatus('logged-in', `${reviewFiles(reviewFolder).length} submitted export(s) need Landstar review in ${reviewFolder}; uploads continue without resending them.`);
     }

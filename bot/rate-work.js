@@ -3,6 +3,17 @@ const path = require('path');
 const { claim, release, isPrechecked, markPrechecked, isLockedByHelper } = require('./prechecked');
 const { hotFirst } = require('./export-order');
 
+// The rate worker is down (stopped, or waiting for a Landstar login) for RATES_FALLBACK_MS while
+// exports wait: the upload bot checks them itself (Daniel 2026-12-09: 6 exports waited on a rate
+// worker that needed a login). -> { since, takeOver }; pass `since` back in on the next call.
+const RATES_FALLBACK_MS = 5 * 60 * 1000;
+function rateWorkerFallback(ratesStatus, since = 0, now = Date.now(), after = RATES_FALLBACK_MS) {
+  const up = ['working', 'logged-in'].includes(String(ratesStatus?.state || ''));
+  if (up) return { since: 0, takeOver: false };
+  const start = since || now;
+  return { since: start, takeOver: now - start >= after };
+}
+
 function dedicatedRatesReady(status) {
   if (status?.coordination?.dedicatedRates !== true) return false;
   const helper = status.helper;
@@ -101,4 +112,4 @@ function nextRateTask({ files, hazmatEnabled, hazmatDueAt, intervalMs, now = Dat
   return due ? 'sweep' : 'idle';
 }
 
-module.exports = { pendingRateFiles, assistRateFiles, ASSIST_SKIP, prepareRateFile, withExportOwnership, dedicatedRatesReady, nextRateTask };
+module.exports = { pendingRateFiles, assistRateFiles, ASSIST_SKIP, prepareRateFile, withExportOwnership, dedicatedRatesReady, nextRateTask, rateWorkerFallback, RATES_FALLBACK_MS };

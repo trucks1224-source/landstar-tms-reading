@@ -38,6 +38,7 @@ export function datMatchToLoad(match, { company = '' } = {}) {
   const id = `DAT-${match?.postingId || asset.matchingPostingId || match?.matchId}`;
   return {
     id,
+    fromDat: true,
     eCode: upper(asset.equipmentType) || 'V',
     status: 'OPEN',
     tag: 'OPEN',

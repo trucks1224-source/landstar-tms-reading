@@ -49,6 +49,8 @@ test('the search asks DAT for that company only, keeps only its loads, and delet
   const { matches } = await searchCompanyLoads({ company: 'Coolmore Logistics', token: 't', fetchImpl, now: Date.parse('2026-12-09T20:00:00Z') });
   assert.equal(matches.length, 1);
   assert.deepEqual(calls[0].body.criteria.includeCompanies, ['Coolmore Logistics']);
+  assert.deepEqual(calls[0].body.criteria.lane.equipment, { classes: ['V', 'F', 'R'] }, 'whole classes: FD loads too');
+  assert.equal(calls[0].body.criteria.availability.earliestWhen, '2026-12-09T05:00:00.000Z', 'from the start of today');
   assert.match(calls[1].url, /queryMatches\/Q1\?limit=500$/);
   assert.equal(calls[2].method, 'DELETE');
   await assert.rejects(searchCompanyLoads({ company: '', token: 't', fetchImpl }), /No DAT company name/);

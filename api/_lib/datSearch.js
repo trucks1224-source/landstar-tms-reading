@@ -5,7 +5,8 @@
 // updates the same loads. The search is deleted right after it is read. Tested in datSearch.test.js.
 
 export const DAT_SEARCH_STATES = 'AL AR AZ CA CO CT DE FL GA IA ID IL IN KS KY LA MA MD ME MI MN MO MS MT NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY'.split(' ');
-export const DAT_SEARCH_EQUIPMENT = ['V', 'F', 'R', 'SD'];
+// Whole equipment classes (12/09: types V/F/R/SD missed Coolmore's 9 FD = flatbed-or-step-deck loads).
+export const DAT_SEARCH_CLASSES = ['V', 'F', 'R'];
 const BASE = 'https://freight.api.dat.com';
 
 // DAT dates are whole days in Pacific time (12/16 = 08:00Z to 07:59Z next day): the day it means.
@@ -57,14 +58,21 @@ export function datMatchToLoad(match, { company = '' } = {}) {
   };
 }
 
-// Every load `company` has on DAT for the next `days` days. token: a DAT user token.
-export async function searchCompanyLoads({ company, token, headers = {}, fetchImpl = fetch, now = Date.now(), days = 7 }) {
+// Midnight Eastern of the day `now` is in.
+function startOfDayEastern(now) {
+  const eastern = new Date(now - 5 * 60 * 60 * 1000);
+  return Date.UTC(eastern.getUTCFullYear(), eastern.getUTCMonth(), eastern.getUTCDate()) + 5 * 60 * 60 * 1000;
+}
+
+// Every load `company` has on DAT from today to `days` days ahead. token: a DAT user token.
+export async function searchCompanyLoads({ company, token, headers = {}, fetchImpl = fetch, now = Date.now(), days = 30 }) {
   const name = String(company || '').trim();
   if (!name) throw new Error('No DAT company name is set for this customer.');
   const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...headers };
   const criteria = {
-    lane: { assetType: 'SHIPMENT', equipment: { types: DAT_SEARCH_EQUIPMENT }, origin: { area: { states: DAT_SEARCH_STATES } }, destination: { open: {} } },
-    availability: { earliestWhen: new Date(now).toISOString(), latestWhen: new Date(now + days * 86400000).toISOString() },
+    lane: { assetType: 'SHIPMENT', equipment: { classes: DAT_SEARCH_CLASSES }, origin: { area: { states: DAT_SEARCH_STATES } }, destination: { open: {} } },
+    // From the start of today (Eastern), so today's pickups count too, to `days` ahead.
+    availability: { earliestWhen: new Date(startOfDayEastern(now)).toISOString(), latestWhen: new Date(now + days * 86400000).toISOString() },
     includeCompanies: [name]
   };
   const created = await fetchImpl(`${BASE}/search/v3/queries`, { method: 'POST', headers: auth, body: JSON.stringify({ criteria }) });

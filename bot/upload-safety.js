@@ -140,6 +140,18 @@ function uniqueTarget(folder, file) {
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// The note beside a file in the review folder: { pid, at, endedAt? } ("<name> - Landstar sending.json";
+// it is put away with the file's other "- Landstar ..." notes).
+const sendNotePath = reviewFile => `${String(reviewFile).replace(/\.(xlsx|xls)$/i, '')} - Landstar sending.json`;
+function readSendNote(reviewFile) {
+  try {
+    const note = JSON.parse(fs.readFileSync(sendNotePath(reviewFile), 'utf8'));
+    return note && typeof note === 'object' ? note : null;
+  } catch {
+    return null;
+  }
+}
+
 async function submitFileOnce(page, file, { reviewFolder, uploadedFolder, submit, verify, settleMs = 5000, settleChecks = 18 }) {
   // Error drafts already on Landstar belong to earlier files; only new ones count against this file.
   const before = await readBulkDrafts(page);
@@ -147,6 +159,15 @@ async function submitFileOnce(page, file, { reviewFolder, uploadedFolder, submit
   const reserved = uniqueTarget(reviewFolder, file);
   // Reserve before attaching: a crash or timeout must not replay a possibly accepted file.
   fs.renameSync(file, reserved);
+  // When this file went to Landstar and which bot is sending it: bot/review-settle.js counts its
+  // wait from here, and leaves the file alone while that bot is still on it (2026-12-10).
+  const sendNote = sendNotePath(reserved);
+  const startedAt = Date.now();
+  const noteSend = extra => {
+    try { fs.writeFileSync(sendNote, JSON.stringify({ pid: process.pid, at: startedAt, ...extra })); } catch { /* the upload still goes */ }
+  };
+  const dropSendNote = () => { try { fs.unlinkSync(sendNote); } catch { /* none */ } };
+  noteSend({});
   try {
     // The upload step hands back Landstar's batch number for this file (bulk-upload.js uploadOne).
     const sent = await submit(page, reserved);
@@ -162,6 +183,7 @@ async function submitFileOnce(page, file, { reviewFolder, uploadedFolder, submit
       const draftFolder = path.join(path.dirname(reviewFolder), 'landstar-upload-errors');
       const draftFile = uniqueTarget(draftFolder, file);
       fs.renameSync(reserved, draftFile);
+      dropSendNote();
       let reportMessage;
       try {
         reportMessage = `Details saved to ${await writeBulkErrorReport(page, draftFile, count)}.`;
@@ -171,14 +193,18 @@ async function submitFileOnce(page, file, { reviewFolder, uploadedFolder, submit
       return { state: 'drafts', file: draftFile, count, message: `Landstar reports ${count} bulk error draft(s); posting is not confirmed. ${reportMessage}` };
     }
     fs.renameSync(reserved, uniqueTarget(uploadedFolder, file));
+    dropSendNote();
     return { state: 'uploaded' };
   } catch (error) {
     // The submit step says nothing was attached (Landstar's upload window never opened): the file
     // never reached Landstar, so it goes back where it was and is tried again later.
     if (error.notSubmitted && !fs.existsSync(file)) {
       fs.renameSync(reserved, file);
+      dropSendNote();
       throw error;
     }
+    // Stays in review: the note now says the bot is done with it.
+    noteSend({ endedAt: Date.now() });
     const uncertain = new Error(`Submission outcome unknown: ${error.message} Check ${reserved} on Landstar; it will not be automatically resent.`, { cause: error });
     uncertain.uncertainUpload = true;
     uncertain.file = reserved;
@@ -186,4 +212,4 @@ async function submitFileOnce(page, file, { reviewFolder, uploadedFolder, submit
   }
 }
 
-module.exports = { readBulkErrors, readBulkDrafts, newDrafts, readBulkErrorReport, reviewFiles, assertUploadReady, submitFileOnce };
+module.exports = { readBulkErrors, readBulkDrafts, newDrafts, readBulkErrorReport, reviewFiles, assertUploadReady, submitFileOnce, sendNotePath, readSendNote };

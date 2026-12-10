@@ -16,7 +16,8 @@ function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color 
 
 # An upload to Landstar in progress (Daniel 2026-12-10: an update at 8:07 AM stopped the helper bot in the
 # middle of Para VAN file 1 of 3, and its loads stayed off Landstar for an hour). The upload bot answers on
-# http://127.0.0.1:47615/status: its own state "uploading", or the helper bot "Posting an export file".
+# http://127.0.0.1:47615/status: its own state "uploading", or the helper bot "Posting an export file"
+# (also waited for: the helper assigning a truck on Landstar or filling in MercuryGate).
 # No answer = the upload bot is not running: nothing to wait for.
 function Test-UploadInProgress([string]$Url = 'http://127.0.0.1:47615/status') {
   try {
@@ -26,7 +27,7 @@ function Test-UploadInProgress([string]$Url = 'http://127.0.0.1:47615/status') {
   }
   if ("$($status.state)" -eq 'uploading') { return $true }
   $helper = $status.helper
-  if ($helper -and "$($helper.state)" -eq 'working' -and "$($helper.message)" -match 'Posting an export file|Uploading') { return $true }
+  if ($helper -and "$($helper.state)" -eq 'working' -and "$($helper.message)" -match 'Posting an export file|Uploading|Assigning capacity|Filling in MercuryGate') { return $true }
   return $false
 }
 

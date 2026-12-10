@@ -39,6 +39,8 @@ function writeQueue(queue) {
 
 // Adds postings to the queue (one entry per customer + load), returns the queue size.
 function enqueue(postings) {
+  // Noted by posting key too: a cut-off upload that is sent again leaves these loads out (bot/removal-requests.js).
+  try { require('./removal-requests').noteRemovalRequests(postings); } catch { /* the removal itself still runs */ }
   const queue = readQueue();
   const seen = new Set(queue.map(item => `${item.customer}|${item.loadId}`));
   postings.forEach(item => {

@@ -327,6 +327,40 @@ export default defineConfig(({ mode }) => {
             emailbot: { title: 'Landstar Email Bot' },
             chatbot: { profile: 'browser-profile-chat', title: 'Landstar Google Chat Bot' }
           }
+          // Today panel: "Send again" / "Clear" on an upload Landstar never confirmed (Daniel 2026-12-10:
+          // no more deleting files by hand on the bot PC). bot/review-settle.js handleReviewFile does it
+          // in this computer's Downloads\landstar-upload-review; read fresh, like bot/today.js.
+          server.middlewares.use('/api/review-file', (req, res) => {
+            res.setHeader('Content-Type', 'application/json')
+            res.setHeader('Cache-Control', 'no-store')
+            const origin = req.headers.origin
+            if (origin && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) {
+              res.statusCode = 403
+              return res.end(JSON.stringify({ ok: false, message: 'Only the local TMS can do this.' }))
+            }
+            if (req.method !== 'POST') {
+              res.statusCode = 405
+              return res.end(JSON.stringify({ ok: false, message: 'Use POST.' }))
+            }
+            let body = ''
+            req.on('data', chunk => {
+              body += chunk
+              if (body.length > 2048) req.destroy()
+            })
+            req.on('end', async () => {
+              try {
+                const { file, action } = JSON.parse(body || '{}')
+                const settleFile = requireLocal.resolve('./bot/review-settle.js')
+                delete requireLocal.cache[settleFile]
+                const result = await requireLocal(settleFile).handleReviewFile(file, action)
+                res.statusCode = result.ok ? 200 : 409
+                res.end(JSON.stringify(result))
+              } catch (error) {
+                res.statusCode = 500
+                res.end(JSON.stringify({ ok: false, message: error.message || 'It did not work.' }))
+              }
+            })
+          })
           server.middlewares.use('/api/go', (req, res) => {
             res.setHeader('Content-Type', 'application/json')
             res.setHeader('Cache-Control', 'no-store')

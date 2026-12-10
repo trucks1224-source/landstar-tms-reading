@@ -34,16 +34,23 @@ const postingSignature = posting => signature(
 
 const normalizeHeader = h => String(h || '').replace(/\s+/g, ' ').replace(/\(Required\)/i, '').trim().toLowerCase();
 
-function fileSignatures(filePath) {
+// Every load of an export file: { row (its sheet row, the header is row 1), signature }.
+function fileRowSignatures(filePath) {
   const workbook = XLSX.read(fs.readFileSync(filePath));
   const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1, raw: true });
   const header = (rows[0] || []).map(normalizeHeader);
   const col = name => header.indexOf(name);
   const c = { o: col('origin zipcode'), d: col('destination zipcode'), p: col('pickup date (thru)'), w: col('weight') };
   if (Object.values(c).some(i => i < 0)) return [];
-  return rows.slice(1)
-    .filter(row => row && row[c.o])
-    .map(row => signature(row[c.o], row[c.d], serialToBoardTime(row[c.p]), row[c.w]));
+  return rows
+    .map((row, index) => ({ row: index + 1, values: row }))
+    .slice(1)
+    .filter(({ values }) => values && values[c.o])
+    .map(({ row, values }) => ({ row, signature: signature(values[c.o], values[c.d], serialToBoardTime(values[c.p]), values[c.w]) }));
+}
+
+function fileSignatures(filePath) {
+  return fileRowSignatures(filePath).map(item => item.signature);
 }
 
 const cache = new Map(); // file path -> { mtimeMs, signatures }
@@ -124,4 +131,4 @@ function isBotPosting(posting, signatures = uploadedSignatures()) {
   return signatures.has(postingSignature(posting));
 }
 
-module.exports = { partlyPostedSignatures, isBotPosting, uploadedSignatures, mergeLedger, postingSignature, signature, serialToBoardTime, fileSignatures, UPLOADED_FOLDER };
+module.exports = { partlyPostedSignatures, isBotPosting, uploadedSignatures, mergeLedger, postingSignature, signature, serialToBoardTime, fileSignatures, fileRowSignatures, UPLOADED_FOLDER };

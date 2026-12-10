@@ -624,7 +624,7 @@ module.exports = {
   getWorkPage, openBoard, showLoggedIn, searchBoard, boardForLoad, checkFiles, sameCity, abbreviates, OWN_POSTING_CODES, isSameLoadNearby,
   getTrailerGroups, boardPickupDate, OUTBID_BY, isSkipAgencyPosting, removeRowsFromSheetXml, SKIP_IF_POSTED_BY,
   isContractRateFile, POSTS_OVER_ATZ_CUSTOMER_NUMBERS,
-  matchesTopCompetitor, isNolanFile, MATCH_AGENCY_FOR_NOLAN, getChPostingRate, readLoads, writeRates
+  matchesTopCompetitor, isNolanFile, MATCH_AGENCY_FOR_NOLAN, getChPostingRate, readLoads, writeRates, removeRows
 };
 
 // ---------- standalone report ----------

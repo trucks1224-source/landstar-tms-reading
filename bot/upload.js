@@ -28,6 +28,7 @@ const { reviewFiles, assertUploadReady, submitFileOnce } = require('./upload-saf
 const { closeSuccessfulUploadConfirmation } = require('./upload-completion');
 const { processRefresh } = require('./refresh');
 const { readBotControl } = require('./local-bot-control');
+const { updateHoldActive } = require('./update-hold');
 const {
   BULK_POSTINGS_URL, assertPostingEnabled, uploadSpreadsheetButton, bulkPostingsLoading,
   waitForBulkPostingsReady, describeUploadButtons, closeLeftoverDialogs, uploadOne
@@ -341,6 +342,11 @@ async function processFiles(context, page, files, { waitForever = false, checkRa
 
   const needsReview = [];
   for (const file of files) {
+    // "Update Landstar TMS" is waiting to restart the bots: the rest of this round waits in Downloads.
+    if (updateHoldActive()) {
+      console.log('  An update is waiting to restart the bots: no more files are started now.');
+      break;
+    }
     setStatus('uploading', `Uploading ${path.basename(file).replace(/^Landstar_Bulk_/, '').replace(/\.xlsx$/i, '')}`);
     let result;
     try {
@@ -571,6 +577,9 @@ async function watchSession(context, isStopping) {
   const failures = new Map();
   let lastActivity = Date.now();
   let dedupeDueAt = 0; // set after an upload; checked once no exports are waiting
+  // Cut-off uploads in the review folder are looked at every few minutes against the saved board
+  // reading, also while exports are waiting (bot/review-settle.js).
+  let reviewSettleDueAt = Date.now() + 2 * 60 * 1000;
   // Board copy for the TMS (posted count, Landstar #, posted rate) when no removal bot makes it:
   // teammates run only this bot (Daniel 2026-11-30: "make the TMS show the rate that's posted").
   let boardSnapshotDueAt = Date.now() + 60 * 1000;
@@ -617,9 +626,25 @@ async function watchSession(context, isStopping) {
       await sleep(5000);
       continue;
     }
+    // "Update Landstar TMS" is waiting to restart the bots (bot/update-hold.js): nothing new is started.
+    if (updateHoldActive()) {
+      setStatus('logged-in', 'Waiting: an update is about to restart the bots');
+      await sleep(2000);
+      continue;
+    }
     if (Date.now() >= cleanupDueAt) {
       cleanupDueAt = Date.now() + 6 * 60 * 60 * 1000;
       try { cleanOldExports(); } catch (err) { console.error(`Cleanup failed: ${err.message}`); }
+    }
+    if (Date.now() >= reviewSettleDueAt) {
+      reviewSettleDueAt = Date.now() + 3 * 60 * 1000;
+      try {
+        const reviewSettle = require('./review-settle');
+        const board = reviewFiles(reviewFolder).length ? reviewSettle.savedBoard() : null;
+        if (board) await reviewSettle.settleReviewFiles(null, { ...board, reviewFolder, uploadedFolder, log: line => console.log(line) });
+      } catch (err) {
+        console.error(`Review folder check failed: ${err.message}`);
+      }
     }
     let files = [];
     try { files = readyFiles(failures); } catch (err) { console.error(`Could not read ${sourceFolder}: ${err.message}`); }

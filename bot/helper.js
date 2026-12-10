@@ -19,6 +19,7 @@ const { chromium } = require('playwright');
 const { setStatus, readHelperStatus, readAssignQueue, readTrackingWatch, readTrackingBills, reportTrackingResults, readMercuryGateQueue, reportDuplicateBills, HELPER_STATUS_FILE } = require('./status-server');
 const { openBoard } = require('./rate-check');
 const { readBotControl } = require('./local-bot-control');
+const { updateHoldActive } = require('./update-hold');
 const { processAssignQueue } = require('./assign');
 const { checkTracking } = require('./clarity');
 const { runNextMercuryGateJob, hasDueMercuryGateJob } = require('./mercurygate-job');
@@ -180,6 +181,12 @@ const off = () => {
     try {
       if (!readBotControl()) {
         setStatus('logged-in', 'Local bots paused');
+        await sleep(LOOP_MS);
+        continue;
+      }
+      // "Update Landstar TMS" is waiting to restart the bots (bot/update-hold.js): nothing new is started.
+      if (updateHoldActive()) {
+        setStatus('logged-in', 'Waiting: an update is about to restart the bots');
         await sleep(LOOP_MS);
         continue;
       }

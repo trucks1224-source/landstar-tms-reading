@@ -65,6 +65,60 @@ async function goTo(target) {
   }
 }
 
+// "Send again" / "Clear" on an upload Landstar never confirmed (POST /api/review-file on the bot PC,
+// bot/review-settle.js). Send again posts the loads of the file that are still not on Landstar: not the
+// ones already on the board, and none covered since.
+async function reviewFileAction(file, action) {
+  try {
+    const response = await fetch('/api/review-file', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file, action }) });
+    const data = await response.json().catch(() => ({}));
+    return data.message || (response.ok ? 'Done.' : 'It did not work.');
+  } catch {
+    return 'Could not reach the TMS server on this PC.';
+  }
+}
+
+function ReviewFileButtons({ files = [] }) {
+  const [state, setState] = useState({});
+  const run = async (file, action) => {
+    setState(current => ({ ...current, [file]: { busy: true, message: action === 'resend' ? 'Sending again...' : 'Clearing...' } }));
+    const message = await reviewFileAction(file, action);
+    setState(current => ({ ...current, [file]: { done: true, message } }));
+  };
+  return (
+    <ul className="mt-2 space-y-2">
+      {files.map(item => {
+        const now = state[item.file] || {};
+        return (
+          <li key={item.file} className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">{item.name}</span>
+            <span className="opacity-80">{String(item.file).replace(/^Landstar_Bulk_/, '').replace(/\.xlsx?$/i, '')}</span>
+            {!now.done && (
+              <>
+                <button
+                  type="button" disabled={now.busy} onClick={() => run(item.file, 'resend')}
+                  className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-3 min-h-[38px] rounded font-semibold cursor-pointer"
+                  title="Send the loads of this file that are still not on Landstar again now. Loads already on the board, and loads covered since, are left out."
+                >
+                  Send again
+                </button>
+                <button
+                  type="button" disabled={now.busy} onClick={() => run(item.file, 'clear')}
+                  className="bg-slate-700 hover:bg-slate-600 disabled:opacity-60 text-white px-3 min-h-[38px] rounded cursor-pointer"
+                  title="Put this file away without sending it. Its loads that are not on Landstar show as not confirmed in the TMS: export them again there if you still need them."
+                >
+                  Clear
+                </button>
+              </>
+            )}
+            {now.message && <span role="status" className="basis-full">{now.message}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function ProblemBanner({ problems = [] }) {
   const [hidden, setHidden] = useState(readHidden);
   const [goResult, setGoResult] = useState({});
@@ -193,6 +247,7 @@ export function TodayPanel({ today, ordersMap = {}, isHotLane = () => false, onO
                   {problems.map(problem => (
                     <li key={problem.key} className={`text-xs rounded px-2 py-1 ${problem.level === 'bad' ? 'bg-red-950 text-red-100' : 'bg-amber-950 text-amber-100'}`}>
                       <b>{problem.title}</b>{problem.detail ? ` · ${problem.detail}` : ''}
+                      {problem.reviewFiles?.length > 0 && <ReviewFileButtons files={problem.reviewFiles} />}
                     </li>
                   ))}
                 </ul>

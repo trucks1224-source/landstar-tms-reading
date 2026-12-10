@@ -32,6 +32,9 @@ bot/posting-maintenance.json
 bot/local-bot-control.json
 # "Update Landstar TMS" is waiting for an upload to finish (new-pc/update.ps1)
 bot/update-hold.json
+# Removal requests by posting key, for cut-off uploads that are sent again (bot/removal-requests.js)
+bot/removal-requests.json
+bot/removal-requests.json.*.tmp
 bot/local-bot-control.json.*.tmp
 bot/posting-maintenance.json.*.tmp
 bot/posting-refresh-state.json

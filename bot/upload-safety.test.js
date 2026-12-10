@@ -183,3 +183,26 @@ test("a slow earlier file's drafts are not counted against this file (12/09 REEF
   assert.equal(newDrafts(before, after, '370999'), 0, 'none of this file\'s loads are drafts: posted');
   assert.equal(newDrafts(before, after), 3, 'no batch number: as before');
 });
+
+test('a note beside the file says when it was sent and by which bot, for as long as it waits in review', async t => {
+  const { readSendNote, sendNotePath } = require('./upload-safety');
+  const paths = folders(t);
+  let during = null;
+  await submitFileOnce(fakePage([0, 0]), paths.file, { ...paths, submit: async (_page, reserved) => { during = readSendNote(reserved); } });
+  assert.equal(during.pid, process.pid);
+  assert.ok(during.at > 0 && !during.endedAt, 'while it is being sent: no end time');
+  assert.deepEqual(fs.readdirSync(paths.reviewFolder), [], 'posted: the note is gone with the file');
+  // Landstar showed no result: the file waits in review, and its note now says the bot is done with it.
+  fs.writeFileSync(paths.file, 'export');
+  await assert.rejects(submitFileOnce(fakePage([0]), paths.file, { ...paths, submit: async () => { throw new Error('timeout after sending'); } }), /will not be automatically resent/);
+  const waiting = reviewFiles(paths.reviewFolder)[0];
+  assert.equal(sendNotePath(waiting), path.join(paths.reviewFolder, 'Landstar_Bulk_test - Landstar sending.json'));
+  assert.ok(readSendNote(waiting).endedAt >= readSendNote(waiting).at);
+  // Never attached: back in Downloads, no note left behind.
+  const again = path.join(paths.root, 'Landstar_Bulk_again.xlsx');
+  fs.writeFileSync(again, 'export');
+  await assert.rejects(submitFileOnce(fakePage([[]]), again, {
+    ...paths, settleMs: 0, submit: async () => { const error = new Error('upload window did not open'); error.notSubmitted = true; throw error; }
+  }));
+  assert.equal(fs.existsSync(path.join(paths.reviewFolder, 'Landstar_Bulk_again - Landstar sending.json')), false);
+});

@@ -138,8 +138,10 @@ function findProblems({ uploads = [], reviews = [], health = null, chatBot = nul
     problems.push({
       key: `reviews-${reviews.map(item => item.file).sort().join('|')}`, level: 'warn',
       title: `${reviews.length} upload${reviews.length === 1 ? '' : 's'} to check on Landstar`,
-      detail: `Landstar never confirmed these, even after the bot sent them a second time; check Bulk Postings, then delete them from Downloads\\landstar-upload-review: ${reviews.map(item => item.account.name || item.file).join(', ')}`,
-      go: 'review-folder'
+      detail: `Landstar never confirmed these, even after the bot sent the missing loads a second time. Check Bulk Postings, then use Send again or Clear on each: ${reviews.map(item => item.account.name || item.file).join(', ')}`,
+      go: 'review-folder',
+      // For the TMS's Send again / Clear buttons (bot/review-settle.js handleReviewFile).
+      reviewFiles: reviews.map(item => ({ file: item.file, name: item.account.name || item.file, at: item.at }))
     });
   }
   for (const row of health?.rows || []) {
@@ -171,10 +173,12 @@ function readText(file) {
 function readReviews(dir = REVIEW_DIR, retried = require('./review-settle').readRetried()) {
   let names = [];
   try { names = fs.readdirSync(dir); } catch { return []; }
+  const { wasRetried } = require('./review-settle');
   return names.filter(name => /\.xlsx$/i.test(name)).map(name => {
     let at = 0;
     try { at = fs.statSync(path.join(dir, name)).mtimeMs; } catch { /* unknown */ }
-    return { file: name, at, account: accountFromFile(name), retried: retried.has(name) };
+    // Sent a second time already (by its name and its loads: file names repeat every day).
+    return { file: name, at, account: accountFromFile(name), retried: wasRetried(path.join(dir, name), retried) };
   }).sort((a, b) => a.at - b.at);
 }
 

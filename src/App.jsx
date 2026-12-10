@@ -42,6 +42,8 @@ import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
 import { rateLockKeysOf } from './app/rateLocks.js';
+import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
+import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
 import { isBigListLabel, backupDueAt, isOtherAgentsRxoList, BACKUP_WAIT_MS, SNB_ACCOUNT as BIG_LIST_SNB } from './app/bigListBackup.js';
 import { expandDatCity } from './app/datCities.js';
@@ -3984,6 +3986,22 @@ export default function App({ sharing = null, userId = null } = {}) {
         delete copy[oldName];
         return copy;
       });
+
+      // Everything else that belongs to the customer moves too (Daniel 2026-12-09, COOLM): rules,
+      // chat list names, lane rates, export history, rate history (src/app/renameCustomer.js).
+      const moved = renameCustomerData({
+        customerRules: profile.customerRules, chatSheetAccounts: profile.chatSheetAccounts,
+        laneRates, exportedRegistry: exportedLoadRegistry, rateHistory
+      }, oldName, newName);
+      setLaneRates(moved.laneRates);
+      setExportedLoadRegistry(moved.exportedRegistry);
+      setRateHistory(moved.rateHistory);
+      const nextProfile = { ...profile, customerRules: moved.customerRules, chatSheetAccounts: moved.chatSheetAccounts };
+      try {
+        if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+      } catch (error) {
+        console.error('Could not move the customer rules to the new name:', error);
+      }
 
       if (selectedBroker === oldName) {
         setSelectedBroker(newName);
@@ -8672,6 +8690,41 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     setShowRules(false);
   };
+
+  // 🤝 Shared customers bring their rules (Daniel 2026-12-09; src/app/sharedRules.js): Daniel's TMS
+  // publishes the ⚙ Rules of the customers he shares (team_data 'sharedCustomerRules'); a teammate's
+  // TMS takes them for the customers shared with them, now and every 5 minutes.
+  const publishedRulesRef = useRef('');
+  const ownedSharedRules = JSON.stringify(userId && isTmsOwner(userId) ? ownerSharedRules(profile.customerRules, sharedCustomers) : {});
+  useEffect(() => {
+    if (!supabase || !userId || !isTmsOwner(userId) || ownedSharedRules === '{}' || ownedSharedRules === publishedRulesRef.current) return;
+    publishedRulesRef.current = ownedSharedRules;
+    supabase.from('team_data').upsert({ key: 'sharedCustomerRules', value: ownedSharedRules, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+      .then(({ error }) => { if (error) { publishedRulesRef.current = ''; console.error('Could not share the customer rules:', error.message); } });
+  }, [ownedSharedRules, userId]);
+  const sharedWithMe = Object.values(sharedCustomers || {}).some(info => info && !info.isOwner);
+  useEffect(() => {
+    if (!supabase || !userId || isTmsOwner(userId) || !sharedWithMe) return undefined;
+    let cancelled = false;
+    const pull = async () => {
+      const { data, error } = await supabase.from('team_data').select('value').eq('key', 'sharedCustomerRules').maybeSingle();
+      if (cancelled || error || !data?.value) return;
+      let published = {};
+      try { published = JSON.parse(data.value) || {}; } catch { return; }
+      const current = getUserProfile();
+      const { rules, changed } = applySharedRules(current.customerRules, published, sharing?.getSharedCustomers() || {});
+      if (!changed.length) return;
+      const nextProfile = { ...current, customerRules: rules };
+      try {
+        if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+      } catch (writeError) {
+        console.error('Could not take the shared customer rules:', writeError);
+      }
+    };
+    void pull();
+    const timer = setInterval(pull, 5 * 60 * 1000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [userId, sharedWithMe]);
 
   const [listView, setListView] = useState(readListView);
   useEffect(() => {

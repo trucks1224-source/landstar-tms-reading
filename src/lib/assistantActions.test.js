@@ -188,10 +188,13 @@ test('change_loads: the card says what happens to how many loads; booked loads a
 // Daniel 2026-12-10: "My assistant does not look up the correct loads ... it says the loads are not there".
 test('numbers the way they are said: with pauses, short load numbers, last digits, freight bills', async () => {
   const { spokenNumbers, searchLoads } = await import('./assistantActions.js');
-  assert.deepEqual(spokenNumbers('open load 193 877 777'), { long: ['193877777'], short: [] });
-  assert.deepEqual(spokenNumbers('who is the driver on load 45'), { long: [], short: ['45'] });
-  assert.deepEqual(spokenNumbers('mark 2274611 booked with Mike truck 42 at 2900'), { long: ['2274611', '2900'], short: [] });
+  assert.deepEqual(spokenNumbers('open load 193 877 777'), { long: ['193877777'], short: [], trucks: [] });
+  assert.deepEqual(spokenNumbers('who is the driver on load 45'), { long: [], short: ['45'], trucks: [] });
+  assert.deepEqual(spokenNumbers('mark 2274611 booked with Mike truck 42 at 2900'), { long: ['2274611', '2900'], short: [], trucks: ['42'] });
   assert.deepEqual(spokenNumbers('order number 12').short, ['12']);
+  assert.deepEqual(spokenNumbers('which load has truck 132 36'), { long: [], short: [], trucks: ['13236'] });
+  assert.deepEqual(spokenNumbers('truck number 520 load 45'), { long: [], short: ['45'], trucks: ['520'] }, 'a truck number is not a load number');
+  assert.deepEqual(spokenNumbers('what picks up 12/11/2026').long, [], 'a date is not a number');
 
   const day = new Date(2026, 11, 10, 13, 0);
   const loads = {
@@ -230,4 +233,79 @@ test('numbers the way they are said: with pauses, short load numbers, last digit
   assert.equal(searchLoads(loads, { destCities: ['St James'] }, day).count, 1);
   assert.equal(searchLoads(loads, { destCities: ['okala'] }, day).count, 1);
   assert.equal(searchLoads(loads, { originCities: ['Zzyzx'] }, day).count, 0, 'a city that is nowhere stays not found');
+});
+
+test('account names as they are said: CH Robinson, Coolmore, Paramount, RXO, the big list', async () => {
+  const { accountsNamed, searchLoads } = await import('./assistantActions.js');
+  const names = ['CH 593772- ATZ H \u2713', 'COOLM 2698845 - FLAT', 'COOLM 2698845 - VAN', 'Para 1522166 - HAZ', 'Para 1522166 - VAN', 'AMERI 18347- ATZ', 'AMERI 18347- ATZ - FLAT',
+    'R X O 2429200 - VAN', 'R X O 2429200 - REEFER', 'R X O 2429200 - SNB', 'R X O 2429200 - Panels', 'Nolan 965974 - VAN'];
+  const named = said => JSON.stringify([...(accountsNamed(said, names) || ['(every account)'])]);
+  assert.equal(named('CH Robinson'), JSON.stringify([names[0]]), 'the account is saved as "CH"');
+  assert.equal(named('Coolmore'), JSON.stringify(['COOLM 2698845 - FLAT', 'COOLM 2698845 - VAN']));
+  assert.equal(named('Coolmore flatbed'), JSON.stringify(['COOLM 2698845 - FLAT']));
+  assert.equal(named('Paramount hazmat'), JSON.stringify(['Para 1522166 - HAZ']));
+  assert.equal(named('Americo'), JSON.stringify(['AMERI 18347- ATZ', 'AMERI 18347- ATZ - FLAT']));
+  assert.equal(named('RXO'), JSON.stringify(names.filter(name => name.startsWith('R X O'))));
+  assert.equal(named('R X O reefer'), JSON.stringify(['R X O 2429200 - REEFER']));
+  assert.equal(named('the big list'), JSON.stringify(['R X O 2429200 - VAN']));
+  assert.equal(named('panel list'), JSON.stringify(['R X O 2429200 - Panels']));
+  assert.equal(named('SNB'), JSON.stringify(['R X O 2429200 - SNB']));
+  assert.equal(named('Walmart'), '[]', 'an account that is not there finds nothing');
+  assert.equal(named(''), JSON.stringify(['(every account)']));
+  const day = new Date(2026, 11, 10, 13, 0);
+  const loads = { [names[0]]: [{ id: '1', status: 'OPEN', pickupTime: '12/11/2026' }, { id: '2', status: 'BOOKED', pickupTime: '12/11/2026', deliveryTime: '12/12/2026' }], 'Para 1522166 - HAZ': [{ id: '3', status: 'OPEN', pickupTime: '12/11/2026' }] };
+  assert.equal(searchLoads(loads, { customer: 'CH Robinson', statuses: ['OPEN'] }, day).count, 1);
+  assert.equal(searchLoads(loads, { customer: 'Paramount' }, day).count, 1);
+  assert.equal(searchLoads(loads, { customer: 'Walmart' }, day).count, 0);
+});
+
+// The check of 12/10 over all of Daniel's loads: what still was not found.
+test('found too: a driver named Mark, a 3-digit truck, ids with letters, the whole number before a part of it', async () => {
+  const day = new Date(2026, 11, 10, 13, 0);
+  const filler = Array.from({ length: 200 }, (_, i) => ({ id: String(24800000 + i), status: 'OPEN', origCity: 'DALLAS', origSt: 'TX', destCity: 'MIAMI', destSt: 'FL', pickupTime: '12/11/2026 0800' }));
+  const loads = {
+    'R X O 2429200 - REEFER': [
+      ...filler,
+      { id: '24800026X', status: 'OFFER', driver: 'MARK', origCity: 'FORT WORTH', origSt: 'TX', destCity: 'SALEM', destSt: 'OR', pickupTime: '12/11/2026 0800' },
+      { id: '24730160', status: 'BOOKED', driver: 'LAZERICK', truck: '13236', origCity: 'NORTH WILKESBORO', origSt: 'NC', destCity: 'CORPUS CHRISTI', destSt: 'TX', pickupTime: '12/11/2026', deliveryTime: '12/14/2026' },
+      // Its Landstar # holds 4861 in the middle; the next load IS 4861.
+      { id: '24999001', status: 'OPEN', landstarLoadId: '193486177', origCity: 'TULSA', origSt: 'OK', destCity: 'RENO', destSt: 'NV', pickupTime: '12/11/2026 0800' },
+      { id: '4861', status: 'OPEN', origCity: 'OMAHA', origSt: 'NE', destCity: 'BOISE', destSt: 'ID', pickupTime: '12/11/2026 0800' }
+    ],
+    'AMERI 18347- ATZ': [
+      { id: '2555768', status: 'BOOKED', driver: 'Ky', truck: '520', origCity: 'COLONY', origSt: 'WY', destCity: 'LOVELAND', destSt: 'CO', pickupTime: '12/11/2026', deliveryTime: '12/12/2026' },
+      { id: '1214HER1', status: 'BOOKED', origCity: 'COLONY', origSt: 'WY', destCity: 'HERMISTON', destSt: 'OR', pickupTime: '12/14/2026', deliveryTime: '12/15/2026' },
+      { id: '1214BUC1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BUCKEYE', destSt: 'AZ', pickupTime: '12/14/2026' }
+    ],
+    'Nolan 965974 - VAN': [{ id: 'DEBBIE', status: 'OPEN', origCity: 'N COLLINS', origSt: 'NY', destCity: 'MIAMI', destSt: 'FL', pickupTime: '12/11/2026 0800' }]
+  };
+  const first = text => relevantLoads(loads, text, day, 5).lines[0];
+  assert.match(first('what load is Mark on'), /id=24800026X/, '"mark" is a command word, and a name');
+  assert.match(first('what load is Ky on'), /id=2555768/);
+  assert.match(first('what load is Lazarick on'), /id=24730160/, 'a name heard wrong');
+  assert.match(first('which load has truck 520'), /id=2555768/);
+  assert.match(first('truck 132 36'), /id=24730160/);
+  assert.match(first('open 1214HER1'), /id=1214HER1/);
+  assert.match(first('open 1214buc1'), /id=1214BUC1/);
+  assert.match(first('open DEBBIE'), /id=DEBBIE/);
+  assert.match(first('what is the rate on 4861'), /id=4861 \|/, 'the load with that number, before one that only holds it');
+  assert.equal(relevantLoads(loads, 'what does 4861 pay', day, 5).matched, 1, 'four digits inside a Landstar # (193486177) are no match');
+
+  // Acting on them.
+  assert.equal(findActionLoad(loads, { loadId: 'debbie' }).load.id, 'DEBBIE', 'an id without digits');
+  assert.equal(findActionLoad(loads, { loadId: '1214her1' }).load.id, '1214HER1');
+  assert.equal(findActionLoad(loads, { loadId: '12141' }), null, 'digits that fit two ids (1214HER1, 1214BUC1) fit none');
+  // Last digits: Landstar numbers before order numbers. 86177 ends one Landstar # and no order number;
+  // 0026 ends an order number only.
+  assert.equal(findActionLoad(loads, { loadId: '86177' }).load.id, '24999001');
+  const two = { A: [
+    { id: '24911111', status: 'OPEN', landstarLoadId: '193555123' },
+    { id: '77755123', status: 'OPEN' },
+    // One Landstar # on two loads: the one still on the board.
+    { id: '24922222', status: 'ENT', landstarLoadId: '193600900', landstarOffBoardAt: '2026-12-10T10:00:00Z' },
+    { id: '24933333', status: 'OPEN', landstarLoadId: '193600900' }
+  ] };
+  assert.equal(findActionLoad(two, { loadId: '55123' }).load.id, '24911111', 'the Landstar # wins over an order number with the same ending');
+  assert.equal(findActionLoad(two, { loadId: '193600900' }).load.id, '24933333');
+  assert.equal(findActionLoad(two, { loadId: '600900' }).load.id, '24933333');
 });

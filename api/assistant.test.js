@@ -135,4 +135,25 @@ test('every shared load is read, however many there are', async () => {
   const again = await loadSharedOrders(noCount, 'user-no-count', 1000);
   assert.equal(Object.values(again).flat().length, 2350);
   assert.equal(requests, 3);
+  // A page that fails once is read again.
+  let failed = 0;
+  const flaky = { from: name => { const b = table(name); const range = b.range; b.range = async (from, to) => (from === 1000 && !failed++ ? { data: null, error: new Error('timeout') } : range(from, to)); return b; } };
+  const third = await loadSharedOrders(flaky, 'user-flaky', 1000);
+  assert.equal(Object.values(third).flat().length, 2350);
+  assert.equal(failed, 2, 'the failed page was asked for twice');
+});
+
+test('shared accounts that cannot be read: the answer says so instead of "not found"', async () => {
+  const saved = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'test';
+  try {
+    const db = { auth: { getUser: async () => ({ data: { user: { id: TMS_OWNER_ID } } }) } };
+    const deps = { getClient: () => db, loadOrders: async () => ({ A: [{ id: '1', status: 'OPEN' }] }), loadBots: async () => [], ask: async () => ({ reply: 'I do not see that load.', action: { type: 'none' } }) };
+    const broken = await processAssistant({ method: 'POST', authorization: 'Bearer owner', body: { question: 'who is on the Colony load' } }, { ...deps, loadShared: async () => { throw new Error('down'); } });
+    assert.match(broken.body.reply, /could not read your shared accounts/);
+    const fine = await processAssistant({ method: 'POST', authorization: 'Bearer owner', body: { question: 'who is on the Colony load' } }, { ...deps, loadShared: async () => ({}) });
+    assert.equal(fine.body.reply, 'I do not see that load.');
+  } finally {
+    if (saved === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved;
+  }
 });

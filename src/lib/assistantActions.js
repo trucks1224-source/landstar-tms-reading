@@ -88,19 +88,26 @@ const STOP_WORDS = new Set(['the', 'and', 'for', 'from', 'with', 'load', 'loads'
   'that', 'this', 'are', 'was', 'have', 'has', 'can', 'you', 'please', 'off', 'landstar', 'post', 'unpost', 'remove', 'delete', 'cancel', 'book', 'driver', 'truck',
   'rate', 'today', 'tomorrow', 'my', 'me', 'out', 'into', 'there', 'where', 'who', 'how', 'many', 'much', 'some', 'it', 'its', 'covered', 'note', 'add']);
 
+// Little words that are never a driver's name.
+const SMALL_WORDS = new Set(['is', 'on', 'to', 'in', 'of', 'at', 'it', 'my', 'me', 'do', 'we', 'or', 'an', 'as', 'be', 'by', 'go', 'he', 'if', 'no', 'so', 'up', 'us', 'am']);
+
 // Numbers the way they are said (Daniel 2026-12-10, "it says the loads are not there"):
 //   long:  every number of 4+ digits, and groups said with a pause joined together
 //          ("193 877 777" = 193877777), when together they make 6 to 12 digits;
 //   short: a 1-3 digit load number said right after "load", "order" or "#" ("load 45").
+//   trucks: a truck number of any length said right after "truck" ("truck 520", "truck 132 36").
+// A date ("12/11/2026") is not a number.
 export function spokenNumbers(text) {
-  const value = String(text || '').toLowerCase();
+  const value = String(text || '').toLowerCase().replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ');
   const long = new Set([...value.matchAll(/\d{4,}/g)].map(match => match[0]));
   for (const match of value.matchAll(/\d+(?:[\s,.-]+\d+)+/g)) {
     const joined = match[0].replace(/\D/g, '');
     if (joined.length >= 6 && joined.length <= 12) long.add(joined);
   }
-  const short = new Set([...value.matchAll(/(?:\bload|\border|\bnumber|#)\s*(?:number|no\.?|#)?\s*(\d{1,3})(?![\s,.-]*\d)/g)].map(match => match[1]));
-  return { long: [...long], short: [...short] };
+  const short = new Set([...value.matchAll(/(?:\bload|\border|(?<!\btruck\s)(?<!\bunit\s)\bnumber|#)\s*(?:number|no\.?|#)?\s*(\d{1,3})(?![\s,.-]*\d)/g)].map(match => match[1]));
+  const trucks = new Set([...value.matchAll(/\b(?:truck|unit|tractor)\s*(?:number|no\.?|#)?\s*(\d+(?:[\s-]+\d+)*)/g)]
+    .map(match => match[1].replace(/\D/g, '')).filter(number => number.length <= 8));
+  return { long: [...long], short: [...short], trucks: [...trucks] };
 }
 
 // City names the same way on both sides: "Saint James" = "ST JAMES", "Fort Worth" = "FT WORTH".
@@ -146,6 +153,37 @@ export function soundsLikeCity(said, city) {
   return letterDistance(a, b) <= (Math.min(a.length, b.length) >= 9 ? 2 : 1);
 }
 
+// Account names as they are said (Daniel 2026-12-10: "open CH Robinson loads" found nothing, the
+// account is "CH 593772- ATZ H"). An account's words: "R X O 2429200 - VAN" = r, x, o, 2429200, van
+// and rxo (letters said one by one, joined).
+export function accountWords(name) {
+  const words = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  const joined = [];
+  let run = '';
+  for (const word of [...words, '']) {
+    if (word.length === 1 && /[a-z]/.test(word)) run += word;
+    else { if (run.length > 1) joined.push(run); run = ''; }
+  }
+  return [...words, ...joined];
+}
+// A said word fits an account word when it is the word, or the long form of it ("Coolmore" = COOLM,
+// "Paramount" = Para, "Americo" = AMERI, "hazmat" = Haz, "flatbed" = FLAT), or the start of it ("panel").
+const accountWordFits = (said, word) => said === word
+  || (/^[a-z]{3,}$/.test(word) && said.length > word.length && said.startsWith(word))
+  || (said.length >= 4 && word.length > said.length && word.startsWith(said));
+// The accounts meant by what was said. Words that fit no account at all ("Robinson", "list",
+// "logistics") are left out; the others must all fit. Nothing said = null (every account).
+export function accountsNamed(said, accountNames) {
+  // RXO's "big list" is the R X O VAN account.
+  const wanted = accountWords(String(said || '').replace(/\bbig\s+list\b/gi, 'rxo van'));
+  if (!wanted.length) return null;
+  const names = [...accountNames].map(name => ({ name, words: accountWords(name) }));
+  const fits = (word, account) => account.words.some(have => accountWordFits(word, have));
+  const known = wanted.filter(word => names.some(account => fits(word, account)));
+  if (!known.length) return new Set();
+  return new Set(names.filter(account => known.every(word => fits(word, account))).map(account => account.name));
+}
+
 // Daniel 2026-11-30 ("this is my main search"): the assistant can only read a few hundred lines,
 // and the TMS has thousands of loads. The loads matching what was said (load / Landstar #,
 // cities, states, driver, truck, customer) go first; then other current loads up to the limit.
@@ -153,7 +191,12 @@ export function soundsLikeCity(said, city) {
 export function relevantLoads(customerOrdersMap, text, now = new Date(), limit = 400) {
   const current = currentLoads(customerOrdersMap, now);
   const words = String(text || '').toLowerCase();
-  const { long: numbers, short: shortIds } = spokenNumbers(words);
+  const { long: numbers, short: shortIds, trucks: truckNumbers } = spokenNumbers(words);
+  // Order ids with letters, typed or said in one piece ("1214HER1", "45-ALTA", "debbie").
+  const idWords = new Set(String(text || '').toUpperCase().split(/[\s,;:!?()"']+/).map(word => word.replace(/^[#.]+|[.]+$/g, '')).filter(word => word.length >= 3));
+  // Driver names are compared with every word said, also the ones skipped as command words (a driver
+  // named Mark: "mark" is skipped because of "mark it booked").
+  const nameWords = new Set(words.replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(word => word.length >= 2 && !SMALL_WORDS.has(word)));
   const stateCodes = new Set([
     ...Object.entries(STATES).filter(([name]) => new RegExp(`\\b${name}\\b`).test(words)).map(([, code]) => code),
     ...[...String(text || '').matchAll(/\b([A-Z]{2})\b/g)].map(match => match[1]).filter(code => Object.values(STATES).includes(code))
@@ -163,19 +206,45 @@ export function relevantLoads(customerOrdersMap, text, now = new Date(), limit =
   // city or state name as said are also compared by sound.
   const stateNames = new Set(Object.keys(STATES).flatMap(name => name.split(' ')));
   const soundTerms = terms.filter(term => term.length >= 5 && !stateNames.has(term));
+  const accountHits = new Map();
+  const accountScore = customer => {
+    if (!accountHits.has(customer)) {
+      const have = accountWords(customer);
+      accountHits.set(customer, terms.filter(term => have.some(word => accountWordFits(term, word))).length * 4);
+    }
+    return accountHits.get(customer);
+  };
   const scored = current.map(item => {
     const { customer, load } = item;
-    let score = 0;
+    let score = accountScore(customer);
     const known = landstarNumbers(load);
-    const ids = [String(load.id || '').replace(/\D/g, ''), ...known.landstar, known.freightBill];
-    if (numbers.some(number => ids.some(id => id && (id === number || id.includes(number))))) score += 100;
-    if (numbers.some(number => String(load.truck || '').replace(/\D/g, '') === number)) score += 40;
+    const orderDigits = String(load.id || '').replace(/\D/g, '');
+    const ids = [orderDigits, ...known.landstar, known.freightBill].filter(Boolean);
+    // The whole number first; then a number ending with what was said ("the one ending 7777"); then one
+    // that only holds it (5+ digits: four digits are too often a rate or a time; four digits still
+    // count at the start of an order number, "1214" for 1214HER1).
+    let numberScore = 0;
+    for (const number of numbers) {
+      for (const id of ids) {
+        if (id === number) numberScore = Math.max(numberScore, 200);
+        else if (id.endsWith(number)) numberScore = Math.max(numberScore, 150);
+        else if (number.length >= 5 ? id.includes(number) : id === orderDigits && id.startsWith(number)) numberScore = Math.max(numberScore, 100);
+      }
+    }
+    score += numberScore;
+    // An order id with letters, said or typed whole.
+    const idText = String(load.id || '').trim().toUpperCase();
+    if (idText.length >= 3 && /[A-Z]/.test(idText) && idWords.has(idText)) score += 200;
+    const truck = String(load.truck || '').replace(/\D/g, '');
+    if (truck && (numbers.includes(truck) || truckNumbers.includes(truck))) score += 60;
     // "load 45": a short load number, matched whole.
     if (shortIds.length && shortIds.includes(String(load.id || '').trim())) score += 100;
     const orig = String(load.origCity || '').toLowerCase();
     const dest = String(load.destCity || '').toLowerCase();
-    const driver = String(load.driver || '').toLowerCase();
-    const account = customer.toLowerCase();
+    const driverWords = String(load.driver || '').toLowerCase().split(/[^a-z]+/).filter(word => word.length >= 2);
+    if (driverWords.some(word => nameWords.has(word))) score += 20;
+    // A name heard wrong ("Lazarick" for LAZERICK).
+    else if (driverWords.length && soundTerms.some(term => driverWords.some(word => soundsLikeCity(term, word)))) score += 12;
     for (const term of terms) {
       const origHit = orig && (orig === term || orig.split(/\s+/).includes(term));
       const destHit = dest && (dest === term || dest.split(/\s+/).includes(term));
@@ -185,8 +254,6 @@ export function relevantLoads(customerOrdersMap, text, now = new Date(), limit =
         if (orig && soundsLikeCity(term, orig)) score += 8;
         if (dest && soundsLikeCity(term, dest)) score += 8;
       }
-      if (driver && driver.split(/\s+/).includes(term)) score += 20;
-      if (account.split(/[^a-z]+/).includes(term)) score += 4;
     }
     if (stateCodes.has(String(load.origSt || '').toUpperCase())) score += 3;
     if (stateCodes.has(String(load.destSt || '').toUpperCase())) score += 3;
@@ -250,7 +317,8 @@ export function searchLoads(customerOrdersMap, search = {}, now = new Date()) {
   const statuses = list(search.statuses).map(status => String(status).toUpperCase());
   const days = list(search.pickupDates).map(text => String(text).match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/)).filter(Boolean)
     .map(match => dayNumber(match[1], match[2], match[3]));
-  const customer = String(search.customer || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  // null = every account
+  const accounts = accountsNamed(search.customer, Object.keys(customerOrdersMap || {}));
   const minRate = Number(String(search.minRate || '').replace(/[^\d.]/g, '')) || 0;
   const maxRate = Number(String(search.maxRate || '').replace(/[^\d.]/g, '')) || 0;
   const driver = String(search.driver || '').toLowerCase().trim();
@@ -265,7 +333,7 @@ export function searchLoads(customerOrdersMap, search = {}, now = new Date()) {
       if (!window || !days.some(day => day >= window[0] && day <= window[1])) return false;
     }
     if (search.equipment && !hasEquipment(load, search.equipment)) return false;
-    if (customer && !` ${account.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${customer} `)) return false;
+    if (accounts && !accounts.has(account)) return false;
     if (search.posted === 'posted' && !(load.landstarLoadId && !load.landstarOffBoardAt && !load.landstarRemoval)) return false;
     if (search.posted === 'not posted' && load.landstarLoadId && !load.landstarOffBoardAt && !load.landstarRemoval) return false;
     const rate = rateOf(load);
@@ -306,24 +374,41 @@ export function searchLoads(customerOrdersMap, search = {}, now = new Date()) {
 export function findActionLoad(customerOrdersMap, action) {
   const raw = String(action?.loadId || '').trim();
   const id = raw.replace(/\D/g, '');
-  if (!id) return null;
+  if (!raw) return null;
   const named = action?.customer && customerOrdersMap?.[action.customer];
   const accounts = named ? [[action.customer, customerOrdersMap[action.customer]]] : Object.entries(customerOrdersMap || {});
   const all = accounts.flatMap(([customer, loads]) => (loads || []).filter(Boolean).map(load => ({ customer, load })));
-  const exact = all.find(({ load }) => String(load.id) === raw) || all.find(({ load }) => String(load.landstarLoadId || '') === id)
-    // ...or the Landstar # its truck was assigned on, or its freight bill (a booked load).
-    || all.find(({ load }) => landstarNumbers(load).landstar.includes(id))
-    || all.find(({ load }) => landstarNumbers(load).freightBill === id);
-  if (exact) return exact;
+  const sameId = all.find(({ load }) => String(load.id) === raw);
+  if (sameId) return sameId;
+  // An order id with letters, in any case ("1214her1", "debbie"): ids without digits were never found.
+  if (/[a-z]/i.test(raw)) {
+    const lettered = all.find(({ load }) => String(load.id || '').trim().toUpperCase() === raw.toUpperCase());
+    if (lettered) return lettered;
+  }
+  if (!id) return null;
+  // Two loads can carry one Landstar # (the same lane and day): the one still on the board first.
+  const live = list => list.find(({ load }) => !load.landstarOffBoardAt && String(load.status || '').toUpperCase() !== 'ENT') || list[0] || null;
+  const posted = all.filter(({ load }) => String(load.landstarLoadId || '') === id);
+  if (posted.length) return live(posted);
+  // ...or the Landstar # its truck was assigned on, or its freight bill (a booked load).
+  const assigned = all.filter(({ load }) => landstarNumbers(load).landstar.includes(id));
+  if (assigned.length) return live(assigned);
+  const billed = all.find(({ load }) => landstarNumbers(load).freightBill === id);
+  if (billed) return billed;
   const loose = all.filter(({ load }) => String(load.id || '').replace(/\D/g, '') === id);
   // Several copies (other pickup days): the plain load number itself.
   const plain = loose.length === 1 ? loose[0] : loose.find(({ load }) => String(load.id) === id) || null;
   if (plain || id.length < 4) return plain;
-  // Only the last digits were said ("the one ending 7777", Daniel 2026-12-10): the load whose Landstar #
-  // or order # ends with them, when exactly one does.
-  const tails = all.filter(({ load }) => [...landstarNumbers(load).landstar, String(load.id || '').replace(/\D/g, '')]
-    .some(number => number.length > id.length && number.endsWith(id)));
-  return tails.length === 1 ? tails[0] : null;
+  // Only the last digits were said ("the one ending 7777", Daniel 2026-12-10). Drivers say Landstar
+  // numbers, so those are looked at first: the load whose Landstar # ends with the digits, when one
+  // number does. Then the order numbers, when exactly one ends with them.
+  const ending = number => number.length > id.length && number.endsWith(id);
+  const landstarTails = all.filter(({ load }) => landstarNumbers(load).landstar.some(ending));
+  const numbers = new Set(landstarTails.flatMap(({ load }) => landstarNumbers(load).landstar.filter(ending)));
+  if (numbers.size === 1) return live(landstarTails);
+  if (numbers.size > 1) return null;
+  const orderTails = all.filter(({ load }) => ending(String(load.id || '').replace(/\D/g, '')));
+  return orderTails.length === 1 ? orderTails[0] : null;
 }
 
 const money = value => String(value ?? '').replace(/[^\d.]/g, '');

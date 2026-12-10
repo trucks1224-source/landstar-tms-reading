@@ -26,7 +26,11 @@ export async function processAssistant({ method, authorization, body }, { getCli
   // Shared customers (COOLM, AMERI, RXO SNB / VAN...) live in shared_loads, not in the private list
   // (Daniel 2026-12-09: "post one for every day next week" could not find the COOLM load).
   const own = owner ? await loadOrders(db) : await loadUser(db, caller.user.id);
-  const orders = { ...own, ...(await loadShared(db, caller.user.id).catch(() => ({}))) };
+  // When the shared accounts cannot be read the answer says so (12/10: it used to answer as if those
+  // loads did not exist).
+  let sharedMissing = false;
+  const shared = await loadShared(db, caller.user.id).catch(() => { sharedMissing = true; return {}; });
+  const orders = { ...own, ...shared };
   const name = owner ? 'Daniel' : String(body?.name || '').trim().slice(0, 40) || 'the agent';
   // The loads matching this question and the last few messages go first (thousands of loads
   // do not fit; Daniel 2026-11-30: "this is my main search").
@@ -37,7 +41,9 @@ export async function processAssistant({ method, authorization, body }, { getCli
   // Daniel only: what his bots are doing (team_data 'botStatus', written by his bot computer).
   const bots = owner ? await loadBots(db).catch(() => []) : [];
   const answer = await ask({ question, history, loads: lines, totals, bots, now, name });
-  return { status: 200, body: withSearchResults(answer, orders, now) };
+  const result = withSearchResults(answer, orders, now);
+  if (sharedMissing) result.reply = (String(result.reply || '').trim() + ' (I could not read your shared accounts just now, so their loads are missing from this answer. Ask again in a moment.)').trim();
+  return { status: 200, body: result };
 }
 
 // show_loads: the TMS runs the AI's search on every current load (audit 2026-11-30: the AI's own
@@ -100,8 +106,10 @@ export async function loadSharedOrders(db, userId, now = Date.now()) {
   const { data: member } = await db.from('shared_customer_members').select('customer_name').eq('user_id', userId);
   const names = [...new Set([...(owned || []).map(row => row.name), ...(member || []).map(row => row.customer_name)])];
   if (!names.length) return {};
-  const page = from => db.from('shared_loads').select('customer_name, data').in('customer_name', names)
+  const readPage = from => db.from('shared_loads').select('customer_name, data').in('customer_name', names)
     .order('customer_name').order('load_id').range(from, from + SHARED_PAGE - 1);
+  // A page that fails is read once more before the whole read counts as failed.
+  const page = async from => { const first = await readPage(from); return first.error ? readPage(from) : first; };
   const rows = [];
   let pages = 0;
   try {

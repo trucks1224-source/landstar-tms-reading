@@ -15,7 +15,8 @@ const ameriCustomerKey = 'AMERI18347ATZ';
 // customer, rules and rates; ATZ named it "americo 18347").
 function isAmeriCustomer(name) {
   const key = normalizeCustomerName(name).toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return key === ameriCustomerKey || /^AMERI(?:CO)?18347(?:ATZ)?$/.test(key);
+  // Its DAT sections too (Daniel 2026-12-09: "AMERI should have the same split"): AMERI 18347- ATZ - FLAT etc.
+  return key === ameriCustomerKey || /^AMERI(?:CO)?18347(?:ATZ)?(?:VAN|FLAT|REEFER|HAZ)?$/.test(key);
 }
 
 // A rate-sheet customer name, with every AMERI 18347 spelling counted as one customer.

@@ -30,7 +30,7 @@ const DETAIL_URL = loadId => `https://portal.landstaronline.com/agent/detail/POR
 // Every AMERI 18347 account (Daniel 2026-12-04: Jorge's "americo 18347" loads too): AMERI_18347__ATZ,
 // AMERI_18347, americo_18347. Each computer only sees its own uploads, so Daniel's bots refresh his
 // and a teammate's bot refreshes theirs.
-const AMERI_EXPORT = /^Landstar_Bulk_AMERI(?:CO)?_18347(?:__ATZ)?(?:_\d+of\d+)?(?:_{1,2}\d+)?(?: \(\d+\))?\.xlsx$/i;
+const AMERI_EXPORT = /^Landstar_Bulk_AMERI(?:CO)?_18347(?:__ATZ)?(?:_+(?:VAN|FLAT|REEFER|HAZ))?(?:_\d+of\d+)?(?:_{1,2}\d+)?(?: \(\d+\))?\.xlsx$/i;
 // Every AMERI load from Colony, WY posts with ZIP 82710 (Aladdin's post office), and nothing else we
 // post ships from there: such a posting is AMERI even when its export file is gone (2026-12-07:
 // the posting bot deletes uploaded files after a day, so Jorge's 34 Colony postings were never refreshed).

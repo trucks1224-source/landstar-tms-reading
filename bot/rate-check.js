@@ -175,7 +175,7 @@ const SKIP_IF_POSTED_BY = ['ATZ'];
 // Export files: Landstar_Bulk_AMERI_18347__ATZ.xlsx, ..._3of9.xlsx, "... (1).xlsx", "..._1.xlsx".
 // Every AMERI 18347 account (Daniel 2026-12-04: Jorge's "americo 18347" file was rate-raised and got
 // a Carrier Amt, so DAT showed rates): AMERI_18347__ATZ, AMERI_18347, americo_18347. Not "..._ATZ_H".
-const CONTRACT_RATE_FILE = /^Landstar_Bulk_AMERI(?:CO)?_18347(?:__ATZ)?(?:_\d+of\d+)?(?:_\d+)?(?: \(\d+\))?\.xlsx$/i;
+const CONTRACT_RATE_FILE = /^Landstar_Bulk_AMERI(?:CO)?_18347(?:__ATZ)?(?:_+(?:VAN|FLAT|REEFER|HAZ))?(?:_\d+of\d+)?(?:_\d+)?(?: \(\d+\))?\.xlsx$/i;
 const POSTS_OVER_ATZ_CUSTOMER_NUMBERS = ['18347'];
 
 function isContractRateFile(fileName) {

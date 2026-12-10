@@ -266,7 +266,9 @@ const companyKey = value => String(value || '').trim().toLowerCase();
 // the other ones I don't need them anymore I get the list and it's a huge list"): RXO's own lists bring
 // its vans, reefers and flatbeds, so from DAT only hazmat comes in, whatever the account's name or
 // its Rules say. The other sections keep their company name on DAT, so no new section is made.
-export const datGroupAllowed = (name, group) => !isRxoAccount(name) || group === 'hazmat';
+// Later the same day: "RXO should be bringing every account not just hazmat" - every RXO section takes
+// its equipment from DAT again. Only DAT loads with a reference ID are exported (App.jsx).
+export const datGroupAllowed = () => true;
 // customers: [{ name, datCompany, datLoads }] -> the groups `name` takes ([] = none).
 export function datGroupsFor(name, customers = []) {
   const own = customers.find(item => item.name === name);

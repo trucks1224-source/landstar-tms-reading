@@ -250,7 +250,7 @@ test('sections of one customer number are sisters (RXO Panels and SNB lists coun
 
 // Daniel 2026-12-10: "The only loads I want ... into the RXO account are the hazmat loads from DAT the
 // other ones I don't need them anymore I get the list and it's a huge list".
-test('RXO takes only hazmat from DAT; its other sections take nothing and no new section is made', async () => {
+test('RXO sections each take their own equipment from DAT again (12/10, after hazmat only)', async () => {
   const { datGroupsFor, datGroupsOfCompany, missingDatAccounts } = await import('./datSync.js');
   const rxo = 'RXO/Coyote Logistics';
   const customers = [
@@ -259,11 +259,10 @@ test('RXO takes only hazmat from DAT; its other sections take nothing and no new
     { name: 'Nolan 965974 - VAN', datCompany: 'Nolan Transportation Group Inc' }, { name: 'Nolan 965974 - HAZ', datCompany: 'Nolan Transportation Group Inc' }
   ];
   assert.deepEqual(datGroupsFor('R X O 2429200 - Haz', customers), ['hazmat']);
-  assert.deepEqual(datGroupsFor('R X O 2429200 - VAN', customers), []);
-  assert.deepEqual(datGroupsFor('R X O 2429200 - REEFER', customers), []);
-  assert.deepEqual(datGroupsFor('R X O 2429200 - Flat', customers), [], 'also when its Rules pick flatbeds and vans');
-  // What the server asks DAT for: RXO hazmat only; Nolan what its sections take.
-  assert.deepEqual(datGroupsOfCompany(rxo, customers), ['hazmat']);
+  assert.deepEqual(datGroupsFor('R X O 2429200 - VAN', customers), ['van']);
+  assert.deepEqual(datGroupsFor('R X O 2429200 - REEFER', customers), ['reefer']);
+  assert.deepEqual(datGroupsFor('R X O 2429200 - Flat', customers), ['van', 'flatbed'], 'its Rules picks');
+  assert.deepEqual(datGroupsOfCompany(rxo, customers), ['van', 'reefer', 'flatbed', 'hazmat']);
   assert.deepEqual(datGroupsOfCompany('nolan transportation group inc', customers), ['van', 'hazmat']);
   assert.deepEqual(missingDatAccounts(customers.slice(0, 4), customers.map(item => item.name)), [], 'the sections are all there: none is made again');
   // Other customers are as before.

@@ -8,7 +8,7 @@ const loadXlsx = async () => {
   return module.read ? module : module.default;
 };
 import {
-  normalizeCustomerRules, EQUIPMENT_FAMILIES, EQUIPMENT2_CHOICES, RATE_SOURCES, EXCEL_FIELDS, CAPACITY_CHOICES
+  normalizeCustomerRules, EQUIPMENT_FAMILIES, EQUIPMENT2_CHOICES, RATE_SOURCES, EXCEL_FIELDS, CAPACITY_CHOICES, DAT_LOAD_CHOICES
 } from './customerRules.js';
 
 const input = 'bg-[#0b132b] border border-[#1c2541] rounded px-2 py-1 text-xs text-white';
@@ -26,6 +26,10 @@ export default function CustomerRulesPanel({ customer, rules, onSave, onClose })
   const toggleFamily = id => set('importEquipment', draft.importEquipment.includes(id)
     ? draft.importEquipment.filter(item => item !== id)
     : [...draft.importEquipment, id]);
+
+  const toggleDatLoads = id => set('datLoads', (draft.datLoads || []).includes(id)
+    ? draft.datLoads.filter(item => item !== id)
+    : [...(draft.datLoads || []), id]);
 
   const setLane = (index, field, value) => set('laneRates', draft.laneRates.map((lane, at) => (at === index ? { ...lane, [field]: value } : lane)));
 
@@ -154,6 +158,29 @@ export default function CustomerRulesPanel({ customer, rules, onSave, onClose })
             aria-label="Company name on DAT"
             className={`${input} w-full`}
           />
+          <h3 className="text-xs font-bold text-gray-200 mt-3 mb-1">📡 What this account takes from DAT</h3>
+          <div className="flex flex-wrap gap-2">
+            {DAT_LOAD_CHOICES.map(([id, label]) => {
+              const on = (draft.datLoads || []).includes(id);
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => toggleDatLoads(id)}
+                  aria-pressed={on}
+                  className={`min-h-[38px] px-4 rounded text-sm font-bold cursor-pointer border ${on ? 'bg-sky-600 border-sky-400 text-white' : 'bg-[#0b132b] border-[#1c2541] text-gray-300 hover:text-white'}`}
+                >
+                  {on ? '✓ ' : ''}{label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[10px] text-gray-500 mt-1">
+            {(draft.datLoads || []).length
+              ? `This account takes only: ${DAT_LOAD_CHOICES.filter(([id]) => draft.datLoads.includes(id)).map(([, label]) => label.toLowerCase()).join(', ')}.`
+              : 'Nothing picked: this account takes every load.'}
+            {' '}For one account per equipment, like RXO: give each account the same company name and a different pick. Hazmat loads are their own group (van, reefer or flatbed). Van-or-flatbed and van-or-reefer loads go with the vans; step decks and conestogas with the flatbeds.
+          </p>
         </section>
 
         <section className="mb-4">

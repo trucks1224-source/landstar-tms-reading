@@ -10,6 +10,9 @@
 //   capacity          'bco' (Landstar BCO trucks only) | 'both' (BCO trucks and outside carriers)
 //   screenshotInstructions  plain words on how to read this customer's screenshots; when set,
 //                     Customer Screenshot imports are read by Claude (needs an API key)
+//   datCompany        the customer's company name on DAT: 📡 Get from DAT brings its DAT loads in
+//   datLoads          which of those loads this account takes: [] = all, or any of van, reefer,
+//                     flatbed, hazmat (one account per equipment, like the RXO lists)
 import { getLandstarEquipmentCode } from './equipment.js';
 
 export const EQUIPMENT_FAMILIES = [
@@ -34,7 +37,11 @@ export const EXCEL_FIELDS = [
   ['deliveryLate', 'Delivery late time'], ['weight', 'Weight'], ['miles', 'Miles'], ['rate', 'Rate']
 ];
 
-const EMPTY = { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '', datCompany: '' };
+// 📡 What an account takes from DAT (Daniel 2026-12-09: "a separate equipment for each customer just
+// like our RXO"). The groups are api/_lib/datSearch.js's DAT_LOAD_GROUPS.
+export const DAT_LOAD_CHOICES = [['van', 'Vans'], ['reefer', 'Reefers'], ['flatbed', 'Flatbeds'], ['hazmat', 'Hazmat']];
+
+const EMPTY = { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '', datCompany: '', datLoads: [] };
 const key = name => String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 // The rules for one customer (all rules default to "as usual").
@@ -65,7 +72,12 @@ export function normalizeCustomerRules(raw) {
     capacity: CAPACITY_CHOICES.some(([id]) => id === rules.capacity) ? rules.capacity : 'bco',
     screenshotInstructions: String(rules.screenshotInstructions || '').trim().slice(0, 3000),
     // 📡 Get from DAT (12/09): the company name exactly as DAT shows it ("Coolmore Logistics").
-    datCompany: String(rules.datCompany || '').trim().slice(0, 120)
+    datCompany: String(rules.datCompany || '').trim().slice(0, 120),
+    // In the choices' order; all four picked is the same as none (everything).
+    datLoads: (() => {
+      const picked = DAT_LOAD_CHOICES.map(([id]) => id).filter(id => Array.isArray(rules.datLoads) && rules.datLoads.includes(id));
+      return picked.length === DAT_LOAD_CHOICES.length ? [] : picked;
+    })()
   };
 }
 
@@ -74,7 +86,7 @@ export function hasCustomerRules(rules) {
   const normal = normalizeCustomerRules(rules);
   return Boolean(normal.importEquipment.length || normal.equipment2 !== EMPTY.equipment2 || normal.rateSource !== EMPTY.rateSource
     || normal.laneRates.length || Object.keys(normal.excelColumns).length || normal.capacity !== EMPTY.capacity || Boolean(normal.screenshotInstructions)
-    || Boolean(normal.datCompany));
+    || Boolean(normal.datCompany) || normal.datLoads.length > 0);
 }
 
 // van / reefer / flatbed / stepdeck / other, from a TMS equipment code.

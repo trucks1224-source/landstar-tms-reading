@@ -42,6 +42,7 @@ import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
 import { rateLockKeysOf } from './app/rateLocks.js';
+import { planDatSync, applyDatSync, datGroupsFor, applyDatRateRule, isNolanAccount } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
@@ -672,6 +673,7 @@ const equipmentOptions = [
   ['V', 'Van'], ['VZ', 'Van - hazmat'], ['VE', 'Van - non-hazardous chemicals'],
   ['R', 'Reefer'], ['RZ', 'Reefer - hazmat'], ['RE', 'Reefer - non-hazardous chemicals'], ['F', 'Flatbed'],
   ['FV', 'Flatbed - hazmat'], ['SD', 'Step deck'], ['FH', 'Flatbed hotshot'],
+  ['VF', 'Van or flatbed'], ['FT', 'Flatbed with tarps'], ['FD', 'Flatbed or step deck'],
   ['FLCS', 'Conestoga'], ['D-ST', 'Straight truck'], ['D-LG', 'Straight truck - liftgate required'],
   ['D-RF', 'Straight truck - reefer'],
   ['24VN', '24-foot van'], ['28VN', '28-foot van'], ['48VN', '48-foot van'], ['53VN', '53-foot van'],
@@ -4475,8 +4477,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // coming in as screenshots, they're just coming in as an email"), read by the same city reader.
   // presetLoads: loads already read (📡 Get from DAT, 12/09); they go through the same import steps.
   // quiet (12/09, the automatic 📡 Get from DAT): no screen change and no summary window, a short notice only.
-  // removeGoneDat (a complete DAT answer): DAT loads missing from it come off.
-  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null, presetLoads = null, quiet = false, removeGoneDat = false } = {}) => {
+  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null, presetLoads = null, quiet = false } = {}) => {
     const files = (Array.isArray(fileInput) ? fileInput : [fileInput]).filter(Boolean);
     if (!files.length && !textLines && !presetLoads) return;
     const brokerName = customerOverride || selectedBroker;
@@ -4959,7 +4960,8 @@ export default function App({ sharing = null, userId = null } = {}) {
 
       // DAT screenshots must retain posted rates rather than substitute market estimates.
       // Nolan posts at the load board's own rate: never a DAT rate (Daniel, 2026-11-06).
-      if (!isDatImport && !isNolanCustomer(brokerName)) {
+      // Every Nolan account (Daniel 2026-12-09: no rate on DAT = $0, never a DAT market rate).
+      if (!isDatImport && !isNolanCustomer(brokerName) && !isNolanAccount(brokerName)) {
         await applyDatRatesForImport(recognizedLoads, brokerName, laneRates, setLaneRates);
       }
 
@@ -5132,28 +5134,6 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       // A load matched to a different lane must not keep that lane's Landstar link (12/09 Ranchester).
       let finalLoads = (replacement ? replacement.loads : Array.from(mergedOrders.values())).map(dropForeignPosting);
-      // 📡 A complete DAT answer (12/09): loads from earlier DAT imports that are no longer on DAT come off
-      // (off Landstar too when posted). Email or hand-added loads, and worked ones, stay. Never more than
-      // half of the DAT loads at once: an answer that odd is not trusted.
-      if (presetLoads && removeGoneDat) {
-        const onDat = new Set((replacement?.processedLoads || recognizedLoads).map(load => String(load.id)));
-        const worked = load => ['BOOKED', 'OFFER'].includes(String(load.status || '').toUpperCase()) || load.offer || load.manualEntry
-          || ['driver', 'truck', 'carrier'].some(field => String(load[field] || '').trim());
-        const gone = finalLoads.filter(load => load.fromDat && !onDat.has(String(load.id)) && !worked(load));
-        const posted = gone.filter(load => load.landstarPosting && !load.landstarRemoval);
-        if (posted.length) {
-          addToUnpostQueue(posted.map(load => ({ customer: brokerName, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
-          void sendUnpostQueueToBot();
-        }
-        const datLoadCount = finalLoads.filter(load => load.fromDat).length;
-        if (gone.length > 10 && gone.length > datLoadCount / 2) {
-          pushNotice(`📡 ${brokerName}: DAT's answer would take ${gone.length} of ${datLoadCount} DAT loads off at once. That is unusual, so none were taken off.`, 'warn');
-        } else if (gone.length) {
-          const goneIds = new Set(gone.map(load => String(load.id)));
-          finalLoads = finalLoads.filter(load => !goneIds.has(String(load.id)));
-          pushNotice(`📡 ${gone.length} load(s) are no longer on DAT and came off ${brokerName}${posted.length ? ` (${posted.length} taken off Landstar)` : ''}.`, 'info');
-        }
-      }
       // From the current accounts, not the copy from when this import started (2026-11-30).
       const keptLoads = keepNewerDriverInfo(finalLoads, (paramountLatest.map || {})[brokerName]);
       const nextOrders = {
@@ -5241,27 +5221,79 @@ export default function App({ sharing = null, userId = null } = {}) {
   // 📡 Get from DAT (Daniel 2026-12-09): every load this customer's company has on DAT (⚙ Rules →
   // company name on DAT), read by the TMS server's DAT search (api/_lib/datSearch.js), imported like a
   // screenshot list.
-  const getFromDat = async (customer, { quiet = false } = {}) => {
+  // 📡 What changed on DAT for one customer (2026-12-09 fix): only lane-days not in the account are
+  // imported; loads already here are never reset; loads gone from DAT come off after two checks
+  // (src/app/datSync.js). Each account takes its own equipment (⚙ Rules, or its name: VAN / HAZ ...).
+  const datMissingRef = useRef({});
+  const datAccounts = () => brokers
+    .map(name => ({ name, ...getCustomerRules(profile.customerRules, name) }))
+    .filter(item => item.datCompany);
+  const getFromDat = async (customer, { quiet = false, found = null } = {}) => {
     const company = getCustomerRules(profile.customerRules, customer).datCompany;
-    if (!company) { if (!quiet) notify("Put this customer's company name on DAT in ⚙ Rules first."); return; }
-    if (!canStartBotHere()) { if (!quiet) notify('📡 Get from DAT works on the TMS on your computer.'); return; }
+    if (!company) { if (!quiet) notify("Put this customer's company name on DAT in ⚙ Rules first."); return null; }
+    if (!canStartBotHere()) { if (!quiet) notify('📡 Get from DAT works on the TMS on your computer.'); return null; }
+    const groups = datGroupsFor(customer, datAccounts());
+    if (!groups.length) { if (!quiet) notify(`${customer} takes no equipment from DAT: your other ${company} accounts take it all. Change it in ⚙ Rules.`); return null; }
     if (!quiet) setScreenshotImportProgress(`Getting ${company}'s loads from DAT...`);
+    let result = found;
     try {
-      const response = await fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company }) });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || `The TMS server answered HTTP ${response.status}.`);
-      // None on DAT right now: nothing changes (an empty answer never takes loads off).
-      if (!Array.isArray(result.loads) || !result.loads.length) {
-        if (!quiet) notify(`DAT has no loads from ${company} right now. Nothing changed.`);
-        return;
+      if (!result) {
+        const response = await fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company }) });
+        result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `The TMS server answered HTTP ${response.status}.`);
       }
-      if (!quiet) pushNotice(`📡 ${company} has ${result.postings || result.loads.length} posting(s) on DAT = ${result.loads.length} load(s) (one per lane and pickup day): importing into ${customer}.`, 'info');
-      // A complete answer is the whole list: DAT loads no longer on it come off.
-      await importScreenshotFile([], 'ai', customer, { presetLoads: result.loads, quiet, removeGoneDat: Boolean(result.complete) });
+      const allLoads = Array.isArray(result.loads) ? result.loads : [];
+      // None on DAT right now: nothing changes (an empty answer never takes loads off).
+      if (!allLoads.length) {
+        if (!quiet) notify(`DAT has no loads from ${company} right now. Nothing changed.`);
+        return result;
+      }
+      const mine = allLoads.filter(load => groups.includes(load.datGroup)).map(load => {
+        const ruled = applyDatRateRule(load, customer);
+        // AMERI: rate-sheet rates only, never a DAT rate. Nolan with no rate on DAT: $0.
+        if (isAmeriCustomer(customer) || (isNolanAccount(customer) && !ruled.rateLocked)) return { ...ruled, rateInput: '', rateSource: undefined };
+        return ruled;
+      });
+      const existing = (paramountLatest.map || customerOrdersMap)[customer] || [];
+      const plan = planDatSync({ existing, datLoads: mine, allDatLoads: allLoads, groups, complete: Boolean(result.complete), missingSince: datMissingRef.current[customer] || {} });
+      datMissingRef.current[customer] = plan.missingSince;
+      const changes = applyDatSync(existing, plan);
+      if (changes.unpost.length) {
+        addToUnpostQueue(changes.unpost.map(item => ({ customer, ...item })));
+        void sendUnpostQueueToBot();
+      }
+      if (changes.covered || changes.deleted || changes.restored || changes.adopted) {
+        const ids = new Set([...plan.gone, ...plan.superseded, ...plan.misfiled, ...plan.restore, ...plan.adopt]);
+        const byId = new Map(changes.loads.map(load => [String(load.id), load]));
+        setCustomerOrdersMap(prev => {
+          const list = (prev[customer] || []).flatMap(load => {
+            const id = String(load.id);
+            if (!ids.has(id)) return [load];
+            return byId.has(id) ? [byId.get(id)] : [];
+          });
+          const next = { ...prev, [customer]: list };
+          persistAppData(brokers, next);
+          return next;
+        });
+        const gone = changes.covered + changes.deleted;
+        if (gone) pushNotice(`📡 ${customer}: ${gone} load(s) are no longer on DAT (or are another account's equipment) and came off${changes.covered ? ` (${changes.covered} taken off Landstar)` : ''}.`, 'info');
+        if (changes.restored) pushNotice(`📡 ${customer}: ${changes.restored} load(s) are back on DAT and open again.`, 'info');
+      }
+      if (plan.heldBack) pushNotice(`📡 ${customer}: DAT's answer would take ${plan.heldBack} loads off at once. That is unusual, so none were taken off.`, 'warn');
+      if (plan.misfiledPosted.length && !quiet) pushNotice(`📡 ${customer}: ${plan.misfiledPosted.length} posted load(s) are equipment this account no longer takes from DAT. They were left as they are.`, 'warn');
+      if (plan.fresh.length) {
+        if (!quiet) pushNotice(`📡 ${company}: ${plan.fresh.length} new load(s) on DAT for ${customer} (${groups.join(', ')}).`, 'info');
+        await importScreenshotFile([], 'ai', customer, { presetLoads: plan.fresh, quiet });
+      } else if (!quiet) {
+        notify(`📡 ${customer}: no new loads on DAT (${mine.length} of ${company}'s loads are this account's ${groups.join(', ')}; all already here).`);
+      }
     } catch (error) {
       if (quiet) pushNotice(`📡 ${customer}: getting the loads from DAT did not work (${error.message}). It tries again in 15 minutes.`, 'warn');
       else notify(`📡 Get from DAT did not work: ${error.message}`);
+    } finally {
+      if (!quiet) setScreenshotImportProgress('');
     }
+    return result;
   };
   const handleGetFromDat = () => getFromDat(selectedBroker);
   // 📡 Automatically (Daniel 2026-12-09: "do it without me pushing that button"): every 15 minutes this
@@ -5270,10 +5302,13 @@ export default function App({ sharing = null, userId = null } = {}) {
   const autoDatRef = useRef(null);
   autoDatRef.current = async () => {
     if (isImportingScreenshot || chatImportGuard.running || exportGuard.running || pendingChatSheet) return;
-    const customers = brokers.filter(name => getCustomerRules(profile.customerRules, name).datCompany);
-    for (const customer of customers) {
+    // One DAT search per company, shared by its accounts (VAN, HAZ ...).
+    const answers = new Map();
+    for (const { name, datCompany } of datAccounts()) {
+      const key = datCompany.toLowerCase();
       // eslint-disable-next-line no-await-in-loop
-      await getFromDat(customer, { quiet: true });
+      const result = await getFromDat(name, { quiet: true, found: answers.get(key) || null });
+      if (result && !answers.has(key)) answers.set(key, result);
     }
   };
   useEffect(() => {
@@ -7875,15 +7910,20 @@ export default function App({ sharing = null, userId = null } = {}) {
     // A DAT rate on an AMERI load counts as no rate (Daniel 2026-12-07: #1214BAT1 Colony -> Baton Rouge
     // was imported with a $5,963 DAT rate minutes before the $0 rule and posted at it).
     const ameriUnpriced = load => ameriAccount && (isAmeriDatRate(load) || !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0));
-    const loadsToExport = selectedIds.length > 0 ? notSkippableEquipment : notSkippableEquipment.filter(o => !ameriUnpriced(o));
-    const skippedAmeriNoRateCount = notSkippableEquipment.length - loadsToExport.length;
+    // Nolan (Daniel 2026-12-09): a load with no rate on DAT stays at $0 and is never exported until you type a rate.
+    const nolanUnpriced = load => isNolanAccount(selectedBroker) && !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0);
+    const pricedLoads = notSkippableEquipment.filter(o => !nolanUnpriced(o));
+    const skippedNolanNoRateCount = notSkippableEquipment.length - pricedLoads.length;
+    const loadsToExport = selectedIds.length > 0 ? pricedLoads : pricedLoads.filter(o => !ameriUnpriced(o));
+    const skippedAmeriNoRateCount = pricedLoads.length - loadsToExport.length;
+    if (skippedNolanNoRateCount) pushNotice(`${skippedNolanNoRateCount} Nolan load(s) with no rate were left out: type a rate to export them.`, 'info');
 
     if (loadsToExport.length === 0 && selectedIds.length === 0 && exportScope.some(o => o.landstarExportedAt && !o.landstarOffBoardAt)) {
       pushNotice('Nothing new to export: every open load on this list is already posted on Landstar. Check loads to post them again.', 'auto');
       return;
     }
     if (loadsToExport.length === 0) {
-      say(skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount || skippedPowerOnlyCount
+      say(skippedNolanNoRateCount && !skippedBookedCount ? `Nothing to export: ${skippedNolanNoRateCount} Nolan load(s) have no rate. Type a rate to export them.` : skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount || skippedPowerOnlyCount
         ? `Nothing to export: ${[
           skippedPowerOnlyCount && `${skippedPowerOnlyCount} RXO power-only (UPS) load(s)`,
           skippedBookedCount && `${skippedBookedCount} booked load(s)`,

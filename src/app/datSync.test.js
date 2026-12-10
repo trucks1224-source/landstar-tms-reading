@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { planDatSync, applyDatSync, DAT_GONE_WAIT_MS } from './datSync.js';
+
+const lane = (id, origCity, destCity, day, extra = {}) => ({ id, origCity, origSt: 'AR', destCity, destSt: 'TX', pickupTime: `${day} 0800 - 1600`, status: 'OPEN', ...extra });
+const now = Date.parse('2026-12-10T15:00:00Z');
+
+test('only loads on a new lane and day are imported; loads already here are left alone (12/09: every run reset them to OPEN)', () => {
+  const existing = [
+    lane('DAT-A', 'BLYTHEVILLE', 'DALLAS', '12/10/2026', { fromDat: true, status: 'ON HOLD', pickupTime: '12/10/2026 0600 - 1000' }),
+    lane('2294313', 'BARTOW', 'MIAMI', '12/10/2026')
+  ];
+  const datLoads = [
+    lane('DAT-X', 'BLYTHEVILLE', 'DALLAS', '12/10/2026', { fromDat: true }),
+    lane('DAT-Y', 'BARTOW', 'MIAMI', '12/10/2026', { fromDat: true }),
+    lane('DAT-Z', 'OSCEOLA', 'DALLAS', '12/11/2026', { fromDat: true })
+  ];
+  const plan = planDatSync({ existing, datLoads, complete: true, now });
+  assert.deepEqual(plan.fresh.map(load => load.id), ['DAT-Z']);
+  assert.deepEqual(plan.gone, []);
+  assert.deepEqual(plan.adopt, [], 'a list load with a real order number is never taken over');
+  const { loads } = applyDatSync(existing, plan, { now });
+  assert.deepEqual(loads, existing, 'ON HOLD and the typed times stay');
+});
+
+test('a DAT load that left DAT comes off after two checks 10 minutes apart; posted = off Landstar and covered, never posted = deleted', () => {
+  const existing = [
+    lane('DAT-POSTED', 'BLYTHEVILLE', 'DALLAS', '12/10/2026', { fromDat: true, landstarPosting: { originZip: '72315' }, landstarLoadId: '193' }),
+    lane('DAT-NEW', 'OSCEOLA', 'DALLAS', '12/10/2026', { fromDat: true }),
+    lane('DAT-OFFER', 'HELENA', 'DALLAS', '12/10/2026', { fromDat: true, status: 'OFFER' }),
+    lane('DAT-DRIVER', 'WILSON', 'DALLAS', '12/10/2026', { fromDat: true, driver: 'Joe' }),
+    lane('2294313', 'BARTOW', 'MIAMI', '12/10/2026')
+  ];
+  const datLoads = [lane('DAT-K', 'MEMPHIS', 'HOUSTON', '12/10/2026', { fromDat: true })];
+  const first = planDatSync({ existing, datLoads, complete: true, now });
+  assert.deepEqual(first.gone, [], 'the first miss only starts the clock');
+  assert.deepEqual(Object.keys(first.missingSince).sort(), ['DAT-NEW', 'DAT-POSTED']);
+  const second = planDatSync({ existing, datLoads, complete: true, missingSince: first.missingSince, now: now + DAT_GONE_WAIT_MS });
+  assert.deepEqual(second.gone.sort(), ['DAT-NEW', 'DAT-POSTED']);
+  const applied = applyDatSync(existing, second, { now });
+  assert.deepEqual(applied.unpost, [{ loadId: 'DAT-POSTED', posting: { originZip: '72315' }, landstarLoadId: '193' }]);
+  assert.deepEqual(applied.loads.map(load => `${load.id}:${load.status}`), ['DAT-POSTED:ENT', 'DAT-OFFER:OFFER', 'DAT-DRIVER:OPEN', '2294313:OPEN']);
+  assert.equal(applied.loads[0].landstarRemoval.reason, 'covered');
+  assert.ok(applied.loads[0].datGoneAt);
+  assert.equal(applied.deleted, 1);
+  const cutOff = planDatSync({ existing, datLoads, complete: false, missingSince: first.missingSince, now: now + DAT_GONE_WAIT_MS });
+  assert.deepEqual(cutOff.gone, [], 'an incomplete DAT answer takes nothing off');
+});
+
+test('never more than half of the DAT loads at once', () => {
+  const existing = Array.from({ length: 30 }, (_, index) => lane(`DAT-${index}`, `CITY${index}`, 'DALLAS', '12/10/2026', { fromDat: true }));
+  const datLoads = existing.slice(0, 5);
+  const since = Object.fromEntries(existing.map(load => [load.id, now - DAT_GONE_WAIT_MS]));
+  const plan = planDatSync({ existing, datLoads, complete: true, missingSince: since, now });
+  assert.equal(plan.heldBack, 25);
+  assert.deepEqual(plan.gone, []);
+});
+
+test('back on DAT = live again; a customer list load on the same lane and day replaces the DAT copy; DAT screenshot loads are taken over', () => {
+  const existing = [
+    lane('DAT-BACK', 'BLYTHEVILLE', 'DALLAS', '12/10/2026', { fromDat: true, status: 'ENT', datGoneAt: 'x', coveredAt: 'x', landstarRemoval: { state: 'removed', reason: 'covered' }, landstarLoadId: '1' }),
+    lane('DAT-TWIN', 'BARTOW', 'MIAMI', '12/10/2026', { fromDat: true }),
+    lane('2294313', 'BARTOW', 'MIAMI', '12/10/2026'),
+    lane('IMG-1796851985691-4', 'OSCEOLA', 'DALLAS', '12/10/2026'),
+    lane('IMG-1-0-ALTA', 'HELENA', 'DALLAS', '12/10/2026', { manualEntry: true })
+  ];
+  const datLoads = [
+    lane('DAT-1', 'BLYTHEVILLE', 'DALLAS', '12/10/2026'), lane('DAT-2', 'BARTOW', 'MIAMI', '12/10/2026'),
+    lane('DAT-3', 'OSCEOLA', 'DALLAS', '12/10/2026'), lane('DAT-4', 'HELENA', 'DALLAS', '12/10/2026')
+  ];
+  const plan = planDatSync({ existing, datLoads, complete: true, now });
+  assert.deepEqual(plan.restore, ['DAT-BACK']);
+  assert.deepEqual(plan.superseded, ['DAT-TWIN']);
+  assert.deepEqual(plan.adopt, ['IMG-1796851985691-4'], 'not the copy added by hand');
+  assert.deepEqual(plan.fresh, []);
+  const applied = applyDatSync(existing, plan, { now });
+  const back = applied.loads.find(load => load.id === 'DAT-BACK');
+  assert.equal(back.status, 'OPEN');
+  assert.equal(back.datGoneAt, undefined);
+  assert.equal(back.landstarRemoval, undefined);
+  assert.equal(applied.loads.some(load => load.id === 'DAT-TWIN'), false);
+  assert.equal(applied.loads.find(load => load.id === 'IMG-1796851985691-4').fromDat, true);
+});
+
+test('each account takes its own equipment: by ⚙ Rules, else by its name; a plain account takes the rest', async () => {
+  const { datGroupsFor, datGroupsFromName } = await import('./datSync.js');
+  const customers = [
+    { name: 'Nolan 965974 - VAN', datCompany: 'Nolan Transportation Group Inc' },
+    { name: 'Nolan 965974 - HAZ', datCompany: 'nolan transportation group inc' },
+    { name: 'Nolan 965974 - ATZ H', datCompany: 'Nolan Transportation Group Inc' },
+    { name: 'Para 1522166 - HAZ', datCompany: 'Paramount', datLoads: ['hazmat', 'reefer'] },
+    { name: 'COOLM 2698845', datCompany: 'Coolmore Logistics' }
+  ];
+  assert.deepEqual(datGroupsFor('Nolan 965974 - VAN', customers), ['van']);
+  assert.deepEqual(datGroupsFor('Nolan 965974 - HAZ', customers), ['hazmat']);
+  assert.deepEqual(datGroupsFor('Nolan 965974 - ATZ H', customers), ['reefer', 'flatbed']);
+  assert.deepEqual(datGroupsFor('Para 1522166 - HAZ', customers), ['reefer', 'hazmat']);
+  assert.deepEqual(datGroupsFor('COOLM 2698845', customers), ['van', 'reefer', 'flatbed', 'hazmat']);
+  assert.deepEqual(datGroupsFromName('R X O 2429200 - Flat'), ['flatbed']);
+});
+
+test('Nolan takes its lowest posted DAT rate, locked; other customers are unchanged', async () => {
+  const { applyDatRateRule } = await import('./datSync.js');
+  const load = { id: 'DAT-1', rateInput: '2600', datRates: [2400, 2600] };
+  assert.deepEqual(applyDatRateRule(load, 'Nolan 965974 - VAN'), { ...load, rateInput: '2400', rateSource: 'dat-screenshot', rateLocked: true });
+  assert.equal(applyDatRateRule(load, 'COOLM 2698845'), load);
+  assert.equal(applyDatRateRule({ id: 'x', datRates: [] }, 'Nolan 965974 - VAN').rateLocked, undefined);
+});
+
+test('a load of another account\'s equipment: never posted = removed, posted = left and reported; still on DAT = not gone', () => {
+  const existing = [
+    lane('DAT-V', 'BLYTHEVILLE', 'DALLAS', '12/10/2026', { fromDat: true, datGroup: 'van' }),
+    lane('DAT-VP', 'OSCEOLA', 'DALLAS', '12/10/2026', { fromDat: true, datGroup: 'van', landstarExportedAt: 'x' }),
+    lane('DAT-H', 'HELENA', 'DALLAS', '12/10/2026', { fromDat: true, datGroup: 'hazmat' })
+  ];
+  const all = existing.map(load => ({ ...load }));
+  const plan = planDatSync({ existing, datLoads: [all[2]], allDatLoads: all, groups: ['hazmat'], complete: true, now });
+  assert.deepEqual(plan.misfiled, ['DAT-V']);
+  assert.deepEqual(plan.misfiledPosted, ['DAT-VP']);
+  assert.deepEqual(plan.missingSince, {});
+  assert.deepEqual(applyDatSync(existing, plan, { now }).loads.map(load => load.id), ['DAT-VP', 'DAT-H']);
+});

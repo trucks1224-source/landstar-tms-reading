@@ -568,9 +568,10 @@ async function checkFiles(page, files, { apply, log = console.log }) {
         Number(b.TotalRevenue) > 0
       );
       if (isNolanFile(fileName)) {
-        // Nolan: only RPP's posting of the same load changes the rate (to exactly theirs).
+        // Nolan: only RPP's posting of the same load changes the rate (to exactly theirs), and never up:
+        // Nolan's posted rate is the most (Daniel 2026-12-09: "even if other agents have it posted higher").
         const rpp = competitors.find(b => String(b.Agency || '').trim().toUpperCase() === MATCH_AGENCY_FOR_NOLAN);
-        if (rpp && Number(rpp.TotalRevenue) !== load.rate) {
+        if (rpp && Number(rpp.TotalRevenue) < load.rate) {
           changes.push({ rowNumber: load.rowNumber, newRate: Number(rpp.TotalRevenue) });
           log(`  row ${load.rowNumber}: ${lane}  ${load.rate} -> ${rpp.TotalRevenue}  (Nolan: matching RPP)`);
         } else {

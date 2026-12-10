@@ -73,7 +73,7 @@ test('the search looks back 24 hours, asks for that company only, keeps only its
   const criteria = calls[0].body.criteria;
   assert.equal(criteria.maxAgeMinutes, 1440, 'without it DAT returns only the last ~45 minutes of postings');
   assert.deepEqual(criteria.includeCompanies, ['Coolmore Logistics']);
-  assert.deepEqual(criteria.lane.equipment, { classes: ['V', 'F', 'R'] });
+  assert.deepEqual(criteria.lane.equipment, { classes: ['V', 'S', 'F', 'R', 'Z', 'D', 'N'] }, 'Z = hazmat (VZ, RZ, FZ)');
   assert.equal(criteria.availability.earliestWhen, '2026-12-09T05:00:00.000Z', 'from the start of today');
   assert.match(calls[1].url, /queryMatches\/Q1\?limit=500$/);
   assert.equal(calls[2].method, 'DELETE');
@@ -88,4 +88,34 @@ test('a cut-off answer is not complete, so nothing is taken off', async () => {
   };
   const { complete } = await searchCompanyLoads({ company: 'Coolmore Logistics', token: 't', fetchImpl });
   assert.equal(complete, false);
+});
+
+test('DAT equipment: VF van or flatbed, FT flatbed with tarps, hazmat types are hazmat; one account group per load', () => {
+  const at = type => posting({ matchingAssetInfo: { ...posting().matchingAssetInfo, equipmentType: type } });
+  const vf = datMatchToLoad(at('VF'));
+  assert.equal(vf.eCode, 'VF'); assert.equal(vf.datGroup, 'van');
+  const ft = datMatchToLoad(at('FT'));
+  assert.equal(ft.eCode, 'FT'); assert.equal(ft.datGroup, 'flatbed'); assert.match(ft.notes, /Tarps required/);
+  const fz = datMatchToLoad(at('FZ'));
+  assert.equal(fz.eCode, 'FV'); assert.equal(fz.hazmat, 'true'); assert.equal(fz.datGroup, 'hazmat');
+  assert.equal(datMatchToLoad(at('VZ')).datGroup, 'hazmat');
+  assert.equal(datMatchToLoad(at('VM')).team, 'true');
+  assert.equal(groupDatMatches([at('DD'), at('PO')]).length, 0, 'equipment the TMS does not post is left out');
+  const rated = datGroupToLoad([posting({ loadBoardRateInfo: { nonBookable: { rateUsd: 2600 } } }), posting({ loadBoardRateInfo: { nonBookable: { rateUsd: 2400 } } })]);
+  assert.deepEqual(rated.datRates, [2400, 2600]);
+});
+
+test('a company with more postings than one search gives is asked for in pieces', async () => {
+  let asked = 0;
+  const fetchImpl = async (url, options = {}) => {
+    if (options.method === 'POST') { asked += 1; const classes = JSON.parse(options.body).criteria.lane.equipment.classes; return { ok: true, status: 201, json: async () => ({ queryId: classes.join('') }) }; }
+    if (options.method === 'DELETE') return { ok: true, status: 204, json: async () => ({}) };
+    const id = url.match(/queryMatches\/(\w+)/)[1];
+    if (id.length > 1) return { ok: true, status: 200, json: async () => ({ matchCounts: { totalCount: 900 }, matches: [posting({ postingId: 'A' })] }) };
+    return { ok: true, status: 200, json: async () => ({ matchCounts: { totalCount: 1 }, matches: [posting({ postingId: id })] }) };
+  };
+  const { matches, complete } = await searchCompanyLoads({ company: 'Coolmore Logistics', token: 't', fetchImpl });
+  assert.equal(asked, 8, 'once for everything, then once per equipment class');
+  assert.equal(matches.length, 8);
+  assert.equal(complete, true);
 });

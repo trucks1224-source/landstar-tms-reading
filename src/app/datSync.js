@@ -1,0 +1,166 @@
+// 📡 What a DAT check changes in a customer's list (Daniel 2026-12-09). Pure: App.jsx applies it.
+//
+// The first version sent every DAT load through the import every 15 minutes, which set loads back to
+// OPEN and wrote DAT's 0800-1600 over times typed by hand. Now:
+//   - only loads on a lane and pickup day the account does not have yet are imported (fresh);
+//   - loads the customer's own lists brought in (a real order number) are never touched;
+//   - a DAT load that left DAT comes off after it was missing on two checks at least 10 minutes
+//     apart (gone), never more than half of the DAT loads at once (heldBack), never a load with a
+//     driver, truck, offer or booking, and only when DAT's answer was complete;
+//   - a DAT load whose lane and day a customer list now has is dropped for the list's load
+//     (superseded); one that comes back on DAT is live again (restore);
+//   - loads from DAT screenshots (IMG-/DAT- numbers) that are on DAT are taken over (adopt).
+// Tested in datSync.test.js.
+import { createLaneDayKey } from './importRules.js';
+
+export const DAT_GONE_WAIT_MS = 10 * 60 * 1000;
+const GENERATED_ID = /^(IMG|IMP|DAT)-/i;
+const statusOf = load => String(load?.status || '').toUpperCase();
+
+export function isDatLoadWorked(load) {
+  return ['BOOKED', 'OFFER'].includes(statusOf(load)) || Boolean(load?.offer) || Boolean(load?.manualEntry)
+    || Boolean(String(load?.needsCapacity || '').trim()) || Boolean(load?.landstarAssignment)
+    || ['driver', 'truck', 'carrier', 'carrierMc'].some(field => String(load?.[field] || '').trim());
+}
+
+// allDatKeys: lane-days the company has on DAT in any equipment (a load of another account's
+// equipment is not gone). groups: the equipment this account takes (null = all).
+export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, groups = null, complete = false, missingSince = {}, now = Date.now(), waitMs = DAT_GONE_WAIT_MS }) {
+  const datKeys = new Set(datLoads.map(createLaneDayKey).filter(Boolean));
+  const anyDatKeys = allDatLoads ? new Set(allDatLoads.map(createLaneDayKey).filter(Boolean)) : datKeys;
+  const misfiled = [];
+  const misfiledPosted = [];
+  const byKey = new Map();
+  existing.forEach(load => {
+    const key = createLaneDayKey(load);
+    if (!key) return;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(load);
+  });
+  const seenFresh = new Set();
+  const fresh = datLoads.filter(load => {
+    const key = createLaneDayKey(load);
+    if (!key || byKey.has(key) || seenFresh.has(key)) return false;
+    seenFresh.add(key);
+    return true;
+  });
+  const restore = [];
+  const adopt = [];
+  const superseded = [];
+  const missing = [];
+  for (const load of existing) {
+    const key = createLaneDayKey(load);
+    if (!key) continue;
+    const id = String(load.id);
+    const onDat = datKeys.has(key);
+    if (load.datGoneAt) {
+      if (onDat) restore.push(id);
+      continue;
+    }
+    const ent = statusOf(load) === 'ENT';
+    if (!load.fromDat) {
+      if (onDat && GENERATED_ID.test(id) && !load.manualEntry && !ent) adopt.push(id);
+      continue;
+    }
+    if (ent || isDatLoadWorked(load)) continue;
+    // Another account's equipment (the account's DAT pick changed): never-posted loads go, posted ones are reported.
+    if (groups && load.datGroup && !groups.includes(load.datGroup)) {
+      if (load.landstarPosting || load.landstarExportedAt) misfiledPosted.push(id); else misfiled.push(id);
+      continue;
+    }
+    const listTwin = (byKey.get(key) || []).some(other => other !== load && !other.fromDat && !GENERATED_ID.test(String(other.id)) && statusOf(other) !== 'ENT');
+    if (listTwin) {
+      superseded.push(id);
+      continue;
+    }
+    if (complete && !anyDatKeys.has(key)) missing.push(id);
+  }
+  const nextMissing = Object.fromEntries(missing.map(id => [id, Number(missingSince[id]) || now]));
+  let gone = missing.filter(id => now - nextMissing[id] >= waitMs);
+  const managed = existing.filter(load => load.fromDat && !load.datGoneAt && statusOf(load) !== 'ENT').length;
+  let heldBack = 0;
+  if (gone.length > 10 && gone.length > managed / 2) {
+    heldBack = gone.length;
+    gone = [];
+  }
+  return { fresh, restore, adopt, superseded, gone, heldBack, misfiled, misfiledPosted, missingSince: nextMissing };
+}
+
+const POSTED_FIELDS = ['landstarRemoval', 'landstarExportedAt', 'landstarPosting', 'landstarConfirmedAt', 'landstarLoadId', 'landstarOffBoardAt', 'landstarError'];
+
+// The customer's loads after the plan. -> { loads, unpost: [{ loadId, posting, landstarLoadId }], covered, deleted, restored, adopted }
+// A gone load that is posted comes off Landstar and stays as covered (ENT); one never posted is deleted.
+export function applyDatSync(loads, plan, { now = Date.now() } = {}) {
+  const off = new Set([...(plan?.gone || []), ...(plan?.superseded || []), ...(plan?.misfiled || [])]);
+  const restore = new Set(plan?.restore || []);
+  const adopt = new Set(plan?.adopt || []);
+  const at = new Date(now).toISOString();
+  const unpost = [];
+  const out = [];
+  let covered = 0;
+  let deleted = 0;
+  let restored = 0;
+  let adopted = 0;
+  for (const load of loads || []) {
+    const id = String(load?.id);
+    if (off.has(id) && load.fromDat && !load.datGoneAt && !isDatLoadWorked(load)) {
+      if (load.landstarPosting && !load.landstarRemoval) {
+        unpost.push({ loadId: id, posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') });
+        out.push({ ...load, landstarRemoval: { state: 'queued', at, reason: 'covered' }, status: 'ENT', tag: 'ENT', coveredAt: at, datGoneAt: at });
+        covered += 1;
+      } else {
+        deleted += 1;
+      }
+      continue;
+    }
+    if (restore.has(id) && load.datGoneAt) {
+      const rest = { ...load };
+      [...POSTED_FIELDS, 'coveredAt', 'datGoneAt'].forEach(field => { delete rest[field]; });
+      out.push({ ...rest, status: 'OPEN', tag: 'OPEN' });
+      restored += 1;
+      continue;
+    }
+    if (adopt.has(id) && !load.fromDat) {
+      out.push({ ...load, fromDat: true });
+      adopted += 1;
+      continue;
+    }
+    out.push(load);
+  }
+  return { loads: out, unpost, covered, deleted, restored, adopted };
+}
+
+// 📡 Which DAT loads an account takes (Daniel 2026-12-09: "a separate equipment for each customer just
+// like our RXO"). ⚙ Rules "What this account takes from DAT" wins; otherwise the account's name says it
+// ("Nolan 965974 - VAN" vans, "Para 1522166 - HAZ" hazmat, "... - Reefer", "... - Flat"); an account
+// whose name says nothing takes what the other accounts with the same DAT company don't, so every load
+// goes to one account only.
+export const DAT_GROUPS = ['van', 'reefer', 'flatbed', 'hazmat'];
+export function datGroupsFromName(name) {
+  const text = String(name || '').toUpperCase();
+  if (/\bHAZ(MAT)?\b/.test(text)) return ['hazmat'];
+  if (/\b(REEFER|REEF|REFR)\b/.test(text)) return ['reefer'];
+  if (/\b(FLAT|FLATBED|FB)\b/.test(text)) return ['flatbed'];
+  if (/\b(VAN|VANS)\b/.test(text)) return ['van'];
+  return [];
+}
+const companyKey = value => String(value || '').trim().toLowerCase();
+// customers: [{ name, datCompany, datLoads }] -> the groups `name` takes ([] = none).
+export function datGroupsFor(name, customers = []) {
+  const own = customers.find(item => item.name === name);
+  if (!own?.datCompany) return [];
+  const claimed = item => (item.datLoads?.length ? item.datLoads : datGroupsFromName(item.name));
+  const mine = claimed(own);
+  if (mine.length) return DAT_GROUPS.filter(group => mine.includes(group));
+  const taken = new Set(customers.filter(item => item.name !== name && companyKey(item.datCompany) === companyKey(own.datCompany)).flatMap(claimed));
+  return DAT_GROUPS.filter(group => !taken.has(group));
+}
+
+// Nolan 965974 (every account; Daniel 2026-12-09): "we cannot go over the posted rate on DAT even if
+// other agents have it posted higher". The load takes Nolan's lowest posted rate and is locked so no
+// bot raises it.
+export const isNolanAccount = name => /^NOLAN965974/.test(String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+export function applyDatRateRule(load, customer) {
+  if (!isNolanAccount(customer) || !(load.datRates || []).length) return load;
+  return { ...load, rateInput: String(Math.round(load.datRates[0])), rateSource: 'dat-screenshot', rateLocked: true };
+}

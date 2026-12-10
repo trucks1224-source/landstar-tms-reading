@@ -40,7 +40,8 @@ function findDroppedPostings(customer, importedLoads, existingLoads, equipmentSc
   // Loads added by hand are never taken off Landstar for being missing from the list.
   // With an equipment scope (RXO's separate van/flatbed/reefer/hazmat lists), only postings in
   // the uploaded categories are candidates; the other lists' postings stay up.
-  return existingLoads.filter(load => load.landstarPosting && !load.manualEntry
+  // Loads the DAT search brought in (fromDat) follow DAT, never a customer's list (2026-12-09).
+  return existingLoads.filter(load => load.landstarPosting && !load.manualEntry && !load.fromDat
     && !String(load.needsCapacity || '').trim() && load.status !== 'BOOKED'
     && !isLoadBeingWorked(load)
     && (!equipmentScope || equipmentScope.has(getRxoEquipmentListCategory(load)))
@@ -52,7 +53,7 @@ function findDroppedPostings(customer, importedLoads, existingLoads, equipmentSc
 function findCoveredLoads(customer, importedLoads, existingLoads, equipmentScope = null) {
   const importedIds = new Set(importedLoads.map(load => normalizeLoadId(getBaseLoadId(load))).filter(Boolean));
   if (!importedIds.size) return [];
-  return existingLoads.filter(load => (load.landstarPosting || load.landstarExportedAt) && !load.manualEntry
+  return existingLoads.filter(load => (load.landstarPosting || load.landstarExportedAt) && !load.manualEntry && !load.fromDat
     && !String(load.needsCapacity || '').trim() && load.status !== 'BOOKED' && !load.coveredAt
     && !isLoadBeingWorked(load)
     && (!equipmentScope || equipmentScope.has(getRxoEquipmentListCategory(load)))
@@ -173,6 +174,9 @@ function normalizeLoadId(value) {
   // their letters: digits only made 1210LOV1 and 1210OTT1 both "12101", so an imported Ranchester ->
   // Lovell load was merged into Colony -> Ottawa and took its Landstar posting (Daniel 2026-12-09).
   if (/^\d{4}[A-Z]{3}\d{1,3}$/i.test(text)) return text.toUpperCase();
+  // Loads from the DAT search ("DAT-1NNC20G") keep their whole number too: digits only made
+  // DAT-R7PEI3 and DAT-7X3AB the same load ("73") (2026-12-09).
+  if (/^DAT-[0-9A-Z]+$/i.test(text)) return text.toUpperCase();
   const digits = text.replace(/\D/g, '');
   return digits || text.toUpperCase();
 }
@@ -360,6 +364,8 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     if (isLoadBeingWorked(load) && !rawImportedIds.has(normalizeLoadId(getBaseLoadId(load)))) return true;
     // Loads added by hand stay until you delete them.
     if (load.manualEntry || String(load.needsCapacity || '').trim()) return true;
+    // Loads from the DAT search stay until DAT drops them (the DAT check takes them off).
+    if (load.fromDat) return true;
     // Loads from before the RXO van state rule was added are cleared out on the next import.
     if (isRxoSkippedVanLoad(customer, load)) return false;
     // Same for loads to or from Mexico imported before that rule.

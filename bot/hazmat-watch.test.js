@@ -210,17 +210,18 @@ test('a saved raise is reported to the TMS with the posting details it matches l
   });
 });
 
-test('every hazmat load is rate-checked, any customer, except fixed-rate AMERI and CH (2026-11-27)', () => {
+test('every hazmat load is rate-checked, any customer, except fixed-rate AMERI, CH and Nolan (2026-11-27, Nolan 12-09)', () => {
   const nolanHazmat = posting(11, { Weight: 11 });
   const chHazmat = posting(12, { Weight: 12 });
   const nolanVan = posting(13, { CommodityCode: 'CGAPP', Weight: 13 });
   const hazmatEligible = new Set([nolanHazmat, chHazmat, nolanVan].map(postingSignature));
-  const fixedRate = new Set([postingSignature(chHazmat)]);
+  const fixedRate = new Set([postingSignature(chHazmat), postingSignature(nolanHazmat)]);
   const picked = selectRateWatchPostings([nolanVan, chHazmat, nolanHazmat], new Set(), new Set(), hazmatEligible, fixedRate);
-  assert.deepEqual(picked.map(p => p.LoadId), [11], 'the Nolan hazmat load; not CH (its own rate) and not a non-hazmat Nolan load');
+  assert.deepEqual(picked.map(p => p.LoadId), [], 'not CH (its own rate), not Nolan (never over its DAT rate), not a non-hazmat load');
   assert.equal(fixedRateExport('Landstar_Bulk_CH_593772__ATZ_H__.xlsx'), true);
   assert.equal(fixedRateExport('Landstar_Bulk_AMERI_18347__ATZ.xlsx'), true);
-  assert.equal(fixedRateExport('Landstar_Bulk_Nolan_965974___HAZ.xlsx'), false);
+  assert.equal(fixedRateExport('Landstar_Bulk_Nolan_965974___HAZ.xlsx'), true);
+  assert.equal(fixedRateExport('Landstar_Bulk_Nolan_965974___VAN.xlsx'), true);
 });
 
 test('the first raise on a load has no limit; any later bump (any agency code) is +$1,500 max and capped', () => {

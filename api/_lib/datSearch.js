@@ -10,7 +10,53 @@
 
 export const DAT_SEARCH_STATES = 'AL AR AZ CA CO CT DE FL GA IA ID IL IN KS KY LA MA MD ME MI MN MO MS MT NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY'.split(' ');
 // Whole equipment classes (12/09: types V/F/R/SD missed Coolmore's 9 FD = flatbed-or-step-deck loads).
-export const DAT_SEARCH_CLASSES = ['V', 'F', 'R'];
+// DAT's classes: V vans, S special vans (team VM), F flatbeds (F, FT, FD, VF, VT), R reefers,
+// Z HAZMAT (VZ, RZ, FZ - its own class: with V/F/R alone no hazmat load came in), D decks (SD),
+// N conestoga. Not searched: K (RGN, lowboy), O (power only, box trucks), C, T, B.
+export const DAT_SEARCH_CLASSES = ['V', 'S', 'F', 'R', 'Z', 'D', 'N'];
+// DAT gives 500 postings per search at most; a bigger company is asked for in pieces (see below).
+const PAGE_LIMIT = 500;
+
+// DAT's equipment type -> the TMS's code. Daniel 2026-12-09: "VF is van or flat, FT is flatbed with
+// tarps". DAT's VT is van-or-flatbed with tarps (the TMS's VT means a team van, so it becomes VF);
+// FZ is the TMS's FV (flatbed hazmat); team types (VM, RM, FM) are the plain trailer with Team on.
+// Types the TMS does not post (doubles, hotshot vans, over-dimension, double drop...) are left out.
+const DAT_TYPES = {
+  V: 'V', VA: 'V', VL: 'V', VP: 'V', VC: 'V', VG: 'V', VI: 'V', VV: 'V', VW: 'V', VB: 'V', VM: 'V',
+  VR: 'V,R', IR: 'V,R', VF: 'VF', VT: 'VF', FR: 'VF', VZ: 'VZ',
+  R: 'R', RA: 'R', RL: 'R', RP: 'R', RV: 'R', RM: 'R', RZ: 'RZ',
+  F: 'F', FA: 'F', FS: 'F', FC: 'F', FM: 'F', FT: 'FT', FD: 'FD', FH: 'FH', FZ: 'FV',
+  FN: 'FLCS', CN: 'FLCS', SN: 'FLCS', SD: 'SD', SR: 'SD'
+};
+// What DAT's type asks for beyond the trailer: goes in the load's notes.
+const TYPE_NOTES = {
+  VA: 'Air-ride', RA: 'Air-ride', FA: 'Air-ride', VG: 'Lift-gate', VI: 'Insulated van', VV: 'Vented van', VW: 'Blanket wrap',
+  VB: 'Roller bed', VC: 'Curtain van', VP: 'Pallet exchange', RP: 'Pallet exchange', FS: 'Flatbed with sides', FC: 'Chains',
+  FT: 'Tarps required', VT: 'Tarps required on a flatbed', FR: 'Flatbed, van or reefer', IR: 'Insulated van or reefer',
+  RV: 'Reefer or vented van', SN: 'Step deck conestoga', SR: 'Step deck or RGN'
+};
+const HAZMAT_TYPES = new Set(['VZ', 'RZ', 'FZ']);
+const TEAM_TYPES = new Set(['VM', 'RM', 'FM']);
+const datType = match => String(match?.matchingAssetInfo?.equipmentType || '').trim().toUpperCase();
+// '' when the TMS does not post that equipment.
+export const datEquipment = type => DAT_TYPES[String(type || '').trim().toUpperCase()] || '';
+
+// ⚙ Rules -> "What to bring from DAT" (Daniel 2026-12-09: "import them by equipment type and
+// hazmat"): each DAT type is in one group, so a hazmat account and a van account of the same
+// company never get the same load. Van-or-flatbed and van-or-reefer loads are vans (the TMS posts
+// them as a van with the other trailer second); step decks and conestogas are flatbeds.
+export const DAT_LOAD_GROUPS = ['van', 'reefer', 'flatbed', 'hazmat'];
+const GROUP_OF_CODE = {
+  V: 'van', 'V,R': 'van', VF: 'van', VZ: 'hazmat', R: 'reefer', RZ: 'hazmat',
+  F: 'flatbed', FT: 'flatbed', FD: 'flatbed', FH: 'flatbed', FV: 'hazmat', FLCS: 'flatbed', SD: 'flatbed'
+};
+export const datLoadGroup = type => GROUP_OF_CODE[datEquipment(type)] || '';
+// [] or nothing = every group.
+const wantedGroups = groups => {
+  const list = (Array.isArray(groups) ? groups : []).filter(group => DAT_LOAD_GROUPS.includes(group));
+  return list.length ? new Set(list) : null;
+};
+
 // How far back DAT looks for postings, like "Search back 24 hrs" on DAT's screen.
 export const DAT_SEARCH_MAX_AGE_MINUTES = 24 * 60;
 const BASE = 'https://freight.api.dat.com';
@@ -36,14 +82,19 @@ export function datLaneDayKey(match) {
   return [upper(origin.city), upper(origin.stateProv), upper(destination.city), upper(destination.stateProv), datDay(match?.availability?.earliestWhen)].join('|');
 }
 
-export function groupDatMatches(matches) {
-  const groups = new Map();
+// groups: which loads to bring (van, reefer, flatbed, hazmat); none given = all of them.
+export function groupDatMatches(matches, { groups } = {}) {
+  const wanted = wantedGroups(groups);
+  const byLaneDay = new Map();
   for (const match of matches || []) {
+    // Equipment the TMS does not post is not imported.
+    const group = datLoadGroup(datType(match));
+    if (!group || (wanted && !wanted.has(group))) continue;
     const key = datLaneDayKey(match);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(match);
+    if (!byLaneDay.has(key)) byLaneDay.set(key, []);
+    byLaneDay.get(key).push(match);
   }
-  return [...groups.values()];
+  return [...byLaneDay.values()];
 }
 
 // A short, stable id for a lane and day, so getting the list again updates the same load.
@@ -81,7 +132,14 @@ export function datGroupToLoad(group, { company = '' } = {}) {
   const shipments = new Set(comments.flatMap(text => text.match(/shipment\s*#\s*[\w-]+/gi) || []).map(text => text.toUpperCase()));
   const saidLoads = Math.max(0, ...comments.map(text => Number(text.match(/\b(\d{1,3})\s+loads?\b/i)?.[1]) || 0));
   const trucks = Math.max(shipments.size, saidLoads);
+  // Equipment: a hazmat posting makes the load hazmat; otherwise what most dispatchers posted.
+  const types = postings.map(datType).filter(datEquipment);
+  const hazmatType = mostCommon(types.filter(type => HAZMAT_TYPES.has(type)));
+  const type = hazmatType || mostCommon(types) || 'V';
   const notes = [
+    hazmatType ? 'HAZMAT' : '',
+    TEAM_TYPES.has(type) ? 'Team' : '',
+    TYPE_NOTES[type] || '',
     trucks > 1 ? `⚠ ${trucks} loads on this lane and day` : '',
     comments.length ? `DAT: ${comments.slice(0, 4).join(' | ')}` : '',
     company ? `${company}${postings.length > 1 ? `: posted ${postings.length} times by ${dispatchers || 1} dispatcher(s)` : ''}${contacts.length ? ` ${contacts.slice(0, 3).join(', ')}` : ''}` : '',
@@ -90,7 +148,15 @@ export function datGroupToLoad(group, { company = '' } = {}) {
   return {
     id: stableId(datLaneDayKey(best)),
     fromDat: true,
-    eCode: upper(mostCommon(postings.map(posting => posting?.matchingAssetInfo?.equipmentType))) || 'V',
+    eCode: datEquipment(type) || 'V',
+    // DAT's own code, so the TMS can show what DAT said (VF, FT, VZ...).
+    datEquipment: type,
+    // van / reefer / flatbed / hazmat: which account of the customer takes it (⚙ Rules).
+    datGroup: datLoadGroup(type),
+    // Every rate the company posted for this lane and day, lowest first (Nolan: never over the lowest).
+    datRates: [...new Set(postings.map(rateOf).filter(Boolean))].sort((a, b) => a - b),
+    ...(hazmatType ? { hazmat: 'true' } : {}),
+    ...(TEAM_TYPES.has(type) ? { team: 'true' } : {}),
     status: 'OPEN',
     tag: 'OPEN',
     route: `${upper(origin.city)}, ${upper(origin.stateProv)} → ${upper(destination.city)}, ${upper(destination.stateProv)}`,
@@ -123,33 +189,62 @@ function startOfDayEastern(now) {
 
 // Every posting `company` has on DAT from today to `days` days ahead. token: a DAT user token.
 // complete: DAT gave every posting it counted (nothing cut off), so loads missing from it are gone.
-export async function searchCompanyLoads({ company, token, headers = {}, fetchImpl = fetch, now = Date.now(), days = 30, maxAgeMinutes = DAT_SEARCH_MAX_AGE_MINUTES }) {
+// A company with more postings than one search returns (500) is asked for again in pieces: one
+// equipment class at a time, then half the states at a time, at most maxQueries searches, one after
+// another (never several at once).
+export async function searchCompanyLoads({ company, token, headers = {}, fetchImpl = fetch, now = Date.now(), days = 30, maxAgeMinutes = DAT_SEARCH_MAX_AGE_MINUTES, maxQueries = 24 }) {
   const name = String(company || '').trim();
   if (!name) throw new Error('No DAT company name is set for this customer.');
   const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...headers };
-  const criteria = {
-    lane: { assetType: 'SHIPMENT', equipment: { classes: DAT_SEARCH_CLASSES }, origin: { area: { states: DAT_SEARCH_STATES } }, destination: { open: {} } },
-    // From the start of today (Eastern), so today's pickups count too, to `days` ahead.
-    availability: { earliestWhen: new Date(startOfDayEastern(now)).toISOString(), latestWhen: new Date(now + days * 86400000).toISOString() },
-    includeCompanies: [name],
-    maxAgeMinutes
+  // From the start of today (Eastern), so today's pickups count too, to `days` ahead.
+  const availability = { earliestWhen: new Date(startOfDayEastern(now)).toISOString(), latestWhen: new Date(now + days * 86400000).toISOString() };
+  const ask = async (classes, states) => {
+    const criteria = {
+      lane: { assetType: 'SHIPMENT', equipment: { classes }, origin: { area: { states } }, destination: { open: {} } },
+      availability,
+      includeCompanies: [name],
+      maxAgeMinutes
+    };
+    const created = await fetchImpl(`${BASE}/search/v3/queries`, { method: 'POST', headers: auth, body: JSON.stringify({ criteria }) });
+    const query = await created.json().catch(() => ({}));
+    if (!created.ok || !query.queryId) {
+      const error = new Error(`DAT search refused (HTTP ${created.status}): ${JSON.stringify(query).slice(0, 200)}`);
+      error.status = created.status;
+      throw error;
+    }
+    try {
+      const response = await fetchImpl(`${BASE}/search/v3/queryMatches/${encodeURIComponent(query.queryId)}?limit=${PAGE_LIMIT}`, { headers: auth });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(`DAT search results failed (HTTP ${response.status}).`);
+      const all = Array.isArray(result.matches) ? result.matches : [];
+      return { all, total: Number(result.matchCounts?.totalCount) || all.length };
+    } finally {
+      await fetchImpl(`${BASE}/search/v3/queries/${encodeURIComponent(query.queryId)}`, { method: 'DELETE', headers: auth }).catch(() => {});
+    }
   };
-  const created = await fetchImpl(`${BASE}/search/v3/queries`, { method: 'POST', headers: auth, body: JSON.stringify({ criteria }) });
-  const query = await created.json().catch(() => ({}));
-  if (!created.ok || !query.queryId) {
-    const error = new Error(`DAT search refused (HTTP ${created.status}): ${JSON.stringify(query).slice(0, 200)}`);
-    error.status = created.status;
-    throw error;
-  }
-  try {
-    const response = await fetchImpl(`${BASE}/search/v3/queryMatches/${encodeURIComponent(query.queryId)}?limit=500`, { headers: auth });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(`DAT search results failed (HTTP ${response.status}).`);
-    const all = Array.isArray(result.matches) ? result.matches : [];
-    const matches = all.filter(match => String(match?.posterInfo?.companyName || '').trim().toLowerCase() === name.toLowerCase());
-    const total = Number(result.matchCounts?.totalCount) || all.length;
-    return { matches, total, complete: all.length >= total };
-  } finally {
-    await fetchImpl(`${BASE}/search/v3/queries/${encodeURIComponent(query.queryId)}`, { method: 'DELETE', headers: auth }).catch(() => {});
-  }
+  const found = new Map();
+  let queries = 0;
+  let complete = true;
+  let total = 0;
+  const collect = async (classes, states) => {
+    if (queries >= maxQueries) { complete = false; return; }
+    queries += 1;
+    const { all, total: counted } = await ask(classes, states);
+    if (queries === 1) total = counted;
+    all.forEach((match, index) => found.set(match?.postingId || match?.matchId || `${classes.join('')}-${states.join('')}-${index}`, match));
+    if (all.length >= counted) return;
+    // Cut off: the same search in smaller pieces.
+    if (classes.length > 1) {
+      for (const item of classes) await collect([item], states);
+    } else if (states.length > 1) {
+      const half = Math.ceil(states.length / 2);
+      await collect(classes, states.slice(0, half));
+      await collect(classes, states.slice(half));
+    } else {
+      complete = false;
+    }
+  };
+  await collect(DAT_SEARCH_CLASSES, DAT_SEARCH_STATES);
+  const matches = [...found.values()].filter(match => String(match?.posterInfo?.companyName || '').trim().toLowerCase() === name.toLowerCase());
+  return { matches, total: Math.max(total, found.size), complete, queries };
 }

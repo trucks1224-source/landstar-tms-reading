@@ -96,6 +96,9 @@ function datReferenceFor(ord, fromSerial) {
 function getDatEquipment(eCode) {
   const raw = String(eCode || '').trim().toUpperCase().replace(/\s/g, '');
   if (raw === 'VR' || raw === 'V,R') return { equipmentType: 'VR', lengthFeet: 53 };
+  // DAT's own codes (Daniel 2026-12-09): van or flatbed, flatbed with tarps, flatbed or step deck.
+  if (raw === 'VF') return { equipmentType: 'VF', lengthFeet: 53 };
+  if (raw === 'FT' || raw === 'FD') return { equipmentType: raw, lengthFeet: 48 };
   const code = getLandstarEquipmentCode(eCode);
   const length = Number(code.match(/^(\d{2})/)?.[1]) || 0;
   if (['VAN', '24VN', '28VN', '48VN', '53VN'].includes(code)) return { equipmentType: 'V', lengthFeet: length || 53 };

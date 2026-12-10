@@ -15,6 +15,10 @@ function getEquipmentDescription(eCode) {
     case 'RZ': return 'REFR:REFR';
     // RE: Para's reefer, non-hazardous chemicals (like VE for vans; Daniel 2026-12-08, load 2295531).
     case 'RE': return 'REFR:REFR';
+    // DAT's codes (Daniel 2026-12-09: "VF is van or flat, FT is flatbed with tarps").
+    case 'VF': return 'VAN:VAN, 48FL, 53FL, FLAT';
+    case 'FT': return '48FL, 53FL, FLAT (tarps), STEP:SD';
+    case 'FD': return '48FL, 53FL, FLAT, STEP:SD';
     case 'F': return '48FL, 53FL, FLAT';
     case 'F,SD': return '48FL, 53FL, FLAT, STEP:SD';
     case 'FH': return '48FL, 53FL, FLAT, STEP:SD';
@@ -76,6 +80,8 @@ function getLandstarEquipment2(ord) {
   const code = String(ord?.eCode || '').trim().toUpperCase();
   if (['D-ST', 'D-ST,D-LG', 'D-LG,D-ST'].includes(code.replace(/\s/g, ''))) return 'D-LG';
   if (code === 'V,R') return 'REFR';
+  // Van or flatbed (DAT's VF): a van first, a flatbed as the second choice.
+  if (code === 'VF') return 'FLAT';
   return '';
 }
 
@@ -90,6 +96,7 @@ function getLandstarEquipmentCode(value) {
     VE: 'VAN',
     VR: 'VAN',
     'V,R': 'VAN',
+    VF: 'VAN',
     R: 'REFR',
     RZ: 'REFR',
     RE: 'REFR',
@@ -124,7 +131,7 @@ function getLandstarEquipmentCode(value) {
 }
 
 function isFlatbedEquipment(value) {
-  return ['F', 'F,SD', 'FH', 'FV'].includes(String(value || '').replace(/\s/g, '').toUpperCase());
+  return ['F', 'F,SD', 'FH', 'FV', 'FD', 'FT', 'FS', 'FA'].includes(String(value || '').replace(/\s/g, '').toUpperCase());
 }
 
 export {

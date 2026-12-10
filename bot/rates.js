@@ -94,8 +94,12 @@ async function main() {
             if (line) console.log(`[${new Date().toLocaleTimeString()}] ${line}`);
           } catch (error) {
             if (closed) break;
-            postingRetryAt = Date.now() + 30 * 60 * 1000;
-            console.error(`Posting help stopped for 30 minutes: ${error.message}`);
+            // Not signed in to Bulk Postings: 30 minutes. A Landstar error (12/10: "HTTP 500" on its bulk
+            // check): 5 minutes, so one bad answer does not keep it out of a long export.
+            const signedOut = /did not finish loading|sign/i.test(error.message);
+            const pauseMinutes = signedOut ? 30 : 5;
+            postingRetryAt = Date.now() + pauseMinutes * 60 * 1000;
+            console.error(`Posting help paused for ${pauseMinutes} minutes: ${error.message}`);
           }
           report('logged-in', 'Waiting for exports to rate-check');
           lastActivity = Date.now();

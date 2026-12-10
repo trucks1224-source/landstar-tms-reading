@@ -7,7 +7,14 @@
 // 'team-bookings'). Tested in teamBookings.test.js.
 
 // Posting codes whose bookings count in Daniel's own report.
-export const REPORT_TEAM_CODES = ['ANP'];
+export const REPORT_TEAM_CODES = ['ANP', 'SNB'];
+// Ivan (SNB) books in his own accounts too (CH 593772- Atz H, RXO...): those go to his own report
+// (Ivan (SNB) tab), never to Daniel's (Daniel 2026-12-10: "check ... Ivan's rep reports": his CH
+// booking of 12/08 was in neither report). Shared customers (R X O 2429200 - SNB) already reach the log.
+export const IVAN_REPORT_CODE = 'SNB';
+// "CH 593772- Atz H" -> "CH 593772 - SNB": counted on Ivan's line, and one booking with the
+// settlement's own "CH 593772 - SNB" entry for the same load.
+export const snbReportName = name => `${String(name || '').replace(/\s*-\s*[^-]*$/, '').trim() || String(name || '').trim()} - SNB`;
 const DAYS_BACK = 120;
 
 const parse = text => { try { return JSON.parse(text); } catch { return null; } };
@@ -24,8 +31,9 @@ export function bookedTeamLoads(rows, code, sharedNames = [], now = Date.now()) 
     const bookedAt = Date.parse(load.bookedAt || '');
     if (!Number.isFinite(bookedAt) || bookedAt < since) continue;
     loads.push({
-      // Under its own customer, mixed in with Daniel's (Daniel 2026-12-07: "me and ANP follow the same report").
-      customer: row.customer,
+      // Under its own customer, mixed in with Daniel's (Daniel 2026-12-07: "me and ANP follow the same report");
+      // Ivan's under the customer's SNB name, so they show in his tab.
+      customer: code === IVAN_REPORT_CODE ? snbReportName(row.customer) : row.customer,
       id: String(load.id ?? row.load_id),
       rateInput: String(load.rateInput ?? ''),
       miles: String(load.miles ?? ''),

@@ -27,7 +27,8 @@ import { isUploadedLogo, nflTeams, normalizeTeamLogo, teamLogoName, teamLogoSrc 
 import { getTeamRateRaise, newerHotLanes, teamHotLanesKey } from './lib/teamData.js';
 import {
   splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, isNtgAccount, isLaneTrackingAccount, laneTrackingName, trackingThreadParams, mustAskBeforeSending, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
-  trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail
+  trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail,
+  sendsCustomerEmail, countsAsDeliveredWithoutCustomerEmail
 } from './lib/trackingEmails.js';
 import Prospects from './Prospects.jsx';
 import ChOffers from './ChOffers.jsx';
@@ -6553,6 +6554,14 @@ export default function App({ sharing = null, userId = null } = {}) {
   };
 
   const sendParamountDraft = async (draft, { auto = false } = {}) => {
+    // AMERI gets no tracking emails of any kind (Daniel 2026-12-11: "Only one that doesn't get tracking
+    // is AMERI"); emails to the DRIVER of an AMERI load still go. Until now only the load-number format
+    // kept the daily update, check-call, driver-status and update-request emails off an AMERI
+    // conversation, and AMERI's DAT loads now have 7-digit numbers like everyone else's.
+    if (!sendsCustomerEmail(draft)) {
+      setParamountDrafts(current => current.filter(item => item.id !== draft.id));
+      return;
+    }
     setParamountDrafts(current => current.map(item => (item.id === draft.id ? { ...item, sending: true, error: '', retryNote: '' } : item)));
     // Every send carries its draft id: the email record (bot/email-record.js) refuses an
     // email that was already sent, skipped, or is being sent by another sender.
@@ -7404,6 +7413,16 @@ export default function App({ sharing = null, userId = null } = {}) {
       const trackingCheckFresh = Date.now() - (truckerToolsCache.okAt || 0) < 15 * 60 * 1000;
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
         const tracking = load.paramountTracking || {};
+        // A customer with no tracking emails (AMERI; Daniel 2026-12-11: "the drivers that are doing loads for
+        // AMERI need to still be tracked and make sure they send the pods"): for the others the "delivered"
+        // email to the customer is where "is the truck unloaded?" gets answered. Here nobody is asked, the
+        // load stayed At Delivery for good and its driver was never asked for the POD. So a truck that has
+        // been at the receiver long enough counts as delivered, and the POD request and its daily
+        // reminders start like on any other load.
+        if (countsAsDeliveredWithoutCustomerEmail(customer, load, tracking, now)) {
+          patchParamountLoad(customer, load.id, current => (current.trackingStage === 'Delivered' ? current : confirmDelivered(current)));
+          continue;
+        }
         let dueKinds = getDueDriverEmails(load, tracking, now);
         if (!dueKinds.length && trackingCheckFresh && !startedNow.has(`${customer}|${load.id}`) && isTrackingReminderDue(load, customer, tracking, now)) {
           dueKinds = ['trackingReminder'];

@@ -180,9 +180,21 @@ export async function processVoice({ params, url, signature }, { getClient = get
   return { status: 200, xml: twiml(turn.reply, { done: turn.done }) };
 }
 
+// The loads whose drivers get the morning check-in text, and whose text replies are read: his own list
+// plus his AMERI and Coolmore accounts, which are shared ones (Daniel 2026-12-11: "the drivers that are
+// doing loads for AMERI need to still be tracked"; AMERI #2555768 and COOLM #45 got no text that
+// morning). Other shared accounts (RXO VAN with ANP, Ivan's SNB) hold other agents' bookings: left out.
+export async function loadCheckinOrders(db, { own = loadOwnerOrders, shared = loadSharedOrders } = {}) {
+  const mine = await own(db);
+  let others = {};
+  try { others = await shared(db, TMS_OWNER_ID); } catch { others = {}; }
+  const his = Object.fromEntries(Object.entries(others || {}).filter(([name]) => /^(AMERI|COOLM)\b/i.test(name)));
+  return { ...his, ...mine };
+}
+
 // 📱 Morning check-ins (GET /api/voice?mode=checkin, Vercel's daily timer with CRON_SECRET): each
 // driver on the road gets one text asking for location and ETA (api/_lib/checkins.js).
-export async function processCheckins({ authorization }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, text = sendSms, now = new Date() } = {}) {
+export async function processCheckins({ authorization }, { getClient = getServiceClient, loadOrders = loadCheckinOrders, text = sendSms, now = new Date() } = {}) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !secretsMatch(authorization, `Bearer ${secret}`)) return { status: 401, body: { error: 'Not allowed.' } };
   const from = process.env.TWILIO_FROM_NUMBER;
@@ -207,7 +219,7 @@ export async function processCheckins({ authorization }, { getClient = getServic
 
 // 📱 A text a driver sends to the Twilio number (POST /api/voice?mode=sms): saved like a call
 // (call_type 'text') so the TMS adds it to that driver's load as a note; urgent words alert Daniel.
-export async function processSms({ params, url, signature }, { getClient = getServiceClient, loadOrders = loadOwnerOrders } = {}) {
+export async function processSms({ params, url, signature }, { getClient = getServiceClient, loadOrders = loadCheckinOrders } = {}) {
   if (!isFromTwilio(process.env.TWILIO_AUTH_TOKEN, url, params, signature)) return { status: 403, xml: '<Response/>' };
   const db = getClient();
   const from = String(params.From || '');

@@ -1006,6 +1006,18 @@ export function getTrackingEmailBroker(customer) {
   return isCoolmAccount(customer) ? 'coolm' : '';
 }
 
+// AMERI is the one customer that gets no tracking emails at all (Daniel 2026-12-11); its drivers do.
+const isAmeriAccount = customer => /^AMERI\b/i.test(String(customer || '').trim());
+// false for an email to the customer of an AMERI load; emails to the driver always go.
+export function sendsCustomerEmail(draft) {
+  return draft?.kind === 'driver' || !isAmeriAccount(draft?.customer);
+}
+// A booked load of a customer that gets no "delivered" email (no tracking emails for that customer):
+// at the receiver long enough, with nobody to ask whether it is unloaded -> it counts as delivered.
+export function countsAsDeliveredWithoutCustomerEmail(customer, load, tracking = {}, now = Date.now()) {
+  return !getTrackingEmailBroker(customer) && load?.trackingStage !== 'Delivered' && isDeliveryConfirmationOverdue(load, tracking, now);
+}
+
 // The customer's name in notes and on the email cards.
 export function getTrackingCustomerName(customer) {
   return { paramount: 'Paramount', rxo: 'RXO', coolm: 'Coolmore', ntg: 'Nolan' }[getTrackingEmailBroker(customer)] || '';

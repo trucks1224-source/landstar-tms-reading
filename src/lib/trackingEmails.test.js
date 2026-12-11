@@ -413,3 +413,23 @@ test('"arrived at the shipper" goes by itself only when the truck\'s GPS confirm
   assert.equal(mustAskBeforeSending('ameriAvailability', info), true, 'AMERICO\'s question always waits');
   assert.equal(mustAskBeforeSending('departed', info), false);
 });
+
+test('AMERI: never a tracking email to the customer; its drivers are still emailed and asked for the POD (12/11)', async () => {
+  const { sendsCustomerEmail, countsAsDeliveredWithoutCustomerEmail, confirmDelivered } = await import('./trackingEmails.js');
+  for (const kind of ['dailyCustomer', 'checkCall', 'driverStatus', 'customer', 'rxo', 'paperwork', undefined]) {
+    assert.equal(sendsCustomerEmail({ kind, customer: 'AMERI 18347- ATZ' }), false, String(kind));
+    assert.equal(sendsCustomerEmail({ kind, customer: 'AMERI 18347- ATZ - HAZ' }), false);
+    assert.equal(sendsCustomerEmail({ kind, customer: 'Para 1522166 - HAZ' }), true);
+    assert.equal(sendsCustomerEmail({ kind, customer: 'COOLM 2698845 - FLAT' }), true);
+  }
+  assert.equal(sendsCustomerEmail({ kind: 'driver', driverKind: 'pod', customer: 'AMERI 18347- ATZ' }), true, 'the driver of an AMERI load is still emailed');
+  // At the receiver 3 hours with nobody to ask "is the truck unloaded?": it counts as delivered.
+  const atReceiver = applyParamountTrackingInfo(rollingLoad, { ...checkedInAtReceiver, at: local(7, 10, 5) });
+  assert.equal(countsAsDeliveredWithoutCustomerEmail('AMERI 18347- ATZ', atReceiver, checkedInAtReceiver, local(7, 12, 50)), false, 'under 3 hours');
+  assert.equal(countsAsDeliveredWithoutCustomerEmail('AMERI 18347- ATZ', atReceiver, checkedInAtReceiver, local(7, 13, 10)), true);
+  assert.equal(countsAsDeliveredWithoutCustomerEmail('Para 1522166 - HAZ', atReceiver, checkedInAtReceiver, local(7, 13, 10)), false, 'a customer with tracking emails is asked instead');
+  assert.equal(countsAsDeliveredWithoutCustomerEmail('R X O 2429200 - Flat', atReceiver, checkedInAtReceiver, local(7, 13, 10)), false);
+  const delivered = confirmDelivered(atReceiver, new Date(local(7, 13, 10)).toISOString());
+  assert.equal(delivered.trackingStage, 'Delivered');
+  assert.equal(countsAsDeliveredWithoutCustomerEmail('AMERI 18347- ATZ', delivered, checkedInAtReceiver, local(7, 14)), false, 'once only');
+});

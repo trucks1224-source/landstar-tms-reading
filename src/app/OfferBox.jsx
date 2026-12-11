@@ -30,6 +30,25 @@ export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER
   const field = 'mt-1 w-full tms-slim-input';
   const driverNote = [load?.driver, load?.driverPhone, load?.truck && `Truck ${load.truck}`].filter(Boolean).join(' · ');
 
+  // One click (Daniel 2026-12-11: "I'm never changing that $200 ... just automatically send the offer
+  // with the $200"): New offer sends the posted rate + the margin at once. ✏️ opens the box to send
+  // another rate.
+  const quick = (() => {
+    const start = startRate();
+    const quickRate = offerRate(start, defaultMargin);
+    if (!quickRate) return null;
+    const details = offerDetails(load);
+    return { driverRate: start, rate: quickRate, eta: details.eta, text: buildOfferMessage(load, { rate: quickRate, eta: details.eta, empty: details.empty }) };
+  })();
+  const sendQuick = async () => {
+    if (!quick || busy) return;
+    setBusy(true);
+    try {
+      await onSend({ driverRate: Number(String(quick.driverRate).replace(/[$,]/g, '')), margin: Number(String(defaultMargin).replace(/[$,]/g, '')) || 0, rate: quick.rate, eta: quick.eta, notes: driverNote, text: quick.text, kind });
+    } finally {
+      setBusy(false);
+    }
+  };
   const send = async () => {
     if (!rate || busy) return;
     setBusy(true);
@@ -58,11 +77,19 @@ export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER
             {last.counter.at ? ` · ${new Date(last.counter.at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}
           </span>
         )}
+        {quick && !open ? (
+          <button type="button" onClick={sendQuick} disabled={busy}
+            title={`Sends $${Number(quick.driverRate).toLocaleString('en-US')} + your $${defaultMargin} margin${kind ? ` to ${chatNames[kind]}` : ''} right away. ✏️ sends another rate.`}
+            className="ml-auto px-3 rounded bg-violet-700 hover:bg-violet-600 disabled:opacity-50 text-white text-sm font-semibold" style={{ minHeight: 38 }}>
+            {busy ? 'Sending…' : `💬 New offer $${quick.rate.toLocaleString('en-US')}`}
+          </button>
+        ) : null}
         <button type="button" onClick={() => {
           if (!open) { setDriverRate(startRate()); setEta(offerDetails(load).eta); setEmpty(offerDetails(load).empty); }
           setOpen(value => !value);
-        }} className="ml-auto px-3 rounded bg-violet-700 hover:bg-violet-600 text-white text-sm font-semibold" style={{ minHeight: 38 }}>
-          {open ? 'Close offer' : '💬 New offer'}
+        }} title={quick ? 'Another rate or margin' : undefined}
+          className={`${quick && !open ? '' : 'ml-auto '}px-3 rounded bg-violet-700 hover:bg-violet-600 text-white text-sm font-semibold`} style={{ minHeight: 38 }}>
+          {open ? 'Close offer' : quick ? '✏️' : '💬 New offer'}
         </button>
       </div>
       {open && (

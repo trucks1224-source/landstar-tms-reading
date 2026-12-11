@@ -403,7 +403,22 @@ export async function handleCarrierOffers({ action, threadId, text, loadIds }, {
     for (const { id } of list.threads || []) {
       threads.push(await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`));
     }
-    return { status: 200, body: { threads: summarizeCarrierThreads(threads, myEmail, landstarCc) } };
+    const summaries = summarizeCarrierThreads(threads, myEmail, landstarCc);
+    // A carrier's load question filed under Promotions or archived (Daniel 2026-12-11: "Any email that
+    // they're asking for load information should not be going in my promotions folder"): back to the
+    // inbox, Primary. Labels only. Needs the gmail.modify permission (reconnect Gmail once); without it
+    // nothing happens.
+    // Only questions not answered yet and filed under Promotions: an email Daniel archived himself stays archived.
+    const asked = new Set(summaries.filter(item => !item.replied).map(item => item.threadId));
+    for (const thread of threads) {
+      if (!asked.has(thread.id)) continue;
+      const labels = new Set((thread.messages || []).flatMap(message => message.labelIds || []));
+      if (!labels.has('CATEGORY_PROMOTIONS')) continue;
+      await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(thread.id)}/modify`, {
+        method: 'POST', body: JSON.stringify({ addLabelIds: ['INBOX', 'CATEGORY_PERSONAL'], removeLabelIds: ['CATEGORY_PROMOTIONS'] })
+      }).catch(() => null);
+    }
+    return { status: 200, body: { threads: summaries } };
   }
   // carrierOfferSend: reply in a carrier's DAT inquiry thread (checked again before sending).
   const body = String(text || '').trim();

@@ -2,8 +2,9 @@ import { connectState, getServiceClient, secretsMatch } from './_lib/server.js';
 import { readUserState, saveUserGmail } from './_lib/userGmail.js';
 
 // readonly: import rate confirmations. send: email you when a driver inquires
-// about a load (api/load-inquiry.js). Reconnect once after adding a scope.
-const scope = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send';
+// about a load (api/load-inquiry.js). modify (Daniel 2026-12-11): move carriers' load questions out of
+// Promotions into the inbox (labels only; nothing is deleted). Reconnect once after adding a scope.
+const scope = 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.modify';
 
 // One-time setup: open /api/gmail-connect?key=<CRON_SECRET> while signed in to the
 // Gmail account that receives the rate confirmations. Google redirects back here

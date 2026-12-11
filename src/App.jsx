@@ -4554,7 +4554,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           toSnb: snbShare?.length || sentToSnb,
           removed: replacement?.removedCount || 0,
           skipped: {
-            duplicates: duplicatesRemoved + (replacement?.laneDayDuplicateCount || replacement?.duplicateCount || 0),
+            duplicates: duplicatesRemoved + (replacement?.laneDayDuplicateCount || 0) + (replacement?.duplicateCount || 0),
             'oversized equipment': skippedEquipmentCount + (replacement?.skippedEquipmentCount || 0),
             'left out by Rules': skippedByRules,
             'not flatbed': skippedNotFlatbed,

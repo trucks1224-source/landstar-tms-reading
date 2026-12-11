@@ -433,3 +433,45 @@ test('AMERI: never a tracking email to the customer; its drivers are still email
   assert.equal(delivered.trackingStage, 'Delivered');
   assert.equal(countsAsDeliveredWithoutCustomerEmail('AMERI 18347- ATZ', delivered, checkedInAtReceiver, local(7, 14)), false, 'once only');
 });
+
+test('at the shipper by GPS with no check-in: the "arrived" email is drafted and waits for Send (12/11 Coolmore #45)', async () => {
+  const lib = await import('./trackingEmails.js');
+  const at = (hour, minute = 0) => new Date(2026, 11, 11, hour, minute).getTime();
+  const load = {
+    id: '45', status: 'BOOKED', driver: 'LAZERICK', truck: '433225', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX',
+    pickupTime: '12/11/2026 0800 - 1600', deliveryTime: '12/14/2026 0800 - 1600',
+    paramountTracking: { emails: { initial: { at: '2026-12-10T21:55:56.036Z', skipped: true } } }
+  };
+  // What Clarity had: no check-in, the truck 0.8 mi from the shipper's address.
+  const info = {
+    ok: true, customer: 'COOLM 2698845 - FLAT', loadId: '45', freightBill: '6803993', trackingLink: 'https://clarity.example/x',
+    pickupCity: 'Blytheville, AR', deliveryCity: 'Grapeland, TX', pickupTimezone: 'America/Chicago', deliveryTimezone: 'America/Chicago',
+    pickupScheduled: new Date(at(14)).toISOString(), arrivedShipperAt: null, leftShipperAt: null, deliveredAt: null, arrivedReceiverAt: null,
+    lastLocation: 'Blytheville, AR', lastLocationAt: new Date(at(15, 45)).toISOString(),
+    truckPoint: { lat: 35.93251, lng: -89.730531 }, pickupPoint: { lat: 35.941330012, lng: -89.721267726 }, deliveryPoint: { lat: 31.50366, lng: -95.480598 }, at: at(15, 50)
+  };
+  const now = at(15, 50);
+  assert.equal(lib.isAtShipperByGps(load, info, now), true);
+  assert.deepEqual(lib.getDueParamountEmails(load, info, now), ['arrived']);
+  assert.match(lib.getTrackingEmailWarning('arrived', info, load), /^No check-in from the driver in Clarity\. The truck's GPS is 0\.8 mi from the shipper in Blytheville, AR \(as of .+\)\. Send if the driver is there\.$/);
+  assert.equal(lib.mustAskBeforeSending('arrived', info), true, 'never by itself: there is no check-in to confirm');
+  // Remembered on the load, with its time in the email.
+  const seen = lib.applyParamountTrackingInfo(load, info);
+  assert.equal(seen.paramountTracking.gpsArrivedAt, info.lastLocationAt);
+  assert.match(lib.buildParamountEmail('arrived', seen, info, {}), /has arrived at the shipper in Blytheville, AR \(.+\)\. We'll let you know/);
+  // Later, the ping is old but the truck is still there: the draft stays. Miles away: it has moved on.
+  assert.deepEqual(lib.getDueParamountEmails(seen, info, at(17, 30)), ['arrived']);
+  const gone = { ...info, truckPoint: { lat: 35.80, lng: -89.90 }, lastLocationAt: new Date(at(17, 20)).toISOString() };
+  assert.deepEqual(lib.getDueParamountEmails(seen, gone, at(17, 30)), []);
+  // Not from the GPS: an old ping, a truck 3 miles out, a load that picks up another day, a load with a check-in.
+  assert.equal(lib.isAtShipperByGps(load, info, at(17, 30)), false, 'ping older than 45 minutes');
+  assert.equal(lib.isAtShipperByGps(load, { ...info, truckPoint: { lat: 35.90, lng: -89.74 } }, now), false, 'almost 3 miles away');
+  assert.equal(lib.isAtShipperByGps({ ...load, pickupTime: '12/12/2026 0800 - 1600' }, info, now), false, 'pickup is tomorrow');
+  const checkedIn = { ...info, arrivedShipperAt: new Date(at(15, 40)).toISOString() };
+  assert.equal(lib.isAtShipperByGps(load, checkedIn, now), false);
+  assert.equal(lib.getTrackingEmailWarning('arrived', checkedIn, load), '', 'a real check-in near the shipper has no note');
+  assert.equal(lib.mustAskBeforeSending('arrived', checkedIn), false, 'and still sends itself, as before');
+  // Sent or skipped once: not drafted again.
+  const sent = lib.markParamountEmail(seen, 'arrived');
+  assert.deepEqual(lib.getDueParamountEmails(sent, info, now), []);
+});

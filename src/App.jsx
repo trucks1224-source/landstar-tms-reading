@@ -32,7 +32,7 @@ import {
 import Prospects from './Prospects.jsx';
 import ChOffers from './ChOffers.jsx';
 import { ProblemBanner, TodayPanel } from './TodayPanel.jsx';
-import { findBigListChanges, describeListChange, restoredPostedLoads } from './lib/undo.js';
+import { findBigListChanges, describeListChange, restoredPostedLoads, isDatOnlyChange } from './lib/undo.js';
 import { getLoadProblems, describeImportProblems } from './lib/loadChecks.js';
 import LoadTable from './LoadTable.jsx';
 import { getCustomerRules, hasCustomerRules, filterByImportEquipment, ruleEquipment2, ruleLaneRate, startingRate, higherRate } from './app/customerRules.js';
@@ -5945,6 +5945,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       // Lists the chat bot replaces (RXO accounts, Ivan's SNB): a big change there is the normal new
       // list, not a mistake to undo, so no notice (Daniel 2026-11-30: only alerts for issues).
       if (isDanielsChatAccount(change.customer) || accountKey(change.customer) === SNB_ACCOUNT_KEY) continue;
+      if (isDatOnlyChange(change, customerOrdersMap[change.customer])) continue;
       pushNotice(`↩ ${describeListChange(change)}`, 'undo', { label: 'Undo', run: () => undoListChange(change) });
     }
   }, [customerOrdersMap]);

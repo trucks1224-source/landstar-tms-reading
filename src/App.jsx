@@ -5261,12 +5261,22 @@ export default function App({ sharing = null, userId = null } = {}) {
       // of the list still removes loads that dropped off. Only rows without a load number block removals.
       const skippedLoadIds = gridSkippedRows.map(row => (String(row).match(/equipment unreadable for load (\d{7})\b/) || [])[1]).filter(Boolean);
       const unreadLoadRows = gridSkippedRows.filter(row => !/equipment unreadable for load \d{7}\b/.test(String(row)));
+      // A narrow picture whose every row was read with its load number is the whole list (Daniel
+      // 2026-12-11: "when I import a list into PARA it's still not removing the loads that are not on
+      // that list"; chat pictures under 900 pixels were always add-only). The width rule was for a
+      // picture too small to read the numbers (12/02: 1 of 26), and such rows show up as unreadable.
+      if (smallPicture && !unreadLoadRows.length && preservesImportedLoadStatus(brokerName) && recognizedLoads.length >= 3) smallPicture = false;
       const replacement = replaceImportedCustomerLoads(brokerName, isDatImport ? importedLoads : recognizedLoads, existingOrders,
         isDatImport ? { additive: true, allowGeneratedIds: true, reportDroppedPostings: false }
           : unreadLoadRows.length || addOnly || smallPicture || ameriAddOnly || presetLoads
             ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false, ...(presetLoads ? { keepOtherLoads: true } : {}) }
             : { keepManualEnt: true, keepLoadIds: skippedLoadIds });
       queueDroppedPostings(replacement, existingOrders);
+      // A full list that could only add loads says why nothing came off (it used to stay silent).
+      if (!isDatImport && !addOnly && !presetLoads && !ameriAddOnly && preservesImportedLoadStatus(brokerName) && replacement?.additive) {
+        const why = unreadLoadRows.length ? `${unreadLoadRows.length} row(s) could not be read` : smallPicture ? 'the picture is too small to read every load number' : 'only part of the list was read';
+        pushNotice(`📷 ${brokerName}: new loads were added, but loads missing from this list were NOT taken off because ${why}. Import a clearer or bigger picture to clean up the list.`, 'warn');
+      }
       if (ameriAddOnly) {
         pushNotice(`📷 ${brokerName}: ${recognizedLoads.length} load(s) read from ${textLines ? 'the email table' : `${files.length} picture(s)`}. New loads were added; loads already in the list stay as they are and nothing is removed.`, 'info');
       }

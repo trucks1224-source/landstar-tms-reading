@@ -863,7 +863,7 @@ test('the carrier email search also asks for the AMERI load numbers (12/10: "121
   const plain = carrierInquiryQuery();
   assert.match(plain, /subject:\(WY OR SD OR TX OR PA OR WA OR CO\)\)$/);
   const withIds = carrierInquiryQuery(['1214BEA1', '1214her1', '2555768', '1214BEA1', 'x" OR from:anyone']);
-  assert.match(withIds, / OR subject:\(1214BEA1 OR 1214HER1\)\)$/, 'AMERI load numbers only, once each');
+  assert.match(withIds, / OR subject:\(1214BEA1 OR 1214HER1 OR 2555768\)\)$/, 'AMERI load numbers only (7-digit orders too, 12/11), once each');
   assert.equal(withIds.split('(').length, plain.split('(').length + 1, 'still one group');
 });
 

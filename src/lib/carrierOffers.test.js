@@ -184,7 +184,8 @@ test('an email whose subject is only the load number is a carrier inquiry about 
   assert.equal(isCarrierInquiry('1214BEA1', body, 'Tego <tego.grimes@mineralstech.com>'), false, 'never AMERICO or Landstar');
   assert.equal(isCarrierInquiry('Invoice 2026', 'pay', from), false);
   assert.equal(isAmeriLoadNumber('1214bea1'), true);
-  assert.equal(isAmeriLoadNumber('2555768'), false);
+  assert.equal(isAmeriLoadNumber('2555768'), true, '7-digit AMERI orders too (12/11)');
+  assert.equal(isAmeriLoadNumber('12345'), false);
   // The load number names the load, also when the lane in the email is a nearby city.
   const map = { 'AMERI 18347- ATZ': [
     { id: '1214BEA1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BEAVER DAM', destSt: 'WI', pickupTime: '12/14/2026 0700 - 1500' },
@@ -205,4 +206,17 @@ test('a subject with one place, the lane and a weekday in the email (12/11 Sapph
   assert.equal(parseCarrierInquiry('Colony, WY', 'Need a load from Denver, CO to Dallas, TX'), null, 'a lane that does not start at the subject place');
   const map = { 'AMERI 18347- ATZ': [{ id: '2555749', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'SANGER', destSt: 'TX', pickupTime: '12/15/2026 0800 - 1600' }] };
   assert.equal(findAmeriLoadForInquiry(map, inquiry, new Date(2026, 11, 11)).load.id, '2555749', 'no Monday load: the soonest one (Tuesday)');
+});
+
+test('a subject that is only a 7-digit AMERI order number, the lane in the email (12/11 Larry Williams "2555983")', async () => {
+  const { parseCarrierInquiry, isCarrierInquiry, isAmeriLoadNumber } = await import('./carrierOffers.js');
+  const body = 'Can I get info on your Aladdin, WY to Bentonville, AR for Tuesday?\n\nJoshua Case\nMC#454291';
+  const inquiry = parseCarrierInquiry('2555983', body, new Date(2026, 11, 11));
+  assert.equal(inquiry.loadId, '2555983');
+  assert.equal(inquiry.origCity, 'Aladdin');
+  assert.equal(isCarrierInquiry('2555983', body, 'Joshua Case <dispatch3@williamstrucking.net>'), true);
+  assert.equal(parseCarrierInquiry('BCO Load Detail for load: - 7059601', 'x'), null, 'a number inside a longer subject is not an AMERI order');
+  assert.equal(isAmeriLoadNumber('2555983'), true);
+  const map = { 'AMERI 18347- ATZ': [{ id: '2555983', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BENTONVILLE', destSt: 'AR', pickupTime: '12/15/2026 0800' }] };
+  assert.equal(findAmeriLoadForInquiry(map, inquiry, new Date(2026, 11, 11)).load.id, '2555983');
 });

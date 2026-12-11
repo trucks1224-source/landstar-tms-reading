@@ -61,7 +61,9 @@ export function parseLaneSubject(subject) {
   // "Load from Belle Fourche, SD to Saginaw, MI", "Vancouver, WA to Lovell, WY 948 1 12/8").
   const match = text.match(/([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b\s*(?:to\b|->|→|-|–|\/)?\s*([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b(?:.*?\b(\d{1,2})\/(\d{1,2})\b)?/i);
   if (!match) return null;
-  const city = value => value.replace(/^(?:(?:load|loads|from|the|for|to|pick\s*up|pu|lane)\s+)+/i, '').trim();
+  // Words in front of a city ("Can I get info on your Aladdin, WY ...") are not the city.
+  const city = value => value.replace(/^.*\b(?:your|the|from|on|for|about|load|loads|lane|pick\s*up|pu)\s+(?=\S)/i, '')
+    .replace(/^(?:(?:load|loads|from|the|for|to|pick\s*up|pu|lane)\s+)+/i, '').trim();
   const month = match[5] ? Number(match[5]) : null;
   const day = match[6] ? Number(match[6]) : null;
   const dated = month >= 1 && month <= 12 && day >= 1 && day <= 31;
@@ -76,7 +78,12 @@ export function parseLaneSubject(subject) {
 // An AMERI load number in the subject ("1209BEN1 - Colony, WY to ..."): DAT shows the TMS load # as
 // the posting's reference, so a carrier's email can name the exact load.
 export function findLoadIdInSubject(subject) {
-  return String(subject || '').toUpperCase().match(/\b(\d{4}[A-Z]{3}\d{1,2})\b/)?.[1] || '';
+  const text = String(subject || '').toUpperCase();
+  const lettered = text.match(/\b(\d{4}[A-Z]{3}\d{1,2})\b/)?.[1];
+  if (lettered) return lettered;
+  // A subject that is only a 7-digit AMERI order number (Daniel 2026-12-11: Larry Williams Trucking's
+  // "2555983", the lane in the email: "Aladdin, WY to Bentonville, AR for Tuesday").
+  return text.match(/^\s*(?:(?:RE|FW|FWD)\s*:\s*)*(?:REF(?:ERENCE)?\s*(?:ID|#)?\s*:?\s*|LOAD\s*#?\s*)?(\d{7})\s*$/)?.[1] || '';
 }
 
 // People who are never carriers asking about a load: AMERICO (lists), Landstar, brokers, DAT itself,
@@ -136,7 +143,7 @@ export function isCarrierInquiry(subject, body, from) {
 
 // AMERI load numbers as they stand in a subject ("1214BEA1"): what the email search is given, so an
 // email with only the load number as its subject is found.
-export const isAmeriLoadNumber = id => /^\d{4}[A-Z]{3}\d{1,2}$/.test(String(id || '').toUpperCase().trim());
+export const isAmeriLoadNumber = id => /^(?:\d{4}[A-Z]{3}\d{1,2}|\d{7})$/.test(String(id || '').toUpperCase().trim());
 
 // A carrier's DAT inquiry: DAT's subject plus "From load posted on DAT" (or Pick Up / Drop Off) in the body.
 export function isDatInquiry(subject, body) {

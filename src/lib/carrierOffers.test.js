@@ -194,3 +194,15 @@ test('an email whose subject is only the load number is a carrier inquiry about 
   assert.equal(findAmeriLoadForInquiry(map, parseCarrierInquiry('Re: 1215BEA1', 'Belle Fourche, SD to Beaver Dam, WI'), new Date(2026, 11, 10)).load.id, '1215BEA1');
   assert.equal(findAmeriLoadForInquiry(map, parseCarrierInquiry('Ref ID: 1299ZZZ1', 'Still available?'), new Date(2026, 11, 10)), null, 'a load number the TMS does not have finds nothing');
 });
+
+test('a subject with one place, the lane and a weekday in the email (12/11 Sapphire Transport "Colony, WY")', async () => {
+  const { parseCarrierInquiry, isCarrierInquiry } = await import('./carrierOffers.js');
+  const body = 'Hello\nWhat are the details on your Colony, WY to Sanger, TX load on Monday?\n\nMC 707710';
+  const inquiry = parseCarrierInquiry('Colony, WY', body, new Date(2026, 11, 11));
+  assert.deepEqual(inquiry, { origCity: 'Colony', origSt: 'WY', destCity: 'Sanger', destSt: 'TX', month: 12, day: 14, loadId: '' });
+  assert.equal(isCarrierInquiry('Colony, WY', body, 'Manuel Penner <manuel@sapphiretransport.com>'), true);
+  assert.equal(parseCarrierInquiry('Colony, WY', 'Do you have trucks out of there?'), null, 'no lane in the email: not an inquiry');
+  assert.equal(parseCarrierInquiry('Colony, WY', 'Need a load from Denver, CO to Dallas, TX'), null, 'a lane that does not start at the subject place');
+  const map = { 'AMERI 18347- ATZ': [{ id: '2555749', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'SANGER', destSt: 'TX', pickupTime: '12/14/2026 0700 - 1500' }] };
+  assert.equal(findAmeriLoadForInquiry(map, inquiry, new Date(2026, 11, 11)).load.id, '2555749');
+});

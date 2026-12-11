@@ -92,10 +92,32 @@ export function isNotCarrierSender(from) {
 // load number in it (Daniel 2026-12-10, "Why haven't the bots responded to this": Habeck Trucking wrote
 // "1214BEA1" and "Ref ID: 1214HER1" as the subject, the lane in the email itself, and got no answer).
 // The load number decides the load; the lane is read from the first lines of the email when it is there.
-export function parseCarrierInquiry(subject, body) {
+// A weekday named in the email ("on Monday") -> the next such day from `now` (today counts).
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+export function weekdayDate(text, now = new Date()) {
+  const said = String(text || '').toLowerCase().match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
+  if (!said) return null;
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  date.setDate(date.getDate() + ((WEEKDAYS.indexOf(said[1]) - date.getDay() + 7) % 7));
+  return { month: date.getMonth() + 1, day: date.getDate() };
+}
+
+export function parseCarrierInquiry(subject, body, now = new Date()) {
   const lane = parseLaneSubject(subject);
   if (lane) return lane;
   const loadId = findLoadIdInSubject(subject);
+  // Only one place in the subject (Daniel 2026-12-11: "Colony, WY", the email: "What are the details on
+  // your Colony, WY to Sanger, TX load on Monday?"): the lane from the email, when it starts at that place.
+  const place = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '').match(/([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b/);
+  if (!loadId && place) {
+    const firstLines = authoredText(body).split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 5);
+    const fromBody = firstLines.map(line => parseLaneSubject(line)).find(Boolean);
+    const cityKeyOf = value => String(value || '').toUpperCase().replace(/[^A-Z]/g, '');
+    if (fromBody && cityKeyOf(fromBody.origCity).endsWith(cityKeyOf(place[1])) && fromBody.origSt === place[2].toUpperCase()) {
+      const weekday = fromBody.month ? null : weekdayDate(firstLines.join(' '), now);
+      return { ...fromBody, origCity: place[1].trim(), ...(weekday ? weekday : {}), loadId: '' };
+    }
+  }
   if (!loadId) return null;
   const written = authoredText(body).split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 4)
     .map(line => parseLaneSubject(line)).find(Boolean) || null;

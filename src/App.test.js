@@ -4186,6 +4186,8 @@ test('RXO ATZ van loads priced from DAT export under the DAT rate, by tier', () 
   assert.equal(discount(1200, { ...van, eCode: 'R' }), 0, 'van loads only');
   assert.equal(discount(1200, { ...van, hazmat: 'true' }), 0, 'hazmat keeps the full rate');
   assert.equal(discount(1200, van, 'R X O 2429200 - ATZ P'), 0, 'RXO ATZ only, not ATZ P');
+  assert.equal(discount(1200, van, 'R X O 2429200 - VAN'), 100, 'RXO VAN (the renamed ATZ list) again, 12/11');
+  assert.equal(discount(1200, van, 'R X O 2429200 - SNB'), 0, 'not SNB');
 });
 
 test('RXO ATZ loads that pick up and deliver in the same city are not exported', () => {

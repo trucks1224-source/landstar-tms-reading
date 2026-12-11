@@ -96,8 +96,11 @@ function getDisplayEquipmentCode(value) {
 // Under $1,000: $50 less; $1,000 to under $1,600: $100 less; $1,600 to $3,500: $200 less;
 // over $3,500: $300 less. Hazmat and tanker loads keep the full rate (hazmat must stay highest).
 // When another agent has the load on the board, the bot posts their rate + $25 instead.
+// Since the 11/27 rename the ATZ list is R X O 2429200 - VAN; the discount stopped there until Daniel
+// put it back on 12/11 ("Yes put that discount back on RXO VAN").
 function getRxoAtzDatVanDiscount(customer, load, rate) {
-  if (normalizeCustomerName(customer) !== rxoCustomerName) return 0;
+  const key = String(customer || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (normalizeCustomerName(customer) !== rxoCustomerName && key !== 'RXO2429200VAN') return 0;
   if (!['dat-api', 'dat-screenshot'].includes(load?.rateSource)) return 0;
   if (!vanEquipmentCodes.has(getLandstarEquipmentCode(load?.eCode))) return 0;
   if (isHazmatLoad(load) || isTankerLoad(load)) return 0;

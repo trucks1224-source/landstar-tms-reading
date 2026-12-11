@@ -247,6 +247,7 @@ import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
+import StatePicker from './app/StatePicker.jsx';
 // (12/11) The Recent loads row was removed at Daniel's request; this line also makes the bot PC's TMS server read this file again.
 import { IMPORT_RECORDS_KEY, addImportRecord, readImportRecords } from './app/importRecords.js';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
@@ -10517,29 +10518,14 @@ export default function App({ sharing = null, userId = null } = {}) {
             </div>
             <div className="tms-filter-line">
               <span className="tms-filter-label">States</span>
-              <select
-                aria-label="Filter by pickup state"
-                value={loadFilters.pickupState}
-                onChange={e => { setLoadFilters(prev => ({ ...prev, pickupState: e.target.value })); setSelectedIds([]); }}
-                className="tms-slim-input flex-1 min-w-[6rem]"
-              >
-                <option value="">Pickup: any</option>
-                {sortedStateCodes.map(state => (
-                  <option key={state} value={state}>{state}</option>
-                ))}
-              </select>
+              {/* Type a state or tap one; states with loads in this list come first (Daniel 2026-12-11). */}
+              <StatePicker label="Pickup" value={loadFilters.pickupState} codes={sortedStateCodes}
+                counts={(orders || []).reduce((counts, load) => { const st = String(load?.origSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
+                onChange={code => { setLoadFilters(prev => ({ ...prev, pickupState: code })); setSelectedIds([]); }} />
               <span className="tms-filter-arrow" aria-hidden="true">→</span>
-              <select
-                aria-label="Filter by delivery state"
-                value={loadFilters.deliveryState}
-                onChange={e => { setLoadFilters(prev => ({ ...prev, deliveryState: e.target.value })); setSelectedIds([]); }}
-                className="tms-slim-input flex-1 min-w-[6rem]"
-              >
-                <option value="">Delivery: any</option>
-                {sortedStateCodes.map(state => (
-                  <option key={state} value={state}>{state}</option>
-                ))}
-              </select>
+              <StatePicker label="Delivery" value={loadFilters.deliveryState} codes={sortedStateCodes}
+                counts={(orders || []).reduce((counts, load) => { const st = String(load?.destSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
+                onChange={code => { setLoadFilters(prev => ({ ...prev, deliveryState: code })); setSelectedIds([]); }} />
             </div>
             <div className="tms-filter-line">
               <span className="tms-filter-label">Miles</span>

@@ -1,7 +1,8 @@
 // 🕘 Recent loads (RecentLoads.jsx): what is remembered and which chips show. Tested in recentLoads.test.js.
 export const RECENT_KEY = 'landstar_recentLoads';
-const MAX_OPENED = 6;
-const MAX_BOOKED = 4;
+// One short row (12/11: in a narrow sidebar 9 chips stacked into 9 rows): 5 at most in all.
+const MAX_OPENED = 5;
+const MAX_TOTAL = 5;
 const BOOKED_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // list: [{ customer, id, at }] newest first -> the same with this load first, once.
@@ -30,7 +31,7 @@ export function recentChips(recent, customerOrdersMap, now = Date.now()) {
       if (String(load?.status || '').toUpperCase() === 'BOOKED' && Number.isFinite(at) && now - at < BOOKED_WINDOW_MS && !seen.has(`${customer}|${load.id}`)) booked.push({ customer, load, at });
     }
   }
-  booked.sort((a, b) => b.at - a.at).slice(0, MAX_BOOKED).forEach(({ customer, load }) => chips.push({ customer, load, kind: 'booked' }));
+  booked.sort((a, b) => b.at - a.at).slice(0, Math.max(0, MAX_TOTAL - chips.length)).forEach(({ customer, load }) => chips.push({ customer, load, kind: 'booked' }));
   return chips;
 }
 

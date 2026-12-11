@@ -20,8 +20,8 @@ export default function RecentLoads({ customerOrdersMap, selectedOrder, selected
   const chips = recentChips(recent, customerOrdersMap);
   if (!chips.length) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5 mb-2" role="group" aria-label="Recent loads">
-      <span className="text-[11px] text-gray-400 mr-1" title="The last loads you opened, and loads booked in the last day">🕘 Recent</span>
+    <div className="flex flex-nowrap items-center gap-1.5 mb-2 overflow-x-auto" role="group" aria-label="Recent loads">
+      <span className="text-[11px] text-gray-400 mr-1 shrink-0" title="The last loads you opened, and loads booked in the last day">🕘 Recent</span>
       {chips.map(({ customer, load, kind }) => (
         <button
           key={`${customer}|${load.id}`}
@@ -29,9 +29,9 @@ export default function RecentLoads({ customerOrdersMap, selectedOrder, selected
           onClick={() => onOpen(customer, load)}
           title={`${customer} #${load.id}${kind === 'booked' ? ' · booked' : ''}`}
           style={{ minHeight: 38 }}
-          className={`px-2.5 rounded-lg text-xs font-semibold cursor-pointer border ${kind === 'booked' ? 'bg-emerald-900/50 border-emerald-500/60 text-emerald-100 hover:bg-emerald-800/60' : 'bg-slate-800 border-slate-600 text-gray-100 hover:bg-slate-700'}`}
+          className={`shrink-0 whitespace-nowrap px-2.5 rounded-lg text-xs font-semibold cursor-pointer border ${kind === 'booked' ? 'bg-emerald-900/50 border-emerald-500/60 text-emerald-100 hover:bg-emerald-800/60' : 'bg-slate-800 border-slate-600 text-gray-100 hover:bg-slate-700'}`}
         >
-          {kind === 'booked' ? '✅ ' : ''}{title(load.origCity)} → {title(load.destCity)} <span className="opacity-70">#{String(load.id).slice(-6)}</span>
+          {kind === 'booked' ? '✅ ' : ''}{title(load.origCity)} → {title(load.destCity)}
         </button>
       ))}
     </div>

@@ -3402,6 +3402,14 @@ test('automated email imports replace per-customer lists only after loading ever
 const textOf = node => (node?.props?.children || []).flat(Infinity)
   .map(child => (typeof child === 'string' || typeof child === 'number' ? String(child) : textOf(child))).join('');
 
+test('booking a load DAT had dropped clears the dropped marks, so no check reopens it (12/11)', () => {
+  const booked = policy.bookLoad({ ...load, driver: 'Carlos', status: 'ENT', fromDat: true, datGoneAt: '2026-12-11T15:30:00.000Z', coveredAt: '2026-12-11T15:30:00.000Z' });
+  assert.equal(booked.status, 'BOOKED');
+  assert.equal('datGoneAt' in booked, false);
+  assert.equal('coveredAt' in booked, false);
+  assert.equal(booked.fromDat, true);
+});
+
 test('booking needs a driver and moves the load to BOOKED', () => {
   assert.throws(() => policy.bookLoad({ ...load, driver: '  ' }), /driver name/);
   const booked = policy.bookLoad({ ...load, driver: 'Alex Driver' }, '2026-11-03T12:00:00.000Z');

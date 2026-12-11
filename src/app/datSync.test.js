@@ -292,3 +292,24 @@ test('AHP (12/11): RXO DAT loads of 0-450 miles outside Texas go to AHP once his
   assert.deepEqual([ids(noAhp.mine), ids(noAhp.snb), ids(noAhp.ahp)], [['a', 'c', 'd'], ['b'], []], 'no AHP list yet: his share stays with Daniel');
   assert.deepEqual(ids(splitRxoDatLoads('R X O 2429200 - AHP', loads, { ahpAccount: 'R X O 2429200 - AHP', hasAhp: true }).mine), ['a', 'b', 'c', 'd'], 'AHP\'s own list is not split');
 });
+
+test('a load DAT dropped that was booked afterwards is never opened again when DAT shows the lane again (12/11 Coolmore Blytheville -> Arlington)', () => {
+  const now = Date.parse('2026-12-11T19:40:00Z');
+  const existing = [
+    lane('IMG-1796851797685-7', 'BLYTHEVILLE', 'ARLINGTON', '12/14/2026', { fromDat: true, status: 'BOOKED', datGoneAt: '2026-12-11T15:30:00.000Z', coveredAt: '2026-12-11T15:30:00.000Z', driver: 'Carlos', truck: '580948', bookedAt: '2026-12-11T16:06:38.730Z', landstarLoadId: '194113575', landstarExportedAt: '2026-12-11T16:07:00.000Z' }),
+    lane('DAT-GONE', 'OSCEOLA', 'DALLAS', '12/14/2026', { fromDat: true, status: 'ENT', datGoneAt: 'x', coveredAt: 'x', landstarLoadId: '2' })
+  ];
+  const datLoads = [lane('DAT-9', 'BLYTHEVILLE', 'ARLINGTON', '12/14/2026'), lane('DAT-8', 'OSCEOLA', 'DALLAS', '12/14/2026')];
+  const plan = planDatSync({ existing, datLoads, complete: true, now });
+  assert.deepEqual(plan.restore, ['DAT-GONE'], 'only the load nobody is on');
+  assert.deepEqual(plan.fresh, []);
+  const applied = applyDatSync(existing, plan, { now });
+  const booked = applied.loads.find(load => load.id === 'IMG-1796851797685-7');
+  assert.equal(booked.status, 'BOOKED');
+  assert.equal(booked.landstarLoadId, '194113575', 'its Landstar load stays');
+  assert.equal(applied.loads.find(load => load.id === 'DAT-GONE').status, 'OPEN');
+  // Even a plan that names it (made before the booking) leaves a booked load alone.
+  const forced = applyDatSync(existing, { ...plan, restore: ['IMG-1796851797685-7'] }, { now });
+  assert.equal(forced.loads.find(load => load.id === 'IMG-1796851797685-7').status, 'BOOKED');
+  assert.equal(forced.restored, 0);
+});

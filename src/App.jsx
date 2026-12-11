@@ -567,8 +567,10 @@ function bookLoad(load, bookedAt = new Date().toISOString()) {
   if (!String(load?.driver || '').trim() && !String(load?.carrierMc || '').replace(/\D/g, '')) {
     throw new Error('Enter the driver name (or the approved carrier MC #) before booking this load.');
   }
-  // Booking covers the capacity need, so the ⭐ flag clears itself.
-  const { needsCapacity, ...rest } = load;
+  // Booking covers the capacity need, so the ⭐ flag clears itself. A load DAT or the customer's list
+  // had dropped is live again once it is booked: its "dropped" marks go, so no later check treats a
+  // booked load as one that is gone and may come back (12/11: the DAT check reopened a booked load).
+  const { needsCapacity, datGoneAt, coveredAt, ...rest } = load;
   return { ...rest, status: 'BOOKED', tag: 'BOOKED', bookedAt: load.bookedAt || bookedAt };
 }
 

@@ -135,7 +135,11 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
     const onDat = keys.some(key => datKeys.has(key));
     const onAnyDat = keys.some(key => anyDatKeys.has(key));
     if (load.datGoneAt) {
-      if (onDat) restore.push(id);
+      // Back on DAT: it opens again. Never a load that was booked or worked after DAT dropped it
+      // (Daniel 2026-12-11: Coolmore's Blytheville -> Arlington was dropped by DAT, he booked it with
+      // Carlos at 11:06, and when Coolmore put the lane back on DAT at 2:40 PM this check set the booked
+      // load back to OPEN and it was posted on Landstar again, #194191996, with the driver still on it).
+      if (onDat && !isDatLoadWorked(load)) restore.push(id);
       continue;
     }
     const ent = statusOf(load) === 'ENT';
@@ -223,7 +227,7 @@ export function applyDatSync(loads, plan, { now = Date.now() } = {}) {
       }
       continue;
     }
-    if (restore.has(id) && load.datGoneAt) {
+    if (restore.has(id) && load.datGoneAt && !isDatLoadWorked(load)) {
       const rest = { ...load };
       [...POSTED_FIELDS, 'coveredAt', 'datGoneAt'].forEach(field => { delete rest[field]; });
       put(id, { ...rest, status: 'OPEN', tag: 'OPEN' });

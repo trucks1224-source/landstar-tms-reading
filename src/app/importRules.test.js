@@ -134,3 +134,41 @@ test('a DAT import keeps every load imported another way, even ones other clean-
   const list = replaceImportedCustomerLoads('Para 1522166 - VAN', dat, existing, { additive: true, allowGeneratedIds: true, reportDroppedPostings: false });
   assert.equal(list.loads.some(load => load.id === 'IMG-1796851985691-4'), false);
 });
+
+test('Para: a load that was on Para\'s own list goes when a full list no longer has it, also when DAT shows it too (12/11 #2296654)', () => {
+  const customer = 'Para 1522166 - HAZ';
+  const pickup = futurePickup(3);
+  const posted = { landstarPosting: { originZip: '49444' }, landstarExportedAt: '2026-12-11T16:27:15.433Z', landstarLoadId: '194118872' };
+  const base = { eCode: 'VZ', status: 'OPEN', pickupTime: pickup };
+  const existing = [
+    // On Para's morning picture (its comment is the picture's), and DAT showed it too.
+    { ...base, ...posted, id: '2296654', fromDat: true, origCity: 'MUSKEGON', origSt: 'MI', destCity: 'POPLAR BLUFF', destSt: 'MO', planningComment: '$2000 UN1789 .; driving miles calculated by Google Routes' },
+    // Only DAT ever brought this one.
+    { ...base, ...posted, landstarLoadId: '194118999', id: '2297095', fromDat: true, origCity: 'MEDLEY', origSt: 'FL', destCity: 'MCDONOUGH', destSt: 'GA', planningComment: 'Imported from DAT search (Paramount Transportation Logistics Services Llc); driving miles calculated by Google Routes' },
+    { ...base, id: '2295053', origCity: 'LOS ANGELES', origSt: 'CA', destCity: 'NEVILLE ISLAND', destSt: 'PA' }
+  ];
+  const list = [
+    { ...base, id: '2295053', origCity: 'LOS ANGELES', origSt: 'CA', destCity: 'NEVILLE ISLAND', destSt: 'PA' },
+    { ...base, id: '2296422', eCode: 'RE', origCity: 'GREENVILLE', origSt: 'SC', destCity: 'CINCINNATI', destSt: 'OH' }
+  ];
+  const now = Date.now();
+  const result = replaceImportedCustomerLoads(customer, list, existing, { keepManualEnt: true, now });
+  const byId = Object.fromEntries(result.loads.map(load => [load.id, load]));
+  assert.equal(byId['2296654'].status, 'ENT', 'on the list before, not on it now: covered');
+  assert.deepEqual(result.droppedPostings.map(item => item.loadId), ['2296654'], 'and its posting comes off Landstar');
+  assert.equal(byId['2297095'].status, 'OPEN', 'a load only DAT brought still follows DAT');
+  assert.equal(byId['2296422'].onCustomerList, true, 'list loads are marked');
+  assert.equal(byId['2295053'].onCustomerList, true);
+  // Off Landstar an hour later: the covered card stays (a day), so the DAT search does not bring the load straight back.
+  const offBoard = result.loads.map(load => (load.id === '2296654' ? { ...load, landstarRemoval: { state: 'removed' } } : load));
+  const hourLater = replaceImportedCustomerLoads(customer, list, offBoard, { keepManualEnt: true, now: now + 60 * 60 * 1000 });
+  assert.ok(hourLater.loads.some(load => load.id === '2296654' && load.status === 'ENT'));
+  const nextDay = replaceImportedCustomerLoads(customer, list, offBoard, { keepManualEnt: true, now: now + 25 * 60 * 60 * 1000 });
+  assert.equal(nextDay.loads.some(load => load.id === '2296654'), false, 'after a day it leaves the account');
+  // A load marked as on the list (new imports) goes the same way, whatever its comment says.
+  const marked = existing.map(load => (load.id === '2297095' ? { ...load, onCustomerList: true } : load));
+  assert.equal(replaceImportedCustomerLoads(customer, list, marked, { keepManualEnt: true, now }).loads.find(load => load.id === '2297095').status, 'ENT');
+  // Other customers: a load DAT brought is still only DAT's to take off.
+  const other = replaceImportedCustomerLoads('TEST 123456 - HAZ', list, existing.map(load => ({ ...load })), { additive: false, keepManualEnt: true, now });
+  assert.equal(other.loads.find(load => load.id === '2296654').status, 'OPEN');
+});

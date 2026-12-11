@@ -16,7 +16,7 @@ import { processRoadMilesRequest } from './api/road-miles.js'
 import { processDatRateRequest, getDatConfig, getDatUserToken, forgetDatUserToken, datPartnerHeaders } from './api/dat-rate.js'
 import { searchCompanyLoads, groupDatMatches, datGroupToLoad } from './api/_lib/datSearch.js'
 import { createDatPostingService, createDatRequest, getDatPostingConfig, DAT_REPOST_MINUTES } from './api/_lib/datPosting.js'
-import { handleParamountEmail, runAmeriDispatchNotices } from './api/_lib/gmailThread.js'
+import { handleParamountEmail, runAmeriDispatchNotices, runAmeriPodReminders } from './api/_lib/gmailThread.js'
 import { readScreenshotLoads } from './api/_lib/readScreenshot.js'
 import { getServiceClient } from './api/_lib/server.js'
 import { processInviteRequest } from './api/invite-user.js'
@@ -900,6 +900,11 @@ export default defineConfig(({ mode }) => {
                 for (const item of await runAmeriDispatch()) {
                   if (item.sent) console.log(`AMERI dispatch notice sent: ${item.freightBill} to ${item.to.join(', ')} (${item.pickup})`)
                   else if (item.error) console.error(`AMERI dispatch notice ${item.freightBill}: ${item.error}`)
+                }
+                // AMERI carrier loads: daily POD reminder after delivery (first 3 as Gmail drafts), 12/11.
+                for (const item of await runAmeriPodReminders({ store: ameriDispatchStore, readPdfText, loadAmeriLoads })) {
+                  if (item.podReceived) console.log(`AMERI POD in from the carrier: ${item.freightBill}`)
+                  else console.log(`AMERI POD reminder ${item.reminder} ${item.drafted ? 'saved as a Gmail draft' : 'sent'}: ${item.freightBill} to ${item.to.join(', ')}`)
                 }
               } catch (error) {
                 console.error('AMERI dispatch notice check failed:', error.message)

@@ -9,7 +9,8 @@ import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVA
 import { buildAlertHtml } from './alertEmailHtml.js';
 import { checkCarrierMc } from './fmcsa.js';
 import { pushTeamFuel } from './teamFuel.js';
-import { DISPATCH_QUERY, parseDispatchSubject, parseDispatchPdf, isAmeriDispatch, dispatchRecipients, buildDispatchNotice, sentKey, AMERI_DISPATCH_MARK } from './ameriDispatch.js';
+import { DISPATCH_QUERY, parseDispatchSubject, parseDispatchPdf, isAmeriDispatch, dispatchRecipients, buildDispatchNotice, sentKey, AMERI_DISPATCH_MARK,
+  AMERI_POD_MARK, POD_DRAFTS_FIRST, buildPodReminder, findAmeriLoad, podDeliveryDay, podReminderDue } from './ameriDispatch.js';
 import { parseCarrierInquiry, isCarrierInquiry, isAmeriLoadNumber, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -1624,6 +1625,80 @@ export async function runAmeriDispatchNotices({ store, readPdfText, loadAmeriLoa
       });
       store.add(key);
       result.sent = true;
+    }
+    results.push(result);
+  }
+  return results;
+}
+
+// ---------- AMERI carrier POD follow-up (Daniel 2026-12-11) ----------
+// Landstar's "Carrier Rate Confirmation" threads of the last 2 weeks that got the AMERI dispatch notice:
+// from the morning after delivery, a daily POD reminder to the carrier in that thread (api/_lib/
+// ameriDispatch.js) until the carrier sends an attachment. The first POD_DRAFTS_FIRST ever are saved as
+// Gmail drafts for Daniel to send; after that they send. Run with the dispatch notices (vite.config.js).
+const podDelivery = new Map();
+export async function runAmeriPodReminders({ store, readPdfText, loadAmeriLoads, now = Date.now(), dryRun = false }, { connectGmail = connect } = {}) {
+  const { accessToken, myEmail } = await connectGmail();
+  const query = 'from:landstarmail.com subject:"Carrier Rate Confirmation" newer_than:14d';
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(query)}&maxResults=40`);
+  const today = new Date(now).toISOString().slice(0, 10);
+  const results = [];
+  let ameriLoads = null;
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`);
+    const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+    const first = messages[0];
+    const dispatch = parseDispatchSubject(header(first, 'Subject'));
+    if (!dispatch || dispatch.kind !== 'carrier') continue;
+    const fb = dispatch.freightBill;
+    if (store.has(`pod|${fb}`)) continue;
+    const mine = message => emailOf(header(message, 'From')) === myEmail;
+    const notice = messages.find(message => mine(message) && getMessageText(message.payload || {}).includes(AMERI_DISPATCH_MARK));
+    if (!notice) continue; // not an AMERI load, or the notice has not gone out
+    // The carrier answered with a file after the notice: the POD (or paperwork) is in.
+    const hasFile = message => {
+      const parts = [];
+      const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+      walk(message.payload);
+      return parts.some(part => part.body?.attachmentId && /\.(pdf|jpe?g|png|heic|tiff?)$/i.test(part.filename || ''));
+    };
+    if (messages.some(message => Number(message.internalDate) > Number(notice.internalDate) && !mine(message)
+      && !/@landstarmail\.com$/i.test(emailOf(header(message, 'From'))) && hasFile(message))) {
+      store.add(`pod|${fb}`);
+      results.push({ freightBill: fb, podReceived: true });
+      continue;
+    }
+    if (store.has(`podReminder|${fb}|${today}`)) continue;
+    if (!podDelivery.has(fb)) {
+      const parts = [];
+      const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+      walk(first.payload);
+      const pdf = parts.find(part => part.body?.attachmentId && /\.pdf$/i.test(part.filename || ''));
+      if (!pdf) continue;
+      const file = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(first.id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+      let info = null;
+      try { info = parseDispatchPdf(await readPdfText(Buffer.from(String(file.data || ''), 'base64url'))); } catch { continue; }
+      if (ameriLoads === null) ameriLoads = await loadAmeriLoads();
+      podDelivery.set(fb, podDeliveryDay(info, findAmeriLoad(info, ameriLoads)));
+    }
+    const sent = messages.filter(message => mine(message) && getMessageText(message.payload || {}).includes(AMERI_POD_MARK)).length;
+    if (!podReminderDue({ deliveryDay: podDelivery.get(fb), sent, now })) continue;
+    const recipients = dispatchRecipients({ to: header(first, 'To'), cc: header(first, 'Cc'), from: header(first, 'From') }, myEmail, LANDSTAR_CC);
+    if (!recipients.to.length) continue;
+    const slot = Array.from({ length: POD_DRAFTS_FIRST }, (_, index) => `podDraft|${index + 1}`).find(key => !store.has(key));
+    const result = { freightBill: fb, to: recipients.to, drafted: Boolean(slot), reminder: sent + 1 };
+    if (!dryRun) {
+      const raw = Buffer.from(buildReplyMessage({
+        to: recipients.to, cc: recipients.cc, subject: header(first, 'Subject'),
+        inReplyTo: header(first, 'Message-ID'), references: header(first, 'References'), text: buildPodReminder(fb)
+      }), 'utf8').toString('base64url');
+      if (slot) {
+        await gmailJson(accessToken, `${GMAIL}/drafts`, { method: 'POST', body: JSON.stringify({ message: { raw, threadId: thread.id } }) });
+        store.add(slot);
+      } else {
+        await gmailJson(accessToken, `${GMAIL}/messages/send`, { method: 'POST', body: JSON.stringify({ raw, threadId: thread.id }) });
+      }
+      store.add(`podReminder|${fb}|${today}`);
     }
     results.push(result);
   }

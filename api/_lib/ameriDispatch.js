@@ -98,3 +98,57 @@ export function buildDispatchNotice() {
 export function sentKey(freightBill, to) {
   return `${freightBill}|${[...to].map(emailOf).sort().join(',')}`;
 }
+
+// ---------- POD follow-up for AMERI loads on outside carriers (Daniel 2026-12-11) ----------
+// "the drivers that are doing loads for AMERI need to still be tracked and make sure they send the pods"
+// -> "All". A carrier's load has no Landstar truck, so nothing tracks it and nobody asked for the POD
+// after the dispatch notice. From the morning after the delivery day, once a day (8 AM - 5 PM, at most
+// POD_REMINDER_MAX times), the carrier gets a reminder in Landstar's rate confirmation thread, until a
+// message from the carrier with an attachment arrives. The first POD_DRAFTS_FIRST wait as Gmail drafts
+// for Daniel to send. The Gmail side is runAmeriPodReminders in gmailThread.js.
+export const AMERI_POD_MARK = 'POD REMINDER';
+export const POD_REMINDER_MAX = 5;
+export const POD_DRAFTS_FIRST = 3;
+const DAY = 86400000;
+
+export function buildPodReminder(freightBill) {
+  return [
+    `${AMERI_POD_MARK}: freight bill ${freightBill}`,
+    '',
+    'Hi, this load should be delivered by now. Please reply to this email with a clear copy of the signed POD (bill of lading) so we can close it out.',
+    '',
+    'Thank you!',
+    'trucks1224@gmail.com 484-650-8300'
+  ].join('\n');
+}
+
+const parseDay = text => {
+  const dates = [...String(text || '').matchAll(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g)];
+  if (!dates.length) return null;
+  const [, m, d, y] = dates[dates.length - 1];
+  return new Date(y.length === 2 ? 2000 + Number(y) : Number(y), Number(m) - 1, Number(d)).getTime();
+};
+
+// The AMERI load a rate confirmation is for: by the Landstar load number, else by pickup city and day.
+export function findAmeriLoad(info, ameriLoads = []) {
+  if (!info) return null;
+  return (info.loadNumber && ameriLoads.find(load => String(load?.landstarLoadId || '') === info.loadNumber))
+    || ameriLoads.find(load => info.city && cityKey(load?.origCity) === cityKey(info.city)
+      && String(load?.origSt || '').toUpperCase() === info.state && dayKey(firstDay(load?.pickupTime || load?.puDate)) === info.pickupDate)
+    || null;
+}
+
+// The delivery day (local midnight, ms): the load's last delivery date, else 2 days after pickup.
+export function podDeliveryDay(info, load) {
+  const delivery = parseDay(load?.deliveryTime || load?.delDate);
+  if (delivery !== null) return delivery;
+  const pickup = parseDay(info?.pickupDate);
+  return pickup === null ? null : pickup + 2 * DAY;
+}
+
+// Is a reminder due now? sent: reminders already in the thread.
+export function podReminderDue({ deliveryDay, sent = 0, now = Date.now() }) {
+  if (!Number.isFinite(deliveryDay) || sent >= POD_REMINDER_MAX) return false;
+  const hour = new Date(now).getHours();
+  return now >= deliveryDay + DAY && hour >= 8 && hour < 17;
+}

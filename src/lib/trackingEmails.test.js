@@ -343,7 +343,7 @@ test('Coolmore (COOLM) is tracked like Paramount and RXO, on the conversation fo
     assert.equal(getPaperworkTarget(account), 'coolm');
   }
   assert.equal(isCoolmAccount('Nolan 965974 - VAN'), false);
-  assert.equal(getTrackingEmailBroker('Nolan 965974 - VAN'), '');
+  assert.equal(getTrackingEmailBroker('Nolan 965974 - VAN'), 'ntg', 'Nolan is tracked too since 12/11');
   assert.deepEqual(trackingThreadParams('COOLM 2698845 - FLAT', coolmLoad), {
     broker: 'coolm', lane: { origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX', pickupDay: '12/11/2026' }
   });

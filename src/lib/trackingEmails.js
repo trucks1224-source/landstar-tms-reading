@@ -680,6 +680,7 @@ export function getDeliveredAt(load, tracking = load?.paramountTracking || {}) {
 export function getPaperworkTarget(customer) {
   if (isParamountTrackingCustomer(customer)) return 'paramount';
   if (isRxoOwnSection(customer)) return 'rxo';
+  if (isNtgAccount(customer)) return 'ntg';
   return isCoolmAccount(customer) ? 'coolm' : '';
 }
 
@@ -987,18 +988,27 @@ export function isRxoOwnSection(name) {
 export function isCoolmAccount(name) {
   return normalizeCustomerName(name).toUpperCase().replace(/[^A-Z0-9]/g, '').startsWith('COOLM2698845');
 }
+// Nolan (Daniel 2026-12-11: "NOLAN customer should be tracked just like PARA and RXO"): its emails go on
+// NTG's own rate confirmation ("NTG Rate confirmation: Load # 9901774 Rancho Dominguez, CA to Dallas, TX").
+export function isNtgAccount(name) {
+  return String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '').startsWith('NOLAN965974');
+}
+// Customers whose tracking emails go on a conversation found by load # or lane (Coolmore, Nolan).
+export const isLaneTrackingAccount = name => isCoolmAccount(name) || isNtgAccount(name);
+export const laneTrackingName = name => (isNtgAccount(name) ? 'Nolan' : 'Coolmore');
 
 // Which customer tracking-email thread a booked load uses: Paramount's or RXO's rate confirmation,
 // or Coolmore's email conversation about the load.
 export function getTrackingEmailBroker(customer) {
   if (isParamountTrackingCustomer(customer)) return 'paramount';
   if (isRxoAccount(customer)) return 'rxo';
+  if (isNtgAccount(customer)) return 'ntg';
   return isCoolmAccount(customer) ? 'coolm' : '';
 }
 
 // The customer's name in notes and on the email cards.
 export function getTrackingCustomerName(customer) {
-  return { paramount: 'Paramount', rxo: 'RXO', coolm: 'Coolmore' }[getTrackingEmailBroker(customer)] || '';
+  return { paramount: 'Paramount', rxo: 'RXO', coolm: 'Coolmore', ntg: 'Nolan' }[getTrackingEmailBroker(customer)] || '';
 }
 
 // What names a load in a lane conversation: its cities and pickup day ('MM/DD/YYYY').
@@ -1018,6 +1028,8 @@ export function trackingThreadParams(customer, load) {
   const broker = getTrackingEmailBroker(customer);
   if (broker === 'rxo') return { broker };
   if (broker === 'coolm') return { broker, lane: trackingLane(load) };
+  // Nolan: NTG's rate confirmation names the load # (the DAT reference) and the lane.
+  if (broker === 'ntg') return { broker, lane: { ...trackingLane(load), ...(load?.datReference ? { reference: String(load.datReference) } : {}) } };
   return {};
 }
 

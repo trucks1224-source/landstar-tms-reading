@@ -764,8 +764,8 @@ async function findRxoRateConThread(accessToken, orderNumber) {
 // ones, so its tracking emails go on the email conversation about the load: the newest thread with
 // a Coolmore address whose subject names the load's two cities, e.g.
 // "45 BLYTHEVILLE, AR → GRAPELAND, TX | PU: 12/11/2026 0800 - 1600 | DEL: 12/14/2026 0800 - 1600".
-export const LANE_THREAD_DOMAINS = { coolm: 'coolmorelogistics.com' };
-const LANE_THREAD_NAMES = { coolm: 'Coolmore' };
+export const LANE_THREAD_DOMAINS = { coolm: 'coolmorelogistics.com', ntg: 'ntgfreight.com' };
+const LANE_THREAD_NAMES = { coolm: 'Coolmore', ntg: 'Nolan' };
 const laneWords = text => ` ${String(text || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()} `;
 const monthDay = (month, day) => `${Number(month)}/${Number(day)}`;
 
@@ -804,11 +804,15 @@ export function laneThreadScore(subject, { order = '', origCity = '', destCity =
 const isNoReply = address => /^(?:do[._-]?not[._-]?reply|no[._-]?reply)@/i.test(emailOf(address));
 
 // Reply-all on a lane thread: only when the customer is on it and nobody is a no-reply address.
-export function laneRecipients(messages, myEmail, domain) {
+// dropNoReply (Nolan, 12/11): NTG's rate confirmation comes from no-reply@ntgfreight.com with their
+// rep and tracking desks on it; the no-reply address is left out and everyone else gets the email.
+export function laneRecipients(messages, myEmail, domain, { dropNoReply = false } = {}) {
   const replyAll = buildReplyAll(messages, myEmail);
-  const all = [...replyAll.to, ...replyAll.cc];
+  const keep = dropNoReply ? { to: replyAll.to.filter(address => !isNoReply(address)), cc: replyAll.cc.filter(address => !isNoReply(address)) } : replyAll;
+  if (dropNoReply && !keep.to.length && keep.cc.length) { keep.to = [keep.cc[0]]; keep.cc = keep.cc.slice(1); }
+  const all = [...keep.to, ...keep.cc];
   if (!all.some(address => emailOf(address).endsWith(`@${domain}`)) || all.some(isNoReply)) return { to: [], cc: [] };
-  return replyAll;
+  return keep;
 }
 
 // The newest email conversation with the customer (broker 'coolm') that names this load.
@@ -817,7 +821,8 @@ async function findLaneThread(accessToken, broker, orderNumber, lane = {}) {
   const domain = LANE_THREAD_DOMAINS[broker];
   const wanted = {
     order: String(orderNumber || '').trim(), origCity: String(lane?.origCity || '').trim(),
-    destCity: String(lane?.destCity || '').trim(), pickupDay: String(lane?.pickupDay || '').trim()
+    destCity: String(lane?.destCity || '').trim(), pickupDay: String(lane?.pickupDay || '').trim(),
+    reference: String(lane?.reference || '').trim()
   };
   if (!domain || !wanted.origCity || !wanted.destCity) return null;
   const quote = text => `"${text.replace(/"/g, '')}"`;
@@ -832,6 +837,21 @@ async function findLaneThread(accessToken, broker, orderNumber, lane = {}) {
       .flatMap(splitAddresses).some(address => emailOf(address).endsWith(`@${domain}`)));
     const score = withCustomer ? laneThreadScore(header(messages[0], 'Subject'), wanted) : 0;
     if (score) found.push({ threadId: thread.id, messages, score, at: Number(messages[messages.length - 1].internalDate) || 0 });
+  }
+  // Nolan: NTG's rate confirmation names the load # ("NTG Rate confirmation: Load # 9901774 ..."), the
+  // load's DAT reference or its own number. Its cities can be spelled differently (RANCHO DOMINGZ).
+  if (broker === 'ntg') {
+    const numbers = [...new Set([wanted.reference, wanted.order].map(value => String(value || '').replace(/\D/g, '')).filter(value => value.length >= 6))];
+    for (const number of numbers) {
+      const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(`from:${domain} subject:("Load # ${number}") newer_than:30d`)}&maxResults=5`);
+      for (const { id } of list.threads || []) {
+        const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=metadata${THREAD_HEADERS}`);
+        const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+        if (messages.length && new RegExp(`Load\\s*#\\s*${number}\\b`, 'i').test(header(messages[0], 'Subject'))) {
+          found.push({ threadId: id, messages, score: 12, at: Number(messages[messages.length - 1].internalDate) || 0 });
+        }
+      }
+    }
   }
   // Coolmore's own rate confirmation for this lane and pickup day comes first (score 10).
   if (broker === 'coolm' && wanted.pickupDay) {
@@ -1053,7 +1073,7 @@ async function handleDailyCustomerUpdate({ orderNumber, customer, day, text, pos
     const replyAll = buildReplyAll(thread.messages, myEmail);
     const baseRecipients = withLoadIvanCopy(replyAll, postingCode);
     const recipients = laneBroker
-      ? laneRecipients(thread.messages, myEmail, LANE_THREAD_DOMAINS[laneBroker])
+      ? laneRecipients(thread.messages, myEmail, LANE_THREAD_DOMAINS[laneBroker], { dropNoReply: laneBroker === 'ntg' })
       : /^(para|paramount)\b/i.test(customer) ? withParamountCopies(baseRecipients) : baseRecipients;
     if (!recipients.to.length || [...recipients.to, ...recipients.cc].some(address =>
       /^(?:do[._-]?not[._-]?reply|no[._-]?reply)@/i.test(emailOf(address)))) {
@@ -1135,7 +1155,7 @@ async function handlePaperwork({ action, freightBill, since, orderNumber, target
   const replyAll = buildReplyAll(thread.messages, myEmail);
   const baseRecipients = withLoadIvanCopy(replyAll, postingCode);
   const recipients = laneTarget
-    ? laneRecipients(thread.messages, myEmail, LANE_THREAD_DOMAINS[laneTarget])
+    ? laneRecipients(thread.messages, myEmail, LANE_THREAD_DOMAINS[laneTarget], { dropNoReply: laneTarget === 'ntg' })
     : target === 'paramount' ? withParamountCopies(baseRecipients) : baseRecipients;
   if (!recipients.to.length) return { status: 409, body: { error: 'Nobody to reply to on the customer email thread.' } };
   let total = 0;
@@ -1500,7 +1520,7 @@ export async function handleTrackingOrderEmail(request = {}, { connectGmail = co
   const { threadId, messages } = found;
   const replyAll = withLoadIvanCopy(buildReplyAll(messages, myEmail), request.postingCode);
   const recipients = laneBroker
-    ? laneRecipients(messages, myEmail, LANE_THREAD_DOMAINS[laneBroker])
+    ? laneRecipients(messages, myEmail, LANE_THREAD_DOMAINS[laneBroker], { dropNoReply: laneBroker === 'ntg' })
     : withRxoTrackingCopy(rxo ? replyAll : withParamountCopies(replyAll));
   const subject = header(messages[0], 'Subject');
   if (action === 'rateConPdf') {

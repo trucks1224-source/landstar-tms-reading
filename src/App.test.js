@@ -5057,7 +5057,7 @@ test('tracking emails go on Paramount\'s or RXO\'s rate confirmation; every RXO 
   for (const account of ['R X O 2429200 - ATZ', 'R X O 2429200 - ATZ H', 'R X O 2429200 - ATZ P', 'R X O 2429200 - ATZ V', 'R X O 2429200 - ATZ F', 'R X O 2429200 - ATZ R']) {
     assert.equal(policy.getTrackingEmailBroker(account), 'rxo', account);
   }
-  assert.equal(policy.getTrackingEmailBroker('Nolan 965974 - ATZ H'), '');
+  assert.equal(policy.getTrackingEmailBroker('Nolan 965974 - ATZ H'), 'ntg', 'Nolan is tracked since 12/11');
 });
 
 test('customer update requests are matched only against booked, undelivered loads', () => {

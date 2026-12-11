@@ -1001,3 +1001,14 @@ test('Coolmore rate confirmation: the lane and pickup day in its PDF pick the th
   assert.equal(rateConMatches(info, { origCity: 'BLYTHEVILLE', destCity: 'GRAPELAND', pickupDay: '12/15/2026' }), false, 'another day of the same lane');
   assert.equal(rateConMatches(info, { origCity: 'MEMPHIS', destCity: 'GRAPELAND', pickupDay: '12/16/2026' }), false);
 });
+
+test('Nolan (12/11): reply-all on NTG\'s rate confirmation leaves out no-reply@ntgfreight.com', async () => {
+  const { laneRecipients } = await import('./_lib/gmailThread.js');
+  const rateCon = msg('n1', 1000, { From: 'no-reply@ntgfreight.com', To: me, Cc: 'Beon Coverage <beoncoverage@ntgfreight.com>, Keegan Williston <keegan.williston@ntgfreight.com>, cs.sw-atl.tracking@ntgfreight.com', Subject: 'NTG Rate confirmation: Load # 9901774 Rancho Dominguez, CA to Dallas, TX' });
+  assert.deepEqual(laneRecipients([rateCon], me, 'ntgfreight.com'), { to: [], cc: [] }, 'without the Nolan rule a no-reply sender stops it');
+  const nolan = laneRecipients([rateCon], me, 'ntgfreight.com', { dropNoReply: true });
+  const all = [...nolan.to, ...nolan.cc].join(' ');
+  assert.doesNotMatch(all, /no-reply/);
+  assert.match(all, /keegan\.williston@ntgfreight\.com/);
+  assert.ok(nolan.to.length >= 1);
+});

@@ -247,6 +247,7 @@ import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
+import { otherLoadsForTruck, landstarAssignmentWarning } from './app/truckGuard.js';
 import { dayChoices, deliveryChoices, withDay, withHours, readSchedule, HOUR_CHOICES, hoursLabel, dayText as scheduleDayText } from './app/scheduleQuick.js';
 import StatePicker from './app/StatePicker.jsx';
 // (12/11) The Recent loads row was removed at Daniel's request; this line also makes the bot PC's TMS server read this file again.
@@ -3210,6 +3211,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   const confirmRemoveCapacity = load => window.confirm(
     `Remove ${String(load.driver || '').trim() || 'the truck'} from load #${load.id} and move it back to OPEN?\n\n`
     + 'The driver, phone, truck, trailer, pickup ETA and tracking are cleared. The rate and load details stay. This load is marked IMPORTANT / NEEDS CAPACITY and protected from missing-list removal. The local posting bot will attempt a refresh every 15 minutes while it is available and the pickup window is still open.'
+    + landstarAssignmentWarning(load)
   );
 
   const handleRemoveCapacity = () => {
@@ -3248,6 +3250,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       notify(error.message);
       return;
     }
+    // The same truck already on another load (12/11: two freight bills for one driver): ask first.
+    const already = otherLoadsForTruck(customerOrdersMap, selectedBroker, booked);
+    if (already.length && !window.confirm(`Truck ${booked.truck} is already on ${already.map(({ customer, load }) => `#${load.id} ${load.origCity || ''} → ${load.destCity || ''} (${customer})`).join(', ')}.\n\nBook it on #${booked.id} too? Landstar will give this driver a second freight bill.`)) return;
     rememberCapacity(booked);
     const request = buildAssignRequest(selectedBroker, booked);
     if (request.item) {

@@ -115,7 +115,7 @@ export function parseCarrierInquiry(subject, body, now = new Date()) {
     const cityKeyOf = value => String(value || '').toUpperCase().replace(/[^A-Z]/g, '');
     if (fromBody && cityKeyOf(fromBody.origCity).endsWith(cityKeyOf(place[1])) && fromBody.origSt === place[2].toUpperCase()) {
       const weekday = fromBody.month ? null : weekdayDate(firstLines.join(' '), now);
-      return { ...fromBody, origCity: place[1].trim(), ...(weekday ? weekday : {}), loadId: '' };
+      return { ...fromBody, origCity: place[1].trim(), ...(weekday ? { ...weekday, dayGuessed: true } : {}), loadId: '' };
     }
   }
   if (!loadId) return null;
@@ -219,6 +219,8 @@ export function findAmeriLoadForInquiry(customerOrdersMap, inquiry, now = new Da
       candidates.push({ customer, load });
     }
   }
+  // A day worked out from a weekday ("on Monday") with no load that day: the soonest load on the lane.
+  if (!candidates.length && dated && inquiry.dayGuessed) return findAmeriLoadForInquiry(customerOrdersMap, { ...inquiry, month: null, day: null, dayGuessed: false }, now);
   const exact = candidates.filter(({ load }) => cityKey(load.destCity) === cityKey(inquiry.destCity));
   const sameState = new Set(candidates.map(({ load }) => cityKey(load.destCity)));
   const matches = (exact.length ? exact : sameState.size === 1 ? candidates : [])

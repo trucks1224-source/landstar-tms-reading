@@ -247,6 +247,7 @@ import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
+import { dayChoices, deliveryChoices, withDay, withHours, readSchedule, HOUR_CHOICES, hoursLabel, dayText as scheduleDayText } from './app/scheduleQuick.js';
 import StatePicker from './app/StatePicker.jsx';
 // (12/11) The Recent loads row was removed at Daniel's request; this line also makes the bot PC's TMS server read this file again.
 import { IMPORT_RECORDS_KEY, addImportRecord, readImportRecords } from './app/importRecords.js';
@@ -4021,8 +4022,30 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     const pickerClass = 'w-full min-w-0 min-h-[48px] bg-[#0b132b] border border-[#1c2541] rounded-lg px-3 py-2 text-base text-white [color-scheme:dark] focus:outline-none focus:ring-2 focus:ring-blue-400';
     const scheduleLabel = field === 'pickupTime' ? 'Pickup' : 'Delivery';
+    // 📅 One-tap days and hours (Daniel 2026-12-11: "make the calendar more user friendly"); the exact
+    // date and time boxes stay below for anything else.
+    const current = selectedOrder?.[field] || '';
+    const { dates: pickedDates, hours: pickedHours } = readSchedule(current);
+    const pickedDay = pickedDates.length === 1 ? scheduleDayText(pickedDates[0]) : '';
+    const days = field === 'deliveryTime' && deliveryChoices(selectedOrder?.pickupTime).length
+      ? deliveryChoices(selectedOrder?.pickupTime) : dayChoices(new Date());
+    const chip = active => `px-3 rounded-lg text-sm font-semibold cursor-pointer border ${active ? 'bg-violet-700 border-violet-400 text-white' : 'bg-slate-800 border-slate-600 text-gray-100 hover:bg-slate-700'}`;
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
+      <div className="mt-2">
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label={`${scheduleLabel} day`}>
+        {days.map(({ date, label }) => (
+          <button key={label} type="button" onClick={() => handleFieldChange(field, withDay(current, date))}
+            className={chip(pickedDay === scheduleDayText(date))} style={{ minHeight: 38 }}>{label}</button>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-1.5 mt-1.5" role="group" aria-label={`${scheduleLabel} hours`}>
+        {HOUR_CHOICES.map(hours => (
+          <button key={hours.join('-')} type="button" onClick={() => handleFieldChange(field, withHours(current, hours))}
+            className={chip(Boolean(pickedHours) && pickedHours[0] === hours[0] && pickedHours[1] === hours[1])} style={{ minHeight: 38 }}>{hoursLabel(hours)}</button>
+        ))}
+      </div>
+      <p className="text-xs text-gray-400 mt-2">Or the exact dates and times:</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-1">
         {['from', 'to'].map(side => (
           <div key={side} className="min-w-0">
             <span className="block text-sm font-semibold text-gray-300 mb-1">{side === 'from' ? 'From' : 'To'}</span>
@@ -4032,6 +4055,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             </div>
           </div>
         ))}
+      </div>
       </div>
     );
   };

@@ -13,6 +13,8 @@ const NUM = '(?:the\\s+)?(?:load|order|landstar)?\\s*(?:number|no\\.?|#)?\\s*([a
 const END = '\\s*[.!]?$';
 const PLEASE = '^(?:please\\s+|can you\\s+|could you\\s+)?';
 const COMMANDS = [
+  // An offer first: "put an offer on ... at 2500" is not a rate change (12/11).
+  { type: 'send_offer', shape: new RegExp(`${PLEASE}(?:put\\s+(?:in\\s+)?(?:an?\\s+)?offer\\s+(?:on|for)|send\\s+(?:an?\\s+)?offer\\s+(?:on|for)|offer(?:\\s+on)?)\\s+${NUM}(?:\\s+(?:at|for)\\s+\\$?\\s*(\\d{1,2},?\\d{3}|\\d{3})(?:\\s*dollars)?)?${END}`, 'i') },
   { type: 'post_load', shape: new RegExp(`${PLEASE}(?:post|repost|export)\\s+${NUM}(?:\\s+(?:on|to|onto)\\s+landstar)?${END}`, 'i') },
   { type: 'post_load', shape: new RegExp(`${PLEASE}put\\s+${NUM}\\s+(?:back\\s+)?(?:on|up on|onto)\\s+landstar${END}`, 'i') },
   { type: 'unpost_load', shape: new RegExp(`${PLEASE}(?:unpost|un-post)\\s+${NUM}${END}`, 'i') },
@@ -50,6 +52,11 @@ export function instantAction(customerOrdersMap, text) {
       action.rate = String(rate);
     }
     if (type === 'add_note') action.note = String(match[2]).trim();
+    if (type === 'send_offer' && match[2]) {
+      const rate = Number(String(match[2]).replace(/\D/g, ''));
+      if (!(rate >= 100 && rate <= 99999)) return null;
+      action.rate = String(rate);
+    }
     return { action, found };
   }
   return null;

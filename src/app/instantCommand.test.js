@@ -77,3 +77,13 @@ test('the instant search runs the same search as the AI path, on the page\'s own
   assert.equal(instantCommand(orders, 'post 24972030', friday).kind, 'action');
   assert.equal(instantCommand(orders, 'why is my bot stopped', friday), null);
 });
+
+test('offers by voice: "offer 24972030", "put an offer on 24972030 at 2500" (12/11 "let my assistant put in offers for me")', () => {
+  const plain = instantAction(orders, 'offer 24972030');
+  assert.deepEqual([plain.action.type, plain.action.loadId, plain.action.rate], ['send_offer', '24972030', '']);
+  const withRate = instantAction(orders, 'put an offer on 24972030 at $2,500');
+  assert.deepEqual([withRate.action.type, withRate.action.rate], ['send_offer', '2500']);
+  assert.equal(instantAction(orders, 'send an offer for 24972030 for 2400').action.rate, '2400');
+  assert.equal(instantAction(orders, 'offer 24972030 at 25'), null, 'not a rate');
+  assert.equal(instantAction(orders, 'offer the Canton load to Mike'), null, 'a lane or a driver goes to the AI');
+});

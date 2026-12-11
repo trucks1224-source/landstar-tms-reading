@@ -260,7 +260,7 @@ import { applyAssistantAction, planLoadCopies, nextCopyId, planNewLoads } from '
 import ToolbarMenu from './app/ToolbarMenu.jsx';
 import CallsPanel, { dismissCallsFromPhone, countNewCalls, readDismissed as readDismissedCalls, DISMISSED_KEY as CALLS_DISMISSED_KEY } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
-import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails, offerSendState } from './lib/offers.js';
+import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails, offerSendState, postedRate } from './lib/offers.js';
 import { applyCounters } from './lib/rxoCounters.js';
 import { pruneExportedRegistry } from './lib/exportHistory.js';
 import { mergeStaleOrders, mergeStaleBrokers } from './lib/staleMerge.js';
@@ -3529,6 +3529,24 @@ export default function App({ sharing = null, userId = null } = {}) {
   // tell her to do: unpost, post, book load, remove loads"), after his ✅ tap. Each runs the same
   // code as the button: Export, 🚫 Covered, Delete Load, Book Load. Returns '' or what went wrong.
   const runAssistantAction = async (action, target) => {
+    // 💬 An offer from the assistant (Daniel 2026-12-11: "Can you also let my assistant put in offers
+    // for me"): the same as 💬 New offer on the load: the driver's rate (said, or the posted rate) plus
+    // the margin, to the customer's chat.
+    if (action.type === 'send_offer') {
+      const account = target?.customer;
+      const current = (customerOrdersMap[account] || []).find(item => String(item.id) === String(target?.load?.id)) || target?.load;
+      if (!current) return 'I could not find that load.';
+      const driverRate = Number(String(action.rate || '').replace(/[^\d.]/g, '')) || Number(postedRate(current)) || 0;
+      if (!(driverRate > 0)) return 'That load has no posted rate; say the driver\'s rate.';
+      const margin = Number(profile.offerMargin ?? 200) || 0;
+      const rate = offerRate(driverRate, margin);
+      const withDriver = { ...current, ...(action.driver ? { driver: action.driver } : {}), ...(action.truck ? { truck: action.truck } : {}) };
+      const details = offerDetails(withDriver);
+      const notes = [withDriver.driver, withDriver.driverPhone, withDriver.truck && `Truck ${withDriver.truck}`].filter(Boolean).join(' · ');
+      if (action.driver || action.truck) patchParamountLoad(account, current.id, item => ({ ...item, ...(action.driver ? { driver: action.driver } : {}), ...(action.truck ? { truck: action.truck } : {}) }));
+      await sendDriverOffer(account, withDriver, { driverRate, margin, rate, eta: details.eta, notes, text: buildOfferMessage(withDriver, { rate, eta: details.eta, empty: details.empty }), kind: offerChatKind(account) });
+      return '';
+    }
     // 🎤 The same change on every load of a search (Daniel 2026-12-09): set rate, post, off Landstar
     // or delete, through the same code as one load. Booked loads are never changed this way.
     if (action.type === 'change_loads') {

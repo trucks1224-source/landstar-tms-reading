@@ -14,10 +14,10 @@ import { scheduledDelivery, deliveryDayFor, DEFAULT_HOURS } from '../app/datSche
 // change_loads (Daniel 2026-12-09: "set every Blytheville to Dallas load to 2300", "take yesterday's
 // COOLM loads off Landstar"): the same change on every load of a search, after his tap. Booked loads
 // are never changed this way.
-export const ACTION_TYPES = ['none', 'open_load', 'show_loads', 'set_rate', 'mark_booked', 'set_driver', 'add_note', 'text_driver', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads', 'create_load'];
+export const ACTION_TYPES = ['none', 'open_load', 'show_loads', 'set_rate', 'mark_booked', 'set_driver', 'add_note', 'text_driver', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads', 'create_load', 'send_offer'];
 export const BULK_OPS = ['set_rate', 'post', 'unpost', 'delete'];
 const CHANGES = new Set(['set_rate', 'set_driver', 'add_note']);
-export const APP_ACTIONS = new Set(['mark_booked', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads', 'create_load']);
+export const APP_ACTIONS = new Set(['send_offer', 'mark_booked', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads', 'create_load']);
 export const needsConfirm = type => CHANGES.has(type) || APP_ACTIONS.has(type) || type === 'text_driver';
 
 const lastDate = text => {
@@ -564,6 +564,8 @@ export function describeAction(action, found) {
     case 'add_note': return `Add a note to ${which}: "${action.note}"`;
     case 'post_load': return `Post ${which} on Landstar`;
     case 'unpost_load': return `Take ${which} off Landstar (it stays in the TMS)`;
+    // 💬 (12/11 "let my assistant put in offers for me"): the driver's rate; the TMS adds the margin.
+    case 'send_offer': return `Send an offer on ${which}${money(action.rate) ? ` for the driver's $${money(action.rate)} plus your margin` : ' at the posted rate plus your margin'}${action.driver ? ` (${action.driver}${action.truck ? `, truck ${action.truck}` : ''})` : ''}`;
     case 'delete_load': return `Cancel ${which}: take it off Landstar and delete it from the TMS`;
     case 'text_driver': return `Open a text to ${found?.load?.driver || 'the driver'} on ${which}: "${action.note}"`;
     case 'create_load': {

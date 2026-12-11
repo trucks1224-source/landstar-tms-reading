@@ -5280,7 +5280,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       // RE row on Para HAZ stopped every removal) is still on the list: that load is kept, and the rest
       // of the list still removes loads that dropped off. Only rows without a load number block removals.
       const skippedLoadIds = gridSkippedRows.map(row => (String(row).match(/equipment unreadable for load (\d{7})\b/) || [])[1]).filter(Boolean);
-      const unreadLoadRows = gridSkippedRows.filter(row => !/equipment unreadable for load \d{7}\b/.test(String(row)));
+      // A row that is a new load (its number far from every load here) does not block removals either:
+      // no load already here can be the one it hides (Daniel 2026-12-11, Para HAZ row 10).
+      const unreadLoadRows = gridSkippedRows.filter(row => !/equipment unreadable for load \d{7}\b|a new load, add it by hand/.test(String(row)));
       // A narrow picture whose every row was read with its load number is the whole list (Daniel
       // 2026-12-11: "when I import a list into PARA it's still not removing the loads that are not on
       // that list"; chat pictures under 900 pixels were always add-only). The width rule was for a

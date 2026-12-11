@@ -113,6 +113,23 @@ export function fixReadLoadNumber(digits, knownIds = []) {
   return close.length === 1 ? close[0] : read;
 }
 
+// A mostly read number that is far from every load of the account (3+ digits different): a new load,
+// not one already here, so it cannot be a load that a removal would wrongly take off.
+const digitDistance = (a, b) => {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j += 1) row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    previous = row;
+  }
+  return previous[b.length];
+};
+export function isNewLoadNumber(digits, knownIds = []) {
+  const read = String(digits || '');
+  if (!/^\d{6,8}$/.test(read)) return false;
+  return knownIds.map(String).filter(id => /^\d{7}$/.test(id)).every(id => digitDistance(read, id) >= 3);
+}
+
 export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourceImage, { knownIds = [] } = {}) {
   const lines = [];
   const skippedRows = [];
@@ -206,7 +223,7 @@ export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourc
     const { data: orderData } = await worker.recognize(orderCanvas);
     const digits = fixReadLoadNumber(orderData.text.replace(/\s/g, ''), knownIds);
     if (!/^\d{7}$/.test(digits)) {
-      skippedRows.push(`Row ${index + 1}: load number cut off or unreadable${digits ? ` (${digits}…)` : ''}`);
+      skippedRows.push(`Row ${index + 1}: load number cut off or unreadable${digits ? ` (${digits}…)` : ''}${isNewLoadNumber(digits, knownIds) ? ' - a new load, add it by hand' : ''}`);
       continue;
     }
     const equipmentLeft = Math.floor(grid.columns[0] / scaleX) + 1;

@@ -11,3 +11,11 @@ test('a load number read with one digit too many or too few is the account\'s lo
   assert.equal(fixReadLoadNumber('229695', ['2296950', '2296951']), '229695', 'two loads fit: still unreadable');
   assert.equal(fixReadLoadNumber('', known), '');
 });
+
+test('a mostly read number far from every load here is a new load (it does not block removals)', async () => {
+  const { isNewLoadNumber } = await import('./screenshotTable.js');
+  const known = ['2296297', '2296899', '2295053', '2296950'];
+  assert.equal(isNewLoadNumber('22096422', known), true);
+  assert.equal(isNewLoadNumber('22962970', known), false, 'one digit from 2296297: maybe that load');
+  assert.equal(isNewLoadNumber('22', known), false, 'too little read to tell');
+});

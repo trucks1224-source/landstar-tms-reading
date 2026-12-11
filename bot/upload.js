@@ -248,6 +248,7 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
     let asked = false;
     let unauthorizedTries = 0;
     let callbackSince = 0;
+    let reloadedAt = Date.now();
     let portalSince = 0;
     for (;;) {
       if (context.pages().length === 0) throw new Error('The bot window was closed.');
@@ -271,6 +272,13 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
         setStatus('logged-in', 'Opening Bulk Postings');
         if (!/bulk-postings/i.test(page.url())) {
           await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
+          reloadedAt = Date.now();
+        } else if (Date.now() - reloadedAt > 60000) {
+          // On Bulk Postings a minute with no Upload button: Landstar's page hung half-loaded (Ivan
+          // 2026-12-11: stuck for an hour, while the same page opened fine by hand). Load it again.
+          console.log('  Bulk Postings has shown no Upload button for a minute; loading it again...');
+          await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
+          reloadedAt = Date.now();
         }
       } else if (/www\.landstaronline\.com\/public\/login\.aspx/i.test(page.url())
         && await require('./landstar-login').trySavedLogin(page, line => console.log(line)).catch(() => false)) {
@@ -293,7 +301,12 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
         // Signed in but Landstar's page never shows the upload button (2026-11-30: Landstar's
         // servers timed out all morning and Ivan's bot waited here for hours, so his booked loads
         // were never assigned). Waiting forever is only for a login; give up and try next round.
-        if (portalSince && Date.now() - portalSince > PORTAL_PAGE_WAIT_MS) throw new Error('Landstar\'s Bulk Postings page did not load in 5 minutes (Landstar may be down); trying again shortly.');
+        if (portalSince && Date.now() - portalSince > PORTAL_PAGE_WAIT_MS) {
+          const where = String(page.url() || '').replace(/[?#].*$/, '');
+          const buttons = (await page.locator('button').allInnerTexts().catch(() => [])).map(text => text.trim()).filter(Boolean).slice(0, 8).join(' | ');
+          console.log(`  Bulk Postings never showed its Upload button. Window: ${where}. Buttons seen: ${buttons || 'none'}`);
+          throw new Error(`Landstar's Bulk Postings page did not load in 5 minutes (window on ${where}); trying again shortly.`);
+        }
       }
     }
   }

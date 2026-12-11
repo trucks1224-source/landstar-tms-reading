@@ -176,6 +176,9 @@ function judgeAssignCheck(check, truck) {
   // bills came in, but the TMS told him NOT assigned). Its record no longer names the tractor.
   if (statuses.some(s => /^promoted$/i.test(s))) return { state: 'assigned', detail: 'Landstar shows it "Promoted" (the truck took it)' };
   if (statuses.some(s => /^avail/i.test(s))) return { state: 'available', detail: 'Landstar still lists it as Available' };
+  // "Active" is a posting still live on the board, not a promoted one (Daniel 2026-12-11: #24972030,
+  // Landstar #194017365, truck 581311 "was probably assigned ... status Active" but never promoted).
+  if (statuses.some(s => /^active$/i.test(s))) return { state: 'available', detail: 'Landstar still lists it as Active (on the board, not promoted)' };
   if (statuses.length) return { state: 'probably', detail: 'its Landstar status is now "' + statuses[0] + '"' };
   return { state: 'unknown', detail: 'no status in the Landstar record' };
 }

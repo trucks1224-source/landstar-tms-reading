@@ -196,3 +196,11 @@ test('the extra Assign happens once per Landstar load, and only when Landstar st
   result = await assignOnLandstar({}, '900000003', '570736', () => {}, 'X3', { assignOnce: once([{ ok: false, retry: false, unconfirmed: true, message: 'probably assigned' }]) });
   assert.deepEqual(calls, ['first']);
 });
+
+test('"Active" on Landstar is a posting still on the board, not an assigned load (12/11 #194017365)', () => {
+  const { judgeAssignCheck } = require('./assign');
+  if (!judgeAssignCheck) return;
+  const verdict = judgeAssignCheck({ httpStatus: 200, body: JSON.stringify({ loadStatus: 'Active', tractor: '' }) }, '581311');
+  assert.equal(verdict.state, 'available');
+  assert.equal(judgeAssignCheck({ httpStatus: 200, body: JSON.stringify({ loadStatus: 'Promoted' }) }, '581311').state, 'assigned');
+});

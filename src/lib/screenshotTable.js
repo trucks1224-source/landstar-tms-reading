@@ -130,9 +130,84 @@ export function isNewLoadNumber(digits, knownIds = []) {
   return knownIds.map(String).filter(id => /^\d{7}$/.test(id)).every(id => digitDistance(read, id) >= 3);
 }
 
-export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourceImage, { knownIds = [] } = {}) {
+// 🔎 Second reader (Daniel 2026-12-11: "When I import into P it's still missing some loads and it's not
+// removing the old loads"). A row whose load number or equipment the picture reader cannot make out
+// (#2296422 came out as "22096422" on every import, so the load never got in) is cut out of the
+// picture and read a second way (the TMS server's AI reader, `rescue` below). Its answer is taken only
+// when it agrees with what was read: a 7-digit number within two digits of the partial read, not on
+// another row, and starting like the list's other numbers. Tested in screenshotTableFix.test.js.
+const EQUIPMENT_CODE = /^(VZ|VE|RE|VR|VT|VM|RZ|R|F|FV|FH|SD|VAN|V)$/;
+const rescuedEquipment = value => {
+  const raw = String(value || '').toUpperCase().split(/[,;:/]/)[0].replace(/[^A-Z0-9]/g, '');
+  const code = { V53: 'V' }[raw] || raw;
+  return EQUIPMENT_CODE.test(code) ? code : '';
+};
+// What the cut-out rows are, in words, for the AI reader (api/_lib/readScreenshot.js).
+export function rowStripInstructions(count) {
+  return [
+    `This picture is ${count} row${count === 1 ? '' : 's'} cut out of a load list, one under the other, top to bottom.`,
+    'Each row shows two cells: first the equipment code (letters such as VZ, VE, RE, RZ, FV; when the code ends with dots, copy only the letters before the dots), then the order number (7 digits; white digits on a red background are an order number too).',
+    `Return exactly ${count} load${count === 1 ? '' : 's'}, in the same order, top to bottom: loadId = the order number exactly as shown, equipment = the equipment code. Leave every other field empty.`,
+    'If a number cannot be read with certainty, return an empty loadId for that row. Never guess a digit.'
+  ].join(' ');
+}
+// -> { id, equipment } when the second reading can be trusted, else null.
+// ocrDigits: what the picture reader made of the number; ocrEquipment: its equipment code ('' = none);
+// answer: { loadId, equipment } from the second reader; takenIds: numbers of the other rows;
+// prefix: how the list's other numbers start ("22"), '' when unknown.
+export function acceptRescuedRow({ ocrDigits = '', ocrEquipment = '', answer = null, takenIds = new Set(), prefix = '' } = {}) {
+  const equipment = (EQUIPMENT_CODE.test(ocrEquipment) ? ocrEquipment : '') || rescuedEquipment(answer?.equipment);
+  if (!equipment) return null;
+  const read = String(ocrDigits || '');
+  // The number was read; only the equipment was missing.
+  if (/^\d{7}$/.test(read)) return { id: read, equipment };
+  const id = String(answer?.loadId || '').replace(/\D/g, '');
+  if (!/^\d{7}$/.test(id) || takenIds.has(id)) return null;
+  if (/^\d{5,9}$/.test(read) ? digitDistance(id, read) > 2 : Boolean(prefix) && !id.startsWith(prefix)) return null;
+  return { id, equipment };
+}
+// How most of the numbers start (their first two digits), '' when there are too few to say.
+export function commonNumberPrefix(ids) {
+  const counts = new Map();
+  [...ids].map(String).filter(id => /^\d{7}$/.test(id)).forEach(id => counts.set(id.slice(0, 2), (counts.get(id.slice(0, 2)) || 0) + 1));
+  const [best] = [...counts].sort((a, b) => b[1] - a[1]);
+  return best && best[1] >= 3 ? best[0] : '';
+}
+// The equipment and order cells of one row, enlarged.
+function cutRowStrip(canvas, grid, row) {
+  const left = Math.max(0, grid.columns[0]);
+  const width = grid.columns[2] - left;
+  const height = row.bottom - row.top;
+  const strip = document.createElement('canvas');
+  strip.width = width * 2;
+  strip.height = height * 2;
+  const context = strip.getContext('2d');
+  if (!context) throw new Error('Could not cut a screenshot row.');
+  context.drawImage(canvas, left, row.top, width, height, 0, 0, strip.width, strip.height);
+  return strip;
+}
+// The cut rows one under the other on a white sheet -> { data (base64), mediaType }.
+function stackRowStrips(strips) {
+  const gap = 24;
+  const sheet = document.createElement('canvas');
+  sheet.width = Math.max(...strips.map(strip => strip.width)) + gap * 2;
+  sheet.height = strips.reduce((sum, strip) => sum + strip.height, 0) + gap * (strips.length + 1);
+  const context = sheet.getContext('2d');
+  if (!context) throw new Error('Could not prepare the rows for a second reading.');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, sheet.width, sheet.height);
+  let y = gap;
+  strips.forEach(strip => { context.drawImage(strip, gap, y); y += strip.height + gap; });
+  const url = sheet.toDataURL('image/png');
+  return { data: url.slice(url.indexOf(',') + 1), mediaType: 'image/png' };
+}
+
+// rescue: async ({ data, mediaType, rows }) => [{ loadId, equipment }, ...] (one per row, in order),
+// the second reader for rows this one cannot read; without it those rows are skipped as before.
+export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourceImage, { knownIds = [], rescue = null } = {}) {
   const lines = [];
   const skippedRows = [];
+  const pending = [];
   const padding = 16;
   const nativeCanvas = document.createElement('canvas');
   nativeCanvas.width = sourceImage.width;
@@ -222,8 +297,10 @@ export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourc
     await worker.setParameters({ tessedit_char_whitelist: '0123456789' });
     const { data: orderData } = await worker.recognize(orderCanvas);
     const digits = fixReadLoadNumber(orderData.text.replace(/\s/g, ''), knownIds);
-    if (!/^\d{7}$/.test(digits)) {
-      skippedRows.push(`Row ${index + 1}: load number cut off or unreadable${digits ? ` (${digits}…)` : ''}${isNewLoadNumber(digits, knownIds) ? ' - a new load, add it by hand' : ''}`);
+    const numberRead = /^\d{7}$/.test(digits);
+    const numberProblem = `Row ${index + 1}: load number cut off or unreadable${digits ? ` (${digits}…)` : ''}${isNewLoadNumber(digits, knownIds) ? ' - a new load, add it by hand' : ''}`;
+    if (!numberRead && !rescue) {
+      skippedRows.push(numberProblem);
       continue;
     }
     const equipmentLeft = Math.floor(grid.columns[0] / scaleX) + 1;
@@ -257,12 +334,10 @@ export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourc
       const fromText = { V53: 'V', FZ: 'FV', E: 'FV' }[cellText] || cellText;
       if (/^(VZ|VE|RE|VR|VT|VM|RZ|R|F|FV|FH|SD|VAN|V)$/.test(fromText)) equipmentCode = fromText;
     }
-    if (!/^(VZ|VE|RE|VR|VT|VM|RZ|R|F|FV|FH|SD|VAN|V)$/.test(equipmentCode)) {
-      const saw = recognizeScreenshotEquipment.lastRead ? ` (OCR saw "${recognizeScreenshotEquipment.lastRead}")` : '';
-      skippedRows.push(`Row ${index + 1}: equipment unreadable for load ${digits}${saw}`);
-      continue;
-    }
-    lines.push({
+    const equipmentRead = EQUIPMENT_CODE.test(equipmentCode);
+    const saw = recognizeScreenshotEquipment.lastRead ? ` (OCR saw "${recognizeScreenshotEquipment.lastRead}")` : '';
+    const equipmentProblem = `Row ${index + 1}: equipment unreadable for load ${digits}${saw}`;
+    const line = {
       text: data.text,
       words,
       bbox: { x0: 0, x1: canvas.width, y0: top, y1: row.bottom - inset },
@@ -270,9 +345,46 @@ export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourc
       verifiedEquipmentCode: equipmentCode,
       orderNumberHighlighted: highlighted,
       screenshotColumns: grid.columns.map(x => x / canvas.width)
+    };
+    if (numberRead && equipmentRead) {
+      lines.push(line);
+      continue;
+    }
+    if (!rescue) {
+      skippedRows.push(equipmentProblem);
+      continue;
+    }
+    pending.push({ line, digits, numberRead, equipmentCode: equipmentRead ? equipmentCode : '', problem: numberRead ? equipmentProblem : numberProblem, strip: cutRowStrip(canvas, grid, row) });
+  }
+  // 🔎 The rows this reader could not make out, read a second way; an answer that does not hold up
+  // (or no answer) leaves the row skipped, exactly as before.
+  const rescuedIds = [];
+  if (pending.length) {
+    onProgress(`Reading ${pending.length} hard row${pending.length === 1 ? '' : 's'} a second way...`);
+    let answers = null;
+    try {
+      answers = await rescue({ ...stackRowStrips(pending.map(item => item.strip)), rows: pending.length });
+    } catch {
+      answers = null;
+    }
+    const takenIds = new Set(lines.map(item => item.verifiedOrderId));
+    const prefix = commonNumberPrefix(takenIds);
+    pending.forEach((item, at) => {
+      const accepted = Array.isArray(answers) && answers.length === pending.length
+        ? acceptRescuedRow({ ocrDigits: item.digits, ocrEquipment: item.equipmentCode, answer: answers[at], takenIds, prefix })
+        : null;
+      if (!accepted) {
+        skippedRows.push(item.problem);
+        return;
+      }
+      takenIds.add(accepted.id);
+      rescuedIds.push(accepted.id);
+      lines.push({ ...item.line, verifiedOrderId: accepted.id, verifiedEquipmentCode: accepted.equipment });
     });
+    lines.sort((a, b) => a.bbox.y0 - b.bbox.y0);
   }
   await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
   lines.skippedRows = skippedRows;
+  lines.rescuedIds = rescuedIds;
   return lines;
 }

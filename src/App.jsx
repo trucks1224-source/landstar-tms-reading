@@ -16,7 +16,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 import { supabase } from './lib/supabase';
 import { isTmsOwner, TMS_OWNER_ID } from './lib/teamAdmin.js';
-import { detectScreenshotGrid, readScreenshotGrid } from './lib/screenshotTable.js';
+import { detectScreenshotGrid, readScreenshotGrid, rowStripInstructions } from './lib/screenshotTable.js';
 import { findNtgCardRegions } from './lib/ntgCards.js';
 import { parseTextLoadList } from './lib/textLoads.js';
 import { createEmailWorker, describeEmailWorker } from './lib/emailWorker.js';
@@ -4674,6 +4674,25 @@ export default function App({ sharing = null, userId = null } = {}) {
     // A picture too small to read every load number (Daniel 2026-12-02: a 512-pixel-wide Para
     // list, copied from the chat's preview, gave 1 readable load # out of 26 rows).
     let smallPicture = false;
+    // 🔎 Load numbers of rows the picture reader could not make out and the second reader read (12/11).
+    const rescuedRowIds = [];
+    // The second reader: the cut-out rows go to the TMS server's AI reader (/api/read-screenshot).
+    // Any problem (no AI key, no answer in 45 seconds) leaves the rows skipped, as before.
+    const readHardRows = async ({ data, mediaType, rows }) => {
+      let authorization = {};
+      try {
+        const token = (await supabase?.auth?.getSession?.())?.data?.session?.access_token;
+        if (token) authorization = { Authorization: `Bearer ${token}` };
+      } catch { /* local TMS: no sign-in needed */ }
+      const response = await fetch('/api/read-screenshot', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...authorization },
+        body: JSON.stringify({ images: [{ data, mediaType }], instructions: rowStripInstructions(rows), customer: brokerName }),
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !Array.isArray(result.loads)) throw new Error(result.error || 'The second reader did not answer.');
+      return result.loads.map(row => ({ loadId: row.loadId, equipment: row.equipment }));
+    };
 
     setScreenshotImportMode(importMode);
     setIsImportingScreenshot(true);
@@ -4763,8 +4782,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       let gridSkippedRows = [];
       if (tableGrid) {
         lines = await readScreenshotGrid(worker, canvas, tableGrid, setScreenshotImportProgress, image,
-          { knownIds: ((paramountLatest.map || customerOrdersMap)[brokerName] || []).map(load => String(load?.id || '')) });
+          { knownIds: ((paramountLatest.map || customerOrdersMap)[brokerName] || []).map(load => String(load?.id || '')), rescue: readHardRows });
         gridSkippedRows = lines.skippedRows || [];
+        rescuedRowIds.push(...(lines.rescuedIds || []));
         if (!lines.length) {
           throw new Error(`No screenshot rows could be read. Existing loads were not deleted.\n${gridSkippedRows.join('\n')}`);
         }
@@ -5360,6 +5380,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       if (!isDatImport && unreadLoadRows.length) {
         pushNotice(`⚠ ${brokerName}: ${unreadLoadRows.length} row(s) of the picture could not be read, so loads missing from it were NOT removed. Check: ${gridSkippedRows.slice(0, 3).join(' · ')}${gridSkippedRows.length > 3 ? ' …' : ''}`, 'warn');
+      }
+      if (rescuedRowIds.length) {
+        pushNotice(`🔎 ${brokerName}: ${rescuedRowIds.length} row${rescuedRowIds.length === 1 ? '' : 's'} the picture reader could not make out ${rescuedRowIds.length === 1 ? 'was' : 'were'} read a second way and imported: #${rescuedRowIds.join(', #')}.`, 'info');
       }
 
       const unreadableIds = isChImport ? 0 : importedLoads.filter(order => order.notes).length;

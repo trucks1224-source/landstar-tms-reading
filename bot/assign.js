@@ -101,6 +101,14 @@ function reserveAssignment(landstarLoadId, truck, loadId) {
   }
 }
 
+// Landstar's notice "The load board cannot be filtered by duplicate loads or locked-in rates at this time.
+// OKAY" (Daniel 2026-12-11: it sits on the portal while the bot works there). Closed so it never covers
+// a button the bot clicks.
+async function closeLandstarNotice(page) {
+  const okay = page.locator('button:has-text("OKAY"), button:has-text("Okay")').first();
+  if (await okay.isVisible({ timeout: 1500 }).catch(() => false)) await okay.click().catch(() => {});
+}
+
 const ASSIGN_URL = (loadId, scac = 'LRGR') => `https://portal.landstaronline.com/agent/assign-capacity/PORTAL/${loadId}/${scac}`;
 const MAX_ATTEMPTS = 3;
 // Landstar dialogs that need a person: not qualified, or tractor/trailer warnings.
@@ -253,6 +261,7 @@ async function assignOnLandstarOnce(context, landstarLoadId, truck, log, loadId,
   let clicked = false;
   try {
     await page.goto(ASSIGN_URL(landstarLoadId), { waitUntil: 'domcontentloaded' });
+    await closeLandstarNotice(page);
     const search = page.locator('agent-tractor-typeahead input, input[placeholder*="Tractor Number"]').first();
     const formShown = await search.waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false);
     if (!formShown) {
@@ -380,6 +389,7 @@ async function assignCarrierOnLandstar(context, landstarLoadId, mc, log, loadId,
   let clicked = false;
   try {
     await page.goto(ASSIGN_URL(landstarLoadId), { waitUntil: 'domcontentloaded' });
+    await closeLandstarNotice(page);
     const radios = page.locator('input[formcontrolname="capacityType"]');
     await radios.first().waitFor({ state: 'attached', timeout: 60000 });
     // Carrier is the second capacity type (BCO first).

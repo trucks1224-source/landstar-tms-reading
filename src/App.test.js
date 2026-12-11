@@ -3090,16 +3090,16 @@ test('pickup and delivery state filters narrow a global search across customers 
     return cards.map(card => card.props.id).sort();
   };
   assert.equal(ids().length, 4);
-  app.find(node => node.props?.['aria-label'] === 'Filter by delivery state')
-    .props.onChange({ target: { value: 'NC' } });
+  app.find(node => node.props?.label === 'Delivery' && typeof node.props?.onChange === 'function')
+    .props.onChange('NC');
   app.render();
   assert.deepEqual(ids(), ['load-card-foreign-nc', 'load-card-to-nc', 'load-card-wrong-origin'], 'delivery NC');
-  app.find(node => node.props?.['aria-label'] === 'Filter by pickup state')
-    .props.onChange({ target: { value: 'AR' } });
+  app.find(node => node.props?.label === 'Pickup' && typeof node.props?.onChange === 'function')
+    .props.onChange('AR');
   app.render();
   assert.deepEqual(ids(), ['load-card-foreign-nc', 'load-card-to-nc'], 'AR to NC');
-  app.find(node => node.props?.['aria-label'] === 'Filter by delivery state')
-    .props.onChange({ target: { value: '' } });
+  app.find(node => node.props?.label === 'Delivery' && typeof node.props?.onChange === 'function')
+    .props.onChange('');
   app.render();
   assert.deepEqual(ids(), ['load-card-foreign-nc', 'load-card-to-nc', 'load-card-to-tx'], 'pickup AR');
 });

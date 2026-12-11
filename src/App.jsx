@@ -3252,7 +3252,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     // The same truck already on another load (12/11: two freight bills for one driver): ask first.
     const already = otherLoadsForTruck(customerOrdersMap, selectedBroker, booked);
-    if (already.length && !window.confirm(`Truck ${booked.truck} is already on ${already.map(({ customer, load }) => `#${load.id} ${load.origCity || ''} → ${load.destCity || ''} (${customer})`).join(', ')}.\n\nBook it on #${booked.id} too? Landstar will give this driver a second freight bill.`)) return;
+    if (already.length && typeof window !== 'undefined' && !window.confirm(`Truck ${booked.truck} is already on ${already.map(({ customer, load }) => `#${load.id} ${load.origCity || ''} → ${load.destCity || ''} (${customer})`).join(', ')}.\n\nBook it on #${booked.id} too? Landstar will give this driver a second freight bill.`)) return;
     rememberCapacity(booked);
     const request = buildAssignRequest(selectedBroker, booked);
     if (request.item) {

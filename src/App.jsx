@@ -246,7 +246,7 @@ import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
-import RecentLoads from './app/RecentLoads.jsx';
+// (12/11) The Recent loads row was removed at Daniel's request; this line also makes the bot PC's TMS server read this file again.
 import { IMPORT_RECORDS_KEY, addImportRecord, readImportRecords } from './app/importRecords.js';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
 import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex, rulesFor } from './lib/settlement.js';
@@ -10312,7 +10312,6 @@ export default function App({ sharing = null, userId = null } = {}) {
               className="w-full bg-[#0b132b] border-2 border-blue-500/60 rounded-lg px-3 py-2.5 text-sm text-white placeholder-gray-400 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/40"
             />
           </div>
-          <RecentLoads customerOrdersMap={customerOrdersMap} selectedOrder={selectedOrder} selectedBroker={selectedBroker} onOpen={handleSelectSearchResult} />
           {isGlobalSearch && (
             <p className="mb-2 text-[10px] text-gray-400">
               All customers · All folders and load statuses · Filters narrow the search too. Click a result to open its customer.

@@ -261,6 +261,32 @@ export function gpsArrivalTime(load, info = {}, now = Date.now()) {
   const miles = milesBetween(info.truckPoint, info.pickupPoint);
   return miles !== null && miles > DEPARTED_MOVED_MILES ? '' : seen;
 }
+// The same for the other stops (12/11 "All"): the truck's GPS, fresh, within ARRIVED_GPS_MILES of the
+// receiver with no check-in there; or seen at the shipper and now more than LEFT_GPS_MILES away from
+// it with no check-out. Those emails always wait for Send too (getGpsStopNote).
+export const LEFT_GPS_MILES = 5;
+const freshPing = (info, now) => {
+  const pingAt = Date.parse(info.lastLocationAt);
+  return Number.isFinite(pingAt) && now - pingAt <= ARRIVED_GPS_PING_MINUTES * 60 * 1000;
+};
+export function isAtReceiverByGps(load, info = {}, now = Date.now()) {
+  if (info.arrivedReceiverAt || info.deliveredAt || !freshPing(info, now)) return false;
+  const miles = milesBetween(info.truckPoint, info.deliveryPoint);
+  return miles !== null && miles <= ARRIVED_GPS_MILES;
+}
+export function hasLeftShipperByGps(load, info = {}, now = Date.now()) {
+  if (info.leftShipperAt || info.arrivedReceiverAt || info.deliveredAt || !freshPing(info, now)) return false;
+  if (!info.arrivedShipperAt && !load?.paramountTracking?.gpsArrivedAt) return false;
+  const miles = milesBetween(info.truckPoint, info.pickupPoint);
+  return miles !== null && miles > LEFT_GPS_MILES;
+}
+export function getGpsStopNote(kind, info = {}) {
+  if (info.deliveredAt || (kind === 'departed' && info.arrivedReceiverAt)) return '';
+  if (kind === 'departed' && !info.leftShipperAt) return `No check-out from the driver in Clarity; the truck's GPS has it ${milesBetween(info.truckPoint, info.pickupPoint)?.toFixed(0) ?? 'some'} mi from the shipper. Send if it is loaded.`;
+  if (kind === 'arrivedDelivery' && !info.arrivedReceiverAt) return `No check-in from the driver at the receiver in Clarity; the truck's GPS is ${milesBetween(info.truckPoint, info.deliveryPoint)?.toFixed(1) ?? 'near'} mi from it. Send if the driver is there.`;
+  return '';
+}
+
 // On the draft of an "arrived" email made from the GPS alone: why it waits.
 export function getGpsArrivalNote(info = {}) {
   if (info.arrivedShipperAt) return '';
@@ -370,6 +396,7 @@ export function getTrackingEmailWarning(kind, info = {}, load = null) {
   return [
     kind === 'departed' ? getLoadedTimeWarning(info) : '', kind === 'delivered' ? getUnloadedWarning(info, load) : '',
     kind === 'arrived' ? getGpsArrivalNote(info) : '',
+    getGpsStopNote(kind, info),
     getNearStopWarning(kind, info)
   ].filter(Boolean).join(' ');
 }
@@ -596,7 +623,8 @@ export function getDueParamountEmails(load, rawInfo, now = Date.now()) {
     const atReceiver = sent.arrivedDelivery ? [] : ['arrivedDelivery'];
     return !sent.delivered && isDeliveryConfirmationOverdue(load, info, now) ? [...atReceiver, 'delivered'] : atReceiver;
   }
-  if (hasLeftShipper(info) && !sent.departed) return ['departed'];
+  if (isAtReceiverByGps(load, info, now)) return sent.arrivedDelivery ? [] : ['arrivedDelivery'];
+  if ((hasLeftShipper(info) || hasLeftShipperByGps(load, info, now)) && !sent.departed) return ['departed'];
   if (isDailyCustomerUpdateDue(load, info, now)) return ['location'];
   // Morning of pickup: confirm the driver's ETA to the shipper before the truck is there, only once
   // the driver confirmed (his ETA is in the load's Pickup ETA box, from his reply or typed by Daniel).

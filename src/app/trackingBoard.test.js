@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { trackingIssues, trackingProblems, offerTrackingLinkAgain } from './trackingBoard.js';
+
+const NOW = new Date(2026, 11, 11, 17, 0).getTime();
+const booked = extra => ({ id: '2294313', status: 'BOOKED', truck: '437029', driver: 'Mike', pickupTime: '12/11/2026 0800', deliveryTime: '12/14/2026 0800 - 1600', paramountTracking: { freightBill: '1' }, ...extra });
+
+test('tracking problems: what keeps each booked load from being tracked, worst first (12/11 "All")', () => {
+  assert.deepEqual(trackingIssues('Para 1522166 - HAZ', booked(), NOW), []);
+  assert.match(trackingIssues('Para 1522166 - HAZ', booked({ id: 'MANUAL-1797011725725-g3x3sddw' }), NOW)[0].text, /No Paramount order #/);
+  assert.match(trackingIssues('Nolan 965974 - FLAT', booked({ id: 'D9' }), NOW)[0].text, /No NTG load #/);
+  assert.deepEqual(trackingIssues('Nolan 965974 - FLAT', booked({ id: 'D9', datReference: '9901774' }), NOW), []);
+  const skipped = booked({ paramountTracking: { freightBill: '1', emails: { initial: { at: 'x', skipped: true } } } });
+  assert.equal(trackingIssues('COOLM 2698845 - FLAT', skipped, NOW)[0].fix, 'resendLink');
+  assert.deepEqual(trackingIssues('AMERI 18347- ATZ', skipped, NOW), [], 'AMERI gets no tracking emails: nothing to send');
+  assert.match(trackingIssues('Para 1522166 - HAZ', booked({ trackingStage: 'Loaded', paramountTracking: { freightBill: '1', lastLocationAt: new Date(NOW - 6 * 3600000).toISOString() } }), NOW)[0].text, /No GPS location for 6 hours/);
+  assert.match(trackingIssues('Para 1522166 - HAZ', booked({ deliveryTime: '12/09/2026 0800 - 1600', trackingStage: 'Loaded', paramountTracking: { freightBill: '1', lastLocationAt: new Date(NOW).toISOString() } }), NOW)[0].text, /Delivery date passed/);
+  assert.match(trackingIssues('Para 1522166 - HAZ', booked({ trackingStage: 'Delivered', paramountTracking: { freightBill: '1', deliveryConfirmedAt: new Date(NOW - 30 * 3600000).toISOString() } }), NOW)[0].text, /no POD yet/);
+  assert.deepEqual(trackingIssues('Para 1522166 - HAZ', booked({ status: 'OPEN', id: 'MANUAL-1' }), NOW), []);
+  const list = trackingProblems([
+    { customer: 'COOLM 2698845 - FLAT', load: skipped },
+    { customer: 'Para 1522166 - HAZ', load: booked({ id: 'MANUAL-2' }) },
+    { customer: 'Para 1522166 - HAZ', load: booked() }
+  ], NOW);
+  assert.deepEqual(list.map(item => item.load.id), ['MANUAL-2', '2294313'], 'red first; loads with no problem are left out');
+  const again = offerTrackingLinkAgain(skipped);
+  assert.equal(again.paramountTracking.emails.initial, undefined);
+  assert.equal(again.paramountTracking.linkOffers, 1);
+  assert.equal(offerTrackingLinkAgain(again).paramountTracking.linkOffers, 2);
+});

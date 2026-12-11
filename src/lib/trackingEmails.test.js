@@ -462,7 +462,7 @@ test('at the shipper by GPS with no check-in: the "arrived" email is drafted and
   // Later, the ping is old but the truck is still there: the draft stays. Miles away: it has moved on.
   assert.deepEqual(lib.getDueParamountEmails(seen, info, at(17, 30)), ['arrived']);
   const gone = { ...info, truckPoint: { lat: 35.80, lng: -89.90 }, lastLocationAt: new Date(at(17, 20)).toISOString() };
-  assert.deepEqual(lib.getDueParamountEmails(seen, gone, at(17, 30)), []);
+  assert.deepEqual(lib.getDueParamountEmails(seen, gone, at(17, 30)), ['departed'], 'no late "arrived"; it has left (by GPS, waits for Send)');
   // Not from the GPS: an old ping, a truck 3 miles out, a load that picks up another day, a load with a check-in.
   assert.equal(lib.isAtShipperByGps(load, info, at(17, 30)), false, 'ping older than 45 minutes');
   assert.equal(lib.isAtShipperByGps(load, { ...info, truckPoint: { lat: 35.90, lng: -89.74 } }, now), false, 'almost 3 miles away');
@@ -474,4 +474,28 @@ test('at the shipper by GPS with no check-in: the "arrived" email is drafted and
   // Sent or skipped once: not drafted again.
   const sent = lib.markParamountEmail(seen, 'arrived');
   assert.deepEqual(lib.getDueParamountEmails(sent, info, now), []);
+});
+
+test('left the shipper and arrived at the receiver from the GPS when the driver never checks in or out (12/11 "All")', async () => {
+  const lib = await import('./trackingEmails.js');
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+  const load = {
+    id: '45', status: 'BOOKED', driver: 'LAZERICK', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX',
+    pickupTime: '12/11/2026 0800 - 1600', deliveryTime: '12/14/2026 0800 - 1600',
+    paramountTracking: { gpsArrivedAt: new Date(at(11, 15, 45)).toISOString(), emails: { initial: { at: 'x' }, arrived: { at: 'x' } } }
+  };
+  const base = { ok: true, customer: 'COOLM 2698845 - FLAT', loadId: '45', pickupTimezone: 'America/Chicago', deliveryTimezone: 'America/Chicago',
+    pickupPoint: { lat: 35.94133, lng: -89.72127 }, deliveryPoint: { lat: 31.50366, lng: -95.4806 }, arrivedShipperAt: null, leftShipperAt: null, deliveredAt: null, arrivedReceiverAt: null };
+  const rolling = { ...base, truckPoint: { lat: 35.2, lng: -90.5 }, lastLocationAt: new Date(at(11, 19)).toISOString() };
+  assert.deepEqual(lib.getDueParamountEmails(load, rolling, at(11, 19, 10)), ['departed']);
+  assert.match(lib.getTrackingEmailWarning('departed', rolling, load), /No check-out from the driver in Clarity.*Send if it is loaded/);
+  const there = { ...base, truckPoint: { lat: 31.505, lng: -95.481 }, lastLocationAt: new Date(at(14, 9)).toISOString() };
+  const sentDeparted = lib.markParamountEmail(load, 'departed');
+  assert.deepEqual(lib.getDueParamountEmails(sentDeparted, there, at(14, 9, 5)), ['arrivedDelivery']);
+  assert.match(lib.getTrackingEmailWarning('arrivedDelivery', there, load), /No check-in from the driver at the receiver/);
+  // A real check-out / check-in has no note (sends as before); an old ping says nothing.
+  assert.equal(lib.getGpsStopNote('departed', { ...rolling, leftShipperAt: 'done' }), '');
+  assert.equal(lib.getGpsStopNote('arrivedDelivery', { ...there, arrivedReceiverAt: 'x' }), '');
+  assert.equal(lib.isAtReceiverByGps(load, there, at(14, 12)), false, 'ping older than 45 minutes');
+  assert.equal(lib.hasLeftShipperByGps({ ...load, paramountTracking: {} }, rolling, at(11, 19, 10)), false, 'never seen at the shipper');
 });

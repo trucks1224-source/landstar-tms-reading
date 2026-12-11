@@ -248,6 +248,7 @@ import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
+import { trackingProblems, offerTrackingLinkAgain } from './app/trackingBoard.js';
 import { otherLoadsForTruck, landstarAssignmentWarning } from './app/truckGuard.js';
 import { dayChoices, deliveryChoices, withDay, withHours, readSchedule, HOUR_CHOICES, hoursLabel, dayText as scheduleDayText } from './app/scheduleQuick.js';
 import StatePicker from './app/StatePicker.jsx';
@@ -1774,6 +1775,8 @@ function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, o
   const matchCount = entries.filter(({ load }) => isMatch(load)).length + completedMatches.length;
   const activeCount = entries.filter(({ load }) => load.trackingStage !== 'Delivered').length;
   const alertCount = entries.filter(({ load }) => getTrackingAlert(load, now)).length;
+  // 🚨 What keeps tracking from working, worst first (src/app/trackingBoard.js, 12/11).
+  const problems = trackingProblems(allEntries.filter(({ load }) => !isBookedLoadComplete(load)), now);
   const phoneDigits = value => String(value || '').replace(/[^\d+]/g, '');
   // Phone: this page sits under the load list, so jump down to it once when it opens.
   const jumpToPageOnPhone = node => {
@@ -1816,6 +1819,30 @@ function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, o
             <p key={`fb-${reply.id}`} className="text-xs text-gray-300 mt-1">Freight bill {reply.freightBill}</p>
           ))}
           <LoadEmailBox drafts={[]} replies={emails.replies.filter(reply => !reply.loadId)} onDismissReply={emails.onDismissReply} />
+        </div>
+      )}
+      {problems.length > 0 && (
+        <div className="rounded-lg border-2 border-red-500 p-3 bg-red-950/30" aria-label="Tracking problems">
+          <p className="text-sm font-bold text-red-200">🚨 Tracking problems ({problems.length} load{problems.length === 1 ? '' : 's'})</p>
+          <div className="flex flex-col gap-1.5 mt-2">
+            {problems.map(({ customer, load, issues }) => (
+              <div key={`problem-${customer}|${load.id}`} className="flex flex-wrap items-center gap-2 text-xs bg-[#121829] rounded px-2 py-1.5">
+                <button type="button" onClick={() => onOpen(customer, load.id)} className="font-bold text-white hover:underline cursor-pointer" style={{ minHeight: 32 }}>
+                  #{load.id} {load.origCity} → {load.destCity}
+                </button>
+                <span className="text-gray-400">{customer} · {load.driver || 'no driver'}</span>
+                {issues.map((issue, index) => (
+                  <span key={index} className={issue.level === 'red' ? 'text-red-300' : 'text-amber-200'}>
+                    {issue.level === 'red' ? '🔴' : '🟡'} {issue.text}
+                    {issue.fix === 'resendLink' && (
+                      <button type="button" onClick={() => onUpdate(customer, load.id, offerTrackingLinkAgain(load))}
+                        className="ml-2 bg-sky-700 hover:bg-sky-600 text-white px-2 rounded cursor-pointer" style={{ minHeight: 32 }}>✉ Send tracking link</button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {query && (
@@ -7045,7 +7072,10 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     const prepare = async (customer, load, kind, info) => {
       // The daily location email has one id per day, so tomorrow's isn't blocked by today's.
-      const id = trackingEmailId(customer, load.id, kind);
+      // A tracking link offered again after "Don't send" (✉ Send tracking link, 12/11) is a new email:
+      // the email record refuses the skipped one's id.
+      const offers = kind === 'initial' ? Number(load.paramountTracking?.linkOffers) || 0 : 0;
+      const id = `${trackingEmailId(customer, load.id, kind)}${offers ? `|again${offers}` : ''}`;
       // Loaded: automatic, except a short stop at the shipper. Any check-in / check-out with
       // the truck more than 10 miles from the stop waits for Daniel's Send too, and so does
       // "delivered" while nothing confirms the truck is unloaded.
@@ -7655,15 +7685,20 @@ export default function App({ sharing = null, userId = null } = {}) {
         const tracking = freshTracking(customer, load);
         // The customer's email chain is found by the order number: loads entered by hand under
         // another id (e.g. MANUAL-...) have none to reply on.
-        if (!/^\d{4,}$/.test(String(load.id)) || !isDailyCustomerUpdateDue(load, tracking, now)) continue;
+        // Coolmore and Nolan find their conversation by the lane (or NTG's load #), not the order number:
+        // they get the daily update too (12/11: "We need to get better at in the tracking section").
+        if (!(/^\d{4,}$/.test(String(load.id)) || isLaneTrackingAccount(customer)) || !isDailyCustomerUpdateDue(load, tracking, now)) continue;
         const id = dailyCustomerEmailId(customer, load.id, now);
         if (paramountBusy.has(id) || dailyRetryAt.get(id) > now) continue;
         paramountBusy.add(id);
         try {
-          await sendParamountDraft({
+          const daily = {
             id, kind: 'dailyCustomer', customer, loadId: String(load.id), day,
             text: buildParamountEmail('location', load, tracking, { phone: paramountLatest.phone })
-          }, { auto: true });
+          };
+          // Coolmore / Nolan: new for them (12/11), so each one waits for Send like their other first emails.
+          if (isLaneTrackingAccount(customer)) setParamountDrafts(current => (current.some(item => item.id === id) ? current : [...current, daily]));
+          else await sendParamountDraft(daily, { auto: true });
         } catch (error) {
           // One load that can't be sent (no customer email chain yet) must not stop the loads
           // after it: it is shown on its card and tried again later (2026-12-08).

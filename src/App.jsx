@@ -4731,7 +4731,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       const tableGrid = importMode === 'ai' ? detectScreenshotGrid(canvas) : null;
       let gridSkippedRows = [];
       if (tableGrid) {
-        lines = await readScreenshotGrid(worker, canvas, tableGrid, setScreenshotImportProgress, image);
+        lines = await readScreenshotGrid(worker, canvas, tableGrid, setScreenshotImportProgress, image,
+          { knownIds: ((paramountLatest.map || customerOrdersMap)[brokerName] || []).map(load => String(load?.id || '')) });
         gridSkippedRows = lines.skippedRows || [];
         if (!lines.length) {
           throw new Error(`No screenshot rows could be read. Existing loads were not deleted.\n${gridSkippedRows.join('\n')}`);

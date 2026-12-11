@@ -99,7 +99,21 @@ export async function recognizeScreenshotEquipment(worker, canvas) {
   return '';
 }
 
-export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourceImage) {
+// A load number read with one digit too many or too few ("22096422" for 2296422, Daniel 2026-12-11:
+// that one row kept Para's whole list from removing old loads) is the account's load whose number is
+// one digit away, when exactly one is. knownIds: the account's 7-digit load numbers.
+export function fixReadLoadNumber(digits, knownIds = []) {
+  const read = String(digits || '');
+  if (/^\d{7}$/.test(read) || !/^\d{6,8}$/.test(read)) return read;
+  const close = [...new Set(knownIds.map(String).filter(id => /^\d{7}$/.test(id)))].filter(id => {
+    const [longer, shorter] = read.length > id.length ? [read, id] : [id, read];
+    for (let at = 0; at < longer.length; at += 1) if (longer.slice(0, at) + longer.slice(at + 1) === shorter) return true;
+    return false;
+  });
+  return close.length === 1 ? close[0] : read;
+}
+
+export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourceImage, { knownIds = [] } = {}) {
   const lines = [];
   const skippedRows = [];
   const padding = 16;
@@ -190,7 +204,7 @@ export async function readScreenshotGrid(worker, canvas, grid, onProgress, sourc
     }
     await worker.setParameters({ tessedit_char_whitelist: '0123456789' });
     const { data: orderData } = await worker.recognize(orderCanvas);
-    const digits = orderData.text.replace(/\s/g, '');
+    const digits = fixReadLoadNumber(orderData.text.replace(/\s/g, ''), knownIds);
     if (!/^\d{7}$/.test(digits)) {
       skippedRows.push(`Row ${index + 1}: load number cut off or unreadable${digits ? ` (${digits}…)` : ''}`);
       continue;

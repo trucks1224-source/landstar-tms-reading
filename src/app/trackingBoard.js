@@ -57,8 +57,10 @@ export function trackingIssues(customer, load, now = Date.now()) {
 }
 
 // entries: [{ customer, load }] -> problem loads, red first, then by pickup.
+// Only his own loads (Daniel 2026-12-11: "I only want to see my tracking"): Ivan's SNB accounts are left out.
+export const isTeammateAccount = customer => /\bSNB\b/i.test(String(customer || ''));
 export function trackingProblems(entries, now = Date.now()) {
-  return (entries || []).map(({ customer, load }) => ({ customer, load, issues: trackingIssues(customer, load, now) }))
+  return (entries || []).filter(({ customer }) => !isTeammateAccount(customer)).map(({ customer, load }) => ({ customer, load, issues: trackingIssues(customer, load, now) }))
     .filter(item => item.issues.length)
     .sort((a, b) => Number(b.issues.some(i => i.level === 'red')) - Number(a.issues.some(i => i.level === 'red'))
       || (parseScheduleStart(a.load.pickupTime) ?? Infinity) - (parseScheduleStart(b.load.pickupTime) ?? Infinity));

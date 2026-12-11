@@ -28,3 +28,9 @@ test('tracking problems: what keeps each booked load from being tracked, worst f
   assert.equal(again.paramountTracking.linkOffers, 1);
   assert.equal(offerTrackingLinkAgain(again).paramountTracking.linkOffers, 2);
 });
+
+test('the problems list shows only his own loads, not Ivan\'s SNB ones (12/11)', () => {
+  const late = { id: '1', status: 'BOOKED', truck: '437029', pickupTime: '12/08/2026 0800', deliveryTime: '12/09/2026 0800', paramountTracking: { freightBill: '1' } };
+  const list = trackingProblems([{ customer: 'R X O 2429200 - SNB', load: late }, { customer: 'R X O 2429200 - Flat', load: late }], NOW);
+  assert.deepEqual(list.map(item => item.customer), ['R X O 2429200 - Flat']);
+});

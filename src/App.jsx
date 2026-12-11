@@ -10520,6 +10520,17 @@ export default function App({ sharing = null, userId = null } = {}) {
             ))}
           </div>
 
+            <div className="tms-filter-line mb-2">
+              <span className="tms-filter-label">States</span>
+              {/* Type a state or tap one; states with loads in this list come first. Always on screen, outside Filters (Daniel 2026-12-11). */}
+              <StatePicker label="Pickup" value={loadFilters.pickupState} codes={sortedStateCodes}
+                counts={(orders || []).reduce((counts, load) => { const st = String(load?.origSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
+                onChange={code => { setLoadFilters(prev => ({ ...prev, pickupState: code })); setSelectedIds([]); }} />
+              <span className="tms-filter-arrow" aria-hidden="true">→</span>
+              <StatePicker label="Delivery" value={loadFilters.deliveryState} codes={sortedStateCodes}
+                counts={(orders || []).reduce((counts, load) => { const st = String(load?.destSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
+                onChange={code => { setLoadFilters(prev => ({ ...prev, deliveryState: code })); setSelectedIds([]); }} />
+            </div>
           <div className={`tms-filter-panel${showFilters ? '' : ' hidden'}`}>
             <div className="tms-filter-line">
               <span className="tms-filter-label">Rate</span>
@@ -10539,17 +10550,6 @@ export default function App({ sharing = null, userId = null } = {}) {
                   {label}
                 </button>
               ))}
-            </div>
-            <div className="tms-filter-line">
-              <span className="tms-filter-label">States</span>
-              {/* Type a state or tap one; states with loads in this list come first (Daniel 2026-12-11). */}
-              <StatePicker label="Pickup" value={loadFilters.pickupState} codes={sortedStateCodes}
-                counts={(orders || []).reduce((counts, load) => { const st = String(load?.origSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
-                onChange={code => { setLoadFilters(prev => ({ ...prev, pickupState: code })); setSelectedIds([]); }} />
-              <span className="tms-filter-arrow" aria-hidden="true">→</span>
-              <StatePicker label="Delivery" value={loadFilters.deliveryState} codes={sortedStateCodes}
-                counts={(orders || []).reduce((counts, load) => { const st = String(load?.destSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
-                onChange={code => { setLoadFilters(prev => ({ ...prev, deliveryState: code })); setSelectedIds([]); }} />
             </div>
             <div className="tms-filter-line">
               <span className="tms-filter-label">Miles</span>

@@ -22,6 +22,7 @@ const Search = z.object({
   minRate: z.string().describe('Lowest rate, digits only; empty if none'),
   maxRate: z.string().describe('Highest rate, digits only; empty if none'),
   driver: z.string().describe('Driver name or truck number searched for; empty if none'),
+  radiusMiles: z.string().describe('Miles around the cities when they ask for loads near / around / close to a city ("near Dallas" = 75, "within 50 miles of Memphis" = 50); digits only; empty when they ask for the city itself'),
   sort: z.enum(['', 'rate_high', 'rate_low', 'pickup_soon']).describe('"best paying"/"highest" = rate_high; empty otherwise')
 });
 

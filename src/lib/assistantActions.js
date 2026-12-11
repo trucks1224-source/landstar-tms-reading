@@ -367,7 +367,22 @@ const stateMatch = (state, wanted) => !wanted.length || wanted.map(code => Strin
 // search: { statuses, originStates, destStates, originCities, destCities, pickupDates ("12/01/2026"),
 // equipment, customer (part of the account name), posted ("posted" / "not posted"), minRate,
 // maxRate, driver, sort ("rate_high" / "rate_low" / "pickup_soon") } -> { results: [{customer, load}], count }
-export function searchLoads(customerOrdersMap, search = {}, now = new Date()) {
+// 📍 Near a city (Daniel 2026-12-11: "find loads nearby the cities that I asked for"): straight-line
+// miles between two points.
+export function milesBetween(a, b) {
+  const rad = value => (value * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 3958.8 * 2 * Math.asin(Math.sqrt(h));
+}
+// When no load is in the city itself, the search looks this far around it.
+export const NEARBY_MILES = 75;
+
+// locate (server only, api/_lib/nearby.js): ({ city, state, zip }) -> [{ lat, lon }]. With it,
+// search.radiusMiles finds loads within that many miles of the named cities; and a city search that
+// finds nothing looks NEARBY_MILES around it (nearby: what was used, for the reply).
+export function searchLoads(customerOrdersMap, search = {}, now = new Date(), { locate = null } = {}) {
   const list = value => (Array.isArray(value) ? value.filter(item => String(item ?? '').trim()) : []);
   const statuses = list(search.statuses).map(status => String(status).toUpperCase());
   const days = list(search.pickupDates).map(text => String(text).match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/)).filter(Boolean)
@@ -416,10 +431,47 @@ export function searchLoads(customerOrdersMap, search = {}, now = new Date()) {
       if (results.length) cityFix.push(...changed.map(({ said, used }) => ({ said, used: used.map(name => name.toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase())) })));
     }
   }
+  // Nearby: the loads within the miles asked for ("near Dallas", "within 50 miles of Memphis"), or within
+  // NEARBY_MILES when the cities themselves have none.
+  const asked = Number(String(search.radiusMiles || '').replace(/[^\d.]/g, '')) || 0;
+  const nearby = [];
+  const named = list(search.originCities).length || list(search.destCities).length;
+  if (locate && named && (asked > 0 || !results.length)) {
+    const radius = Math.min(asked > 0 ? asked : NEARBY_MILES, 500);
+    const centers = (cities, states) => cities.flatMap(city => {
+      const inState = states.length ? states.flatMap(state => locate({ city, state })) : [];
+      return inState.length ? inState : locate({ city });
+    });
+    const originCenters = centers(list(search.originCities), list(search.originStates));
+    const destCenters = centers(list(search.destCities), list(search.destStates));
+    const pointCache = new Map();
+    const pointOf = (city, state, zip) => {
+      const key = `${zip}|${city}|${state}`;
+      if (!pointCache.has(key)) pointCache.set(key, (locate({ zip }) || [])[0] || (locate({ city, state }) || [])[0] || null);
+      return pointCache.get(key);
+    };
+    const closest = (centersList, point) => (point ? Math.min(...centersList.map(center => milesBetween(center, point))) : Infinity);
+    const wide = { ...search, originCities: [], destCities: [], originStates: originCenters.length ? [] : search.originStates, destStates: destCenters.length ? [] : search.destStates };
+    const candidates = searchLoads(customerOrdersMap, { ...wide, sort: '' }, now).results;
+    const within = [];
+    for (const item of candidates) {
+      const { load } = item;
+      const fromMiles = originCenters.length ? closest(originCenters, pointOf(load.origCity, load.origSt, load.origZip)) : 0;
+      if (fromMiles > radius) continue;
+      const toMiles = destCenters.length ? closest(destCenters, pointOf(load.destCity, load.destSt, load.destZip)) : 0;
+      if (toMiles > radius) continue;
+      within.push({ ...item, miles: Math.round(fromMiles + toMiles) });
+    }
+    if ((originCenters.length || destCenters.length) && within.length) {
+      within.sort((a, b) => a.miles - b.miles);
+      results = within.map(({ miles, ...item }) => item);
+      nearby.push({ miles: radius, asked: asked > 0, cities: [...list(search.originCities), ...list(search.destCities)] });
+    }
+  }
   if (search.sort === 'rate_high') results.sort((a, b) => rateOf(b.load) - rateOf(a.load));
   else if (search.sort === 'rate_low') results.sort((a, b) => rateOf(a.load) - rateOf(b.load));
   else if (search.sort === 'pickup_soon') results.sort((a, b) => (pickupDays(a.load)?.[0] ?? Infinity) - (pickupDays(b.load)?.[0] ?? Infinity));
-  return { results, count: results.length, ...(cityFix.length ? { cityFix } : {}) };
+  return { results, count: results.length, ...(cityFix.length ? { cityFix } : {}), ...(nearby.length ? { nearby: nearby[0] } : {}) };
 }
 
 // The load an action points at: customer + id, or a Landstar # / order # anywhere.

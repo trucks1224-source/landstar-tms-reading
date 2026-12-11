@@ -366,3 +366,23 @@ test('create_load: a new load per pickup day from what was said (12/10: "just cr
   assert.match(planNewLoads({ ...action, customer: '' }).problem, /Which customer/);
   assert.match(planNewLoads({ ...action, newLoad: { origCity: 'Blytheville' } }).problem, /city and state/);
 });
+
+test('near a city: loads within the miles asked, closest first; none in the city itself looks around it (12/11)', async () => {
+  const { searchLoads } = await import('./assistantActions.js');
+  const points = { 'MEMPHIS|TN': { lat: 35.15, lon: -90.05 }, 'W MEMPHIS|AR': { lat: 35.15, lon: -90.18 }, 'SOUTHAVEN|MS': { lat: 34.99, lon: -90.0 }, 'NASHVILLE|TN': { lat: 36.16, lon: -86.78 }, 'ATLANTA|GA': { lat: 33.75, lon: -84.39 } };
+  const locate = ({ city, state }) => {
+    const key = `${String(city || '').toUpperCase()}|${String(state || '').toUpperCase()}`;
+    if (points[key]) return [points[key]];
+    return state ? [] : Object.entries(points).filter(([name]) => name.startsWith(`${String(city).toUpperCase()}|`)).map(([, point]) => point);
+  };
+  const load = (id, origCity, origSt) => ({ id, status: 'OPEN', origCity, origSt, destCity: 'ATLANTA', destSt: 'GA', pickupTime: '12/14/2026 0800' });
+  const map = { A: [load('1', 'SOUTHAVEN', 'MS'), load('2', 'W MEMPHIS', 'AR'), load('3', 'NASHVILLE', 'TN')] };
+  const now = new Date(2026, 11, 11);
+  const near = searchLoads(map, { originCities: ['Memphis'], originStates: ['TN'], radiusMiles: '50' }, now, { locate });
+  assert.deepEqual(near.results.map(item => item.load.id), ['2', '1'], 'West Memphis (8 mi) before Southaven (11 mi); Nashville is 200 mi away');
+  assert.deepEqual(near.nearby, { miles: 50, asked: true, cities: ['Memphis'] });
+  const none = searchLoads(map, { originCities: ['Memphis'], originStates: ['TN'] }, now, { locate });
+  assert.equal(none.count, 2, 'nothing in Memphis itself: 75 miles around it');
+  assert.equal(none.nearby.asked, false);
+  assert.equal(searchLoads(map, { originCities: ['Memphis'], originStates: ['TN'] }, now).count, 0, 'without the ZIP data (the TMS page): as before');
+});

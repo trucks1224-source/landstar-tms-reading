@@ -4,6 +4,7 @@
 import { getServiceClient } from './_lib/server.js';
 import { loadOwnerOrders } from './_lib/driverText.js';
 import { askTmsAssistant } from './_lib/tmsAssistant.js';
+import { locate } from './_lib/nearby.js';
 import { relevantLoads, searchLoads } from '../src/lib/assistantActions.js';
 import { isTmsOwner } from '../src/lib/teamAdmin.js';
 import { describeBotStatus } from '../src/lib/botStatusSummary.js';
@@ -55,12 +56,13 @@ export function withSearchResults(answer, orders, now = new Date()) {
     const { search, ...rest } = answer || {};
     return { ...rest, reply: String(rest.reply || '').replace(/\{count\}/g, '').trim() };
   }
-  const { results, count, cityFix = [] } = searchLoads(orders, answer.search || {}, now);
+  const { results, count, cityFix = [], nearby = null } = searchLoads(orders, answer.search || {}, now, { locate });
   const shown = results.slice(0, MAX_RESULTS);
   const number = String(count);
   let reply = String(answer.reply || '');
   reply = reply.includes('{count}') ? reply.replace(/\{count\}/g, number) : `${number} load${count === 1 ? '' : 's'} found. ${reply}`;
   // A city that was heard wrong ("blightville"): say which city the search used instead.
+  if (nearby) reply = `${reply.trim()} (${nearby.asked ? '' : `None in ${nearby.cities.join(' or ')} itself, so `}within about ${nearby.miles} miles${nearby.asked ? ` of ${nearby.cities.join(' / ')}` : ''}, closest first.)`;
   if (cityFix.length) reply = `${reply.trim()} ${cityFix.map(fix => `(Nothing for "${fix.said}", so I searched ${fix.used.join(' and ')}.)`).join(' ')}`;
   if (count > MAX_RESULTS) reply = `${reply.trim()} Showing the first ${MAX_RESULTS}.`;
   const { search, ...rest } = answer;

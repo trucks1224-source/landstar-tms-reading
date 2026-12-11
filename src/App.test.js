@@ -4193,7 +4193,11 @@ test('RXO ATZ loads that pick up and deliver in the same city are not exported',
   assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - ATZ', load), true);
   assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - ATZ', { ...load, destCity: 'Joliet' }), false);
   assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - ATZ', { ...load, destSt: 'IN' }), false, 'same name, other state');
-  assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - ATZ P', load), false, 'RXO ATZ only');
+  assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - ATZ P', load), false, 'not the Panels list');
+  assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - Panels', load), false, 'not the Panels list');
+  // 12/11: the sections renamed from ATZ (REEFER, VAN, Flat, Haz) have the rule too.
+  for (const name of ['R X O 2429200 - REEFER', 'R X O 2429200 - VAN', 'R X O 2429200 - Flat', 'R X O 2429200 - Haz']) assert.equal(policy.isRxoSameCityLoad(name, load), true, name);
+  assert.equal(policy.isRxoSameCityLoad('Nolan 965974 - VAN', load), false);
 });
 
 test('Para ATZ H screenshots put red order numbers on hold too; other customers stay open', () => {

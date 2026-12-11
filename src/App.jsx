@@ -786,8 +786,13 @@ function getImportedLoadSelection(customer, importedLoads) {
 }
 
 // R X O 2429200 - ATZ only: a load that picks up and delivers in the same city is never exported.
+// Every RXO 2429200 section (12/11: the rule still checked the old name "R X O 2429200 - ATZ", so
+// after the sections were renamed REEFER, VAN... same-city loads were exported again and Landstar
+// never confirmed them: 3 REEFER files waited for review).
 function isRxoSameCityLoad(customer, load) {
-  if (normalizeCustomerName(customer) !== rxoCustomerName) return false;
+  // The Panels list (formerly ATZ P) never had this rule.
+  const key = String(customer || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!/^RXO2429200/.test(key) || /^RXO2429200(ATZP|PANELS)/.test(key)) return false;
   const place = (city, state) => `${String(city || '').toUpperCase().replace(/[^A-Z]/g, '')}|${String(state || '').trim().toUpperCase()}`;
   const origin = place(load?.origCity, load?.origSt);
   return origin !== '|' && !origin.startsWith('|') && origin === place(load?.destCity, load?.destSt);

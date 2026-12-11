@@ -15,12 +15,15 @@ import { replaceSnbList } from '../lib/snbLists.js';
 
 export const BIG_LIST_ACCOUNT = 'R X O 2429200 - VAN';
 export const SNB_ACCOUNT = 'R X O 2429200 - SNB';
+// AHP (Daniel 2026-12-11: "We can go ahead and turn on AHP, he's gonna start"): 0-450 miles, outside Texas.
+export const AHP_ACCOUNT = 'R X O 2429200 - AHP';
 const MILES_AT_ONCE = 8;
 const DAT_AT_ONCE = 5;
 
 // getMiles(load) -> miles (string or number) or throws; getDatRate(load) -> { rate, details } or
-// { error }; readSnb() -> SNB's loads now; writeSnb(next, before) saves them.
-export async function presplitBigList({ buffer, XLSX, profile = {}, laneRates = {}, getMiles, getDatRate, readSnb, writeSnb, now = Date.now() }) {
+// { error }; readSnb() -> SNB's loads now; writeSnb(next, before) saves them. readAhp / writeAhp: the
+// same for AHP's list; without them AHP's share stays with Daniel.
+export async function presplitBigList({ buffer, XLSX, profile = {}, laneRates = {}, getMiles, getDatRate, readSnb, writeSnb, readAhp = null, writeAhp = null, now = Date.now() }) {
   const customer = BIG_LIST_ACCOUNT;
   const importRules = getCustomerRules(profile.customerRules, customer);
   // A Node Buffer or a browser ArrayBuffer/Uint8Array (Ivan's TMS runs the backup split, 12/09).
@@ -52,12 +55,14 @@ export async function presplitBigList({ buffer, XLSX, profile = {}, laneRates = 
     });
   }
 
-  const { snb } = splitBigList(rows);
-  if (!snb.length) return { rows: rows.length, snb: 0, added: 0, milesError };
+  const withAhp = typeof readAhp === 'function' && typeof writeAhp === 'function';
+  const { snb, ahp } = splitBigList(rows, { ahp: withAhp });
+  if (!snb.length && !ahp.length) return { rows: rows.length, snb: 0, ahp: 0, added: 0, milesError };
+  const shared = [...snb, ...ahp];
 
   // DAT rates for SNB's share (a saved lane rate first), one lookup per lane.
   const lanes = new Map();
-  snb.filter(load => !(Number(load.rateInput) > 0)).forEach((load, index) => {
+  shared.filter(load => !(Number(load.rateInput) > 0)).forEach((load, index) => {
     const key = `${createLaneRateKey(customer, load) || `#${index}`}|${load.origZip || ''}|${load.destZip || ''}`;
     if (!lanes.has(key)) lanes.set(key, []);
     lanes.get(key).push(load);
@@ -76,18 +81,27 @@ export async function presplitBigList({ buffer, XLSX, profile = {}, laneRates = 
       if (info) group.forEach(load => Object.assign(load, info));
     }));
   }
-  snb.forEach(load => {
+  shared.forEach(load => {
     if (load.ruleFileRate === undefined) return;
     const best = higherRate(load.rateInput, load.ruleFileRate);
     if (best && best !== load.rateInput) { load.rateInput = best; load.rateSource = 'user-entered'; }
     delete load.ruleFileRate;
   });
 
-  const before = await readSnb();
-  const { list, added } = addToSnbList(before, snb);
-  const { loads } = replaceSnbList(list, snb, 'big', now);
-  await writeSnb(loads, before);
-  return { rows: rows.length, snb: snb.length, added, milesError, datError };
+  let added = 0;
+  if (snb.length) {
+    const before = await readSnb();
+    const result = addToSnbList(before, snb);
+    added += result.added;
+    await writeSnb(replaceSnbList(result.list, snb, 'big', now).loads, before);
+  }
+  if (ahp.length) {
+    const before = await readAhp();
+    const result = addToSnbList(before, ahp);
+    added += result.added;
+    await writeAhp(replaceSnbList(result.list, ahp, 'big', now).loads, before);
+  }
+  return { rows: rows.length, snb: snb.length, ahp: ahp.length, added, milesError, datError };
 }
 
 // Which saved rows change: { upsert: [load], remove: [id], order: [id] }.

@@ -302,12 +302,18 @@ export function applyDatRateRule(load, customer) {
 // such loads are never exported. A reference ID is RXO's own order number.
 export const isDatLoadWithoutReference = load => Boolean(load?.fromDat) && !String(load?.datReference || '').trim() && /^(DAT|IMG)-/i.test(String(load?.id || ''));
 export const isRxoAccount = name => /^RXO2429200/.test(String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
-export function splitRxoDatLoads(customer, loads, { snbAccount = '', hasSnb = false } = {}) {
-  if (!isRxoAccount(customer) || !hasSnb || !snbAccount || customer === snbAccount) return { mine: loads, snb: [], forSnb: false };
-  const mine = [];
-  const snb = [];
-  (loads || []).forEach(load => (bigListShare(load) === 'snb' ? snb : mine).push(load));
-  return { mine, snb, forSnb: true };
+// AHP (12/11): 0-450 miles go to AHP's list once this TMS has it (hasAhp).
+export function splitRxoDatLoads(customer, loads, { snbAccount = '', hasSnb = false, ahpAccount = '', hasAhp = false } = {}) {
+  const agent = [snbAccount, ahpAccount].includes(customer);
+  const toSnb = hasSnb && Boolean(snbAccount);
+  const toAhp = hasAhp && Boolean(ahpAccount);
+  if (!isRxoAccount(customer) || agent || (!toSnb && !toAhp)) return { mine: loads, snb: [], ahp: [], forSnb: false, forAhp: false };
+  const parts = { mine: [], snb: [], ahp: [] };
+  (loads || []).forEach(load => {
+    const share = bigListShare(load, { ahp: toAhp });
+    parts[share === 'snb' && !toSnb ? 'mine' : share].push(load);
+  });
+  return { ...parts, forSnb: toSnb, forAhp: toAhp };
 }
 
 // Daniel 2026-12-09: "each customer should have a flatbed or step deck, van, reefer, hazmat [account]; when

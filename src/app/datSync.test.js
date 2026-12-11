@@ -276,3 +276,19 @@ test('RXO export: a DAT load needs a reference ID (12/10)', async () => {
   assert.equal(isDatLoadWithoutReference({ id: 'DAT-1TVI5JK', fromDat: true, datReference: '32309099' }), false, 'posted under its old number, reference in the notes');
   assert.equal(isDatLoadWithoutReference({ id: '24951577', status: 'OPEN' }), false, 'list loads always have their order number');
 });
+
+test('AHP (12/11): RXO DAT loads of 0-450 miles outside Texas go to AHP once his list is here', async () => {
+  const { splitRxoDatLoads } = await import('./datSync.js');
+  const loads = [
+    { id: 'a', origSt: 'TN', destSt: 'GA', miles: '380' },
+    { id: 'b', origSt: 'TN', destSt: 'NY', miles: '700' },
+    { id: 'c', origSt: 'TX', destSt: 'OK', miles: '200' },
+    { id: 'd', origSt: 'TN', destSt: 'CA', miles: '1900' }
+  ];
+  const ids = list => list.map(load => load.id);
+  const both = splitRxoDatLoads('R X O 2429200 - VAN', loads, { snbAccount: 'R X O 2429200 - SNB', hasSnb: true, ahpAccount: 'R X O 2429200 - AHP', hasAhp: true });
+  assert.deepEqual([ids(both.mine), ids(both.snb), ids(both.ahp)], [['c', 'd'], ['b'], ['a']]);
+  const noAhp = splitRxoDatLoads('R X O 2429200 - VAN', loads, { snbAccount: 'R X O 2429200 - SNB', hasSnb: true, ahpAccount: 'R X O 2429200 - AHP', hasAhp: false });
+  assert.deepEqual([ids(noAhp.mine), ids(noAhp.snb), ids(noAhp.ahp)], [['a', 'c', 'd'], ['b'], []], 'no AHP list yet: his share stays with Daniel');
+  assert.deepEqual(ids(splitRxoDatLoads('R X O 2429200 - AHP', loads, { ahpAccount: 'R X O 2429200 - AHP', hasAhp: true }).mine), ['a', 'b', 'c', 'd'], 'AHP\'s own list is not split');
+});

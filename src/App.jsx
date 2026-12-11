@@ -51,6 +51,7 @@ import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
 import { isBigListLabel, backupDueAt, isOtherAgentsRxoList, BACKUP_WAIT_MS, SNB_ACCOUNT as BIG_LIST_SNB } from './app/bigListBackup.js';
+import { AHP_ACCOUNT as BIG_LIST_AHP } from './app/bigListPresplit.js';
 import { expandDatCity } from './app/datCities.js';
 import { readExcelLoadRows, getImportedHazmatTanker, isCircleCustomer, estimateRoadMilesFromZips } from './app/excelLoads.js';
 import { restoreZipZero } from './lib/usZip.js';
@@ -4429,6 +4430,17 @@ export default function App({ sharing = null, userId = null } = {}) {
         const snbAccount = accountKey(selectedBroker) === 'RXO2429200ATZV' ? findListedAccount('R X O 2429200 - SNB', brokers) : '';
         let sentToSnb = 0;
         let snbOrders = null;
+        // AHP's share (0-450 miles, Daniel 2026-12-11: "turn on AHP, he's gonna start"), once his list
+        // R X O 2429200 - AHP is in this TMS.
+        const ahpAccount = snbAccount ? findListedAccount(BIG_LIST_AHP, brokers) : '';
+        let sentToAhp = 0;
+        let ahpOrders = null;
+        let ahpShare = null;
+        const ahpFrom = map => {
+          const { list, added } = addToSnbList((map || {})[ahpAccount] || [], ahpShare);
+          sentToAhp = added;
+          return applySnbList(list, ahpShare, 'big');
+        };
         // Ivan's share is added to SNB as it is when saved, not as it was when this import started
         // (2026-11-30: a lowes or $$ list importing at the same time would otherwise be lost).
         let snbShare = null;
@@ -4451,21 +4463,26 @@ export default function App({ sharing = null, userId = null } = {}) {
             }
           }
           const estimate = zipData ? load => estimateRoadMilesFromZips(zipData, load.origZip, load.destZip) : null;
-          // 3-way split (Daniel 2026-12-09); AHP's 0-450 stays here until AHP starts.
-          const split = splitBigList(importedRows, { estimate });
+          // 3-way split (Daniel 2026-12-09); AHP's 0-450 goes to AHP once his list is here (12/11).
+          const split = splitBigList(importedRows, { estimate, ahp: Boolean(ahpAccount) });
           if (split.snb.length) {
             snbShare = split.snb;
             snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
-            importedRows = split.mine;
           }
+          if (split.ahp.length) {
+            ahpShare = split.ahp;
+            ahpOrders = ahpFrom(paramountLatest.map || customerOrdersMap);
+          }
+          if (split.snb.length || split.ahp.length) importedRows = split.mine;
         }
-        if (!importedRows.length && snbOrders) {
-          snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
-          const nextOrders = { ...(paramountLatest.map || customerOrdersMap), [snbAccount]: snbOrders };
+        if (!importedRows.length && (snbOrders || ahpOrders)) {
+          if (snbOrders) snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
+          if (ahpOrders) ahpOrders = ahpFrom(paramountLatest.map || customerOrdersMap);
+          const nextOrders = { ...(paramountLatest.map || customerOrdersMap), ...(snbOrders ? { [snbAccount]: snbOrders } : {}), ...(ahpOrders ? { [ahpAccount]: ahpOrders } : {}) };
           persistAppData(brokers, nextOrders);
-          setCustomerOrdersMap(prev => ({ ...prev, [snbAccount]: snbFrom(prev) }));
+          setCustomerOrdersMap(prev => ({ ...prev, ...(snbOrders ? { [snbAccount]: snbFrom(prev) } : {}), ...(ahpOrders ? { [ahpAccount]: ahpFrom(prev) } : {}) }));
           notify(`📂 Big list: every load was for ${snbAccount} (outside Texas, ${AHP_MAX_MILES}-${SNB_MAX_MILES} miles). Added there: ${sentToSnb}.`);
-          recordImport({ listed: 0, toSnb: snbShare?.length || sentToSnb, skipped: { 'oversized equipment': skippedEquipmentCount, "left out by Rules": skippedByRules, 'not flatbed': skippedNotFlatbed } });
+          recordImport({ listed: 0, toSnb: snbShare?.length || sentToSnb, skipped: { 'sent to AHP': ahpShare?.length || 0, 'oversized equipment': skippedEquipmentCount, "left out by Rules": skippedByRules, 'not flatbed': skippedNotFlatbed } });
           return true;
         }
 
@@ -4540,7 +4557,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         // 2026-11-30: chat lists come 6-7 at a time and import side by side; each one that
         // finished put the other accounts back to their older lists).
         if (snbShare) snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
-        const imported = { [selectedBroker]: finalLoads, ...(snbOrders ? { [snbAccount]: snbOrders } : {}) };
+        const imported = { [selectedBroker]: finalLoads, ...(snbOrders ? { [snbAccount]: snbOrders } : {}), ...(ahpOrders ? { [ahpAccount]: ahpOrders } : {}) };
         const keepWorked = map => Object.fromEntries(Object.entries(imported).map(([account, loads]) => [account, keepNewerDriverInfo(loads, map?.[account])]));
         const nextOrders = { ...(paramountLatest.map || customerOrdersMap), ...keepWorked(paramountLatest.map) };
         const saved = persistAppData(brokers, nextOrders);
@@ -4559,6 +4576,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           toSnb: snbShare?.length || sentToSnb,
           removed: replacement?.removedCount || 0,
           skipped: {
+            'sent to AHP': ahpShare?.length || 0,
             duplicates: duplicatesRemoved + (replacement?.laneDayDuplicateCount || 0) + (replacement?.duplicateCount || 0),
             'oversized equipment': skippedEquipmentCount + (replacement?.skippedEquipmentCount || 0),
             'left out by Rules': skippedByRules,
@@ -4585,6 +4603,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           (skippedNotFlatbed > 0 ? `• Not imported (not F / flatbed; this Phalanx account takes flatbeds only): ${skippedNotFlatbed}\n` : '') +
           (skippedByRules > 0 ? `• Not imported (equipment this customer's ⚙ Rules leave out): ${skippedByRules}\n` : '') +
           (snbOrders ? `• Sent to ${snbAccount} (outside Texas, ${AHP_MAX_MILES}-${SNB_MAX_MILES} miles): ${sentToSnb} new\n` : '') +
+          (ahpOrders ? `• Sent to ${ahpAccount} (outside Texas, up to ${AHP_MAX_MILES} miles): ${sentToAhp} new\n` : '') +
           (datRateError ? `• DAT rates could not be fetched; enter rates manually. DAT reported: ${datRateError}\n` : '') +
           (excelMileageError ? `• Driving miles could not be calculated for some loads; enter them manually. Google Routes reported: ${excelMileageError}\n` : '') +
           (saved ? '• Status: Saved successfully in browser storage.' : '• Warning: Save failed, check browser storage.')
@@ -5495,8 +5514,10 @@ export default function App({ sharing = null, userId = null } = {}) {
         return ruled;
       });
       // RXO (Daniel 2026-12-09): DAT loads split like the big list: 450-900 miles to SNB (Ivan), the rest here.
-      const split = splitRxoDatLoads(customer, mine, { snbAccount: BIG_LIST_SNB, hasSnb: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_SNB]) });
+      const split = splitRxoDatLoads(customer, mine, { snbAccount: BIG_LIST_SNB, hasSnb: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_SNB]),
+        ahpAccount: BIG_LIST_AHP, hasAhp: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_AHP]) });
       await syncDatAccount(customer, split.mine, { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company });
+      if (split.ahp?.length || split.forAhp) await syncDatAccount(BIG_LIST_AHP, split.ahp || [], { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company, foreign: true });
       if (split.snb.length || split.forSnb) await syncDatAccount(BIG_LIST_SNB, split.snb, { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company, foreign: true });
     } catch (error) {
       if (quiet) pushNotice(`📡 ${customer}: getting the loads from DAT did not work (${error.message}). It tries again in 15 minutes.`, 'warn');

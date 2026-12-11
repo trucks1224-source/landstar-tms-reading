@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import * as XLSX from 'xlsx'
-import { presplitBigList, snbChanges, BIG_LIST_ACCOUNT, SNB_ACCOUNT } from './api/_lib/bigListPresplit.js'
+import { presplitBigList, snbChanges, BIG_LIST_ACCOUNT, SNB_ACCOUNT, AHP_ACCOUNT } from './api/_lib/bigListPresplit.js'
 import { getChatSheetAccount } from './src/app/chatAccounts.js'
 import { findListedAccount, accountKey } from './src/lib/accountAliases.js'
 import { TMS_OWNER_ID } from './src/lib/teamAdmin.js'
@@ -939,24 +939,27 @@ export default defineConfig(({ mode }) => {
               const { data: shared } = await client.from('shared_customers').select('name').eq('name', SNB_ACCOUNT).maybeSingle()
               if (!shared) { console.log('Big list split: R X O 2429200 - SNB is not shared, nothing sent ahead'); continue }
               const laneRates = await ownerValue(client, 'landstar_laneRates', {})
-              const readSnb = async () => {
-                const { data } = await client.from('shared_loads').select('load_id, data').eq('customer_name', SNB_ACCOUNT)
-                const { data: order } = await client.from('shared_customers').select('load_order').eq('name', SNB_ACCOUNT).maybeSingle()
+              const { data: ahpShared } = await client.from('shared_customers').select('name').eq('name', AHP_ACCOUNT).maybeSingle()
+              const readList = account => async () => {
+                const { data } = await client.from('shared_loads').select('load_id, data').eq('customer_name', account)
+                const { data: order } = await client.from('shared_customers').select('load_order').eq('name', account).maybeSingle()
                 const byId = new Map((data || []).map(row => { try { return [row.load_id, JSON.parse(row.data)] } catch { return [row.load_id, null] } }).filter(([, load]) => load))
                 let ids = []
                 try { ids = JSON.parse(order?.load_order || '[]') } catch { ids = [] }
                 return [...ids.filter(id => byId.has(id)).map(id => byId.get(id)), ...[...byId.keys()].filter(id => !ids.includes(id)).map(id => byId.get(id))]
               }
-              const writeSnb = async (next, before) => {
+              const writeList = account => async (next, before) => {
                 const { upsert, remove, order } = snbChanges(next, before)
                 const at = new Date().toISOString()
                 if (upsert.length) {
-                  const { error } = await client.from('shared_loads').upsert(upsert.map(load => ({ customer_name: SNB_ACCOUNT, load_id: String(load.id), data: JSON.stringify(load), updated_at: at, updated_by: TMS_OWNER_ID })), { onConflict: 'customer_name,load_id' })
+                  const { error } = await client.from('shared_loads').upsert(upsert.map(load => ({ customer_name: account, load_id: String(load.id), data: JSON.stringify(load), updated_at: at, updated_by: TMS_OWNER_ID })), { onConflict: 'customer_name,load_id' })
                   if (error) throw error
                 }
-                if (remove.length) await client.from('shared_loads').delete().eq('customer_name', SNB_ACCOUNT).in('load_id', remove)
-                await client.from('shared_customers').update({ load_order: JSON.stringify(order) }).eq('name', SNB_ACCOUNT)
+                if (remove.length) await client.from('shared_loads').delete().eq('customer_name', account).in('load_id', remove)
+                await client.from('shared_customers').update({ load_order: JSON.stringify(order) }).eq('name', account)
               }
+              const readSnb = readList(SNB_ACCOUNT)
+              const writeSnb = writeList(SNB_ACCOUNT)
               const result = await presplitBigList({
                 buffer: readFileSync(chatInbox.inboxFilePath(item.name)), XLSX, profile, laneRates,
                 getMiles: async load => {
@@ -968,7 +971,9 @@ export default defineConfig(({ mode }) => {
                   return response.body.miles
                 },
                 getDatRate: async load => (await processDatRateRequest({ method: 'POST', body: JSON.stringify({ origin: { city: load.origCity, state: load.origSt, zip: load.origZip }, destination: { city: load.destCity, state: load.destSt, zip: load.destZip }, equipment: load.eCode }) }, getDatConfig())).body,
-                readSnb, writeSnb
+                readSnb, writeSnb,
+                // AHP's share goes to his list once that list is shared (Daniel 2026-12-11).
+                ...(ahpShared ? { readAhp: readList(AHP_ACCOUNT), writeAhp: writeList(AHP_ACCOUNT) } : {})
               })
               try { writeFileSync(milesCacheFile, JSON.stringify(milesCache)) } catch { /* next time */ }
               console.log(`Big list split on arrival (${item.label || item.fileName}): ${result.snb} of ${result.rows} for SNB, ${result.added} new${result.milesError ? `; miles: ${result.milesError}` : ''}${result.datError ? `; DAT: ${result.datError}` : ''}`)

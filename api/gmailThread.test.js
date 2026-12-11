@@ -990,3 +990,14 @@ test('a driver saying the paperwork is already in (Landstar app, portal, sent ag
   // Quoted text of Daniel's own reminder never counts.
   assert.equal(saysPaperworkIsIn('Ok\n\nOn Wed, Dec 9, 2026 at 7:32 AM Daniel wrote:\n> Reminder: I still need the signed POD. If you uploaded it to Landstar...'), false);
 });
+
+test('Coolmore rate confirmation: the lane and pickup day in its PDF pick the thread (12/11 #66077106)', async () => {
+  const { rateConMatches } = await import('./_lib/gmailThread.js');
+  const { readTurvoRateCon } = await import('./_lib/pdfText.js');
+  const info = readTurvoRateCon('Page 1 Dec 11, 2026 Rate confirmation Shipment ID 31486-74951 Reference # 66077106 Coolmore Logistics Route Dec 16, 2026 Apt NSAR - Blytheville 7301 E County Rd 142 Blytheville, AR 72315 Dec 17, 2026 07:00- 14:00 FCFS Vulcraft 175 County Rd 2345 Grapeland, TX 75844');
+  assert.equal(info.reference, '66077106');
+  assert.equal(info.pickupDay, '12/16');
+  assert.equal(rateConMatches(info, { origCity: 'BLYTHEVILLE', destCity: 'GRAPELAND', pickupDay: '12/16/2026' }), true);
+  assert.equal(rateConMatches(info, { origCity: 'BLYTHEVILLE', destCity: 'GRAPELAND', pickupDay: '12/15/2026' }), false, 'another day of the same lane');
+  assert.equal(rateConMatches(info, { origCity: 'MEMPHIS', destCity: 'GRAPELAND', pickupDay: '12/16/2026' }), false);
+});

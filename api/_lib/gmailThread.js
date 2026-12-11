@@ -1,6 +1,7 @@
 // Paramount tracking emails: find the "Rate Confirmation for order: <order#>" thread in
 // the connected Gmail account, reply-all inside it, and list replies from other people.
 // Used by the local TMS server (vite.config.js -> /api/paramount-email).
+import { pdfText, readTurvoRateCon } from './pdfText.js';
 import { getAccessToken, getMessageText, getServiceClient } from './server.js';
 import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/prospects.js';
 import JSZip from 'jszip';
@@ -832,8 +833,56 @@ async function findLaneThread(accessToken, broker, orderNumber, lane = {}) {
     const score = withCustomer ? laneThreadScore(header(messages[0], 'Subject'), wanted) : 0;
     if (score) found.push({ threadId: thread.id, messages, score, at: Number(messages[messages.length - 1].internalDate) || 0 });
   }
+  // Coolmore's own rate confirmation for this lane and pickup day comes first (score 10).
+  if (broker === 'coolm' && wanted.pickupDay) {
+    const rateCons = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(`from:${domain} subject:"Rate confirmation" newer_than:21d`)}&maxResults=15`);
+    for (const { id } of rateCons.threads || []) {
+      const read = await readRateConThread(accessToken, id);
+      if (!read || !rateConMatches(read.info, wanted)) continue;
+      const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=metadata${THREAD_HEADERS}`);
+      const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+      if (messages.length) found.push({ threadId: id, messages, score: 10, at: Number(messages[messages.length - 1].internalDate) || 0 });
+    }
+  }
   found.sort((a, b) => b.score - a.score || b.at - a.at);
   return found[0] ? { threadId: found[0].threadId, messages: found[0].messages } : null;
+}
+
+// Coolmore's rate confirmations (Daniel 2026-12-11: "Why wasn't there an email reply back with the
+// driver's information and the tracking link"): the subject is "Rate confirmation for Reference # :
+// 66077106" and the lane is only in the attached PDF. The PDF is read once per email (cached) and
+// the thread counts when its pickup city, delivery city and pickup day are the load's.
+const rateConCache = new Map();
+export function rateConMatches(info, { origCity = '', destCity = '', pickupDay = '' } = {}) {
+  if (!info?.text) return false;
+  const words = laneWords(info.text);
+  const from = laneWords(origCity);
+  const to = laneWords(destCity);
+  if (from.trim().length < 3 || to.trim().length < 3 || !words.includes(from) || !words.includes(to)) return false;
+  const wanted = String(pickupDay || '').match(/^(\d{1,2})\/(\d{1,2})/);
+  return Boolean(wanted && info.pickupDay && monthDay(wanted[1], wanted[2]) === info.pickupDay);
+}
+async function readRateConThread(accessToken, id) {
+  if (rateConCache.has(id)) return rateConCache.get(id);
+  let result = null;
+  try {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`);
+    const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+    const first = messages[0];
+    const parts = [];
+    const walk = part => { if (!part) return; parts.push(part); (part.parts || []).forEach(walk); };
+    walk(first?.payload);
+    const pdf = parts.find(part => /\.pdf$/i.test(part.filename || '') && part.body?.attachmentId);
+    if (pdf) {
+      const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(first.id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+      const data = Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+      const info = readTurvoRateCon(pdfText(data));
+      if (info) result = { info, messages };
+    }
+  } catch { result = null; }
+  if (rateConCache.size > 200) rateConCache.clear();
+  rateConCache.set(id, result);
+  return result;
 }
 
 const laneThreadMissing = (broker, lane = {}) => `No email conversation with ${LANE_THREAD_NAMES[broker]} about `

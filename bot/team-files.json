@@ -22,6 +22,7 @@
         "export-order.js",
         "file-log.js",
         "hazmat-watch.js",
+        "helper-upload.js",
         "landstar-login.js",
         "landstar-miles.js",
         "light-browser.js",

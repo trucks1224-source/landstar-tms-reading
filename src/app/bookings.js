@@ -12,9 +12,17 @@ function parseLineHaul(load) {
 
 // Adds (or refreshes) one booked load in the log, keyed by customer + load number.
 function addBookingEntry(log, customer, load) {
-  const entries = Array.isArray(log) ? log : [];
+  let entries = Array.isArray(log) ? log : [];
   const key = `${customer}|${load.id}`;
-  const existing = entries.find(entry => `${entry.customer}|${entry.loadId}` === key);
+  let existing = entries.find(entry => `${entry.customer}|${entry.loadId}` === key);
+  // The same booking under a new order number (Daniel 2026-12-11: typing a new number into a booked load's
+  // Order # box logged one booking per letter, 43 of them): same customer and same booking time = this
+  // booking, renamed.
+  if (!existing && load.bookedAt) {
+    const renamed = entries.find(entry => entry.customer === customer && !entry.removed && entry.source !== 'landstar-settlement'
+      && (entry.bookedAt || entry.at) === load.bookedAt);
+    if (renamed) existing = renamed;
+  }
   const lineHaul = parseLineHaul(load);
   const miles = Number(normalizeMilesValue(load.miles)) || 0;
   const origSt = String(load.origSt || '').trim().toUpperCase();
@@ -36,7 +44,7 @@ function addBookingEntry(log, customer, load) {
   // Once Landstar has paid the freight bill, its paid gross is the booking's amount (Daniel
   // 2026-11-30: the report matches Landstar), so a different rate in the TMS no longer changes it.
   const paidGross = Number(existing?.paidGross) > 0 && !existing.removed ? Number(existing.paidGross) : 0;
-  const refresh = !existing || existing.removed
+  const refresh = !existing || existing.removed || String(existing.loadId) !== String(load.id)
     || (lineHaul > 0 && existing.lineHaul !== lineHaul && !paidGross)
     || (miles > 0 && !(Number(existing.miles) > 0))
     || (origSt && !existing.origSt);

@@ -157,3 +157,73 @@ test('shared accounts that cannot be read: the answer says so instead of "not fo
     if (saved === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved;
   }
 });
+
+test('the page sends the lines itself: no loads are read here, and the page runs the search (12/11 "make my assistant faster")', async () => {
+  const { clientContext } = await import('./assistant.js');
+  const saved = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'test';
+  try {
+    const db = { auth: { getUser: async token => ({ data: { user: { id: token === 'owner' ? TMS_OWNER_ID : 'teammate' } } }) } };
+    let read = 0;
+    let asked = null;
+    const deps = {
+      getClient: () => db,
+      loadOrders: async () => { read += 1; return {}; },
+      loadUser: async () => { read += 1; return {}; },
+      loadShared: async () => { read += 1; return {}; },
+      loadBots: async () => ['upload bot: running'],
+      ask: async input => { asked = input; return { reply: '{count} open loads to Texas.', search: { destStates: ['TX'], statuses: ['OPEN'] }, action: { type: 'show_loads' }, usage: { input: 5800, output: 240 } }; },
+      now: new Date(2026, 11, 11)
+    };
+    const context = { lines: ['A | id=1 | OPEN | LAREDO, TX -> EDISON, NJ'], totals: ['A: 1 load'], places: [] };
+    const result = await processAssistant({ method: 'POST', authorization: 'Bearer owner', body: { question: 'what is open to Texas', context } }, deps);
+    assert.equal(result.status, 200);
+    assert.equal(read, 0, 'nothing is read from the database');
+    assert.deepEqual(asked.loads, context.lines);
+    assert.deepEqual(asked.totals, context.totals);
+    assert.deepEqual(asked.bots, ['upload bot: running'], 'Daniel still gets the bot status');
+    assert.equal(result.body.clientSearch, true);
+    assert.equal(result.body.reply, '{count} open loads to Texas.', 'the page fills the count from its own loads');
+    assert.deepEqual(result.body.search.destStates, ['TX']);
+    assert.equal('usage' in result.body, false);
+    assert.deepEqual([result.body.timing.fromPage, result.body.timing.tokensIn, result.body.timing.tokensOut], [true, 5800, 240]);
+    assert.ok(result.body.timing.totalMs >= 0 && result.body.timing.aiMs >= 0);
+    // A teammate's page works the same way; a page that sends no lines gets the old path.
+    const mate = await processAssistant({ method: 'POST', authorization: 'Bearer teammate', body: { question: 'what is open', context } }, deps);
+    assert.equal(mate.body.clientSearch, true);
+    assert.deepEqual(asked.bots, [], 'never the bot status');
+    const old = await processAssistant({ method: 'POST', authorization: 'Bearer owner', body: { question: 'what is open to Texas' } }, deps);
+    assert.equal(read, 2, 'own and shared loads are read');
+    assert.equal(old.body.clientSearch, undefined);
+    assert.equal(old.body.timing.fromPage, false);
+    assert.match(old.body.reply, /^0 open loads to Texas\.$/);
+  } finally {
+    if (saved === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = saved;
+  }
+  // What a page sends is bounded plain text.
+  assert.equal(clientContext(null), null);
+  assert.equal(clientContext({ totals: [] }), null, 'no lines: read the loads here');
+  const big = clientContext({ lines: Array.from({ length: 500 }, (_, i) => `line ${i} ${'x'.repeat(2000)}`), totals: 'nope', places: [42, null] });
+  assert.equal(big.lines.length, 100);
+  assert.ok(big.lines.every(line => line.length <= 700));
+  assert.deepEqual(big.totals, []);
+  assert.deepEqual(big.places, ['42', '']);
+});
+
+test('the shorter answer form: what the AI leaves out (null) is put back empty for the TMS', async () => {
+  const { askTmsAssistant, AssistantTurn } = await import('./_lib/tmsAssistant.js');
+  let request = null;
+  const client = { beta: { messages: { parse: async input => {
+    request = input;
+    return { stop_reason: 'end_turn', usage: { input_tokens: 5000, output_tokens: 90 }, parsed_output: { reply: 'I will set it to $2,500.', search: null, action: { type: 'set_rate', customer: 'A', loadId: '1', rate: '2500', driver: '', truck: '', note: '', dates: [], post: false, deliveryDays: '', newLoad: null, bulk: '' } } };
+  } } } };
+  const answer = await askTmsAssistant({ question: 'set 1 to 2500', client, now: new Date(2026, 11, 11) });
+  assert.deepEqual(answer.search.statuses, []);
+  assert.equal(answer.search.customer, '');
+  assert.equal(answer.action.newLoad.origCity, '');
+  assert.deepEqual(answer.action.loadIds, []);
+  assert.deepEqual(answer.usage, { input: 5000, output: 90 });
+  assert.equal(request.model, 'claude-haiku-5-5');
+  // The form itself: search and newLoad may be null, and loadIds is gone.
+  assert.equal(AssistantTurn.safeParse({ reply: 'x', search: null, action: { type: 'none', customer: '', loadId: '', rate: '', driver: '', truck: '', note: '', dates: [], post: false, deliveryDays: '', newLoad: null, bulk: '' } }).success, true);
+});

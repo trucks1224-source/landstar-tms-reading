@@ -474,6 +474,39 @@ export function searchLoads(customerOrdersMap, search = {}, now = new Date(), { 
   return { results, count: results.length, ...(cityFix.length ? { cityFix } : {}), ...(nearby.length ? { nearby: nearby[0] } : {}) };
 }
 
+// show_loads / change_loads: the TMS runs the AI's search on every current load (audit 2026-11-30: the
+// AI's own counts were wrong), puts the real number in the reply and returns the loads, best first.
+// Runs on the website (api/assistant.js) or, since 2026-12-11, in the TMS page itself, which already
+// has every load (AssistantPanel.jsx: the website no longer reads 12,000 loads for each question).
+export const MAX_RESULTS = 100;
+export function withSearchResults(answer, orders, now = new Date(), { locate = null } = {}) {
+  // change_loads (12/09) finds its loads the same way; the TMS asks before changing them.
+  if (!['show_loads', 'change_loads'].includes(answer?.action?.type)) {
+    const { search, ...rest } = answer || {};
+    return { ...rest, reply: String(rest.reply || '').replace(/\{count\}/g, '').trim() };
+  }
+  const { results, count, cityFix = [], nearby = null } = searchLoads(orders, answer.search || {}, now, { locate });
+  const shown = results.slice(0, MAX_RESULTS);
+  const number = String(count);
+  let reply = String(answer.reply || '');
+  reply = reply.includes('{count}') ? reply.replace(/\{count\}/g, number) : `${number} load${count === 1 ? '' : 's'} found. ${reply}`;
+  // A city that was heard wrong ("blightville"): say which city the search used instead.
+  if (nearby) reply = `${reply.trim()} (${nearby.asked ? '' : `None in ${nearby.cities.join(' or ')} itself, so `}within about ${nearby.miles} miles${nearby.asked ? ` of ${nearby.cities.join(' / ')}` : ''}, closest first.)`;
+  if (cityFix.length) reply = `${reply.trim()} ${cityFix.map(fix => `(Nothing for "${fix.said}", so I searched ${fix.used.join(' and ')}.)`).join(' ')}`;
+  if (count > MAX_RESULTS) reply = `${reply.trim()} Showing the first ${MAX_RESULTS}.`;
+  const { search, ...rest } = answer;
+  return {
+    ...rest,
+    reply: reply.trim(),
+    action: {
+      ...answer.action,
+      loadIds: shown.map(({ load }) => String(load.id)),
+      results: shown.map(({ customer, load }) => ({ customer, loadId: String(load.id) })),
+      count
+    }
+  };
+}
+
 // The load an action points at: customer + id, or a Landstar # / order # anywhere.
 // Review 2026-11-30: the exact id wins ("12345-ALTA" is another pickup day of 12345, a different
 // load); digits-only matching is used only when it finds exactly one load; a named customer is

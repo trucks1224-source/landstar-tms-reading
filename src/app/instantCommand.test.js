@@ -1,0 +1,79 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { instantAction, instantCommand, instantSearch } from './instantCommand.js';
+import { withSearchResults } from '../lib/assistantActions.js';
+
+const orders = {
+  'R X O 2429200 - Flat': [
+    { id: '24972030', status: 'OPEN', origCity: 'CANTON', origSt: 'OH', destCity: 'YORK', destSt: 'PA', pickupTime: '12/14/2026 1100 - 1200', landstarLoadId: '194017365' },
+    { id: '24948005', status: 'BOOKED', origCity: 'DALLAS', origSt: 'TX', destCity: 'MIAMI', destSt: 'FL', pickupTime: '12/12/2026 0800' }
+  ],
+  'AMERI 18347- ATZ': [{ id: '1214HER1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'SANGER', destSt: 'TX', pickupTime: '12/12/2026 0800' }]
+};
+
+test('one clear command on one load is understood at once (12/11 "make my assistant faster")', () => {
+  const post = instantAction(orders, 'Post 24972030');
+  assert.equal(post.action.type, 'post_load');
+  assert.equal(post.action.loadId, '24972030');
+  assert.equal(post.action.customer, 'R X O 2429200 - Flat');
+  assert.equal(post.found.load.destCity, 'YORK');
+  assert.equal(instantAction(orders, 'please post load number 24 972 030 on Landstar.').action.loadId, '24972030', 'a number said with pauses');
+  assert.equal(instantAction(orders, 'put 24972030 back on Landstar').action.type, 'post_load');
+  assert.equal(instantAction(orders, 'take 24972030 off Landstar').action.type, 'unpost_load');
+  assert.equal(instantAction(orders, 'unpost 24972030').action.type, 'unpost_load');
+  assert.equal(instantAction(orders, 'cancel 24972030').action.type, 'delete_load');
+  const rate = instantAction(orders, 'set 24972030 to $2,500');
+  assert.deepEqual([rate.action.type, rate.action.rate], ['set_rate', '2500']);
+  assert.equal(instantAction(orders, 'change the rate on 24972030 to 2700 dollars').action.rate, '2700');
+  const note = instantAction(orders, 'add a note to 24972030: driver called, running late');
+  assert.deepEqual([note.action.type, note.action.note], ['add_note', 'driver called, running late']);
+  // A load number with letters, and the Landstar number of a load.
+  assert.equal(instantAction(orders, 'post 1214her1').action.loadId, '1214HER1');
+  assert.equal(instantAction(orders, 'post 194017365').action.loadId, '24972030');
+});
+
+test('anything that is not one clear command goes to the AI', () => {
+  for (const words of [
+    'post 99999999', // no such load
+    'post my Canton to York load every day next week',
+    'post it',
+    'set 24972030 to 25', // not a rate
+    'set 24972030 to twenty five hundred',
+    'what is the rate on 24972030?',
+    'book 24972030 with Mike truck 42 at 2900',
+    'post 24972030 and 24948005',
+    'take it off Landstar',
+    ''
+  ]) assert.equal(instantAction(orders, words), null, words);
+});
+
+test('a plain search by status, equipment, states and day is understood at once', () => {
+  const friday = new Date(2026, 11, 11); // Friday 12/11/2026
+  const texas = instantSearch("What's open going to Texas tomorrow?", friday);
+  assert.deepEqual(texas.search.statuses, ['OPEN']);
+  assert.deepEqual(texas.search.destStates, ['TX']);
+  assert.deepEqual(texas.search.pickupDates, ['12/12/2026']);
+  assert.equal(texas.words, 'open loads to TX picking up tomorrow');
+  const lane = instantSearch('any open reefer loads from Georgia to Florida or north carolina', friday);
+  assert.deepEqual([lane.search.equipment, lane.search.originStates, lane.search.destStates], ['reefer', ['GA'], ['FL', 'NC']]);
+  assert.deepEqual(instantSearch('show me open loads out of new york monday', friday).search.pickupDates, ['12/14/2026']);
+  assert.deepEqual(instantSearch('open loads friday', friday).search.pickupDates, ['12/11/2026'], 'the day itself');
+  assert.deepEqual(instantSearch('booked loads tomorrow', friday).search.statuses, ['BOOKED']);
+  assert.deepEqual(instantSearch('open hazmat loads', friday).search.equipment, 'hazmat');
+  // Not plain: a city, no status word, words it does not know, nothing to search by.
+  for (const words of ['open loads to Dallas', 'loads to Texas', "what's open going to Texas that pay over 2000", 'open loads', 'who is on the Texas load', 'open loads near Texas']) {
+    assert.equal(instantSearch(words, friday), null, words);
+  }
+});
+
+test('the instant search runs the same search as the AI path, on the page\'s own loads', () => {
+  const friday = new Date(2026, 11, 11);
+  const command = instantCommand(orders, 'what is open going to Texas tomorrow', friday);
+  assert.equal(command.kind, 'search');
+  const result = withSearchResults(command.answer, orders, friday);
+  assert.equal(result.action.type, 'show_loads');
+  assert.deepEqual(result.action.results, [{ customer: 'AMERI 18347- ATZ', loadId: '1214HER1' }]);
+  assert.match(result.reply, /^1 open loads to TX picking up tomorrow\.$/);
+  assert.equal(instantCommand(orders, 'post 24972030', friday).kind, 'action');
+  assert.equal(instantCommand(orders, 'why is my bot stopped', friday), null);
+});

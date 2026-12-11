@@ -9341,13 +9341,26 @@ export default function App({ sharing = null, userId = null } = {}) {
       box?.select?.();
     },
     exportLoads() { void handleExportToLandstar(); },
-    book() { if (selectedOrder) handleBookLoad(); }
+    book() { if (selectedOrder) handleBookLoad(); },
+    // 🎤 F2: talk to the TMS from anywhere (Daniel 2026-12-11, fewer taps); listening starts at once.
+    talk() {
+      if (!(canSeeCalls || isTeammate)) return;
+      setAssistantAutoListen(true);
+      setShowAssistant(true);
+    }
   };
   useEffect(() => {
     const onKey = event => {
       const target = event.target;
       const typing = target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || '');
       if (event.key === 'Escape') { setShowShortcuts(false); return; }
+      // F2 works everywhere, also in a text box. With the panel open it starts and stops listening there.
+      if (event.key === 'F2' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (document.querySelector('[role="dialog"][aria-label="Talk to the TMS"]')) return;
+        event.preventDefault();
+        shortcutActions.current.talk();
+        return;
+      }
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === '?') { event.preventDefault(); setShowShortcuts(open => !open); return; }
       // Another window (an import question, CH Offers, Today...) is open: leave its keys alone.
@@ -9607,6 +9620,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   laneTextDriversRef.current = profile.laneTextDrivers || {};
   // 🎤 Talk to the TMS (src/app/AssistantPanel.jsx), Daniel only.
   const [showAssistant, setShowAssistant] = useState(false);
+  // true when F2 opened it: listening starts without a tap on 🎤 Talk.
+  const [assistantAutoListen, setAssistantAutoListen] = useState(false);
   // 💵 Settlement check (Billing tab, src/app/SettlementPage.jsx): the TMS on this computer reads
   // Jorge's settlement emails from Gmail every 3 hours, keeps the last 6 in My Settings (so the phone
   // sees them), marks paid loads and learns freight bills of unpaid trips (src/lib/settlement.js).
@@ -10010,7 +10025,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       {/* 📱 Phone menu bar (src/app/PhoneNav.jsx; hidden on computers). */}
       <PhoneNav view={view} hasOpenLoad={Boolean(selectedOrder)} onLoads={() => setView('loads')} onBilling={() => setView('booked')} onSettings={openProfileSettings}
         onCalls={canSeeCalls ? () => setShowCalls(true) : null} callCount={newCallCount}
-        onTalk={canSeeCalls || isTeammate ? () => setShowAssistant(true) : null} />
+        onTalk={canSeeCalls || isTeammate ? () => { setAssistantAutoListen(false); setShowAssistant(true); } : null} />
       {/* Left Sidebar - Order List */}
       <div className="tms-sidebar w-full md:w-96 border-b md:border-b-0 md:border-r border-[#1c2541] flex flex-col">
         <div className="tms-sidebar-header p-3 border-b border-[#1c2541]">
@@ -10910,8 +10925,8 @@ export default function App({ sharing = null, userId = null } = {}) {
             {(canSeeCalls || isTeammate) && (
               <button
                 type="button"
-                onClick={() => setShowAssistant(true)}
-                title="Ask the TMS by voice or typing; changes wait for your tap"
+                onClick={() => { setAssistantAutoListen(false); setShowAssistant(true); }}
+                title="Ask the TMS by voice or typing (F2 opens it and starts listening)"
                 className="text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal bg-violet-700 hover:bg-violet-600"
               >
                 🎤 Talk
@@ -10923,7 +10938,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                 siteUrl={publicSiteUrl}
                 name={isTeammate && profile.postingCode ? `agent ${profile.postingCode}` : ''}
                 customerOrdersMap={customerOrdersMap}
-                onClose={() => setShowAssistant(false)}
+                autoListen={assistantAutoListen}
+                onClose={() => { setShowAssistant(false); setAssistantAutoListen(false); }}
                 onOpenLoad={(customer, load) => { setShowAssistant(false); handleSelectSearchResult(customer, load); }}
                 onAction={runAssistantAction}
                 onApply={action => {
@@ -11257,6 +11273,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                         ['/', 'Search loads'],
                         ['Shift + E', 'Export to Landstar (checked loads, or the list shown)'],
                         ['Shift + B', 'Book the open load'],
+                        ['F2', '🎤 Talk to the TMS (starts listening)'],
                         ['?', 'Show or hide this card'],
                         ['Esc', 'Close this card']
                       ].map(([keys, action]) => (

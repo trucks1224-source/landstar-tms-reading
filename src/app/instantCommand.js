@@ -1,0 +1,147 @@
+// ⚡ Instant commands (Daniel 2026-12-11, "how can I make my assistant faster" -> "Yes, build them"):
+// an answer from the AI takes about 6 seconds. A sentence that says exactly one clear thing is
+// understood right here instead, with no wait:
+//   "post 24972030" · "take 24972030 off Landstar" · "set 24972030 to 2500" · "cancel 24972030"
+//   "add a note to 24972030: driver called" · "what's open going to Texas tomorrow"
+// Only when the whole sentence fits one of these shapes AND the load number is a load in the TMS;
+// anything else (a lane, "it", a misheard word, a question) goes to the AI as before. Changes still
+// show the Do it card first, so a wrong reading is seen before anything happens.
+// Tested in instantCommand.test.js.
+import { findActionLoad, STATES } from '../lib/assistantActions.js';
+
+const NUM = '(?:the\\s+)?(?:load|order|landstar)?\\s*(?:number|no\\.?|#)?\\s*([a-z0-9][a-z0-9 #-]{1,26}?)';
+const END = '\\s*[.!]?$';
+const PLEASE = '^(?:please\\s+|can you\\s+|could you\\s+)?';
+const COMMANDS = [
+  { type: 'post_load', shape: new RegExp(`${PLEASE}(?:post|repost|export)\\s+${NUM}(?:\\s+(?:on|to|onto)\\s+landstar)?${END}`, 'i') },
+  { type: 'post_load', shape: new RegExp(`${PLEASE}put\\s+${NUM}\\s+(?:back\\s+)?(?:on|up on|onto)\\s+landstar${END}`, 'i') },
+  { type: 'unpost_load', shape: new RegExp(`${PLEASE}(?:unpost|un-post)\\s+${NUM}${END}`, 'i') },
+  { type: 'unpost_load', shape: new RegExp(`${PLEASE}(?:take|pull|remove)\\s+${NUM}\\s+(?:off|off of|down from|from)\\s+landstar${END}`, 'i') },
+  { type: 'set_rate', shape: new RegExp(`${PLEASE}(?:set|change|make|put|raise|lower)\\s+(?:the\\s+rate\\s+(?:on|of|for)\\s+)?${NUM}\\s+(?:to|at)\\s+\\$?\\s*(\\d{1,2},?\\d{3}|\\d{3})(?:\\s*dollars)?${END}`, 'i') },
+  { type: 'delete_load', shape: new RegExp(`${PLEASE}(?:delete|cancel)\\s+${NUM}${END}`, 'i') },
+  { type: 'add_note', shape: new RegExp(`${PLEASE}add\\s+(?:a\\s+)?note\\s+(?:to|on)\\s+${NUM}\\s*(?::|,|-|that says|saying)\\s*(.{2,300})$`, 'i') }
+];
+
+// The load number as said ("24 972 030", "load # 2274611", "1214 her 1") -> the id to look for, or ''.
+function saidLoadId(raw) {
+  const text = String(raw || '').trim();
+  if (!/\d/.test(text) || !/^[a-z0-9 #-]+$/i.test(text)) return '';
+  if (/^[\d\s#-]+$/.test(text)) return text.replace(/\D/g, '');
+  return text.replace(/[\s#]/g, '');
+}
+
+const ACTION_BLANK = { customer: '', loadId: '', rate: '', driver: '', truck: '', note: '', dates: [], post: false, deliveryDays: '', bulk: '' };
+
+// -> { action, found } for one clear change on one load, or null.
+export function instantAction(customerOrdersMap, text) {
+  const words = String(text || '').trim().replace(/\s+/g, ' ');
+  if (!words || words.includes('?')) return null;
+  for (const { type, shape } of COMMANDS) {
+    const match = words.match(shape);
+    if (!match) continue;
+    const loadId = saidLoadId(match[1]);
+    if (loadId.length < 2) return null;
+    const found = findActionLoad(customerOrdersMap, { loadId });
+    if (!found) return null;
+    const action = { ...ACTION_BLANK, type, customer: found.customer, loadId: String(found.load.id) };
+    if (type === 'set_rate') {
+      const rate = Number(String(match[2]).replace(/\D/g, ''));
+      if (!(rate >= 100 && rate <= 99999)) return null;
+      action.rate = String(rate);
+    }
+    if (type === 'add_note') action.note = String(match[2]).trim();
+    return { action, found };
+  }
+  return null;
+}
+
+// 🔎 A plain search by status, equipment, states and day ("what's open going to Texas tomorrow",
+// "any open reefer loads from Georgia to Florida", "booked loads tomorrow"). Cities and everything
+// else go to the AI.
+const LEAD = /^(?:please\s+)?(?:what(?:'s| is|s)?|what do (?:i|we) have|show(?: me)?|list|find(?: me)?|give me|get me|any(?:thing)?|do (?:i|we) have(?: any(?:thing)?)?|are there any|is there anything)\s+/i;
+const STATE_CODES = new Set(Object.values(STATES));
+const EQUIPMENT = { van: 'van', vans: 'van', reefer: 'reefer', reefers: 'reefer', flatbed: 'flatbed', flatbeds: 'flatbed', flat: 'flatbed', flats: 'flatbed', hazmat: 'hazmat', haz: 'hazmat' };
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const asDate = date => `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}/${date.getFullYear()}`;
+
+const BLANK_SEARCH = { statuses: [], originStates: [], destStates: [], originCities: [], destCities: [], pickupDates: [], equipment: '', customer: '', posted: '', minRate: '', maxRate: '', driver: '', radiusMiles: '', sort: '' };
+
+// -> { search, words } (words: the search said back, for the reply) or null.
+export function instantSearch(text, now = new Date()) {
+  const clean = String(text || '').toLowerCase().replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim().replace(LEAD, '');
+  const tokens = clean.split(' ').filter(Boolean);
+  if (!tokens.length || tokens.length > 16) return null;
+  let at = 0;
+  const next = (count = 1) => tokens.slice(at, at + count).join(' ');
+  const search = { ...BLANK_SEARCH, statuses: [], originStates: [], destStates: [], pickupDates: [] };
+  const said = [];
+  const state = () => {
+    for (const size of [2, 1]) {
+      const words = next(size);
+      if (size > tokens.length - at) continue;
+      const code = STATES[words] || (size === 1 && STATE_CODES.has(words.toUpperCase()) ? words.toUpperCase() : '');
+      if (code) { at += size; return code; }
+    }
+    return '';
+  };
+  const states = () => {
+    const list = [];
+    for (;;) {
+      const code = state();
+      if (!code) break;
+      list.push(code);
+      if (['or', 'and'].includes(tokens[at]) && at + 1 < tokens.length) at += 1; else break;
+    }
+    return list;
+  };
+  while (['the', 'my', 'all', 'our'].includes(tokens[at])) at += 1;
+  if (['open', 'available'].includes(tokens[at])) { search.statuses = ['OPEN']; said.push('open'); at += 1; }
+  else if (tokens[at] === 'booked') { search.statuses = ['BOOKED']; said.push('booked'); at += 1; }
+  else return null;
+  if (next(2) === 'power only') { search.equipment = 'power only'; said.push('power only'); at += 2; }
+  else if (EQUIPMENT[tokens[at]]) { search.equipment = EQUIPMENT[tokens[at]]; said.push(search.equipment); at += 1; }
+  if (['loads', 'load', 'ones', 'freight'].includes(tokens[at])) at += 1;
+  said.push('loads');
+  while (at < tokens.length) {
+    const before = at;
+    if (['going', 'that', 'are', 'is', 'headed', 'heading', 'picking', 'pickup', 'up', 'pick', 'on', 'for', 'delivering', 'which'].includes(tokens[at])) { at += 1; continue; }
+    if (tokens[at] === 'from' || tokens[at] === 'leaving' || next(2) === 'out of') {
+      at += next(2) === 'out of' ? 2 : 1;
+      const list = states();
+      if (!list.length) return null;
+      search.originStates.push(...list);
+      said.push(`from ${list.join(' or ')}`);
+      continue;
+    }
+    if (tokens[at] === 'to' || tokens[at] === 'into') {
+      at += 1;
+      const list = states();
+      if (!list.length) return null;
+      search.destStates.push(...list);
+      said.push(`to ${list.join(' or ')}`);
+      continue;
+    }
+    if (tokens[at] === 'today' || tokens[at] === 'tomorrow' || WEEKDAYS.includes(tokens[at])) {
+      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      if (tokens[at] === 'tomorrow') day.setDate(day.getDate() + 1);
+      else if (tokens[at] !== 'today') day.setDate(day.getDate() + (WEEKDAYS.indexOf(tokens[at]) - day.getDay() + 7) % 7);
+      search.pickupDates.push(asDate(day));
+      said.push(`picking up ${tokens[at] === 'today' || tokens[at] === 'tomorrow' ? tokens[at] : `${tokens[at][0].toUpperCase()}${tokens[at].slice(1)}`}`);
+      at += 1;
+      continue;
+    }
+    if (at === before) return null;
+  }
+  if (!search.originStates.length && !search.destStates.length && !search.pickupDates.length && !search.equipment) return null;
+  return { search, words: said.join(' ') };
+}
+
+// -> null (not a clear command: ask the AI), { kind: 'action', action, found }, or
+//    { kind: 'search', answer } where answer has the AI's shape (reply with {count}, search, action).
+export function instantCommand(customerOrdersMap, text, now = new Date()) {
+  const change = instantAction(customerOrdersMap, text);
+  if (change) return { kind: 'action', ...change };
+  const found = instantSearch(text, now);
+  if (found) return { kind: 'search', answer: { reply: `{count} ${found.words}.`, search: found.search, action: { ...ACTION_BLANK, type: 'show_loads' } } };
+  return null;
+}

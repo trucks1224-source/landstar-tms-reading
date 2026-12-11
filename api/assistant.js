@@ -5,7 +5,7 @@ import { getServiceClient } from './_lib/server.js';
 import { loadOwnerOrders } from './_lib/driverText.js';
 import { askTmsAssistant } from './_lib/tmsAssistant.js';
 import { locate } from './_lib/nearby.js';
-import { relevantLoads, searchLoads } from '../src/lib/assistantActions.js';
+import { relevantLoads, withSearchResults as searchInOrders, MAX_RESULTS } from '../src/lib/assistantActions.js';
 import { isTmsOwner } from '../src/lib/teamAdmin.js';
 import { describeBotStatus } from '../src/lib/botStatusSummary.js';
 
@@ -22,60 +22,65 @@ export async function processAssistant({ method, authorization, body }, { getCli
   const question = String(body?.question || '').trim().slice(0, 1000);
   if (!question) return { status: 400, body: { error: 'Ask something first.' } };
   const history = Array.isArray(body?.history) ? body.history : [];
+  const started = Date.now();
   // Daniel 2026-11-29: teammates get the assistant too, each with only their own loads.
   const owner = isTmsOwner(caller.user.id);
-  // Shared customers (COOLM, AMERI, RXO SNB / VAN...) live in shared_loads, not in the private list
-  // (Daniel 2026-12-09: "post one for every day next week" could not find the COOLM load).
-  const own = owner ? await loadOrders(db) : await loadUser(db, caller.user.id);
+  const name = owner ? 'Daniel' : String(body?.name || '').trim().slice(0, 40) || 'the agent';
+  // Daniel only: what his bots are doing (team_data 'botStatus', written by his bot computer). Read
+  // while the loads are read.
+  const botsReading = owner ? loadBots(db).catch(() => []) : Promise.resolve([]);
+  // ⚡ The TMS page already has every load (Daniel 2026-12-11, "make my assistant faster": an answer took
+  // about 6 seconds, 1.5 to 2 of them spent here reading 16 MB of loads for every question). When the
+  // page sends the lines for this question itself, nothing is read here and the page runs the search on
+  // its own loads (clientSearch). A page from before that change sends none and gets the old path.
+  const context = clientContext(body?.context);
+  let orders = null;
   // When the shared accounts cannot be read the answer says so (12/10: it used to answer as if those
   // loads did not exist).
   let sharedMissing = false;
-  const shared = await loadShared(db, caller.user.id).catch(() => { sharedMissing = true; return {}; });
-  const orders = { ...own, ...shared };
-  const name = owner ? 'Daniel' : String(body?.name || '').trim().slice(0, 40) || 'the agent';
-  // The loads matching this question and the last few messages go first (thousands of loads
-  // do not fit; Daniel 2026-11-30: "this is my main search").
-  // Searches no longer depend on these lines (searchLoads below), so a short sample is enough and
-  // the answer comes back faster.
-  const recent = history.slice(-4).map(item => String(item?.text || '')).join(' ');
-  const { lines, totals, places } = relevantLoads(orders, question, now, 80, recent);
-  // Daniel only: what his bots are doing (team_data 'botStatus', written by his bot computer).
-  const bots = owner ? await loadBots(db).catch(() => []) : [];
-  const answer = await ask({ question, history, loads: lines, totals, places, bots, now, name });
+  let picked = context;
+  if (!context) {
+    // Shared customers (COOLM, AMERI, RXO SNB / VAN...) live in shared_loads, not in the private list
+    // (Daniel 2026-12-09: "post one for every day next week" could not find the COOLM load).
+    const [own, shared] = await Promise.all([
+      owner ? loadOrders(db) : loadUser(db, caller.user.id),
+      loadShared(db, caller.user.id).catch(() => { sharedMissing = true; return {}; })
+    ]);
+    orders = { ...own, ...shared };
+    // The loads matching this question and the last few messages go first (thousands of loads
+    // do not fit; Daniel 2026-11-30: "this is my main search"). Searches do not depend on these
+    // lines (withSearchResults below), so a short sample is enough.
+    const recent = history.slice(-4).map(item => String(item?.text || '')).join(' ');
+    picked = relevantLoads(orders, question, now, 80, recent);
+  }
+  const bots = await botsReading;
+  const dataMs = Date.now() - started;
+  const { usage = null, ...answer } = await ask({ question, history, loads: picked.lines, totals: picked.totals, places: picked.places, bots, now, name });
+  // Where the time went, for the TMS's record of questions (src/app/assistantLog.js) and the website's log.
+  const timing = { dataMs, aiMs: Date.now() - started - dataMs, totalMs: Date.now() - started, fromPage: Boolean(context), ...(usage ? { tokensIn: usage.input, tokensOut: usage.output } : {}) };
+  console.log(`assistant timing ${JSON.stringify(timing)}`);
+  if (context) return { status: 200, body: { ...answer, clientSearch: true, timing } };
   const result = withSearchResults(answer, orders, now);
   if (sharedMissing) result.reply = (String(result.reply || '').trim() + ' (I could not read your shared accounts just now, so their loads are missing from this answer. Ask again in a moment.)').trim();
-  return { status: 200, body: result };
+  return { status: 200, body: { ...result, timing } };
 }
 
-// show_loads: the TMS runs the AI's search on every current load (audit 2026-11-30: the AI's own
-// counts were wrong), puts the real number in the reply and returns the loads, best first.
-export const MAX_RESULTS = 100;
+// The lines the TMS page picked for this question (relevantLoads run in the page): plain text, bounded.
+// A page can only describe its own loads, and the answer only suggests an action the page then carries
+// out on its own data. -> { lines, totals, places } or null (no lines sent: read the loads here).
+const CONTEXT_LIMITS = { lines: [100, 700], totals: [150, 300], places: [60, 2500] };
+export function clientContext(raw) {
+  if (!raw || !Array.isArray(raw.lines)) return null;
+  const clean = (list, [most, longest]) => (Array.isArray(list) ? list : []).slice(0, most)
+    .map(item => String(item ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').slice(0, longest));
+  return { lines: clean(raw.lines, CONTEXT_LIMITS.lines), totals: clean(raw.totals, CONTEXT_LIMITS.totals), places: clean(raw.places, CONTEXT_LIMITS.places) };
+}
+
+// show_loads / change_loads on the website: the shared search (src/lib/assistantActions.js) with the
+// website's own place finder.
+export { MAX_RESULTS };
 export function withSearchResults(answer, orders, now = new Date()) {
-  // change_loads (12/09) finds its loads the same way; the TMS asks before changing them.
-  if (!['show_loads', 'change_loads'].includes(answer?.action?.type)) {
-    const { search, ...rest } = answer || {};
-    return { ...rest, reply: String(rest.reply || '').replace(/\{count\}/g, '').trim() };
-  }
-  const { results, count, cityFix = [], nearby = null } = searchLoads(orders, answer.search || {}, now, { locate });
-  const shown = results.slice(0, MAX_RESULTS);
-  const number = String(count);
-  let reply = String(answer.reply || '');
-  reply = reply.includes('{count}') ? reply.replace(/\{count\}/g, number) : `${number} load${count === 1 ? '' : 's'} found. ${reply}`;
-  // A city that was heard wrong ("blightville"): say which city the search used instead.
-  if (nearby) reply = `${reply.trim()} (${nearby.asked ? '' : `None in ${nearby.cities.join(' or ')} itself, so `}within about ${nearby.miles} miles${nearby.asked ? ` of ${nearby.cities.join(' / ')}` : ''}, closest first.)`;
-  if (cityFix.length) reply = `${reply.trim()} ${cityFix.map(fix => `(Nothing for "${fix.said}", so I searched ${fix.used.join(' and ')}.)`).join(' ')}`;
-  if (count > MAX_RESULTS) reply = `${reply.trim()} Showing the first ${MAX_RESULTS}.`;
-  const { search, ...rest } = answer;
-  return {
-    ...rest,
-    reply: reply.trim(),
-    action: {
-      ...answer.action,
-      loadIds: shown.map(({ load }) => String(load.id)),
-      results: shown.map(({ customer, load }) => ({ customer, loadId: String(load.id) })),
-      count
-    }
-  };
+  return searchInOrders(answer, orders, now, { locate });
 }
 
 // A teammate's own loads (their private app_data row; the service client reads it for that user only).
@@ -153,6 +158,9 @@ export default async function handler(req, res) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    // The browser asks permission before each question from the local TMS; let it remember the answer
+    // for two hours instead of asking every time (12/11: about 0.15 seconds per question).
+    res.setHeader('Access-Control-Max-Age', '7200');
   }
   res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') return res.status(204).end();

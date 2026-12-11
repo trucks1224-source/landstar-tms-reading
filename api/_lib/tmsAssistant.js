@@ -28,11 +28,13 @@ const Search = z.object({
 
 export const AssistantTurn = z.object({
   reply: z.string().describe('The answer to Daniel, short and plain, easy to read on a phone or hear out loud (under 60 words unless he asked for a list). For show_loads write {count} where the number of results goes; never write the number yourself'),
-  search: Search.describe('For show_loads and change_loads: the search. For any other action: every field empty'),
+  // null unless the action needs it (12/11: every answer used to write all 14 search fields and the 8
+  // new-load fields empty, about a third of what the AI wrote; askTmsAssistant puts the empty ones back).
+  search: Search.nullable().describe('For show_loads and change_loads: the search. For any other action: null'),
   action: z.object({
     type: z.enum(ACTION_TYPES).describe([
       'none = only answering.',
-      'show_loads = a search or list ("what\'s open to Texas", "find Ontario loads"): put the matching loads in loadIds.',
+      'show_loads = a search or list ("what\'s open to Texas", "find Ontario loads"): fill search; the TMS finds the loads.',
       'open_load = open one load.',
       'post_load = post / export / put it on Landstar.',
       'unpost_load = take it off Landstar / unpost / covered, but keep it in the TMS.',
@@ -46,7 +48,6 @@ export const AssistantTurn = z.object({
     ].join(' ')),
     customer: z.string().describe('The customer of the load, exactly as in the list; empty if none'),
     loadId: z.string().describe('The order id of the load exactly as written after id= in its line (ids can have letters: 1214HER1, 45-ALTA, DAT-3D0WZT), or its Landstar #; empty if none'),
-    loadIds: z.array(z.string()).describe('Always empty: the TMS fills search results itself'),
     rate: z.string().describe('Dollar amount, digits only; empty if none'),
     driver: z.string().describe('Driver name; empty if none'),
     truck: z.string().describe('Truck number; empty if none'),
@@ -60,7 +61,7 @@ export const AssistantTurn = z.object({
       weight: z.string().describe('Pounds, digits only; empty if not said'),
       pickupHours: z.string().describe('"0800 - 1600" style when said; empty otherwise'),
       commodity: z.string().describe('What it is, when said; empty otherwise')
-    }).describe('For create_load: the new load. For any other action: every field empty'),
+    }).nullable().describe('For create_load: the new load. For any other action: null'),
     bulk: z.enum(['', ...BULK_OPS]).describe('For change_loads: what to do to every matching load (set_rate, post, unpost = off Landstar, delete); empty otherwise')
   })
 });
@@ -82,7 +83,7 @@ const systemFor = name => [
   'You can do everything they ask with one action per answer: post, unpost, cancel/delete, book, set the rate, set the driver, add a note, text the driver, copy a load to other pickup days (and post the copies), change every load of a search at once (change_loads).',
   'If they say a load was booked by somebody else or another company, or that it is cancelled, and they want it gone: delete_load. If they only want it off Landstar: unpost_load.',
   `Drivers know loads by the Landstar #; ${name} may use either number.`,
-  'When asked to do something, pick the one matching action and fill its fields; say in reply what will happen once they tap Do it. Never claim it is already done.',
+  'When asked to do something, pick the one matching action and fill its fields; say in reply, in one short sentence, what you understood and what will happen. Do not tell them what to tap or say (the TMS shows a card for that), and never claim it is already done or being done now.',
   `Rates in the list are what ${name} pays the driver. Do not suggest sending anything they did not ask for.`,
   'When the bots and uploads are given (the bot computer\'s status: each bot, the latest export files, loads Landstar refused), answer questions about bots, uploads, exports and errors from them in plain words: which bot is stopped and what to do, which file did not post and why. Say how old that status is when it is more than a few minutes old. Never guess a bot state that is not given.',
   VOICE_GLOSSARY,
@@ -107,9 +108,20 @@ export async function askTmsAssistant({ question, history = [], loads = [], tota
       content: `Today: ${now.toLocaleString('en-US', { timeZone: 'America/New_York' })}\n\nTotals:\n${totals.join('\n') || '(none)'}\n\nLoads (${loads.length}, matching ones first):\n${loads.join('\n') || '(none)'}\n\n${places.length ? `Places (for city names heard wrong):\n${places.join('\n')}\n\n` : ''}${bots.length ? `Bots and uploads (from the bot computer):\n${bots.join('\n')}\n\n` : ''}${past ? `Earlier:\n${past}\n\n` : ''}${who}: ${question}`
     }]
   });
+  // How much the AI read and wrote (api/assistant.js reports it with the timing).
+  const usage = response.usage ? { input: response.usage.input_tokens, output: response.usage.output_tokens } : null;
   if (response.stop_reason === 'refusal' || !response.parsed_output) {
-    return { reply: 'Sorry, I could not answer that. Try asking another way.', action: { type: 'none' } };
+    return { reply: 'Sorry, I could not answer that. Try asking another way.', action: { type: 'none' }, usage };
   }
   const turn = response.parsed_output;
-  return { ...turn, action: { ...turn.action, loadIds: [] } };
+  return {
+    ...turn,
+    search: turn.search || { ...EMPTY_SEARCH },
+    action: { ...turn.action, loadIds: [], newLoad: turn.action.newLoad || { ...EMPTY_NEW_LOAD } },
+    usage
+  };
 }
+
+// What the rest of the TMS expects where the AI wrote null.
+const EMPTY_SEARCH = { statuses: [], originStates: [], destStates: [], originCities: [], destCities: [], pickupDates: [], equipment: '', customer: '', posted: '', minRate: '', maxRate: '', driver: '', radiusMiles: '', sort: '' };
+const EMPTY_NEW_LOAD = { origCity: '', origSt: '', destCity: '', destSt: '', equipment: '', weight: '', pickupHours: '', commodity: '' };

@@ -44,6 +44,7 @@ import * as usZipLib from './lib/usZip.js';
 import * as laneHistory from './lib/laneHistory.js';
 import * as laneTexts from './lib/laneTexts.js';
 import * as assistantActions from './lib/assistantActions.js';
+import * as locatePlace from './lib/locatePlace.js';
 import * as settlementLib from './lib/settlement.js';
 import * as aiScreenshot from './lib/aiScreenshot.js';
 import zipcodes from 'zipcodes';
@@ -189,6 +190,7 @@ const context = {
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
+      if (name === './lib/locatePlace.js') return locatePlace;
       if (name === './lib/settlement.js') return settlementLib;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
     if (name === './lib/emailWorker.js') return emailWorker;
@@ -1750,6 +1752,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
+      if (name === './lib/locatePlace.js') return locatePlace;
       if (name === './lib/settlement.js') return settlementLib;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
       if (name === './lib/emailWorker.js') return extraContext.emailWorkerModule || emailWorker;
@@ -2000,6 +2003,7 @@ function createSyncContext(storage) {
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
+      if (name === './lib/locatePlace.js') return locatePlace;
       if (name === './lib/settlement.js') return settlementLib;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
       if (name === './lib/emailWorker.js') return emailWorker;

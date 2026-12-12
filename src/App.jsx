@@ -8175,12 +8175,13 @@ export default function App({ sharing = null, userId = null } = {}) {
       setOfficeBusy(false);
     }
   };
-  const handleBackInOffice = () => {
+  // auto: the time set when leaving has come (profile.awayFromOffice.until, 12/12): no question.
+  const handleBackInOffice = (auto = false) => {
     const away = profile.awayFromOffice;
     const accounts = away?.accounts?.length ? away.accounts.filter(name => brokers.includes(name)) : officeAwayAccounts(brokers);
     const ids = backInOfficeIds(customerOrdersMap, accounts);
     const total = Object.values(ids).reduce((sum, list) => sum + list.length, 0);
-    if (!window.confirm(`🏢 Back in the office?\n\n${Object.entries(ids).map(([account, list]) => `${account}: ${list.length} load(s)`).join('\n') || 'No loads to post again.'}\n\nThese ${total} load(s) were up when you left and post again now, one list at a time. Posting turns back on for every paused account.`)) return;
+    if (!auto && !window.confirm(`🏢 Back in the office?\n\n${Object.entries(ids).map(([account, list]) => `${account}: ${list.length} load(s)`).join('\n') || 'No loads to post again.'}\n\nThese ${total} load(s) were up when you left and post again now, one list at a time. Posting turns back on for every paused account.`)) return;
     const nextProfile = { ...profile, rxoPostingStopped: false, pausedPostingAccounts: pausedPostingAccounts.filter(name => !accounts.includes(name)) };
     delete nextProfile.awayFromOffice;
     if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
@@ -8188,6 +8189,22 @@ export default function App({ sharing = null, userId = null } = {}) {
     Object.entries(ids).forEach(([account, list]) => queueAutoExport(account, { force: true, ids: list }));
     pushNotice(`🏢 Back in the office: ${total} load(s) in ${Object.keys(ids).length} account(s) are posting again.`, 'auto');
   };
+
+  // ⏰ Back by itself at the time set when leaving (Daniel 2026-12-12: "stop all my exports from right now.
+  // We could start again tomorrow night at 8:00 PM"): profile.awayFromOffice.until. Only the computer
+  // that runs the bots does it, once.
+  const backInOfficeRef = useRef(handleBackInOffice);
+  backInOfficeRef.current = handleBackInOffice;
+  const awayUntil = profile.awayFromOffice?.until || '';
+  useEffect(() => {
+    if (!awayUntil) return undefined;
+    const check = () => {
+      if (Date.now() >= Date.parse(awayUntil) && canStartBotHere()) backInOfficeRef.current(true);
+    };
+    check();
+    const timer = setInterval(check, 60 * 1000);
+    return () => clearInterval(timer);
+  }, [awayUntil]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleMassUnpostRxo = async () => {
     if (massUnpostBusy) return;
@@ -11065,7 +11082,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             {!isTeammate && (
               <button
                 type="button"
-                onClick={profile.awayFromOffice ? handleBackInOffice : handleLeaveOffice}
+                onClick={() => (profile.awayFromOffice ? handleBackInOffice(false) : handleLeaveOffice())}
                 disabled={officeBusy}
                 title={profile.awayFromOffice
                   ? 'Back in the office: post again the loads that were up when you left, and turn posting back on'

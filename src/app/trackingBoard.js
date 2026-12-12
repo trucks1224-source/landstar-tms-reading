@@ -35,7 +35,10 @@ export function trackingIssues(customer, load, now = Date.now()) {
   if (broker === 'ntg' && !String(load.datReference || '').trim() && !/^\d{6,}$/.test(id)) {
     issues.push({ level: 'red', text: "No NTG load # on this load, so NTG's rate confirmation can't be found. Type NTG's load # in its Order # box.", fix: 'orderNumber' });
   }
-  if (broker && tracking.emails?.initial?.skipped && stage !== 'Delivered') {
+  // Any later update that went out (arrived, left, daily...) carries the live tracking link too (12/12:
+  // Coolmore #66061168 had 3 sent and still showed this).
+  const laterSent = Object.entries(tracking.emails || {}).some(([kind, item]) => kind !== 'initial' && item?.at && !item.skipped);
+  if (broker && tracking.emails?.initial?.skipped && !laterSent && stage !== 'Delivered') {
     issues.push({ level: 'amber', text: 'The tracking link was never sent to the customer (skipped).', fix: 'resendLink' });
   }
   if (['At Pickup', 'Loaded', 'At Delivery'].includes(stage) && tracking.freightBill) {

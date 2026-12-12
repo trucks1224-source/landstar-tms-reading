@@ -34,3 +34,9 @@ test('the problems list shows only his own loads, not Ivan\'s SNB ones (12/11)',
   const list = trackingProblems([{ customer: 'R X O 2429200 - SNB', load: late }, { customer: 'R X O 2429200 - Flat', load: late }], NOW);
   assert.deepEqual(list.map(item => item.customer), ['R X O 2429200 - Flat']);
 });
+
+test('a skipped tracking link is no problem once a later update went out (it carries the link) (12/12)', () => {
+  const load = { id: '66061168', status: 'BOOKED', truck: '433225', driver: 'Lazerick', pickupTime: '12/11/2026 0800', deliveryTime: '12/14/2026 0800 - 1600',
+    paramountTracking: { freightBill: '6803993', emails: { initial: { at: 'x', skipped: true }, arrived: { at: 'y' }, location: { at: 'z' } } } };
+  assert.deepEqual(trackingIssues('COOLM 2698845 - FLAT', load, NOW).filter(issue => issue.fix === 'resendLink'), []);
+});

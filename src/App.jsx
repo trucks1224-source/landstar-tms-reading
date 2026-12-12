@@ -47,7 +47,7 @@ import SpeedLogger from './app/SpeedLogger.jsx';
 import LaneRateTidy from './app/LaneRateTidy.jsx';
 import { slimOrders } from './app/slimLoads.js';
 import { speedTimer, speedUntilDrawn } from './app/speedLog.js';
-import { planDatSync, applyDatSync, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, isDatLoadWithoutReference, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
+import { planDatSync, applyDatSync, isDatLoadWorked, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, isDatLoadWithoutReference, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
@@ -8184,6 +8184,27 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (!auto && !window.confirm(`🏢 Back in the office?\n\n${Object.entries(ids).map(([account, list]) => `${account}: ${list.length} load(s)`).join('\n') || 'No loads to post again.'}\n\nThese ${total} load(s) were up when you left and post again now, one list at a time. Posting turns back on for every paused account.`)) return;
     const nextProfile = { ...profile, rxoPostingStopped: false, pausedPostingAccounts: pausedPostingAccounts.filter(name => !accounts.includes(name)) };
     delete nextProfile.awayFromOffice;
+    // 🆕 Start fresh (Daniel 2026-12-12: "Don't post the loads that were up, start fresh from every load and
+    // account and DAT on Sunday night"): the old loads nobody is working are cleared out instead of posted
+    // again (booked, offered, with a driver, added by hand or flagged needs capacity stay), the accounts
+    // resume, and DAT is read fresh; new lists from the customers come in as usual.
+    if (away?.fresh) {
+      if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+      const keep = new Set(accounts);
+      let cleared = 0;
+      setCustomerOrdersMap(prev => Object.fromEntries(Object.entries(prev).map(([account, loads]) => {
+        if (!keep.has(account) || !Array.isArray(loads)) return [account, loads];
+        const left = loads.filter(load => {
+          const old = ['OPEN', 'ON HOLD', 'ENT'].includes(String(load?.status || '').toUpperCase()) && !isDatLoadWorked(load);
+          if (old) cleared += 1;
+          return !old;
+        });
+        return [account, left];
+      })));
+      setTimeout(() => void autoDatRef.current?.(), 5000);
+      setTimeout(() => pushNotice(`🆕 Starting fresh: ${cleared} old load(s) cleared from ${accounts.length} account(s), nothing old reposted. DAT is being read again; new customer lists come in as usual.`, 'auto'), 100);
+      return;
+    }
     if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
     setCustomerOrdersMap(prev => clearAwayRepost(prev, ids));
     Object.entries(ids).forEach(([account, list]) => queueAutoExport(account, { force: true, ids: list }));

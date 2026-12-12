@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
 // The spreadsheet reader (xlsx, about 30% of the TMS's startup file) loads with the first Excel
 // import or export, not when the TMS opens (Daniel 2026-12-05: faster opening). Every use is in an
 // import/export step that calls loadXlsx() first.
@@ -9249,8 +9249,11 @@ export default function App({ sharing = null, userId = null } = {}) {
   };
   // The load list is filtered and sorted only when the loads or the filters change, not on
   // every screen update (bot status, timers, typing in other boxes).
+  // Typing stays instant: the list catches up with the search box a moment later (Daniel 2026-12-12:
+  // Ivan's search box took up to 2 seconds per key with 2,700 SNB loads).
+  const listSearchQuery = useDeferredValue(searchQuery);
   const { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts } = useMemo(() => {
-  const statusOrderEntries = getLoadSearchEntries(customerOrdersMap, selectedBroker, searchQuery, filter === 'OFFER')
+  const statusOrderEntries = getLoadSearchEntries(customerOrdersMap, selectedBroker, listSearchQuery, filter === 'OFFER')
     .filter(({ order: ord }) => isGlobalSearch || filter === 'ALL' || ord.status === filter);
   const rateCountOrders = statusOrderEntries.filter(({ customer }) => isAllCustomersView || customer === selectedBroker).map(({ order }) => order);
   const withRateCount = rateCountOrders.filter(hasLoadRate).length;
@@ -9261,7 +9264,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   const hasMaxMiles = loadFilters.maxMiles !== '' && Number.isFinite(maxMilesFilter);
   const visibleOrderEntries = statusOrderEntries.filter(({ order: ord }) => {
     // A truck, trailer, load # or freight bill typed in full always shows (src/app/search.js).
-    if (isGlobalSearch && isExactNumberMatch(ord, searchQuery)) return true;
+    if (isGlobalSearch && isExactNumberMatch(ord, listSearchQuery)) return true;
     if (loadFilters.pickupDate && getPickupDay(ord) !== loadFilters.pickupDate) return false;
     if (loadFilters.posting && getPostingState(ord) !== loadFilters.posting) return false;
     // Searching all customers still honors the state, rate and miles filters (Daniel 2026-11-27:
@@ -9314,7 +9317,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   const postingCounts = { posted: 0, sent: 0, unposted: 0, error: 0 };
   rateCountOrders.forEach(order => { const state = getPostingState(order); if (state) postingCounts[state] += 1; });
   return { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts };
-  }, [customerOrdersMap, selectedBroker, searchQuery, filter, loadFilters, laneSort, isGlobalSearch, hotLanes]);
+  }, [customerOrdersMap, selectedBroker, listSearchQuery, filter, loadFilters, laneSort, isGlobalSearch, hotLanes]);
   // Load cards are drawn a page at a time; more appear as you scroll to the bottom.
   const [listLimit, setListLimit] = useState(LOAD_LIST_PAGE);
   const listEndRef = useRef(null);

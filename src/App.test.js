@@ -1691,6 +1691,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       effects.push(run);
     },
     useMemo: compute => compute(),
+    useDeferredValue: value => value,
     useRef: initial => react.useState({ current: initial })[0]
   };
   const appContext = {

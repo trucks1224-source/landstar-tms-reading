@@ -17,7 +17,10 @@ const CUSTOMERS = {
   RXO: { label: 'RXO', namePattern: /R\s*X\s*O/i, number: '2429200', exportPrefix: 'Landstar_Bulk_R_X_O_' },
   // Every AMERI 18347 posting under this computer's codes, tracked by the TMS or not (Daniel 2026-12-04:
   // Jorge's old AMERI postings still showed rates on DAT and his TMS no longer knew them).
-  AMERI: { label: 'AMERI', namePattern: /AMERI/i, number: '18347', exportPrefix: ['Landstar_Bulk_AMERI_18347', 'Landstar_Bulk_americo_18347'] }
+  AMERI: { label: 'AMERI', namePattern: /AMERI/i, number: '18347', exportPrefix: ['Landstar_Bulk_AMERI_18347', 'Landstar_Bulk_americo_18347'] },
+  // Every posting under this computer's codes, any customer (Daniel 2026-12-12: "remove all his loads off
+  // the board and start fresh again tomorrow 8:00 PM", Ivan's SNB). Waiting export files are set aside.
+  ALL: { label: 'ALL', namePattern: /[\s\S]*/, number: '', exportPrefix: 'Landstar_Bulk_' }
 };
 // Waiting exports set aside per customer: Downloads\landstar-held-rxo, landstar-held-ameri.
 const heldFolderFor = label => (label === 'RXO' ? HELD_FOLDER : path.join(DOWNLOADS, `landstar-held-${String(label).toLowerCase()}`));

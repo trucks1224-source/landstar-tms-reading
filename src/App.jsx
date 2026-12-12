@@ -8206,7 +8206,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     // resume, and DAT is read fresh; new lists from the customers come in as usual.
     if (away?.fresh) {
       if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
-      const keep = new Set(accounts);
+      // freshAccounts: the accounts whose old loads are cleared (a teammate's own; never shared ones of others).
+      const keep = new Set(Array.isArray(away.freshAccounts) ? away.freshAccounts : accounts);
       let cleared = 0;
       setCustomerOrdersMap(prev => Object.fromEntries(Object.entries(prev).map(([account, loads]) => {
         if (!keep.has(account) || !Array.isArray(loads)) return [account, loads];
@@ -8236,7 +8237,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   useEffect(() => {
     if (!awayUntil) return undefined;
     const check = () => {
-      if (Date.now() >= Date.parse(awayUntil) && canStartBotHere()) backInOfficeRef.current(true);
+      // A teammate's TMS is the website (no local bot page): it goes back by itself there too (12/12, Ivan).
+      if (Date.now() >= Date.parse(awayUntil) && (canStartBotHere() || !isTmsOwner(userId))) backInOfficeRef.current(true);
     };
     check();
     const timer = setInterval(check, 60 * 1000);

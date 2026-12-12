@@ -27,7 +27,20 @@ async function post(body, headers = {}, fetchImpl = fetch) {
 async function localStatus(fetchImpl = fetch) {
   try {
     const response = await fetchImpl('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(5000) });
-    return response.ok ? await response.json() : { state: 'off', message: 'Upload bot is not running' };
+    if (!response.ok) return { state: 'off', message: 'Upload bot is not running' };
+    const status = await response.json();
+    // What the bot exported and what is on the board under this posting code (Daniel 2026-12-12: "work on
+    // SNB bots, make sure they are exporting and importing correctly"): Daniel can only check a teammate's
+    // uploads with these in the report.
+    const extra = async (url, pick) => {
+      try {
+        const reply = await fetchImpl(url, { signal: AbortSignal.timeout(5000) });
+        return reply.ok ? pick(await reply.json()) : undefined;
+      } catch { return undefined; }
+    };
+    status.activityExports = await extra('http://127.0.0.1:47615/activity', body => body?.exports);
+    status.boardPostings = await extra('http://127.0.0.1:47615/board-postings', body => body);
+    return status;
   } catch {
     return { state: 'off', message: 'Upload bot is not running' };
   }

@@ -55,6 +55,9 @@ export function makeReport(status, now = Date.now(), computer = '') {
     ...(() => { const assigns = reportAssigns(status?.assignResults, now); return assigns.length ? { assigns } : {}; })(),
     // Its Clarity results for the teammate's booked loads (tracking stage, ETA, stops on the load card).
     ...(() => { const tracking = reportTracking(status?.trackingResults, now); return tracking.length ? { tracking } : {}; })(),
+    // Its newest export files and what is on the board under its code (12/12), for Daniel's checks.
+    ...(() => { const exports = reportExports(status?.activityExports); return exports.length ? { exports } : {}; })(),
+    ...(() => { const board = reportBoard(status?.boardPostings); return board ? { board } : {}; })(),
     at: now
   };
 }
@@ -167,4 +170,18 @@ export function approveRequest(keys, requests, hash, userId, email, now = new Da
   const nextRequests = { ...requests };
   delete nextRequests[hash];
   return { keys: nextKeys, requests: nextRequests };
+}
+
+// The newest export files and where each stands (uploaded, needs review, failed...).
+export function reportExports(exports) {
+  return (Array.isArray(exports) ? exports : []).slice(-15).map(item => ({
+    file: clean(item?.file, 90), customer: clean(item?.customer, 60), stage: clean(item?.stage, 30), label: clean(item?.label, 120),
+    exportedAt: Number(item?.exportedAt) || 0, changedAt: Number(item?.changedAt) || 0
+  }));
+}
+// The board under the bot's posting code: when it was read, how many postings, their Landstar #s.
+export function reportBoard(board) {
+  if (!board || typeof board !== 'object' || !board.postings) return null;
+  const ids = Object.values(board.postings).map(item => clean(item?.loadId, 12)).filter(Boolean).slice(0, 3000);
+  return { at: Number(board.at) || 0, count: ids.length, ids };
 }

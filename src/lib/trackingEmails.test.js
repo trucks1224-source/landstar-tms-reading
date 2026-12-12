@@ -517,3 +517,17 @@ test('approved carriers are followed by their freight bill, whatever their truck
   assert.deepEqual([entry.truck, entry.freightBill], ['', '6938111'], 'watched by the bill, not the truck "520"');
   assert.deepEqual(lib.getDueDriverEmails({ ...load, paramountTracking: { freightBill: '6938111' } }, { freightBill: '6938111' }, now), [], 'the carrier is chased on its rate confirmation thread instead');
 });
+
+test('carrier freight bills: by the Landstar # in the PDF, else by pickup city and day when only one load fits (12/12)', async () => {
+  const { matchCarrierBills } = await import('./trackingEmails.js');
+  const carrier = (id, ls, day) => ({ customer: 'AMERI 18347- ATZ', load: { id, status: 'BOOKED', capacityType: 'carrier', carrierMc: '1', landstarLoadId: ls, origCity: 'COLONY', origSt: 'WY', pickupTime: `${day} 0600` } });
+  const entries = [carrier('2555768', '193782244', '12/10/2026'), carrier('1210BUC1', '193533917', '12/10/2026'), carrier('DAT-W51K7P', '194109526', '12/11/2026')];
+  const bills = [
+    { freightBill: '7020508', loadNumber: '193782244', city: 'COLONY', state: 'WY', pickupDate: '12/10/2026' },
+    { freightBill: '6684862', loadNumber: '', city: 'COLONY', state: 'WY', pickupDate: '12/10/2026' },
+    { freightBill: '7260319', loadNumber: '194109526', city: 'COLONY', state: 'WY', pickupDate: '12/11/2026' }
+  ];
+  assert.deepEqual(matchCarrierBills(entries, bills).map(item => `${item.loadId}=${item.freightBill}`).sort(), ['1210BUC1=6684862', '2555768=7020508', 'DAT-W51K7P=7260319']);
+  // Two loads fit the city and day: no guess.
+  assert.deepEqual(matchCarrierBills([carrier('A', '1', '12/10/2026'), carrier('B', '2', '12/10/2026')], [bills[1]]), []);
+});

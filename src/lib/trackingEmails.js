@@ -468,6 +468,42 @@ export const trackingWatchEntry = (customer, load, billTo) => {
   };
 };
 
+// Every booked approved-carrier load without a freight bill, matched to the bills: first by the Landstar
+// load number in the PDF; then, for a bill whose PDF has none (a revised rate confirmation), by pickup
+// city, state and day when exactly one such load is left (12/12). -> [{ customer, loadId, freightBill }]
+const dayOfText = text => {
+  const match = String(text || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/);
+  return match ? `${match[1].padStart(2, '0')}/${match[2].padStart(2, '0')}/${match[3].length === 2 ? `20${match[3]}` : match[3]}` : '';
+};
+export function matchCarrierBills(entries = [], bills = []) {
+  const open = entries.filter(({ load }) => load?.status === 'BOOKED' && isCarrierCapacity(load) && !load.paramountTracking?.freightBill);
+  const out = [];
+  const usedBills = new Set();
+  const usedLoads = new Set();
+  for (const { customer, load } of open) {
+    const bill = carrierFreightBill(load, bills);
+    if (!bill || usedBills.has(bill)) continue;
+    out.push({ customer, loadId: String(load.id), freightBill: bill });
+    usedBills.add(bill);
+    usedLoads.add(`${customer}|${load.id}`);
+  }
+  const known = new Set((bills || []).filter(bill => bill.loadNumber).map(bill => String(bill.freightBill)));
+  for (const bill of bills || []) {
+    if (bill.loadNumber || known.has(String(bill.freightBill)) || usedBills.has(String(bill.freightBill)) || !bill.city || !bill.pickupDate) continue;
+    const city = String(bill.city).toUpperCase().replace(/[^A-Z]/g, '');
+    const fits = open.filter(({ customer, load }) => !usedLoads.has(`${customer}|${load.id}`)
+      && String(load.origCity || '').toUpperCase().replace(/[^A-Z]/g, '') === city
+      && String(load.origSt || '').toUpperCase() === String(bill.state || '').toUpperCase()
+      && dayOfText(load.pickupTime) === bill.pickupDate);
+    if (fits.length !== 1) continue;
+    const [{ customer, load }] = fits;
+    out.push({ customer, loadId: String(load.id), freightBill: String(bill.freightBill) });
+    usedBills.add(String(bill.freightBill));
+    usedLoads.add(`${customer}|${load.id}`);
+  }
+  return out;
+}
+
 // The freight bill of a booked approved-carrier load, from Landstar's Carrier Rate Confirmation emails
 // (bills: [{ freightBill, loadNumber }] from the TMS server): matched by the Landstar load number.
 export function carrierFreightBill(load, bills = []) {

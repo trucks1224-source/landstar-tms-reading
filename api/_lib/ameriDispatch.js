@@ -26,6 +26,9 @@ export function parseDispatchSubject(subject) {
   if (/^\s*(re|fw|fwd)\s*:/i.test(text)) return null;
   const rateCon = text.match(/Carrier Rate Confirmation\s*-\s*(\d{5,})/i);
   if (rateCon) return { kind: 'carrier', freightBill: rateCon[1] };
+  // "Landstar Revised Load Tender 7020508 (Freight Bill Number)": the copy of the tender to the carrier (12/12).
+  const tender = text.match(/Load Tender\s*-?\s*(\d{5,})/i);
+  if (tender) return { kind: 'carrier', freightBill: tender[1], tender: true };
   const bco = text.match(/BCO Load Detail for(?: load)?:?\s*-?\s*(\d{5,})/i);
   if (bco) return { kind: 'driver', freightBill: bco[1] };
   return null;

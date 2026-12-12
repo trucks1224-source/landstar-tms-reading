@@ -41,3 +41,22 @@ export function readTurvoRateCon(text) {
   const pickupDay = route && MONTHS[route[1].toLowerCase()] ? `${MONTHS[route[1].toLowerCase()]}/${Number(route[2])}` : '';
   return { reference, pickupDay, text: words };
 }
+
+// Landstar's PDFs (rate confirmations, load tenders) draw their text with embedded fonts pdfText can't
+// read (12/12: '' for every tender). The PDF.js copy the bots use reads them; '' when it is missing.
+export async function pdfTextFull(buffer) {
+  try {
+    const { pathToFileURL } = await import('node:url');
+    const path = await import('node:path');
+    const pdfjs = await import(pathToFileURL(path.resolve(process.cwd(), 'bot', 'node_modules', 'pdfjs-dist', 'legacy', 'build', 'pdf.mjs')).href);
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(buffer), useSystemFonts: true }).promise;
+    const pages = [];
+    for (let number = 1; number <= Math.min(doc.numPages, 3); number += 1) {
+      const content = await (await doc.getPage(number)).getTextContent();
+      pages.push(content.items.map(item => item.str).join(' '));
+    }
+    return pages.join(' ');
+  } catch {
+    return pdfText(buffer);
+  }
+}

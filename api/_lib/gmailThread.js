@@ -1,7 +1,7 @@
 // Paramount tracking emails: find the "Rate Confirmation for order: <order#>" thread in
 // the connected Gmail account, reply-all inside it, and list replies from other people.
 // Used by the local TMS server (vite.config.js -> /api/paramount-email).
-import { pdfText, readTurvoRateCon } from './pdfText.js';
+import { pdfText, pdfTextFull, readTurvoRateCon } from './pdfText.js';
 import { getAccessToken, getMessageText, getServiceClient } from './server.js';
 import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/prospects.js';
 import JSZip from 'jszip';
@@ -1225,7 +1225,7 @@ async function handlePaperwork({ action, freightBill, since, orderNumber, target
 const carrierBillCache = new Map();
 async function listCarrierBills() {
   const { accessToken } = await connect();
-  const query = 'from:landstarmail.com subject:"Carrier Rate Confirmation" newer_than:10d';
+  const query = 'from:landstarmail.com (subject:"Carrier Rate Confirmation" OR subject:"Load Tender") newer_than:10d';
   const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(query)}&maxResults=40`);
   const bills = [];
   for (const { id } of list.messages || []) {
@@ -1241,10 +1241,10 @@ async function listCarrierBills() {
     if (pdf) {
       try {
         const file = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
-        info = parseDispatchPdf(await pdfText(Buffer.from(String(file.data || ''), 'base64url')));
+        info = parseDispatchPdf(await pdfTextFull(Buffer.from(String(file.data || ''), 'base64url')));
       } catch { info = {}; }
     }
-    const bill = { freightBill: dispatch.freightBill, loadNumber: info.loadNumber || '', pickupDate: info.pickupDate || '', deliveryDate: info.deliveryDate || '' };
+    const bill = { freightBill: dispatch.freightBill, loadNumber: info.loadNumber || '', city: info.city || '', state: info.state || '', pickupDate: info.pickupDate || '', deliveryDate: info.deliveryDate || '' };
     carrierBillCache.set(id, bill);
     bills.push(bill);
   }
@@ -1673,7 +1673,7 @@ export async function runAmeriDispatchNotices({ store, readPdfText, loadAmeriLoa
 const podDelivery = new Map();
 export async function runAmeriPodReminders({ store, readPdfText, loadAmeriLoads, now = Date.now(), dryRun = false }, { connectGmail = connect } = {}) {
   const { accessToken, myEmail } = await connectGmail();
-  const query = 'from:landstarmail.com subject:"Carrier Rate Confirmation" newer_than:14d';
+  const query = 'from:landstarmail.com (subject:"Carrier Rate Confirmation" OR subject:"Load Tender") newer_than:14d';
   const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(query)}&maxResults=40`);
   const today = new Date(now).toISOString().slice(0, 10);
   const results = [];

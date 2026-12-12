@@ -207,7 +207,7 @@ export async function processCheckins({ authorization }, { getClient = getServic
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString().slice(0, 10);
   let count = 0;
   for (const item of dueCheckins(await loadOrders(db), sent, now)) {
-    const result = await text({ to: item.to, from, body: checkinText(item.load) });
+    const result = await text({ to: item.to, from, body: checkinText(item.load, now) });
     if (result.sent) { sent[loadKey(item.customer, item.load)] = today; count += 1; }
   }
   // Keep only this week's marks.

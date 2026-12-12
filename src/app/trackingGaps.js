@@ -22,12 +22,14 @@ export function trackingGapReason(load, now = Date.now()) {
   const pickup = parseScheduleStart(load.pickupTime);
   const days = Number.isFinite(pickup) ? Math.floor((now - pickup) / DAY) : null;
   const assignment = load.landstarAssignment;
-  if (assignment && assignment.ok === false) return `Not assigned on Landstar: ${short(assignment.message)}`;
-  // Approved carrier: followed by its freight bill, whatever its truck # (12/12).
+  // Approved carrier: followed by its freight bill, whatever its truck # (12/12), and before the
+  // assignment check: a carrier assigned by hand still gets Landstar's rate confirmation email.
   if (isCarrierCapacity(load)) {
     if (Number.isFinite(pickup) && pickup - now > SOON_MS) return '';
-    return "Approved carrier: waiting for Landstar's Carrier Rate Confirmation email (its freight bill)";
+    const unassigned = assignment && assignment.ok === false ? ` (the bot could not assign it: ${short(assignment.message, 70)}; assign it by hand if you have not)` : '';
+    return `Approved carrier: waiting for Landstar's Carrier Rate Confirmation email (its freight bill)${unassigned}`;
   }
+  if (assignment && assignment.ok === false) return `Not assigned on Landstar: ${short(assignment.message)}`;
   if (!truck && !carrierMc) return 'No truck number on the load';
   if (truck && !/^\d{5,7}$/.test(truck)) return `Truck number "${short(truck, 20)}" looks incomplete (Landstar tractor numbers have 5 to 7 digits)`;
   if (days !== null && now - pickup > NEVER_FOUND_STOP_DAYS * DAY) return `Never found in Clarity; pickup was ${days} days ago, so it is not looked for any more`;

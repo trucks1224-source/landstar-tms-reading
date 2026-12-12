@@ -83,7 +83,7 @@ test('a driver offer from a call is emailed right away, saying nothing was sent 
   assert.equal(problem.title, 'Driver offer: $3,000 on load #24808328 (Mike, truck 4271, +15555550100)');
   assert.match(problem.detail, /Not sent to the customer/);
   const { send } = planAlerts([problem], {}, NOW);
-  assert.deepEqual(send.map(item => item.key), ['call-offer-CA1'], 'no 5-minute wait');
+  assert.deepEqual(send.map(item => item.key), [], 'no email since 12/12 ("way too many emails"): it is in 📞 Calls');
   assert.deepEqual(callOfferProblems({ ...report, at: NOW - 11 * 60000 }, NOW), [], 'a stale report is ignored');
 });
 
@@ -153,4 +153,24 @@ test('a stuck-bot restart is emailed right away, only while recent', () => {
   assert.equal(problem.immediate, true);
   assert.match(problem.title, /The rate worker was stuck and has been restarted/);
   assert.deepEqual(stuckRestartProblems([event], 1000 + 20 * 60 * 1000), []);
+});
+
+test('fewer emails (12/12 "way too many emails"): the same kind of problem once a day, one email an hour at most', () => {
+  const t = Date.parse('2026-12-12T10:00:00');
+  const fail = at => ({ key: `upload-failing-${at}`, level: 'bad', title: 'Uploads to Landstar are failing', immediate: true });
+  let state = {};
+  let out = planAlerts([fail(1)], state, t);
+  assert.equal(out.send.length, 1);
+  state = out.state;
+  // A new failure time is the same trouble: no second email today.
+  out = planAlerts([fail(2)], state, t + 2 * 3600000);
+  assert.equal(out.send.length, 0);
+  // Another kind, 30 minutes after the last email: waits for the hour.
+  out = planAlerts([fail(2), { key: 'chat-stuck-9', level: 'bad', title: 'Chat stuck', immediate: true }], out.state, t + 30 * 60000);
+  assert.equal(out.send.length, 0);
+  out = planAlerts([fail(2), { key: 'chat-stuck-9', level: 'bad', title: 'Chat stuck', immediate: true }], out.state, t + 61 * 60000);
+  assert.deepEqual(out.send.map(p => p.key), ['chat-stuck-9']);
+  // A day later the failing uploads are emailed again if still there.
+  out = planAlerts([fail(3)], out.state, t + 25 * 3600000);
+  assert.deepEqual(out.send.map(p => p.key), ['upload-failing-3']);
 });

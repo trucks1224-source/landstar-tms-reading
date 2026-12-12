@@ -19,12 +19,16 @@ const SETTINGS_FILE = process.env.ALERTS_SETTINGS_FILE || path.join(__dirname, '
 const STATE_FILE = process.env.ALERTS_STATE_FILE || path.join(__dirname, 'alerts-state.json');
 const EMAIL_URL = 'http://127.0.0.1:5173/api/paramount-email';
 const LASTS_MS = 5 * 60 * 1000;
-const RESEND_MS = 4 * 60 * 60 * 1000;
+// Fewer emails (Daniel 2026-12-12: "I am getting way too many emails like this, can you minimize the
+// emails that come in"): one email an hour at most, the same kind of problem once a day (its key changes
+// with each new failure time or file list, so it used to email again for the same trouble), and no
+// email for a driver's offer on the phone line (it is in 📞 Calls).
+const RESEND_MS = 24 * 60 * 60 * 1000;
 const UNCONFIRMED_RECENT_MS = 24 * 60 * 60 * 1000;
 const QUIET_FROM_HOUR = 21;
 const QUIET_UNTIL_HOUR = 6;
 const isQuietHour = now => { const hour = new Date(now).getHours(); return hour >= QUIET_FROM_HOUR || hour < QUIET_UNTIL_HOUR; };
-const GAP_MS = 10 * 60 * 1000;
+const GAP_MS = 60 * 60 * 1000;
 const CHAT_WAITING_MS = 15 * 60 * 1000;
 const CHECK_EVERY_MS = 60 * 1000;
 
@@ -199,9 +203,17 @@ async function readTeamRows(fetchImpl = fetch, now = Date.now()) {
   return teamRows.rows;
 }
 
+// The kind of a problem: its key without the part that changes each time (failure time, files, pid).
+const KINDS = /^(upload-signin|upload-failing|reviews|health-[^-]+|chat-signin|chat-stuck|chat-blocked|chat-waiting|stuck-[^-]+|unconfirmed|missing-list|team-[^-]+-(?:bot|review)|call-issue|call-offer)/;
+function kindOf(key) {
+  return String(key || '').match(KINDS)?.[1] || String(key || '');
+}
+
 // Which problems to email now: { send: [problems], state } (pure, for the tests).
-function planAlerts(problems, state = {}, now = Date.now()) {
-  const next = { seen: { ...(state.seen || {}) }, sent: { ...(state.sent || {}) }, lastEmailAt: Number(state.lastEmailAt) || 0 };
+function planAlerts(rawProblems, state = {}, now = Date.now()) {
+  // A driver's offer on the phone line: in 📞 Calls, no email (urgent driver issues still email).
+  const problems = rawProblems.filter(problem => kindOf(problem.key) !== 'call-offer');
+  const next = { seen: { ...(state.seen || {}) }, sent: { ...(state.sent || {}) }, kinds: { ...(state.kinds || {}) }, lastEmailAt: Number(state.lastEmailAt) || 0 };
   const current = new Set(problems.map(problem => problem.key));
   // Forget problems that went away (so they alert again if they come back later).
   for (const key of Object.keys(next.seen)) if (!current.has(key)) delete next.seen[key];
@@ -211,6 +223,9 @@ function planAlerts(problems, state = {}, now = Date.now()) {
     if (!next.seen[problem.key]) next.seen[problem.key] = now;
     if (!problem.immediate && now - next.seen[problem.key] < (problem.lastsMs ?? LASTS_MS)) continue;
     if (next.sent[problem.key] && now - next.sent[problem.key] < (problem.resendMs || RESEND_MS)) continue;
+    // The same kind of trouble already emailed today (urgent driver issues excepted).
+    const kindSent = next.kinds[kindOf(problem.key)];
+    if (!problem.urgent && kindSent && now - kindSent < RESEND_MS) continue;
     due.push(problem);
   }
   // Quiet hours (Daniel 2026-11-28: "I don't want to get bombarded"): nothing between 9 PM and
@@ -220,7 +235,8 @@ function planAlerts(problems, state = {}, now = Date.now()) {
   const sendNow = isQuietHour(now) ? due.filter(problem => problem.urgent) : due;
   const urgent = sendNow.some(problem => problem.urgent);
   if (!sendNow.length || (!urgent && now - next.lastEmailAt < GAP_MS)) return { send: [], state: next };
-  for (const problem of sendNow) next.sent[problem.key] = now;
+  for (const problem of sendNow) { next.sent[problem.key] = now; next.kinds[kindOf(problem.key)] = now; }
+  for (const [kind, at] of Object.entries(next.kinds)) if (now - at >= RESEND_MS) delete next.kinds[kind];
   next.lastEmailAt = now;
   return { send: sendNow, state: next };
 }
@@ -234,7 +250,7 @@ function buildAlertEmail(problems, now = Date.now()) {
     `As of ${time}, your TMS computer reports:`,
     '',
     ...problems.flatMap(problem => [`${problem.level === 'bad' ? '[!]' : '[ ]'} ${problem.title}`, problem.detail ? `    ${problem.detail}` : '', '']),
-    'Open the TMS (Today panel) to see more. You get one email per problem; it comes again after 4 hours if it is still there.',
+    'Open the TMS (Today panel) to see more. You get at most one email an hour, and each kind of problem once a day.',
     'To turn these emails off: bot\\alerts-settings.json -> "enabled": false.'
   ].filter((line, index, lines) => line !== '' || lines[index - 1] !== '').join('\n');
   return { subject, text };

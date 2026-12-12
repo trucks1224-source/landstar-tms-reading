@@ -248,7 +248,7 @@ import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
-import { trackingProblems, offerTrackingLinkAgain } from './app/trackingBoard.js';
+import { trackingProblems, offerTrackingLinkAgain, isTeammateAccount } from './app/trackingBoard.js';
 import { otherLoadsForTruck, landstarAssignmentWarning } from './app/truckGuard.js';
 import { dayChoices, deliveryChoices, withDay, withHours, readSchedule, HOUR_CHOICES, hoursLabel, dayText as scheduleDayText } from './app/scheduleQuick.js';
 import StatePicker from './app/StatePicker.jsx';
@@ -9978,7 +9978,9 @@ export default function App({ sharing = null, userId = null } = {}) {
   const entCount = orders.filter(o => o.status === 'ENT').length;
   const bookedCount = orders.filter(o => o.status === 'BOOKED').length;
   const offerCount = Object.values(customerOrdersMap || {}).flat().filter(o => o?.status === 'OFFER').length;
-  const allBookedCount = Object.values(customerOrdersMap || {}).flat().filter(o => o?.status === 'BOOKED').length;
+  // Daniel sees only his own booked loads on Booked Loads (12/11: Ivan's SNB loads hidden); Ivan still sees his.
+  const ownBookedMap = isTmsOwner(userId) ? Object.fromEntries(Object.entries(customerOrdersMap || {}).filter(([account]) => !isTeammateAccount(account))) : customerOrdersMap;
+  const allBookedCount = Object.values(ownBookedMap || {}).flat().filter(o => o?.status === 'BOOKED').length;
   const driverDirectory = buildDriverDirectory(customerOrdersMap);
 
   const handleBackupExport = () => {
@@ -11711,7 +11713,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           <BookingsReportPage onBack={() => setView('loads')} fuelRates={profile.fuelSurcharge} loadTeamBookings={isTmsOwner(userId) ? loadTeamBookings : null} />
         ) : view === 'booked' ? (
           <BookedLoadsPage
-            entries={getBookedLoads(customerOrdersMap)}
+            entries={getBookedLoads(ownBookedMap)}
             now={clock}
             onBack={() => setView('loads')}
             onOpen={openBookedLoad}

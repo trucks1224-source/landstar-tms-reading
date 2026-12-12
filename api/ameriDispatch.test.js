@@ -16,8 +16,8 @@ test('dispatch subjects: carrier rate confirmations and BCO details, never repli
 });
 
 test('the pickup and Landstar load number come out of both PDFs', () => {
-  assert.deepEqual(parseDispatchPdf(RATE_CON), { loadNumber: '', shipper: 'American Colloid', city: 'COLONY', state: 'WY', pickupDate: '12/10/2026' });
-  assert.deepEqual(parseDispatchPdf(BCO), { loadNumber: '193393946', shipper: 'Alta Performance Materials', city: 'BARTOW', state: 'FL', pickupDate: '12/09/2026' });
+  assert.deepEqual(parseDispatchPdf(RATE_CON), { deliveryDate: '12/12/2026', loadNumber: '', shipper: 'American Colloid', city: 'COLONY', state: 'WY', pickupDate: '12/10/2026' });
+  assert.deepEqual(parseDispatchPdf(BCO), { deliveryDate: '', loadNumber: '193393946', shipper: 'Alta Performance Materials', city: 'BARTOW', state: 'FL', pickupDate: '12/09/2026' });
 });
 
 test('AMERI: by shipper, by the Landstar load number, or by an AMERI load on that lane and day', () => {

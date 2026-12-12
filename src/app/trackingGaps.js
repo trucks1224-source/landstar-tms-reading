@@ -2,7 +2,7 @@
 // freight bill for, with the reason, for the Today panel. That day 6 of the 17 loads being tracked
 // could not be found: a truck number "520", loads not assigned on Landstar, and SNB #24831417 looked for
 // every few minutes since 12/02. Tested in trackingGaps.test.js.
-import { parseScheduleStart, NEVER_FOUND_STOP_DAYS } from '../lib/trackingEmails.js';
+import { parseScheduleStart, NEVER_FOUND_STOP_DAYS, isCarrierCapacity } from '../lib/trackingEmails.js';
 
 const DAY = 86400000;
 // A load picking up within this time (or already past its pickup) without a freight bill is listed.
@@ -23,6 +23,11 @@ export function trackingGapReason(load, now = Date.now()) {
   const days = Number.isFinite(pickup) ? Math.floor((now - pickup) / DAY) : null;
   const assignment = load.landstarAssignment;
   if (assignment && assignment.ok === false) return `Not assigned on Landstar: ${short(assignment.message)}`;
+  // Approved carrier: followed by its freight bill, whatever its truck # (12/12).
+  if (isCarrierCapacity(load)) {
+    if (Number.isFinite(pickup) && pickup - now > SOON_MS) return '';
+    return "Approved carrier: waiting for Landstar's Carrier Rate Confirmation email (its freight bill)";
+  }
   if (!truck && !carrierMc) return 'No truck number on the load';
   if (truck && !/^\d{5,7}$/.test(truck)) return `Truck number "${short(truck, 20)}" looks incomplete (Landstar tractor numbers have 5 to 7 digits)`;
   if (days !== null && now - pickup > NEVER_FOUND_STOP_DAYS * DAY) return `Never found in Clarity; pickup was ${days} days ago, so it is not looked for any more`;

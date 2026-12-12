@@ -16,7 +16,9 @@ test('each reason Clarity cannot track a booked load', () => {
   assert.match(trackingGapReason(booked({ truck: '520' }), NOW), /Truck number "520" looks incomplete/);
   assert.match(trackingGapReason(booked({ truck: '560259', pickupTime: '12/04/2026 1400' }), NOW), /pickup was 5 days ago, so it is not looked for any more/);
   assert.equal(trackingGapReason(booked({}), NOW), 'Clarity has no freight bill with truck 437029 yet');
-  assert.equal(trackingGapReason(booked({ truck: '', carrierMc: 'MC-547847' }), NOW), 'Clarity has no freight bill with carrier MC 547847 yet');
+  assert.equal(trackingGapReason(booked({ truck: '', carrierMc: 'MC-547847' }), NOW), "Approved carrier: waiting for Landstar's Carrier Rate Confirmation email (its freight bill)");
+  assert.equal(trackingGapReason(booked({ truck: '520', capacityType: 'carrier', carrierMc: '905347' }), NOW), "Approved carrier: waiting for Landstar's Carrier Rate Confirmation email (its freight bill)", 'a carrier truck # of any length is fine (12/12)');
+  assert.equal(trackingGapReason(booked({ truck: '520', capacityType: 'carrier', carrierMc: '905347', paramountTracking: { freightBill: '6938111' } }), NOW), '');
   // Picking up in more than a day: too early to say.
   assert.equal(trackingGapReason(booked({ pickupTime: '12/14/2026 1200' }), NOW), '');
 });

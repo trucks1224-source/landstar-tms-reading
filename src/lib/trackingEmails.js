@@ -440,8 +440,12 @@ export function isParamountTrackingCustomer(name) {
 // (Daniel 2026-12-10: SNB #24831417 was looked for every few minutes for 6 days); it shows on the
 // Today panel's "Can't track" list instead (src/app/trackingGaps.js).
 export const NEVER_FOUND_STOP_DAYS = 3;
+// An approved carrier's load (not a Landstar BCO truck): its truck # can be anything ("520", "7"), so
+// it is followed by its freight bill (Daniel 2026-12-12).
+export const isCarrierCapacity = load => load?.capacityType === 'carrier' || Boolean(String(load?.carrierMc || '').replace(/\D/g, ''));
 export function isTrackedBookedLoad(load, now = Date.now()) {
-  if (load.status !== 'BOOKED' || !String(load.truck || '').trim() || load.trackingStage === 'Delivered') return false;
+  const carrierBill = isCarrierCapacity(load) && /^\d{5,}$/.test(String(load.paramountTracking?.freightBill || ''));
+  if (load.status !== 'BOOKED' || (!String(load.truck || '').trim() && !carrierBill) || load.trackingStage === 'Delivered') return false;
   const pickupStart = parseScheduleStart(load.pickupTime);
   if (!load.paramountTracking?.freightBill && Number.isFinite(pickupStart) && now - pickupStart > NEVER_FOUND_STOP_DAYS * 86400000) return false;
   const latest = Math.max(...[Date.parse(load.bookedAt), parseScheduleStart(load.pickupTime), parseScheduleStart(load.deliveryTime)]
@@ -457,12 +461,21 @@ export const trackingWatchEntry = (customer, load, billTo) => {
   const pickupAt = parseScheduleStart(load.pickupTime);
   const savedBill = load.paramountTracking?.freightBill && isTrackingForLoad(load, load.paramountTracking);
   return {
-    key: `${customer}|${load.id}`, customer, loadId: String(load.id), truck: String(load.truck).trim(),
+    key: `${customer}|${load.id}`, customer, loadId: String(load.id), truck: isCarrierCapacity(load) ? '' : String(load.truck || '').trim(),
     pickupCity: load.origCity || '', pickupState: load.origSt || '', billTo,
     ...(Number.isFinite(pickupAt) ? { pickupAt: new Date(pickupAt).toISOString() } : {}),
-    ...(savedBill ? { freightBill: String(load.paramountTracking.freightBill) } : {})
+    ...(savedBill || (isCarrierCapacity(load) && load.paramountTracking?.freightBill) ? { freightBill: String(load.paramountTracking.freightBill) } : {})
   };
 };
+
+// The freight bill of a booked approved-carrier load, from Landstar's Carrier Rate Confirmation emails
+// (bills: [{ freightBill, loadNumber }] from the TMS server): matched by the Landstar load number.
+export function carrierFreightBill(load, bills = []) {
+  if (!isCarrierCapacity(load) || load?.paramountTracking?.freightBill) return '';
+  const numbers = new Set([load.landstarLoadId, load.landstarAssignment?.landstarLoadId].map(value => String(value || '').replace(/\D/g, '')).filter(Boolean));
+  const match = (bills || []).filter(bill => numbers.has(String(bill.loadNumber || '')));
+  return match.length === 1 ? String(match[0].freightBill) : '';
+}
 
 // Booked Paramount loads with a truck, not delivered yet.
 export function getParamountWatchList(customerOrdersMap, now = Date.now()) {
@@ -779,6 +792,9 @@ export const sameLocalDay = (a, b) => new Date(a).toDateString() === new Date(b)
 // Which driver email is due now (at most one), given the load and the bot's Clarity data.
 export function getDueDriverEmails(load, tracking = {}, now = Date.now()) {
   if (load.status !== 'BOOKED' || !tracking.freightBill) return [];
+  // An approved carrier is emailed on Landstar's Carrier Rate Confirmation thread by the TMS server
+  // (POD follow-up), not on a BCO driver thread it does not have (12/12).
+  if (isCarrierCapacity(load)) return [];
   const sent = load.driverEmails || {};
   const stage = load.trackingStage || 'Booked';
   // Delivered needs a confirmation (isDeliveryConfirmed): at check-in the truck is not unloaded,

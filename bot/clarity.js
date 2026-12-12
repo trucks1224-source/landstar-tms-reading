@@ -213,14 +213,15 @@ async function checkTracking(context, watchList, { log = console.log, candidateB
         const result = await openFreightBill(watched.freightBill);
         const info = openedBills.get(String(watched.freightBill));
         const pickupStop = (result.detail?.stops || []).find(stop => /pick/i.test(stop.stopTypeCode || ''));
-        if (result.detail && info && (!info.tractors.length || info.tractors.includes(digits(watched.truck)))
+        if (result.detail && info && (!watched.truck || !info.tractors.length || info.tractors.includes(digits(watched.truck)))
           && pickupDateMatches(pickupStop?.scheduled?.start, watched)) {
           freightBill = String(watched.freightBill);
           opened = result;
         }
       }
-      if (!freightBill) {
+      if (!freightBill && digits(watched.truck)) {
         // Not in the list: try the freight bills Daniel just dispatched (BCO Load Detail emails).
+        // (An approved carrier's load has no truck to look for: only its own freight bill is opened.)
         for (const bill of candidateBills.map(String).filter(item => /^\d{5,}$/.test(item) && !listed.has(item))) {
           const known = openedBills.get(bill);
           // Re-read a non-matching bill after 30 minutes (the truck may be assigned since).

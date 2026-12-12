@@ -1218,6 +1218,39 @@ async function handlePaperwork({ action, freightBill, since, orderNumber, target
 // Freight bills Daniel dispatched in the last few days (from "BCO Load Detail" subjects),
 // newest first. The bot looks these up in Clarity when a booked load's truck isn't in
 // Clarity's freight list yet.
+// Approved carriers' loads (Daniel 2026-12-12: "their truck numbers can be single digit ... These will
+// have to be tracked by the freight bill number"): Landstar's "Carrier Rate Confirmation - <freight
+// bill>" emails of the last 10 days, with the Landstar load number from the PDF, so the TMS can put the
+// freight bill on its load and Clarity follows it without a truck number.
+const carrierBillCache = new Map();
+async function listCarrierBills() {
+  const { accessToken } = await connect();
+  const query = 'from:landstarmail.com subject:"Carrier Rate Confirmation" newer_than:10d';
+  const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(query)}&maxResults=40`);
+  const bills = [];
+  for (const { id } of list.messages || []) {
+    if (carrierBillCache.has(id)) { const known = carrierBillCache.get(id); if (known) bills.push(known); continue; }
+    const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
+    const dispatch = parseDispatchSubject(header(message, 'Subject'));
+    if (!dispatch || dispatch.kind !== 'carrier') { carrierBillCache.set(id, null); continue; }
+    const parts = [];
+    const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+    walk(message.payload);
+    const pdf = parts.find(part => part.body?.attachmentId && /\.pdf$/i.test(part.filename || ''));
+    let info = {};
+    if (pdf) {
+      try {
+        const file = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+        info = parseDispatchPdf(await pdfText(Buffer.from(String(file.data || ''), 'base64url')));
+      } catch { info = {}; }
+    }
+    const bill = { freightBill: dispatch.freightBill, loadNumber: info.loadNumber || '', pickupDate: info.pickupDate || '', deliveryDate: info.deliveryDate || '' };
+    carrierBillCache.set(id, bill);
+    bills.push(bill);
+  }
+  return { status: 200, body: { bills } };
+}
+
 async function listBcoBills() {
   const { accessToken } = await connect();
   const query = 'subject:"BCO Load Detail for" newer_than:5d';
@@ -1502,6 +1535,7 @@ export async function handleParamountEmail(request = {}) {
   // Daniel's TMS computer only (this handler is not on the website): the week's fuel to every teammate.
   if (action === 'teamFuel') return pushTeamFuel(request);
   if (action === 'bcoBills') return listBcoBills();
+  if (action === 'carrierBills') return listCarrierBills();
   if (action === 'settlements') return listSettlements(request);
   if (action === 'settlementSend') return sendSettlementToIvan(request);
   if (action === 'truckerToolsStarts') return listTruckerToolsStarts();
@@ -1654,7 +1688,10 @@ export async function runAmeriPodReminders({ store, readPdfText, loadAmeriLoads,
     if (store.has(`pod|${fb}`)) continue;
     const mine = message => emailOf(header(message, 'From')) === myEmail;
     const notice = messages.find(message => mine(message) && getMessageText(message.payload || {}).includes(AMERI_DISPATCH_MARK));
-    if (!notice) continue; // not an AMERI load, or the notice has not gone out
+    // Every approved carrier's load, not only AMERI's (Daniel 2026-12-12: "we have to stay on top of
+    // approved carriers drivers and make sure that they are sending the POD"): with no AMERI notice the
+    // count starts at Landstar's rate confirmation itself.
+    const since = notice || first;
     // The carrier answered with a file after the notice: the POD (or paperwork) is in.
     const hasFile = message => {
       const parts = [];
@@ -1662,7 +1699,7 @@ export async function runAmeriPodReminders({ store, readPdfText, loadAmeriLoads,
       walk(message.payload);
       return parts.some(part => part.body?.attachmentId && /\.(pdf|jpe?g|png|heic|tiff?)$/i.test(part.filename || ''));
     };
-    if (messages.some(message => Number(message.internalDate) > Number(notice.internalDate) && !mine(message)
+    if (messages.some(message => Number(message.internalDate) > Number(since.internalDate) && !mine(message)
       && !/@landstarmail\.com$/i.test(emailOf(header(message, 'From'))) && hasFile(message))) {
       store.add(`pod|${fb}`);
       results.push({ freightBill: fb, podReceived: true });

@@ -499,3 +499,21 @@ test('left the shipper and arrived at the receiver from the GPS when the driver 
   assert.equal(lib.isAtReceiverByGps(load, there, at(14, 12)), false, 'ping older than 45 minutes');
   assert.equal(lib.hasLeftShipperByGps({ ...load, paramountTracking: {} }, rolling, at(11, 19, 10)), false, 'never seen at the shipper');
 });
+
+test('approved carriers are followed by their freight bill, whatever their truck # (12/12 AMERI #2555768 truck "520")', async () => {
+  const lib = await import('./trackingEmails.js');
+  const now = new Date(2026, 11, 12, 15).getTime();
+  const load = { id: '2555768', status: 'BOOKED', capacityType: 'carrier', carrierMc: '905347', carrier: 'Ags Trans Inc', truck: '520', driver: 'Daniel',
+    pickupTime: '12/10/2026 0600 - 2300', deliveryTime: '12/11/2026 0530', landstarLoadId: '193999001', origCity: 'COLONY', origSt: 'WY' };
+  assert.equal(lib.isCarrierCapacity(load), true);
+  assert.equal(lib.isTrackedBookedLoad({ ...load, truck: '' }, now), false, 'no freight bill yet: nothing to follow');
+  const bills = [{ freightBill: '6938111', loadNumber: '193999001' }, { freightBill: '6938222', loadNumber: '193999555' }];
+  assert.equal(lib.carrierFreightBill(load, bills), '6938111');
+  assert.equal(lib.carrierFreightBill({ ...load, capacityType: 'bco', carrierMc: '' }, bills), '', 'a BCO truck is found by its truck');
+  const withBill = { ...load, truck: '', paramountTracking: { freightBill: '6938111' } };
+  assert.equal(lib.carrierFreightBill(withBill, bills), '', 'already has one');
+  assert.equal(lib.isTrackedBookedLoad(withBill, now), true);
+  const entry = lib.getTrackingWatchList({ 'AMERI 18347- ATZ': [{ ...load, paramountTracking: { freightBill: '6938111' } }] }, now)[0];
+  assert.deepEqual([entry.truck, entry.freightBill], ['', '6938111'], 'watched by the bill, not the truck "520"');
+  assert.deepEqual(lib.getDueDriverEmails({ ...load, paramountTracking: { freightBill: '6938111' } }, { freightBill: '6938111' }, now), [], 'the carrier is chased on its rate confirmation thread instead');
+});

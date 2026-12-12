@@ -45,7 +45,12 @@ export function parseDispatchPdf(text) {
   const date = stop.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   const place = stop.match(/(?:Address|City ST Zip)\s+([A-Za-z][A-Za-z .'-]*?),\s*([A-Z]{2})\s+\d{5}/);
   const company = stop.match(/(?:Location|Company)\s+(.+?)\s+Address\b/i);
+  // The last stop (delivery), for the POD follow-up (12/12).
+  const stops = [...all.matchAll(/Stop\s*#\s*\d+\b/gi)];
+  const lastStop = stops.length > 1 ? all.slice(stops[stops.length - 1].index) : '';
+  const lastDate = lastStop.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   return {
+    deliveryDate: lastDate ? `${lastDate[1].padStart(2, '0')}/${lastDate[2].padStart(2, '0')}/${lastDate[3]}` : '',
     loadNumber: all.match(/Load Number:?\s*(\d{6,})/i)?.[1] || '',
     shipper: company ? company[1].trim() : '',
     city: place ? place[1].trim().toUpperCase() : '',
@@ -140,7 +145,7 @@ export function findAmeriLoad(info, ameriLoads = []) {
 
 // The delivery day (local midnight, ms): the load's last delivery date, else 2 days after pickup.
 export function podDeliveryDay(info, load) {
-  const delivery = parseDay(load?.deliveryTime || load?.delDate);
+  const delivery = parseDay(load?.deliveryTime || load?.delDate) ?? parseDay(info?.deliveryDate);
   if (delivery !== null) return delivery;
   const pickup = parseDay(info?.pickupDate);
   return pickup === null ? null : pickup + 2 * DAY;

@@ -8,6 +8,20 @@ import { checkSettlement, buildIvanSettlement, agentUnpaid, unpaidReport, agentW
 const dollars = value => `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 // Pay parts: "ANQ $131.46 + 1% of SNB $52.60"; a sub-agent's cuts read "- Daniel's 1% $52.60 - DAT $50.00".
 const partsText = parts => (parts || []).map((part, index) => `${index ? (part.amount < 0 ? ' − ' : ' + ') : ''}${part.label} ${dollars(Math.abs(part.amount))}`).join('');
+// A teammate never sees Daniel's cut (Daniel 2026-12-13: "my agents don't gotta see how much I make from
+// them, that's only from my side"): his share is folded into the code's own line, so SNB reads as Ivan's net.
+const teammateParts = parts => {
+  const out = [];
+  for (const part of parts || []) {
+    if (/^Daniel/i.test(part.label || '')) {
+      const own = out.find(item => item.code === part.code && item.amount > 0);
+      if (own) own.amount = Math.round((own.amount + part.amount) * 100) / 100;
+      continue;
+    }
+    out.push({ ...part });
+  }
+  return out;
+};
 const day = iso => { const [y, m, d] = String(iso || '').split('-'); return y ? `${Number(m)}/${Number(d)}` : ''; };
 const who = line => (line.load ? `${line.load.driver || 'no driver'} · ${line.load.origCity || ''} → ${line.load.destCity || ''}` : '');
 
@@ -20,7 +34,7 @@ function IvanSettlementCard({ settlement, settlements = [], saved, onSendIvan })
   const [note, setNote] = useState('');
   const [open, setOpen] = useState(false);
   const draft = useMemo(() => buildIvanSettlement(settlement, { note, unpaidLines }), [settlement, note, unpaidLines]);
-  const box = 'rounded-lg border px-3 py-2 text-sm';
+  const box = 'rounded-xl border px-4 py-3 text-sm bg-[#0d1526]';
   if (saved?.sentAt) {
     return <div className={`${box} border-emerald-600 text-emerald-100`}>📧 Ivan&apos;s settlement was sent {new Date(saved.sentAt).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} (net pay: ${draft.net.toFixed(2)}).</div>;
   }
@@ -33,10 +47,10 @@ function IvanSettlementCard({ settlement, settlements = [], saved, onSendIvan })
     );
   }
   return (
-    <div className={`${box} border-violet-500 bg-violet-950/30`}>
+    <div className={`${box} border-violet-600`}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold flex-1">📧 Ivan&apos;s settlement is ready ({draft.paidCount} paid, his 5% ${draft.yours.toFixed(2)}{draft.datFee ? ` − $${draft.datFee} DAT` : ''} = net ${draft.net.toFixed(2)}). Not sent yet.</span>
-        <button type="button" onClick={() => setOpen(value => !value)} className="rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white" style={{ minHeight: 38 }}>{open ? 'Hide' : 'Review'}</button>
+        <span className="font-semibold flex-1">Ivan&apos;s settlement is ready ({draft.paidCount} paid, his 5% ${draft.yours.toFixed(2)}{draft.datFee ? ` − $${draft.datFee} DAT` : ''} = net ${draft.net.toFixed(2)}). Not sent yet.</span>
+        <button type="button" onClick={() => setOpen(value => !value)} className={OPEN_BUTTON} style={{ minHeight: 38 }}>{open ? 'Hide' : 'Review'}</button>
       </div>
       {open && (
         <>
@@ -55,26 +69,64 @@ function IvanSettlementCard({ settlement, settlements = [], saved, onSendIvan })
   );
 }
 
-const ROW = 'flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg bg-[#0b132b] border border-[#1c2541] px-3 py-2 text-sm text-gray-100';
+// Corporate look (Daniel 2026-12-13: "make this look more efficient and more corporate"): solid panels
+// (the background picture does not show through), small uppercase section titles, tables with
+// aligned columns, numbers lined up. Click targets stay ~38px.
+const PANEL = 'rounded-xl border border-slate-700/80 bg-[#0d1526] shadow-lg';
+const TITLE = 'text-xs font-semibold uppercase tracking-wider text-slate-400';
+const segment = active => `rounded-md border px-3 text-sm font-medium ${active ? 'border-sky-500 bg-sky-700 text-white' : 'border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700'}`;
+const OPEN_BUTTON = 'rounded-md border border-slate-600 bg-slate-800 hover:bg-slate-700 px-3 text-sm text-slate-100';
+const TH = 'px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-400';
+const TD = 'px-3 py-1.5 align-middle';
+
+function SectionTitle({ children, right = null }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-slate-700/80 px-4 py-2.5">
+      <h3 className={`${TITLE} flex-1`}>{children}</h3>
+      {right}
+    </div>
+  );
+}
+
+function Kpi({ label, value, tone = 'text-white' }) {
+  return (
+    <div className="px-4 py-3">
+      <div className={TITLE}>{label}</div>
+      <div className={`mt-0.5 text-lg font-semibold tabular-nums ${tone}`}>{value}</div>
+    </div>
+  );
+}
 
 // Unpaid trips, problems first (shared by Daniel's page and each agent's report).
 function UnpaidList({ lines, onOpen }) {
-  if (!lines.length) return <p className="text-gray-400 text-sm">Nothing unpaid. 🎉</p>;
+  if (!lines.length) return <p className="px-4 py-3 text-sm text-slate-400">Nothing unpaid.</p>;
   return (
-    <div className="space-y-1.5">
-      {[...lines].sort((a, b) => Number(Boolean(b.flag)) - Number(Boolean(a.flag)) || b.age - a.age).map(line => (
-        <div key={line.freightBill} className={`${ROW} ${line.flag ? 'border-amber-500' : ''}`}>
-          <b>{line.code} {line.freightBill}</b>
-          <span>delivered {day(line.deliveryDate)}</span>
-          <span className="text-gray-400">{line.shipper}</span>
-          <span className={line.paperworkIn ? 'text-emerald-300' : 'text-amber-300'}>{line.paperworkIn ? `paperwork in ${line.paperworkIn}` : 'awaiting paperwork'}</span>
-          {line.load && <span>{who(line)}</span>}
-          {line.flag && <span className="text-amber-300 font-semibold w-full">⚠️ {line.flag}</span>}
-          {line.load && (
-            <button type="button" onClick={() => onOpen(line.customer, line.load)} className="ml-auto rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white text-sm" style={{ minHeight: 38 }}>Open</button>
-          )}
-        </div>
-      ))}
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm text-slate-100">
+        <thead className="bg-slate-900/60">
+          <tr><th className={TH}>Freight bill</th><th className={TH}>Delivered</th><th className={TH}>Shipper</th><th className={TH}>Paperwork</th><th className={TH}>Load</th><th className={TH} aria-label="Open" /></tr>
+        </thead>
+        <tbody className="divide-y divide-slate-800">
+          {[...lines].sort((a, b) => Number(Boolean(b.flag)) - Number(Boolean(a.flag)) || b.age - a.age).map(line => (
+            <tr key={line.freightBill} className={line.flag ? 'bg-amber-950/20' : 'hover:bg-slate-800/40'}>
+              <td className={`${TD} whitespace-nowrap font-semibold`}>
+                {line.flag && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-amber-400 align-middle" aria-hidden="true" />}
+                <span className="text-slate-400">{line.code}</span> {line.freightBill}
+              </td>
+              <td className={`${TD} whitespace-nowrap tabular-nums`}>{day(line.deliveryDate)}</td>
+              <td className={`${TD} text-slate-300`}>{line.shipper}</td>
+              <td className={TD}>
+                <span className={line.paperworkIn ? 'text-emerald-300' : 'text-amber-300'}>{line.paperworkIn ? `In ${line.paperworkIn}` : 'Awaiting'}</span>
+                {line.flag && <div className="text-xs text-amber-300">{line.flag}</div>}
+              </td>
+              <td className={`${TD} text-slate-300`}>{who(line)}</td>
+              <td className={`${TD} text-right`}>
+                {line.load && <button type="button" onClick={() => onOpen(line.customer, line.load)} className={OPEN_BUTTON} style={{ minHeight: 38 }}>Open</button>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -92,7 +144,7 @@ export function AgentUnpaidPage({ report, code, customerOrdersMap, onOpen }) {
       {code && report?.date && (
         <>
           <p className="text-sm text-gray-300">From the Landstar settlement of {day(report.dates?.[String(code).toUpperCase()] || report.date)}: {lines.length} not paid yet{problems ? `, ${problems} need a look` : ''}.</p>
-          <UnpaidList lines={lines} onOpen={onOpen} />
+          <div className={PANEL}><UnpaidList lines={lines} onOpen={onOpen} /></div>
         </>
       )}
     </div>
@@ -101,7 +153,7 @@ export function AgentUnpaidPage({ report, code, customerOrdersMap, onOpen }) {
 
 // 📈 Pay history (Daniel 2026-11-28): your pay per settlement week (ANQ + QNX + 1% of SNB), from the
 // email bot's read of the last ~4 months. Bars scaled to the best week.
-function PayHistory({ weeks, settlements, showSnb = true }) {
+function PayHistory({ weeks, settlements, showSnb = true, isOwner = true }) {
   const [showAll, setShowAll] = useState(false);
   const [view, setView] = useState('me');
   // SNB (Daniel 2026-11-28: "a pay history for SNB"): Ivan's weekly pay and Daniel's 1% of it.
@@ -113,7 +165,7 @@ function PayHistory({ weeks, settlements, showSnb = true }) {
       date: week.date, value: week.net, cut: week.danielCut,
       detail: `gross ${dollars(week.gross)} · his 5% ${dollars(week.share)}${week.dat ? ` − ${dollars(week.dat)} DAT` : ''} · your 1% ${dollars(week.danielCut)}`
     }))
-    : weeks.map(week => ({ date: week.date, value: week.total, detail: partsText(week.parts) }));
+    : weeks.map(week => ({ date: week.date, value: week.total, detail: partsText(isOwner ? week.parts : teammateParts(week.parts)) }));
   if (!rows.length) return null;
   const best = Math.max(...rows.map(row => row.value), 1);
   const sum = (list, field = 'value') => list.reduce((total, row) => total + (row[field] || 0), 0);
@@ -126,45 +178,45 @@ function PayHistory({ weeks, settlements, showSnb = true }) {
     ? [[`Ivan, ${monthName}`, sum(thisMonth)], ['Ivan, last 4 weeks', sum(lastFour)], ['Ivan, weekly average', sum(rows) / rows.length], ['Your 1%, last 4 weeks', sum(lastFour, 'cut')]]
     : [[`${monthName} so far`, sum(thisMonth)], ['Last 4 weeks', sum(lastFour)], ['Weekly average', sum(rows) / rows.length]];
   const shown = showAll ? rows : rows.slice(0, 8);
-  const tab = active => `rounded-lg px-3 text-sm text-white ${active ? 'bg-violet-700' : 'bg-slate-700 hover:bg-slate-600'}`;
   return (
-    <section>
-      <div className="flex flex-wrap items-center gap-2 mb-2">
-        <h3 className="font-semibold flex-1">📈 Pay history</h3>
-        {showSnb && snbWeeks.length > 0 && (
-          <div className="flex gap-2" role="group" aria-label="Whose pay">
-            <button type="button" aria-pressed={!isSnb} onClick={() => setView('me')} className={tab(!isSnb)} style={{ minHeight: 38 }}>You</button>
-            <button type="button" aria-pressed={isSnb} onClick={() => setView('SNB')} className={tab(isSnb)} style={{ minHeight: 38 }}>SNB (Ivan)</button>
-          </div>
-        )}
+    <section className={PANEL}>
+      <SectionTitle right={showSnb && snbWeeks.length > 0 && (
+        <div className="flex gap-1" role="group" aria-label="Whose pay">
+          <button type="button" aria-pressed={!isSnb} onClick={() => setView('me')} className={segment(!isSnb)} style={{ minHeight: 38 }}>You</button>
+          <button type="button" aria-pressed={isSnb} onClick={() => setView('SNB')} className={segment(isSnb)} style={{ minHeight: 38 }}>SNB (Ivan)</button>
+        </div>
+      )}>Pay history</SectionTitle>
+      {isSnb && <p className="px-4 pt-2 text-xs text-slate-400">Ivan&apos;s net pay per week: his 5% of SNB commission revenue, minus $50 DAT on the month&apos;s last settlement.</p>}
+      <div className={`grid ${boxes.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} divide-x divide-slate-700/80 border-b border-slate-700/80`}>
+        {boxes.map(([label, value]) => <Kpi key={label} label={label} value={dollars(value)} />)}
       </div>
-      {isSnb && <p className="text-xs text-gray-400 mb-2">Ivan&apos;s net pay per week: his 5% of SNB commission revenue, minus $50 DAT on the month&apos;s last settlement.</p>}
-      <div className={`grid ${boxes.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"} gap-2 mb-2 text-center`}>
-        {boxes.map(([label, value]) => (
-          <div key={label} className="rounded-lg bg-[#0b132b] border border-[#1c2541] px-2 py-2">
-            <div className="text-xs text-gray-400">{label}</div>
-            <div className="text-base font-bold text-emerald-300">{dollars(value)}</div>
-          </div>
-        ))}
-      </div>
-      <div className="space-y-1.5">
-        {shown.map(row => (
-          <div key={row.date} className="text-sm" style={{ minHeight: 30 }}>
-            <div className="flex items-center gap-2">
-              <span className="w-12 text-gray-300 shrink-0">{day(row.date)}</span>
-              <div className="flex-1 h-4 rounded bg-[#0b132b] overflow-hidden">
-                <div className={`h-full rounded ${isSnb ? 'bg-violet-600' : 'bg-emerald-600'}`} style={{ width: `${Math.max(2, (row.value / best) * 100)}%` }} />
-              </div>
-              <span className="w-24 text-right font-semibold shrink-0">{dollars(row.value)}</span>
-            </div>
-            {row.detail && <div className="pl-14 text-xs text-gray-400">{row.detail}</div>}
-          </div>
-        ))}
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm text-slate-100">
+          <thead className="bg-slate-900/60">
+            <tr><th className={`${TH} w-20`}>Week</th><th className={`${TH} w-32 text-right`}>{isSnb ? 'Ivan net' : 'Pay'}</th><th className={TH}>Breakdown</th><th className={`${TH} w-1/4`} aria-label="Compared with the best week" /></tr>
+          </thead>
+          <tbody className="divide-y divide-slate-800">
+            {shown.map(row => (
+              <tr key={row.date} className="hover:bg-slate-800/40">
+                <td className={`${TD} tabular-nums text-slate-300`}>{day(row.date)}</td>
+                <td className={`${TD} text-right font-semibold tabular-nums`}>{dollars(row.value)}</td>
+                <td className={`${TD} text-xs text-slate-400`}>{row.detail}</td>
+                <td className={TD}>
+                  <div className="h-1.5 rounded-full bg-slate-800">
+                    <div className={`h-full rounded-full ${isSnb ? 'bg-violet-500' : 'bg-sky-500'}`} style={{ width: `${Math.max(2, (row.value / best) * 100)}%` }} />
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
       {rows.length > 8 && (
-        <button type="button" onClick={() => setShowAll(value => !value)} className="mt-2 rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white text-sm" style={{ minHeight: 38 }}>
-          {showAll ? 'Show fewer weeks' : `Show all ${rows.length} weeks`}
-        </button>
+        <div className="border-t border-slate-700/80 px-4 py-2">
+          <button type="button" onClick={() => setShowAll(value => !value)} className={OPEN_BUTTON} style={{ minHeight: 38 }}>
+            {showAll ? 'Show fewer weeks' : `Show all ${rows.length} weeks`}
+          </button>
+        </div>
       )}
     </section>
   );
@@ -187,9 +239,9 @@ function PayRulesEditor({ settlements, rules, onChange }) {
     onChange({ own, shares });
   };
   return (
-    <section className="rounded-lg border border-[#1c2541] bg-[#0b132b] px-3 py-2">
+    <section className={`${PANEL} px-4 py-3`}>
       <div className="flex items-center gap-2">
-        <span className="font-semibold flex-1">⚙ Your pay rules</span>
+        <span className={`${TITLE} flex-1`}>Your pay rules</span>
         <button type="button" onClick={() => setOpen(value => !value)} className="rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white text-sm" style={{ minHeight: 38 }}>{open ? 'Hide' : 'Edit'}</button>
       </div>
       {!open && <p className="text-xs text-gray-400 mt-1">{[...rules.own.map(code => `${code}: all`), ...Object.entries(rules.shares).map(([code, percent]) => `${code}: ${percent}%`)].join(' · ') || 'No codes counted yet'}</p>}
@@ -228,94 +280,113 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
   const check = useMemo(() => (settlement ? checkSettlement(settlement, customerOrdersMap, rules) : null), [settlement, customerOrdersMap, rules]);
   // A teammate's weekly pay comes straight from their own settlements (Daniel's from the email bot).
   const payWeeks = useMemo(() => (weeks.length ? weeks : settlements.map(item => ({ date: item.date, ...settlementPay(item, rules) }))), [weeks, settlements, rules]);
-  const row = 'flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg bg-[#0b132b] border border-[#1c2541] px-3 py-2 text-sm text-gray-100';
-  const openButton = line => line.load && (
-    <button type="button" onClick={() => onOpen(line.customer, line.load)} className="ml-auto rounded-lg bg-slate-700 hover:bg-slate-600 px-3 text-white text-sm" style={{ minHeight: 38 }}>Open</button>
-  );
+
+  const checkedAt = botCheckedAt && new Date(botCheckedAt).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const shownWaiting = agent ? check?.waiting.filter(line => line.code === agent) || [] : check?.waiting || [];
+  const problems = check ? check.waiting.filter(line => line.flag).length : 0;
 
   return (
-    <div className="p-3 space-y-3 text-gray-100">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-bold flex-1">💵 Settlement check</h2>
+    <div className="mx-auto max-w-6xl space-y-4 p-4 text-slate-100">
+      <header className={`${PANEL} flex flex-wrap items-center gap-3 px-4 py-3`}>
+        <div className="flex-1 min-w-[220px]">
+          <h2 className="text-lg font-semibold tracking-tight">Settlement check</h2>
+          <p className="text-xs text-slate-400">
+            {checkedAt ? `Gmail last checked ${checkedAt} · checked every 3 hours, even with the TMS closed` : 'Landstar weekly settlements matched to your loads'}
+          </p>
+        </div>
+        {settlements.length > 1 && (
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Settlement week">
+            {settlements.map(item => (
+              <button key={item.date} type="button" aria-pressed={item === settlement} onClick={() => setPicked(item.date)}
+                className={segment(item === settlement)} style={{ minHeight: 38 }}>
+                {day(item.date)}
+              </button>
+            ))}
+          </div>
+        )}
         {onCheckNow && (
-          <button type="button" onClick={onCheckNow} disabled={checking} className="rounded-lg bg-sky-700 hover:bg-sky-600 disabled:opacity-50 px-3 text-white text-sm font-semibold" style={{ minHeight: 38 }}>
-            {checking ? 'Checking Gmail…' : '🔄 Check Gmail now'}
+          <button type="button" onClick={onCheckNow} disabled={checking} className="rounded-md bg-sky-700 hover:bg-sky-600 disabled:opacity-50 px-4 text-sm font-semibold text-white" style={{ minHeight: 38 }}>
+            {checking ? 'Checking Gmail…' : 'Check Gmail now'}
           </button>
         )}
-      </div>
-      {checkError && <p className="text-amber-300 text-sm">⚠️ {checkError}</p>}
-      {botCheckedAt && <p className="text-xs text-gray-400">The email bot checked Gmail {new Date(botCheckedAt).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}; it checks every 3 hours, even with the TMS closed.</p>}
-      {!settlement && <p className="text-gray-400">{isOwner ? 'No settlement yet. The email bot reads Jorge’s “Settlement” emails from Gmail every 3 hours.' : 'No settlement yet. Your TMS reads the “Settlement” emails Jorge sends you, every 3 hours while it is open.'}</p>}
-      {settlements.length > 1 && (
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Settlement week">
-          {settlements.map(item => (
-            <button key={item.date} type="button" aria-pressed={item === settlement} onClick={() => setPicked(item.date)}
-              className={`rounded-lg px-3 text-sm text-white ${item === settlement ? 'bg-violet-700' : 'bg-slate-700 hover:bg-slate-600'}`} style={{ minHeight: 38 }}>
-              {day(item.date)}
-            </button>
-          ))}
-        </div>
-      )}
+      </header>
+      {checkError && <p className="rounded-md border border-amber-600 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">{checkError}</p>}
+      {!settlement && <p className={`${PANEL} px-4 py-3 text-slate-400`}>{isOwner ? 'No settlement yet. The email bot reads Jorge’s “Settlement” emails from Gmail every 3 hours.' : 'No settlement yet. Your TMS reads the “Settlement” emails Jorge sends you, every 3 hours while it is open.'}</p>}
       {check && (
         <>
-          <div className="rounded-lg border border-emerald-600 bg-emerald-950/40 px-3 py-2">
-            <div className="text-xl font-bold">Your pay {day(check.date)}: {dollars(check.pay.total)}</div>
-            <div className="text-sm text-emerald-100">
-              {partsText(check.pay.parts) || 'Nothing for you this week'} · {check.paid.length} paid · {check.waiting.length} not paid yet
+          <section className={PANEL}>
+            <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-slate-700/80">
+              <Kpi label={`Your pay · week of ${day(check.date)}`} value={dollars(check.pay.total)} tone="text-emerald-300" />
+              <Kpi label="Paid trips" value={check.paid.length} />
+              <Kpi label="Not paid yet" value={check.waiting.length} tone={check.waiting.length ? 'text-amber-300' : 'text-white'} />
+              <Kpi label="Need a look" value={problems + check.missing.length} tone={problems + check.missing.length ? 'text-amber-300' : 'text-white'} />
             </div>
-          </div>
+            <div className="border-t border-slate-700/80 px-4 py-2 text-xs text-slate-400">{partsText(isOwner ? check.pay.parts : teammateParts(check.pay.parts)) || 'Nothing for you this week'}</div>
+          </section>
 
           {onRulesChange && <PayRulesEditor settlements={settlements} rules={rules} onChange={onRulesChange} />}
-
-          <PayHistory weeks={payWeeks} settlements={settlements} showSnb={isOwner} />
 
           {onSendIvan && (settlement.totals?.SNB || settlement.paid.some(line => line.code === 'SNB') || settlement.unbilled.some(line => line.code === 'SNB')) && (
             <IvanSettlementCard key={settlement.date} settlement={settlement} settlements={settlements} saved={ivanEmails[settlement.date]} onSendIvan={onSendIvan} />
           )}
 
-          <section>
-            <h3 className="font-semibold mb-1">Not paid yet ({check.waiting.length})</h3>
+          <PayHistory weeks={payWeeks} settlements={settlements} showSnb={isOwner} isOwner={isOwner} />
+
+          <section className={PANEL}>
             {/* By agent (Daniel 2026-11-28): each agent's unpaid trips; agents see their own in their TMS. */}
-            <div className="flex flex-wrap gap-2 mb-2" role="group" aria-label="Agent">
-              {['', ...new Set(check.waiting.map(line => line.code))].map(code => {
-                const count = code ? check.waiting.filter(line => line.code === code).length : check.waiting.length;
-                return (
-                  <button key={code || 'all'} type="button" aria-pressed={agent === code} onClick={() => setAgent(code)}
-                    className={`rounded-lg px-3 text-sm text-white ${agent === code ? 'bg-violet-700' : 'bg-slate-700 hover:bg-slate-600'}`} style={{ minHeight: 38 }}>
-                    {code || 'All'} ({count})
-                  </button>
-                );
-              })}
-            </div>
-            <UnpaidList lines={agent ? check.waiting.filter(line => line.code === agent) : check.waiting} onOpen={onOpen} />
+            <SectionTitle right={(
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Agent">
+                {['', ...new Set(check.waiting.map(line => line.code))].map(code => {
+                  const count = code ? check.waiting.filter(line => line.code === code).length : check.waiting.length;
+                  return (
+                    <button key={code || 'all'} type="button" aria-pressed={agent === code} onClick={() => setAgent(code)} className={segment(agent === code)} style={{ minHeight: 38 }}>
+                      {code || 'All'} <span className="tabular-nums opacity-75">{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}>Not paid yet ({check.waiting.length})</SectionTitle>
+            <UnpaidList lines={shownWaiting} onOpen={onOpen} />
           </section>
 
           {check.missing.length > 0 && (
-            <section>
-              <h3 className="font-semibold mb-1">⚠️ Booked, on neither list ({check.missing.length})</h3>
-              <p className="text-xs text-gray-400 mb-1">Delivered a week or more before this settlement, not paid and not listed as unpaid. Ask Jorge, or it was paid on an older settlement.</p>
-              <div className="space-y-1.5">
-                {check.missing.map(line => (
-                  <div key={line.freightBill} className={`${row} border-amber-500`}>
-                    <b>FB {line.freightBill}</b><span>delivered {day(line.deliveryDate)}</span><span>{who(line)}</span>{openButton(line)}
-                  </div>
-                ))}
-              </div>
+            <section className={`${PANEL} border-amber-700/70`}>
+              <SectionTitle>Booked, on neither list ({check.missing.length})</SectionTitle>
+              <p className="px-4 pt-2 text-xs text-slate-400">Delivered a week or more before this settlement, not paid and not listed as unpaid. Ask Jorge, or it was paid on an older settlement.</p>
+              <table className="w-full text-sm">
+                <tbody className="divide-y divide-slate-800">
+                  {check.missing.map(line => (
+                    <tr key={line.freightBill}>
+                      <td className={`${TD} font-semibold whitespace-nowrap`}>FB {line.freightBill}</td>
+                      <td className={`${TD} tabular-nums whitespace-nowrap`}>{day(line.deliveryDate)}</td>
+                      <td className={`${TD} text-slate-300`}>{who(line)}</td>
+                      <td className={`${TD} text-right`}>{line.load && <button type="button" onClick={() => onOpen(line.customer, line.load)} className={OPEN_BUTTON} style={{ minHeight: 38 }}>Open</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </section>
           )}
 
-          <section>
-            <h3 className="font-semibold mb-1">Paid ({check.paid.length})</h3>
-            <div className="space-y-1.5">
-              {check.paid.map(line => (
-                <div key={line.freightBill} className={row}>
-                  <b>{line.code} {line.freightBill}</b>
-                  <span>{dollars(line.gross)} gross</span>
-                  <span className="text-gray-400">{dollars(line.commissionRevenue)} commission revenue</span>
-                  {line.load && <span>{who(line)}</span>}
-                  {openButton(line)}
-                </div>
-              ))}
+          <section className={PANEL}>
+            <SectionTitle>Paid ({check.paid.length})</SectionTitle>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-slate-100">
+                <thead className="bg-slate-900/60">
+                  <tr><th className={TH}>Freight bill</th><th className={`${TH} text-right`}>Gross</th><th className={`${TH} text-right`}>Commission revenue</th><th className={TH}>Load</th><th className={TH} aria-label="Open" /></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {check.paid.map(line => (
+                    <tr key={line.freightBill} className="hover:bg-slate-800/40">
+                      <td className={`${TD} font-semibold whitespace-nowrap`}><span className="text-slate-400">{line.code}</span> {line.freightBill}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{dollars(line.gross)}</td>
+                      <td className={`${TD} text-right tabular-nums text-slate-300`}>{dollars(line.commissionRevenue)}</td>
+                      <td className={`${TD} text-slate-300`}>{line.load ? who(line) : ''}</td>
+                      <td className={`${TD} text-right`}>{line.load && <button type="button" onClick={() => onOpen(line.customer, line.load)} className={OPEN_BUTTON} style={{ minHeight: 38 }}>Open</button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </section>
         </>
@@ -323,3 +394,4 @@ export default function SettlementPage({ settlements = [], customerOrdersMap, on
     </div>
   );
 }
+

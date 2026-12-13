@@ -9731,6 +9731,29 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (cancelled || error) return;
       for (const call of data || []) {
         const found = findOfferedLoad(call.issue?.loadId || call.known_load?.loadId, paramountLatest.map);
+        // 📱 A driver's text with an ETA goes to the customer's tracking email (Daniel 2026-12-13: "if the
+        // driver responds to the text message with an ETA, respond to the customer email giving them that,
+        // except for customer AMERICO"): the same "driver ETA" email as a reply by email, from the computer
+        // that runs the bots (another one leaves the text for it).
+        const textEta = call.call_type === 'text' && found ? findDriverEta(call.summary) : '';
+        const etaEmail = textEta && (isParamountTrackingCustomer(found.customer) || isLaneTrackingAccount(found.customer)) && !/^AMERI/i.test(found.customer);
+        if (etaEmail && !canStartBotHere()) continue;
+        if (etaEmail) {
+          const { customer, load } = found;
+          const id = `eta|text|${call.call_sid}`;
+          try {
+            const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) });
+            const draft = {
+              id, kind: 'driverEta', customer, loadId: String(load.id), request: call.summary,
+              text: buildParamountEtaEmail(load, load.paramountTracking || {}, textEta, { greetingName: greetingNameFrom(thread.to?.[0]), phone: paramountLatest.phone }),
+              to: thread.to || [], cc: thread.cc || []
+            };
+            if (readApprovedCount(trackingApprovedKey(customer)) >= PARAMOUNT_AUTO_SEND_AFTER) await sendParamountDraft(draft, { auto: true });
+            else setParamountDrafts(current => (current.some(item => item.id === id) ? current : [...current, draft]));
+          } catch (error) {
+            console.warn(`Could not prepare the ETA email for order ${load.id}: ${error.message}`);
+          }
+        }
         if (found) {
           const note = call.call_type === 'text'
             ? `📱 ${new Date(call.created_at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} driver texted: ${call.summary}`

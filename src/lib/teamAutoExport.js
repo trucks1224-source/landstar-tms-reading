@@ -20,6 +20,11 @@ export const NO_TEAM_AUTO_EXPORT_CODES = ['ANP'];
 // Any AMERI 18347 account ("AMERI 18347- ATZ", "americo 18347", "AMERI 18347").
 const isAmeriAccountName = name => /^AMERI(?:CO)?18347/.test(String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
 
+// Coolmore (Daniel 2026-12-13: SNB gets all the COOLM van loads, exported automatically; "only vans"):
+// of the COOLM sections Daniel shares, a teammate's TMS exports only VAN by itself. Flatbed, reefer
+// and hazmat stay manual.
+const isCoolmNonVan = name => /^COOLM\b/i.test(String(name || '').trim()) && !/\bVAN\b/i.test(String(name || ''));
+
 export function getTeamAutoExportAccounts({ userId, ownerId, sharedCustomers, brokers, ownerExports = () => false, postingCode = '' }) {
   if (!userId || !ownerId || userId === ownerId) return [];
   if (NO_TEAM_AUTO_EXPORT_CODES.includes(String(postingCode || '').trim().toUpperCase())) return [];
@@ -29,7 +34,7 @@ export function getTeamAutoExportAccounts({ userId, ownerId, sharedCustomers, br
     if (isAmeriAccountName(name)) continue;
     const shared = sharedCustomers?.[name];
     if (!shared || shared.isOwner) accounts.push({ account: name, own: true });
-    else if (shared.ownerId === ownerId && !ownerExports(name)) accounts.push({ account: name, own: false });
+    else if (shared.ownerId === ownerId && !ownerExports(name) && !isCoolmNonVan(name)) accounts.push({ account: name, own: false });
   }
   return accounts;
 }

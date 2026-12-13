@@ -69,3 +69,10 @@ test('AMERI accounts never export by themselves in a teammate\'s TMS (Daniel 202
     brokers: ['americo 18347', 'AMERI 18347', 'R X O 2429200 - ATZ'], postingCode: 'ATZ' });
   assert.deepEqual(accounts.map(item => item.account), ['R X O 2429200 - ATZ']);
 });
+
+test('Coolmore: a teammate exports only the VAN section by itself (12/13, "only vans")', () => {
+  const names = ['COOLM 2698845 - VAN', 'COOLM 2698845 - FLAT', 'COOLM 2698845 - REEFER', 'COOLM 2698845 - HAZ', 'R X O 2429200 - SNB'];
+  const sharedCustomers = Object.fromEntries(names.map(name => [name, { ownerId: 'owner', isOwner: false }]));
+  const got = getTeamAutoExportAccounts({ userId: 'ivan', ownerId: 'owner', sharedCustomers, brokers: names, postingCode: 'SNB' }).map(item => item.account);
+  assert.deepEqual(got, ['COOLM 2698845 - VAN', 'R X O 2429200 - SNB']);
+});

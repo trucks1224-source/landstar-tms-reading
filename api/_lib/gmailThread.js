@@ -1272,7 +1272,7 @@ export const SETTLEMENT_QUERY = 'from:(trucks0221@live.com OR jorge.farinhas@lan
 // days/max: how far back and how many (the weekly check reads the newest 4; the paid history
 // looks back further so loads paid on older settlements are marked paid too).
 async function listSettlements({ days = 60, max = 4 } = {}, { connectGmail = connect } = {}) {
-  const { accessToken } = await connectGmail();
+  const { accessToken, myEmail } = await connectGmail();
   const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(`${SETTLEMENT_QUERY} newer_than:${Math.min(Math.max(Number(days) || 60, 7), 400)}d`)}&maxResults=${Math.min(Math.max(Number(max) || 4, 1), 30)}`);
   const settlements = [];
   for (const { id } of list.messages || []) {
@@ -1298,6 +1298,13 @@ async function listSettlements({ days = 60, max = 4 } = {}, { connectGmail = con
         if (/Unbilled Trips Report/i.test(replyText)) settlement = mergeUnbilledText(settlement, replyText);
       }
     } catch { /* the attachment alone is still good */ }
+    // Only Daniel's own settlement (Daniel 2026-12-13: "why didn't my settlement come in"): Jorge's copy to
+    // another agent (12/13: Zaden's ATC/ATK settlement, same day, same thread) is not his, and the same
+    // settlement sent twice counts once.
+    const to = `${header(message, 'To')} ${header(message, 'Cc')}`.toLowerCase();
+    if (myEmail && to.trim() && !to.includes(String(myEmail).toLowerCase())) continue;
+    const same = settlements.find(item => item.date === settlement.date && JSON.stringify(item.totals) === JSON.stringify(settlement.totals));
+    if (same) continue;
     if (settlement.paid.length || settlement.unbilled.length) settlements.push({ messageId: id, filename: file.filename, ...settlement });
   }
   return { status: 200, body: { settlements } };

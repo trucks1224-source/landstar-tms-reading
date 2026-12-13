@@ -400,13 +400,21 @@ test('a caller can ask about every account Daniel works, never Ivan\'s SNB list 
   assert.deepEqual(Object.keys(down), ['A'], 'shared accounts down: his own list still answers');
 });
 
-test('morning check-in texts and text replies: his own list plus his AMERI and Coolmore accounts (12/11)', async () => {
+test('morning check-in texts and text replies: his own list, his AMERI and Coolmore accounts, and his own bookings in RXO VAN (12/13)', async () => {
   const { loadCheckinOrders } = await import('./voice.js');
   const orders = await loadCheckinOrders({}, {
-    own: async () => ({ 'Para 1522166 - HAZ': [{ id: '1' }] }),
-    shared: async () => ({ 'AMERI 18347- ATZ': [{ id: '2' }], 'AMERI 18347- ATZ - HAZ': [{ id: '6' }], 'COOLM 2698845 - FLAT': [{ id: '3' }], 'R X O 2429200 - VAN': [{ id: '4' }], 'R X O 2429200 - SNB': [{ id: '5' }] })
+    own: async () => ({ 'Para 1522166 - HAZ': [{ id: '1' }], 'R X O 2429200 - Flat': [{ id: '9' }] }),
+    shared: async () => ({
+      'AMERI 18347- ATZ': [{ id: '2' }], 'AMERI 18347- ATZ - HAZ': [{ id: '6' }], 'COOLM 2698845 - FLAT': [{ id: '3' }],
+      'R X O 2429200 - VAN': [{ id: '4' }, { id: '44' }], 'R X O 2429200 - SNB': [{ id: '5' }], 'R X O 2429200 - AHP': [{ id: '7' }]
+    }),
+    bookings: async () => new Set(['R X O 2429200 - VAN|4', 'R X O 2429200 - SNB|5'])
   });
-  assert.deepEqual(Object.keys(orders).sort(), ['AMERI 18347- ATZ', 'AMERI 18347- ATZ - HAZ', 'COOLM 2698845 - FLAT', 'Para 1522166 - HAZ'], 'other agents book in RXO VAN and SNB: left out');
+  assert.deepEqual(Object.keys(orders).sort(), ['AMERI 18347- ATZ', 'AMERI 18347- ATZ - HAZ', 'COOLM 2698845 - FLAT', 'Para 1522166 - HAZ', 'R X O 2429200 - Flat', 'R X O 2429200 - VAN'],
+    'teammates\' own lists (SNB, AHP) never');
+  assert.deepEqual(orders['R X O 2429200 - VAN'].map(load => load.id), ['4'], 'in RXO VAN only the loads he booked (Olga books there too)');
   const down = await loadCheckinOrders({}, { own: async () => ({ A: [] }), shared: async () => { throw new Error('down'); } });
   assert.deepEqual(Object.keys(down), ['A'], 'shared accounts down: his own list still gets its texts');
+  const noLog = await loadCheckinOrders({}, { own: async () => ({}), shared: async () => ({ 'R X O 2429200 - VAN': [{ id: '4' }], 'AMERI 18347- ATZ': [{ id: '2' }] }), bookings: async () => { throw new Error('down'); } });
+  assert.deepEqual(Object.keys(noLog), ['AMERI 18347- ATZ'], 'bookings record unreadable: nobody in RXO VAN is texted by mistake');
 });

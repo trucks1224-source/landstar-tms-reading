@@ -7,7 +7,7 @@ import { TMS_OWNER_ID } from '../src/lib/teamAdmin.js';
 import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall, loadNumbersIn, findLoadByNumber, lanesFromSpeech } from './_lib/driverText.js';
 import { dueCheckins, checkinText, isUrgentText, loadKey } from './_lib/checkins.js';
 import { laneTextsDue, laneText, sentKey } from '../src/lib/laneTexts.js';
-import { isTmsOwner } from '../src/lib/teamAdmin.js';
+import { isTmsOwner, isTeammateList } from '../src/lib/teamAdmin.js';
 
 // 📞 The AI phone line (Daniel 2026-11-28): calls Daniel misses forward to a Twilio number, Twilio
 // calls this webhook, and the AI (api/_lib/callAgent.js) asks the driver for the lane they want,
@@ -184,11 +184,28 @@ export async function processVoice({ params, url, signature }, { getClient = get
 // plus his AMERI and Coolmore accounts, which are shared ones (Daniel 2026-12-11: "the drivers that are
 // doing loads for AMERI need to still be tracked"; AMERI #2555768 and COOLM #45 got no text that
 // morning). Other shared accounts (RXO VAN with ANP, Ivan's SNB) hold other agents' bookings: left out.
-export async function loadCheckinOrders(db, { own = loadOwnerOrders, shared = loadSharedOrders } = {}) {
+// 12/13 ("also include RXO account ... AMERI drivers should also be getting the text messages"): in his
+// other shared accounts (RXO VAN, where Olga books too) the loads HE booked get the text as well, told
+// by his own bookings record; a teammate's own list (SNB, AHP, HJK) never.
+export async function loadOwnerBookings(db) {
+  const { data } = await db.from('app_data').select('value').eq('user_id', TMS_OWNER_ID).eq('key', 'landstar_bookingLog').maybeSingle();
+  let log = [];
+  try { log = JSON.parse(data?.value || '[]') || []; } catch { log = []; }
+  return new Set(log.filter(entry => entry && !entry.removed).map(entry => `${entry.customer}|${entry.loadId}`));
+}
+export async function loadCheckinOrders(db, { own = loadOwnerOrders, shared = loadSharedOrders, bookings = loadOwnerBookings } = {}) {
   const mine = await own(db);
   let others = {};
   try { others = await shared(db, TMS_OWNER_ID); } catch { others = {}; }
-  const his = Object.fromEntries(Object.entries(others || {}).filter(([name]) => /^(AMERI|COOLM)\b/i.test(name)));
+  const his = {};
+  let booked = null;
+  for (const [name, loads] of Object.entries(others || {})) {
+    if (isTeammateList(name)) continue;
+    if (/^(AMERI|COOLM)\b/i.test(name)) { his[name] = loads; continue; }
+    if (booked === null) { try { booked = await bookings(db); } catch { booked = new Set(); } }
+    const bookedByHim = (loads || []).filter(load => booked.has(`${name}|${load?.id}`));
+    if (bookedByHim.length) his[name] = bookedByHim;
+  }
   return { ...his, ...mine };
 }
 

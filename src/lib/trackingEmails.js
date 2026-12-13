@@ -1138,6 +1138,12 @@ export function countsAsDeliveredWithoutCustomerEmail(customer, load, tracking =
   return !getTrackingEmailBroker(customer) && load?.trackingStage !== 'Delivered' && isDeliveryConfirmationOverdue(load, tracking, now);
 }
 
+// A driver's ETA (his reply by email or by text) goes to the customer's tracking email for every customer
+// that gets tracking emails: Paramount, RXO, Coolmore, Nolan (Daniel 2026-12-13: "also include RXO ...
+// that account should be tracked just like any other account except AMERI"). AMERI and customers with no
+// tracking emails get none.
+export const getsDriverEtaEmail = customer => Boolean(getTrackingEmailBroker(customer));
+
 // The customer's name in notes and on the email cards.
 export function getTrackingCustomerName(customer) {
   return { paramount: 'Paramount', rxo: 'RXO', coolm: 'Coolmore', ntg: 'Nolan' }[getTrackingEmailBroker(customer)] || '';

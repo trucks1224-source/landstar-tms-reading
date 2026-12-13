@@ -29,7 +29,7 @@ import {
   splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, isNtgAccount, isLaneTrackingAccount, laneTrackingName, trackingThreadParams, mustAskBeforeSending, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
   trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail,
   sendsCustomerEmail, countsAsDeliveredWithoutCustomerEmail,
-  matchCarrierBills
+  matchCarrierBills, getsDriverEtaEmail
 } from './lib/trackingEmails.js';
 import Prospects from './Prospects.jsx';
 import ChOffers from './ChOffers.jsx';
@@ -6772,8 +6772,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         markRxoHandled(draft.messageId);
         patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, notes: [load.notes, 'RXO update request answered'].filter(Boolean).join('\n') }));
       } else if (draft.kind === 'driverEta') {
-        await sendEmail({ action: 'send', orderNumber: draft.loadId, text: draft.text, postingCode, ...laneParams });
-        patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, notes: [load.notes, `${isLaneTrackingAccount(draft.customer) ? laneTrackingName(draft.customer) : 'Paramount'} email sent: driver ETA`].filter(Boolean).join('\n') }));
+        await sendEmail({ action: 'send', orderNumber: draft.loadId, text: draft.text, postingCode, ...trackingThreadParams(draft.customer, currentLoad) });
+        patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, notes: [load.notes, `${trackingNoteName(draft.customer)} email sent: driver ETA`].filter(Boolean).join('\n') }));
       } else {
         // An update that a later one has replaced since it was drafted is not sent (2026-12-08:
         // an "arrived at the shipper" draft went out 22 minutes after "left the shipper").
@@ -7635,8 +7635,9 @@ export default function App({ sharing = null, userId = null } = {}) {
           }));
           replies.forEach(reply => alertDriverReply(`Driver replied · load #${load.id}`, `${reply.from.replace(/<[^>]*>/, '').trim()}: ${reply.snippet}`, result.threadId));
           }
-          // An ETA in the driver's reply on a Paramount (or Coolmore) load goes to that customer's email thread.
-          if (isParamountTrackingCustomer(customer) || isLaneTrackingAccount(customer)) {
+          // An ETA in the driver's reply goes to the customer's email thread: Paramount, Coolmore, Nolan, and
+          // RXO too since 12/13 (never AMERI: getsDriverEtaEmail).
+          if (getsDriverEtaEmail(customer)) {
             for (const reply of etaReplies) {
               const eta = findDriverEta(reply.snippet);
               if (!eta) continue;
@@ -9736,7 +9737,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         // except for customer AMERICO"): the same "driver ETA" email as a reply by email, from the computer
         // that runs the bots (another one leaves the text for it).
         const textEta = call.call_type === 'text' && found ? findDriverEta(call.summary) : '';
-        const etaEmail = textEta && (isParamountTrackingCustomer(found.customer) || isLaneTrackingAccount(found.customer)) && !/^AMERI/i.test(found.customer);
+        const etaEmail = Boolean(textEta) && getsDriverEtaEmail(found.customer);
         if (etaEmail && !canStartBotHere()) continue;
         if (etaEmail) {
           const { customer, load } = found;

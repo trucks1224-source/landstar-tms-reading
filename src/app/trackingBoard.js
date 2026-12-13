@@ -3,6 +3,7 @@
 // listed at the top of Booked Loads, worst first, each with the one thing to do about it.
 // Tested in trackingBoard.test.js.
 import { trackingGapReason } from './trackingGaps.js';
+import { isTeammateList } from '../lib/teamAdmin.js';
 import { getTrackingEmailBroker, parseScheduleStart } from '../lib/trackingEmails.js';
 
 const HOUR = 3600000;
@@ -60,8 +61,9 @@ export function trackingIssues(customer, load, now = Date.now()) {
 }
 
 // entries: [{ customer, load }] -> problem loads, red first, then by pickup.
-// Only his own loads (Daniel 2026-12-11: "I only want to see my tracking"): Ivan's SNB accounts are left out.
-export const isTeammateAccount = customer => /\bSNB\b/i.test(String(customer || ''));
+// Only his own loads (Daniel 2026-12-11: "I only want to see my tracking"): teammates' own lists (Ivan's
+// SNB accounts; AHP's and HJK's from 12/14) are left out.
+export const isTeammateAccount = isTeammateList;
 export function trackingProblems(entries, now = Date.now()) {
   return (entries || []).filter(({ customer }) => !isTeammateAccount(customer)).map(({ customer, load }) => ({ customer, load, issues: trackingIssues(customer, load, now) }))
     .filter(item => item.issues.length)

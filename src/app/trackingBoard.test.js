@@ -40,3 +40,11 @@ test('a skipped tracking link is no problem once a later update went out (it car
     paramountTracking: { freightBill: '6803993', emails: { initial: { at: 'x', skipped: true }, arrived: { at: 'y' }, location: { at: 'z' } } } };
   assert.deepEqual(trackingIssues('COOLM 2698845 - FLAT', load, NOW).filter(issue => issue.fix === 'resendLink'), []);
 });
+
+test('teammates\' own lists (SNB, and AHP and HJK from 12/14) are not his loads', async () => {
+  const { isTeammateList } = await import('../lib/teamAdmin.js');
+  for (const name of ['R X O 2429200 - SNB', 'CH 593772 - SNB', 'R X O 2429200 - AHP', 'R X O 2429200 - HJK']) assert.equal(isTeammateList(name), true, name);
+  for (const name of ['R X O 2429200 - VAN', 'AMERI 18347- ATZ', 'CH 593772- Atz H', 'Para 1522166 - HAZ', 'COOLM 2698845 - FLAT']) assert.equal(isTeammateList(name), false, name);
+  const late = { id: '1', status: 'BOOKED', truck: '437029', pickupTime: '12/08/2026 0800', deliveryTime: '12/09/2026 0800', paramountTracking: { freightBill: '1' } };
+  assert.deepEqual(trackingProblems([{ customer: 'R X O 2429200 - AHP', load: late }, { customer: 'R X O 2429200 - Flat', load: late }], NOW).map(item => item.customer), ['R X O 2429200 - Flat']);
+});

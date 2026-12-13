@@ -531,3 +531,9 @@ test('carrier freight bills: by the Landstar # in the PDF, else by pickup city a
   // Two loads fit the city and day: no guess.
   assert.deepEqual(matchCarrierBills([carrier('A', '1', '12/10/2026'), carrier('B', '2', '12/10/2026')], [bills[1]]), []);
 });
+
+test('a driver ETA goes to every customer with tracking emails, RXO too, never AMERI (12/13)', async () => {
+  const { getsDriverEtaEmail } = await import('./trackingEmails.js');
+  for (const customer of ['Para 1522166 - HAZ', 'R X O 2429200 - Flat', 'R X O 2429200 - VAN', 'COOLM 2698845 - FLAT', 'Nolan 965974 - VAN']) assert.equal(getsDriverEtaEmail(customer), true, customer);
+  for (const customer of ['AMERI 18347- ATZ', 'AMERI 18347- ATZ - HAZ', 'Square 2570577- ATZ', '']) assert.equal(getsDriverEtaEmail(customer), false, customer);
+});

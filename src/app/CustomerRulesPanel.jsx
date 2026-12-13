@@ -69,7 +69,9 @@ export default function CustomerRulesPanel({ customer, rules, onSave, onClose })
     }
   };
 
-  const save = () => onSave(normalizeCustomerRules(draft));
+  const phoneTyped = String(draft.callbackPhone || '').replace(/\D/g, '');
+  const phoneBad = phoneTyped.length > 0 && !normalizeCustomerRules({ callbackPhone: phoneTyped }).callbackPhone;
+  const save = () => { if (!phoneBad) onSave(normalizeCustomerRules(draft)); };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" role="dialog" aria-label={`Rules for ${customer}`}>
@@ -146,6 +148,21 @@ export default function CustomerRulesPanel({ customer, rules, onSave, onClose })
             aria-label="How to read this customer's screenshots"
             className={`${input} w-full`}
           />
+        </section>
+
+        <section className="mb-4">
+          <h3 className="text-xs font-bold text-gray-200 mb-1">📞 Call-back phone on Landstar postings</h3>
+          <p className="text-[10px] text-gray-500 mb-1">10 digits. Carriers who call about this customer's loads reach this number; the posting code stays yours. Blank = the phone in My Settings.</p>
+          <input
+            type="tel"
+            value={draft.callbackPhone || ''}
+            onChange={event => set('callbackPhone', event.target.value)}
+            placeholder="Phone in My Settings"
+            aria-label="Call-back phone on this customer's Landstar postings"
+            className={`${input} w-full`}
+            style={{ minHeight: 38 }}
+          />
+          {phoneBad && <p className="text-[11px] text-amber-300 mt-1">The call-back phone needs 10 digits. Fix it or clear it to save.</p>}
         </section>
 
         <section className="mb-4">

@@ -41,7 +41,7 @@ export const EXCEL_FIELDS = [
 // like our RXO"). The groups are api/_lib/datSearch.js's DAT_LOAD_GROUPS.
 export const DAT_LOAD_CHOICES = [['van', 'Vans'], ['reefer', 'Reefers'], ['flatbed', 'Flatbeds'], ['hazmat', 'Hazmat']];
 
-const EMPTY = { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '', datCompany: '', datLoads: [] };
+const EMPTY = { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '', datCompany: '', datLoads: [], callbackPhone: '' };
 const key = name => String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 // The rules for one customer (all rules default to "as usual").
@@ -73,6 +73,9 @@ export function normalizeCustomerRules(raw) {
     screenshotInstructions: String(rules.screenshotInstructions || '').trim().slice(0, 3000),
     // 📡 Get from DAT (12/09): the company name exactly as DAT shows it ("Coolmore Logistics").
     datCompany: String(rules.datCompany || '').trim().slice(0, 120),
+    // 📞 Call-back phone on this customer's Landstar postings (Daniel 2026-12-13: NOLAN posts under his
+    // code with AHP's phone). 10 digits, or blank = the phone in My Settings.
+    callbackPhone: (digits => (digits.length === 10 ? digits : ''))(String(rules.callbackPhone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '')),
     // In the choices' order; all four picked is the same as none (everything).
     datLoads: (() => {
       const picked = DAT_LOAD_CHOICES.map(([id]) => id).filter(id => Array.isArray(rules.datLoads) && rules.datLoads.includes(id));
@@ -86,7 +89,7 @@ export function hasCustomerRules(rules) {
   const normal = normalizeCustomerRules(rules);
   return Boolean(normal.importEquipment.length || normal.equipment2 !== EMPTY.equipment2 || normal.rateSource !== EMPTY.rateSource
     || normal.laneRates.length || Object.keys(normal.excelColumns).length || normal.capacity !== EMPTY.capacity || Boolean(normal.screenshotInstructions)
-    || Boolean(normal.datCompany) || normal.datLoads.length > 0);
+    || Boolean(normal.datCompany) || normal.datLoads.length > 0 || Boolean(normal.callbackPhone));
 }
 
 // van / reefer / flatbed / stepdeck / other, from a TMS equipment code.

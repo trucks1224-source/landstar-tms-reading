@@ -8711,7 +8711,8 @@ export default function App({ sharing = null, userId = null } = {}) {
 
       exportEntries.push({ ord, record: {
         "Customer ID(Required)": customerIdVal,
-        "Posting Call Back 10 Digits Phone Number": exportPhone,
+        // A customer's own call-back phone (customer rules, 12/13: NOLAN with AHP's phone), else My Settings.
+        "Posting Call Back 10 Digits Phone Number": getCustomerRules(profile.customerRules, exportBroker).callbackPhone || exportPhone,
         "Origin City": originCity,
         "Origin Zipcode(Required)": originZip,
         "Origin State": originPlace.state,

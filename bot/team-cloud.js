@@ -6,7 +6,31 @@
 //     teammate's TMS left (removals, Remove all), confirming it on the next report.
 // The same key then works for this bot's updates (bot/update.js). Run by upload.js for teammates.
 const os = require('os');
+const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
+
+// Which code this bot runs: a short fingerprint of its files (the ones in team-files.json), and since
+// when it has been running. Daniel 2026-12-13: "make sure they have the last update": with this in the
+// report, a teammate's bot on old code shows as such (the same fingerprint is worked out from the repo).
+const STARTED_AT = Date.now();
+let codeMark = null;
+function codeFingerprint(dir = __dirname) {
+  if (codeMark !== null) return codeMark;
+  try {
+    const names = (JSON.parse(fs.readFileSync(path.join(dir, 'team-files.json'), 'utf8')).files || []).map(String).sort();
+    const hash = crypto.createHash('sha1');
+    for (const name of names) {
+      let text = '(missing)';
+      try { text = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { /* counted as missing */ }
+      hash.update(`${name}\n${text.replace(/\r\n/g, '\n')}\n`);
+    }
+    codeMark = hash.digest('hex').slice(0, 12);
+  } catch {
+    codeMark = '';
+  }
+  return codeMark;
+}
 
 const SITE = process.env.TEAM_CLOUD_URL || 'https://landstar-tms-reading-cffe.vercel.app/api/team-key';
 const EVERY_MS = 60 * 1000;
@@ -38,6 +62,8 @@ async function localStatus(fetchImpl = fetch) {
         return reply.ok ? pick(await reply.json()) : undefined;
       } catch { return undefined; }
     };
+    status.code = codeFingerprint();
+    status.startedAt = STARTED_AT;
     status.activityExports = await extra('http://127.0.0.1:47615/activity', body => body?.exports);
     status.boardPostings = await extra('http://127.0.0.1:47615/board-postings', body => body);
     return status;
@@ -106,4 +132,4 @@ async function syncTeamCloud({ fetchImpl = fetch, keyStore = require('./update')
 
 const resetTeamCloud = () => { nextAt = 0; running = false; acks = []; lastNote = ''; };
 
-module.exports = { syncTeamCloud, resetTeamCloud, SITE };
+module.exports = { syncTeamCloud, resetTeamCloud, codeFingerprint, SITE };

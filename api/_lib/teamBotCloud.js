@@ -46,6 +46,9 @@ export function makeReport(status, now = Date.now(), computer = '') {
     removalMessage: clean(status?.removal?.message || '', 320),
     rates: clean(status?.rates?.state || '', 30),
     computer: clean(computer, 60),
+    // Which code the bot runs (a fingerprint of its files) and since when (12/13): shows a bot on old code.
+    ...(/^[0-9a-f]{12}$/.test(String(status?.code || '')) ? { code: String(status.code) } : {}),
+    ...(Number(status?.startedAt) > 0 ? { startedAt: Number(status.startedAt) } : {}),
     // The bot's rate raises on Landstar (Daniel 2026-12-07: "ATZ is not showing banners when the
     // bots jack up the loads"): the teammate's TMS sets the load's rate and shows ⬆ RAISED.
     ...(() => { const raises = reportRaises(status?.rateRaises); return raises.length ? { raises } : {}; })(),

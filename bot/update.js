@@ -22,6 +22,7 @@ const KEY_FILE = 'team-key.json';
 const PRIVATE = /^(agent-config|protected-loads|auth|uploaded-ledger|team-key|.*queue.*|.*-state|.*-status|bot-results)\.json$|^\.env|browser-profile/i;
 const SAFE_NAME = /^[\w.-]+\.(js|cjs|json)$/;
 const KEY_FORMAT = /^[\w-]{20,100}$/;
+const DOWNLOADS_AT_ONCE = 8;
 
 function readTeamKey(dir = __dirname) {
   try { return JSON.parse(fs.readFileSync(path.join(dir, KEY_FILE), 'utf8')) || {}; } catch { return {}; }
@@ -55,12 +56,21 @@ async function downloadFrom(base, fetchImpl, headers) {
   const manifest = JSON.parse(await fetchText(`${base}team-files.json`, fetchImpl, headers));
   const names = (manifest.files || []).filter(name => SAFE_NAME.test(name) && !PRIVATE.test(name));
   if (!names.includes('upload.js')) throw new Error('team-files.json has no upload.js');
-  const files = [];
-  for (const name of names) {
-    const text = await fetchText(`${base}${name}`, fetchImpl, headers);
-    checkFile(name, text);
-    files.push({ name, text });
-  }
+  // Eight at a time (2026-12-13): one after the other the 67 files took most of a minute, longer when
+  // the website was slow, at every start and every check. Any file that fails still fails the lot.
+  const files = new Array(names.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= names.length) return;
+      const text = await fetchText(`${base}${names[index]}`, fetchImpl, headers);
+      checkFile(names[index], text);
+      files[index] = { name: names[index], text };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DOWNLOADS_AT_ONCE, names.length) }, worker));
   return files;
 }
 

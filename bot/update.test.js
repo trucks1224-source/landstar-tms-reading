@@ -70,3 +70,27 @@ test('with a teammate key the bot updates through the TMS website; a refused key
   assert.ok(readTeamKey(dir).rejectedAt);
   assert.equal(hasWorkingKey(dir), false, 'the TMS gets a new key');
 });
+
+test('bot files are downloaded eight at a time, kept in order, and one bad file still fails the lot (12/13)', async () => {
+  const { downloadTeamFiles } = require('./update');
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-update-'));
+  const names = ['upload.js', ...Array.from({ length: 20 }, (_, index) => `file${index}.js`)];
+  let running = 0;
+  let most = 0;
+  const serve = bad => async url => {
+    const name = String(url).split('?')[0].split('/').pop();
+    running += 1;
+    most = Math.max(most, running);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    running -= 1;
+    const text = name === 'team-files.json' ? JSON.stringify({ files: names }) : name === bad ? 'this is ( not javascript' : `// ${name}\nmodule.exports = 1;\n`;
+    return { ok: true, status: 200, text: async () => text };
+  };
+  const files = await downloadTeamFiles({ base: 'https://example.test/bot/', dir, fetchImpl: serve('') });
+  assert.deepEqual(files.map(file => file.name), names, 'in the order of the list');
+  assert.ok(most > 1 && most <= 8, `several at once, never more than 8 (was ${most})`);
+  await assert.rejects(() => downloadTeamFiles({ base: 'https://example.test/bot/', dir, fetchImpl: serve('file7.js') }));
+});

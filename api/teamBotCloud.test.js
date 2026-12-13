@@ -8,3 +8,13 @@ test('the report carries the newest export files and the board under the bot cod
   assert.deepEqual(report.board, { at: 9, count: 2, ids: ['194000001', '194000002'] });
   assert.equal(makeReport({ state: 'off' }, 10).board, undefined);
 });
+
+test('a bot report keeps which code the bot runs and since when (12/13)', async () => {
+  const { makeReport } = await import('./_lib/teamBotCloud.js');
+  const report = makeReport({ state: 'logged-in', message: 'Watching for exports', code: '0123456789ab', startedAt: 1797180000000 }, 1797181000000, 'MSI');
+  assert.equal(report.code, '0123456789ab');
+  assert.equal(report.startedAt, 1797180000000);
+  const old = makeReport({ state: 'logged-in', code: 'not a fingerprint <script>' }, 1797181000000, 'MSI');
+  assert.equal('code' in old, false);
+  assert.equal('startedAt' in old, false);
+});

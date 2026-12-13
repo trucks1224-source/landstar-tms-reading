@@ -607,6 +607,12 @@ async function watchSession(context, isStopping) {
   const autoUpdate = process.env.TEAM_AUTO_UPDATE === '1';
   let updateCheckAt = Date.now() + 30 * 60 * 1000;
   let updateWaiting = false;
+  // The check downloads every bot file to compare it. It used to be waited for right here in the upload
+  // loop, so an export that came in meanwhile sat until all 67 downloads were through, and for many
+  // minutes when the website or GitHub answered slowly (Daniel 2026-12-13: "I don't want their bots to
+  // lag like they did"; SNB's 12/12 exports of 12:06 and 12:09 PM went up at 12:22). It now runs on
+  // the side: uploads go on, and the answer is picked up when it is there.
+  let updateChecking = false;
 
   while (!closed) {
     // Teammates: their Google Chat bot runs next to this one while it is turned on in the TMS.
@@ -617,10 +623,15 @@ async function watchSession(context, isStopping) {
     if (autoUpdate) require('./team-removal').keepTeamRemovalBot();
     // Teammates: status and work through the TMS website's server (bot/team-cloud.js), every minute.
     if (autoUpdate) void require('./team-cloud').syncTeamCloud().catch(() => {});
-    if (autoUpdate && !updateWaiting && Date.now() >= updateCheckAt) {
+    if (autoUpdate && !updateWaiting && !updateChecking && Date.now() >= updateCheckAt) {
       updateCheckAt = Date.now() + 30 * 60 * 1000;
-      updateWaiting = await require('./update').updateAvailable().catch(() => false);
-      if (updateWaiting) console.log(`\n[${timeNow()}] A bot update is ready; it installs as soon as nothing is uploading.`);
+      updateChecking = true;
+      void require('./update').updateAvailable().catch(() => false).then(waiting => {
+        updateChecking = false;
+        if (!waiting) return;
+        updateWaiting = true;
+        console.log(`\n[${timeNow()}] A bot update is ready; it installs as soon as nothing is uploading.`);
+      });
     }
     if (updateWaiting && Date.now() - lastActivity > 60 * 1000) {
       console.log(`[${timeNow()}] Restarting to install the bot update...`);

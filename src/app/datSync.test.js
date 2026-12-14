@@ -346,3 +346,22 @@ test('RXO loads from DAT come in only with a load number as their reference ID; 
   assert.deepEqual(keepRxoDatLoads('R X O 2429200 - VAN', loads).map(load => load.id), ['24950817', '32331234']);
   assert.equal(keepRxoDatLoads('Nolan 965974 - VAN', loads).length, 4);
 });
+
+test('RXO DAT loads without a load number already in a list are found for removal, untouched ones only (12/14)', async () => {
+  const { rxoLoadsWithoutNumber } = await import('./datSync.js');
+  const loads = [
+    { id: 'DAT-101DTAA', fromDat: true, status: 'OPEN' },
+    { id: '4STOPS', fromDat: true, datReference: '4DROPS', status: 'OPEN' },
+    { id: '24978908', fromDat: true, datReference: '24978908', status: 'OPEN' },
+    { id: 'DAT-2', fromDat: true, datReference: 'load 24978999', status: 'OPEN' },
+    { id: 'DAT-3', fromDat: true, status: 'BOOKED' },
+    { id: 'DAT-4', fromDat: true, status: 'OPEN', truck: '583737' },
+    { id: 'DAT-5', fromDat: true, status: 'OPEN', landstarLoadId: '194000001' },
+    { id: 'DAT-6', fromDat: true, status: 'OFFER', offer: { rate: 2000 } },
+    { id: 'IMG-7', status: 'OPEN' }
+  ];
+  assert.deepEqual(rxoLoadsWithoutNumber('R X O 2429200 - VAN', loads), ['DAT-101DTAA', '4STOPS']);
+  assert.deepEqual(rxoLoadsWithoutNumber('R X O 2429200 - SNB', loads), ['DAT-101DTAA', '4STOPS']);
+  assert.deepEqual(rxoLoadsWithoutNumber('Nolan 965974 - VAN', loads), [], 'any other customer: nothing');
+  assert.deepEqual(rxoLoadsWithoutNumber('R X O 2429200 - VAN', null), []);
+});

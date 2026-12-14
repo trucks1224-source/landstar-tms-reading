@@ -50,7 +50,7 @@ import { slimOrders, slimLoad } from './app/slimLoads.js';
 import { encodeOrders, encodeCounts, rememberParts, partsOf, sameEntries, decodeOrders, forgetOrderTexts } from './lib/ordersJson.js';
 import { normalizeSavedLoad, isNormalizedSavedLoad } from './lib/savedLoads.js';
 import { speedTimer, speedUntilDrawn, speedInfo } from './app/speedLog.js';
-import { planDatSync, applyDatSync, isDatLoadWorked, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, isDatLoadWithoutReference, keepRxoDatLoads, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
+import { planDatSync, applyDatSync, isDatLoadWorked, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, isDatLoadWithoutReference, keepRxoDatLoads, rxoLoadsWithoutNumber, isRxoAccount as isRxoDatAccount, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
@@ -5843,6 +5843,24 @@ export default function App({ sharing = null, userId = null } = {}) {
       await syncDatAccount(customer, split.mine, { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company });
       if (split.ahp?.length || split.forAhp) await syncDatAccount(BIG_LIST_AHP, split.ahp || [], { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company, foreign: true });
       if (split.snb.length || split.forSnb) await syncDatAccount(BIG_LIST_SNB, split.snb, { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company, foreign: true });
+      // RXO DAT loads without a load number that were already in a list come out (this section and the two
+      // agents' lists; never a load that was posted, offered, booked or given a truck).
+      if (isRxoDatAccount(customer)) {
+        const cleared = {};
+        setCustomerOrdersMap(prev => {
+          let next = prev;
+          for (const name of [customer, BIG_LIST_AHP, BIG_LIST_SNB]) {
+            const ids = new Set(rxoLoadsWithoutNumber(name, prev[name]));
+            if (!ids.size) continue;
+            cleared[name] = ids.size;
+            next = { ...next, [name]: prev[name].filter(load => !ids.has(String(load.id))) };
+          }
+          if (next !== prev) persistAppData(brokers, next);
+          return next;
+        });
+        const total = Object.values(cleared).reduce((sum, count) => sum + count, 0);
+        if (total) pushNotice(`📡 RXO: ${total} DAT load(s) without a load number were taken out of your lists (${Object.entries(cleared).map(([name, count]) => `${name}: ${count}`).join(', ')}).`, 'info');
+      }
     } catch (error) {
       if (quiet) pushNotice(`📡 ${customer}: getting the loads from DAT did not work (${error.message}). It tries again in 15 minutes.`, 'warn');
       else notify(`📡 Get from DAT did not work: ${error.message}`);

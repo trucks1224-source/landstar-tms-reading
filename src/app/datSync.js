@@ -337,6 +337,17 @@ export const isDatLoadWithoutReference = load => Boolean(load?.fromDat) && !Stri
 // bring it into my TMS; any other customer doesn't matter"). A load number = 5 or more digits.
 export const hasDatLoadNumber = load => /\d{5,}/.test(String(load?.datReference || '')) || (/^\d{5,}$/.test(String(load?.id || '').replace(/-ALT[A-Z]+$/i, '')));
 export const keepRxoDatLoads = (customer, loads) => (isRxoAccount(customer) ? (loads || []).filter(hasDatLoadNumber) : loads);
+// RXO DAT loads without a load number that are already in a list (they came in before the 12/14 rule, and the
+// lists kept them because DAT still shows their lanes; Daniel 12/14 evening: "make sure RXO loads are not being
+// imported if they don't have a reference ID number", 673 were still there). Only loads nobody touched:
+// from DAT, never posted, no truck, driver or offer, not booked. -> the ids to take out.
+export function rxoLoadsWithoutNumber(customer, loads) {
+  if (!isRxoAccount(customer)) return [];
+  return (loads || []).filter(load => load && load.fromDat && !hasDatLoadNumber(load) && !isDatLoadWorked(load)
+    && !['BOOKED', 'OFFER', 'ON HOLD'].includes(String(load.status || '').toUpperCase())
+    && !load.landstarPosting && !load.landstarLoadId && !load.landstarExportedAt && !load.offer
+    && !String(load.truck || '').trim() && !String(load.driver || '').trim()).map(load => String(load.id));
+}
 export const isRxoAccount = name => /^RXO2429200/.test(String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
 // AHP (12/11): 0-450 miles go to AHP's list once this TMS has it (hasAhp).
 // Daniel 2026-12-14: the agents get loads only from the big list ("this is only on the big list"), so RXO

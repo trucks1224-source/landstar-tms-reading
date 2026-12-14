@@ -234,6 +234,17 @@ const timeNow = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', 
 // Opens Bulk Postings and makes sure we're signed in. In watch mode it waits as
 // long as it takes for you to log in; otherwise it gives up after 5 minutes.
 const PORTAL_PAGE_WAIT_MS = 5 * 60 * 1000;
+// While it waits for a sign-in: Bulk Postings is opened again this often, this many times.
+const SIGN_IN_RETRY_MS = 2 * 60 * 1000;
+const SIGN_IN_RETRIES = 5;
+// Somebody is filling in the sign-in page right now (the cursor is in a box that has text): the page is
+// left alone. A box the browser filled in by itself, with no cursor in it, does not count.
+async function someoneIsTyping(page) {
+  return page.evaluate(() => {
+    const box = document.activeElement;
+    return Boolean(box && box.tagName === 'INPUT' && String(box.value || '').length > 0);
+  }).catch(() => false);
+}
 async function openBulkPostings(context, page, { waitForever = false } = {}) {
   await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
   const uploadBtn = uploadSpreadsheetButton(page);
@@ -250,6 +261,12 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
     let callbackSince = 0;
     let reloadedAt = Date.now();
     let portalSince = 0;
+    // Stuck asking for a sign-in (2026-12-14: 10 times in one day, once for 15+ minutes with nothing
+    // posting while the other four bots were signed in): Bulk Postings is opened again by itself, which
+    // signs in from Landstar's own session or brings up the login page for the saved sign-in.
+    let askedAt = 0;
+    let signInRetries = 0;
+    let lastSignInRetryAt = 0;
     for (;;) {
       if (context.pages().length === 0) throw new Error('The bot window was closed.');
       // "Logging you in... should disappear in a few seconds" (signin-callback) that never finishes.
@@ -287,11 +304,23 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
         continue;
       } else if (!asked) {
         asked = true;
+        askedAt = Date.now();
+        lastSignInRetryAt = askedAt;
         setStatus('signing-in', 'Log in to Landstar in the bot window');
         console.log('\n>>> ACTION NEEDED: A browser window is open on the Landstar login page.');
         console.log('>>> Log in with your User-ID and password. The bot opens Bulk Postings and continues by itself.');
         console.log('>>> Do not close the window.\n');
+        // Where the window really is (no sign-in details: the address without what follows "?").
+        console.log(`  Window is on: ${String(page.url() || '').replace(/[?#].*$/, '') || '(blank)'}`);
         await raiseWindow(page);
+      } else if (signInRetries < SIGN_IN_RETRIES && Date.now() - lastSignInRetryAt > SIGN_IN_RETRY_MS && !(await someoneIsTyping(page))) {
+        signInRetries += 1;
+        lastSignInRetryAt = Date.now();
+        console.log(`  Still waiting for the Landstar sign-in after ${Math.round((Date.now() - askedAt) / 60000)} min; opening Bulk Postings again (try ${signInRetries} of ${SIGN_IN_RETRIES})...`);
+        await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
+        await page.waitForTimeout(3000);
+        console.log(`  Window is on: ${String(page.url() || '').replace(/[?#].*$/, '') || '(blank)'}`);
+        continue;
       }
       try {
         await uploadBtn.waitFor({ state: 'visible', timeout: 5000 });

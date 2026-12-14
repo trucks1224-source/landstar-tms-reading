@@ -1827,12 +1827,12 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       await this.importExcelFiles([rows]);
     },
     // Several files picked together in the file dialog (one list per file).
-    async importExcelFiles(fileRows, bookType = 'xlsx') {
+    async importExcelFiles(fileRows, bookType = 'xlsx', names = []) {
       const files = fileRows.map((rows, index) => {
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), 'Loads');
         const buffer = XLSX.write(workbook, { type: 'array', bookType });
-        return { name: `loads-${index + 1}.${bookType}`, arrayBuffer: async () => buffer };
+        return { name: names[index] || `loads-${index + 1}.${bookType}`, arrayBuffer: async () => buffer };
       });
       const input = findExcelInput(tree);
       assert.ok(input, 'Excel import control exists');
@@ -2658,6 +2658,27 @@ test('RXO allLoadsSearch export imports pickup and delivery times from its own c
   assert.equal(imported.deliveryTime, '11/06/2026 0800 - 1200');
   assert.equal(imported.miles, '500');
   assert.equal(app.errors.length, 0);
+});
+
+test("an RXO list file is not imported into another customer; into an RXO customer it is (12/14)", async () => {
+  const rows = [
+    ['Order Number', 'Equipment Type', 'Origin - City', 'Origin - State', 'Origin - Zip',
+      'Pickup Time', 'Destination - City', 'Destination - State', 'Destination - Zip',
+      'Delivery Time', 'Weight', 'Commodity', 'Loaded Miles'],
+    ['24950817', 'Van - 53 Feet', 'Saint Joseph', 'MO', '64503', 46331.833333333336,
+      'Blue Springs', 'MO', '64014', 46332.541666666664, '44000lbs', 'HAZMAT', '60 miles']
+  ];
+  const rxoName = 'allLoadsSearch_Export - 2026-12-14T125657.264.xlsx';
+  // Para is picked: the RXO list replaces nothing and adds nothing.
+  const para = createAppHarness(customers[0], [load]);
+  await para.importExcelFiles([rows], 'xlsx', [rxoName]);
+  const kept = JSON.parse(para.storage.get('landstar_customerOrdersMap'))[customers[0]];
+  assert.deepEqual(kept.map(order => order.id), [load.id], 'the customer keeps its own loads');
+  assert.ok(para.alerts.some(message => /is an RXO list/.test(String(message)) && String(message).includes(customers[0])));
+  // The RXO customer is picked: imported as always.
+  const rxo = createAppHarness(customers[1], []);
+  await rxo.importExcelFiles([rows], 'xlsx', [rxoName]);
+  assert.ok(JSON.parse(rxo.storage.get('landstar_customerOrdersMap'))[customers[1]].some(order => order.id === '24950817'));
 });
 
 test('equipment dropdowns save two alternates and allow removing automatic alternates', () => {

@@ -247,7 +247,7 @@ import OfferBox from './app/OfferBox.jsx';
 import ChatOffersPanel from './app/ChatOffersPanel.jsx';
 import PickupCalendar from './app/PickupCalendar.jsx';
 import { dayLabel as pickupDayLabel } from './lib/pickupCalendar.js';
-import { mixedListKinds, splitSheetFile } from './lib/mixedLists.js';
+import { mixedListKinds, splitSheetFile, rxoListFileName } from './lib/mixedLists.js';
 import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText } from './lib/chatReplies.js';
 import DatRateCard from './app/DatRateCard.jsx';
 import { landstarExportChunks } from './app/exportChunks.js';
@@ -4532,6 +4532,16 @@ export default function App({ sharing = null, userId = null } = {}) {
         }
         if (!loadFiles.length) return;
         files = loadFiles;
+        // An RXO list only goes into an RXO customer (Daniel 2026-12-14: "What happened to my AMERI van
+        // loads and why do I have hazmat loads in there" - an RXO hazmat list was imported into AMERI from a
+        // teammate's TMS; a list import replaces the customer's whole list).
+        const rxoFile = rxoListFileName(files.map(file => file.name));
+        // Any RXO account: the main one and every section (VAN, REEFER, Flat, Haz, Panels, UPS, SNB, AHP).
+        const intoRxo = /^RXO/.test(String(selectedBroker || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+        if (rxoFile && !intoRxo) {
+          notify(`"${rxoFile}" is an RXO list, and the customer picked is ${selectedBroker}.\n\nNothing was imported. Pick the RXO customer this list belongs to, then import it again.`);
+          return;
+        }
         // ⚙ This customer's rules (src/app/customerRules.js): column names, equipment, rates.
         const importRules = getCustomerRules(profile.customerRules, selectedBroker);
         const ruleColumns = importRules.excelColumns;

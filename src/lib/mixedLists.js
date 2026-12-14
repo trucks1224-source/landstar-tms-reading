@@ -34,6 +34,13 @@ export function splitRowsByEquipment(rows) {
   };
 }
 
+// RXO's list files are all named "allLoadsSearch_Export - <date>.xlsx". Such a file belongs in an RXO account
+// only (Daniel 2026-12-14: an RXO hazmat list imported into AMERI put 30 hazmat loads there and marked 11 of
+// AMERI's own loads covered, which took one of them off Landstar). -> the first such file's name, or ''.
+export function rxoListFileName(fileNames) {
+  return (fileNames || []).map(name => String(name || '')).find(name => /^allLoadsSearch_Export\b/i.test(name.trim())) || '';
+}
+
 // The spreadsheet split into two files ready to import (XLSX = the SheetJS library the TMS loads).
 export function splitSheetFile(XLSX, bytes, fileName = 'list.xlsx') {
   const book = XLSX.read(bytes, { type: 'array' });

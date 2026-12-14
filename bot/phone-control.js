@@ -13,6 +13,29 @@ const CALL_OFFERS_FILE = process.env.CALL_OFFERS_FILE || path.join(__dirname, 'c
 
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 
+// Teammates' chat offers and the chat's replies -> table chat_offers, where each agent's TMS reads only
+// their own (Daniel 2026-12-14). Only rows that changed are sent; rows older than 3 days are deleted hourly.
+const publishedOffers = new Map();
+let lastOfferCleanup = 0;
+async function publishTeammateOffers({ supabaseUrl, headers, fetchImpl, now, items }) {
+  const rows = require('./chat-outbox').teammateOfferRows(items);
+  const changed = rows.filter(row => publishedOffers.get(row.key) !== JSON.stringify(row.item));
+  const base = `${supabaseUrl.replace(/\/$/, '')}/rest/v1/chat_offers`;
+  if (changed.length) {
+    const response = await fetchImpl(`${base}?on_conflict=key`, {
+      method: 'POST', headers: { ...headers, Prefer: 'resolution=merge-duplicates' },
+      body: JSON.stringify(changed.map(row => ({ ...row, updated_at: new Date(now).toISOString() }))), signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) throw new Error(`chat_offers ${response.status}`);
+    for (const row of changed) publishedOffers.set(row.key, JSON.stringify(row.item));
+  }
+  if (now - lastOfferCleanup > 60 * 60 * 1000) {
+    lastOfferCleanup = now;
+    await fetchImpl(`${base}?at=lt.${encodeURIComponent(new Date(now - 3 * 24 * 60 * 60 * 1000).toISOString())}`, { method: 'DELETE', headers, signal: AbortSignal.timeout(10000) }).catch(() => null);
+  }
+  return changed.length;
+}
+
 // The switch from the phone -> what to do here: true / false to set the bots, null to leave them.
 // Only a newer press than the last one applied counts, so pausing here by hand is not undone.
 function decide(remote, lastAppliedAt) {
@@ -83,7 +106,13 @@ async function checkPhoneControl({ supabaseUrl, serviceKey, readBotControl, writ
     body: JSON.stringify(rowsToSave),
     signal: AbortSignal.timeout(10000)
   });
+  try {
+    const sent = await publishTeammateOffers({ supabaseUrl, headers, fetchImpl, now, items: require('./chat-outbox').listOutbox(now) });
+    if (sent) log(`Teammates' chat offers copied to their TMS: ${sent}.`);
+  } catch (error) {
+    log(`Teammates' chat offers not copied: ${error.message}`);
+  }
   return { decision, state };
 }
 
-module.exports = { decide, checkPhoneControl, CHECK_EVERY_MS };
+module.exports = { decide, checkPhoneControl, publishTeammateOffers, CHECK_EVERY_MS };

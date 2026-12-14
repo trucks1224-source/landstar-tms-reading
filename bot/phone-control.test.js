@@ -57,3 +57,29 @@ test('offers sent from the phone go to the chat outbox once and report their sta
   const stateRow = saved[0].find(row => row.key === 'chatOutboxState');
   assert.deepEqual(JSON.parse(stateRow.value), { 'offer|RXO|1|5': 'queued' });
 });
+
+test("teammates' chat offers are copied to table chat_offers, only when they change", async () => {
+  const { publishTeammateOffers } = require('./phone-control');
+  const olga = 'd78b5b34-c585-4424-9b96-5621b8a4af0b';
+  const calls = [];
+  const fetchImpl = async (url, options) => { calls.push({ url, method: options.method, body: options.body ? JSON.parse(options.body) : null }); return { ok: true }; };
+  const items = [
+    { name: 'out-1.json', kind: 'rxo', text: 'Offer on load #1: $3,200.', key: 'mine', at: 1000, state: 'sent' },
+    { name: 'out-2.json', kind: 'rxo', text: 'ANP (Olga Castro): Offer on load #2: $1,500.', key: 'hers', at: 2000, state: 'queued', by: olga }
+  ];
+  const run = (list, now) => publishTeammateOffers({ supabaseUrl: 'https://x.supabase.co/', headers: {}, fetchImpl, now, items: list });
+  const now = Date.UTC(2026, 11, 14, 22);
+  assert.equal(await run(items, now), 1);
+  const upsert = calls.find(call => call.method === 'POST');
+  assert.match(upsert.url, /\/rest\/v1\/chat_offers\?on_conflict=key$/);
+  assert.deepEqual(upsert.body.map(row => [row.key, row.user_id, row.item.state]), [['hers', olga, 'queued']]);
+  calls.length = 0;
+  assert.equal(await run(items, now + 30000), 0, 'nothing changed: nothing sent');
+  assert.equal(calls.length, 0);
+  const replied = [items[0], { ...items[1], state: 'sent', replies: [{ key: 'r1', text: 'booked', from: 'RXO' }] }];
+  assert.equal(await run(replied, now + 60000), 1, 'a reply or a new state is sent');
+  assert.deepEqual(calls[0].body[0].item.replies, [{ key: 'r1', text: 'booked', from: 'RXO' }]);
+  calls.length = 0;
+  await run(replied, now + 2 * 60 * 60 * 1000);
+  assert.ok(calls.some(call => call.method === 'DELETE' && /chat_offers\?at=lt\./.test(call.url)), 'rows older than 3 days are cleaned hourly');
+});

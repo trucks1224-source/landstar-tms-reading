@@ -250,7 +250,7 @@ import ChatOffersPanel from './app/ChatOffersPanel.jsx';
 import PickupCalendar from './app/PickupCalendar.jsx';
 import { dayLabel as pickupDayLabel } from './lib/pickupCalendar.js';
 import { mixedListKinds, splitSheetFile, rxoListFileName } from './lib/mixedLists.js';
-import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText } from './lib/chatReplies.js';
+import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText, ownOffers } from './lib/chatReplies.js';
 import DatRateCard from './app/DatRateCard.jsx';
 import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
@@ -6764,7 +6764,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         const { data } = await supabase.from('team_data').select('value').eq('key', 'chatOutbox').maybeSingle();
         let list = [];
         try { list = JSON.parse(data?.value || '[]'); } catch { list = []; }
-        const next = [...(Array.isArray(list) ? list : []), { kind: offer.kind, text: offer.text, key, at }].slice(-30);
+        const next = [...(Array.isArray(list) ? list : []), { kind: offer.kind, text: offer.text, key, at, by: userId }].slice(-30);
         const { error } = await supabase.from('team_data').upsert({ key: 'chatOutbox', value: JSON.stringify(next), updated_at: new Date().toISOString() }, { onConflict: 'key' });
         if (error) throw error;
         pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) sent to your computer; the chat bot posts it within a minute.`, 'auto');
@@ -6776,7 +6776,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     if (!local) { pushNotice(`💬 Offer saved on load ${load.id}. Messages go out from Daniel's computer.`, 'warn'); return; }
     try {
-      const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: offer.kind, text: offer.text, key }) });
+      const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: offer.kind, text: offer.text, key, by: userId }) });
       const reply = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
       pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) goes to the chat in a few seconds.`, 'auto');
@@ -9958,7 +9958,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   const relayOffers = canStartBotHere() && isTmsOwner(userId)
     ? Object.entries(customerOrdersMap || {}).flatMap(([customer, loads]) => (loads || [])
       .filter(load => load?.offer?.sendState === 'relay' && load.offer.kind && load.offer.text && load.offer.key)
-      .map(load => ({ customer, id: String(load.id), kind: load.offer.kind, text: load.offer.text, key: load.offer.key })))
+      .map(load => ({ customer, id: String(load.id), kind: load.offer.kind, text: load.offer.text, key: load.offer.key, by: load.offer.by?.userId || '' })))
     : [];
   const relayKey = relayOffers.map(item => item.key).join('|');
   useEffect(() => {
@@ -9967,7 +9967,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     (async () => {
       for (const item of relayOffers) {
         try {
-          const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: item.kind, text: item.text, key: item.key }) });
+          const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: item.kind, text: item.text, key: item.key, ...(item.by ? { by: item.by } : {}) }) });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           if (cancelled) return;
           patchParamountLoad(item.customer, item.id, current => (current.offer?.key === item.key ? { ...current, offer: { ...current.offer, sendState: 'queued' } } : current));
@@ -9985,10 +9985,16 @@ export default function App({ sharing = null, userId = null } = {}) {
   const offersWaiting = Object.values(customerOrdersMap || {}).some(loads => (loads || []).some(load => load?.offer?.sendState === 'queued'));
   useEffect(() => {
     const local = canStartBotHere();
-    if (!offersWaiting || (!local && !(supabase && isTmsOwner(userId)))) return undefined;
+    // A teammate: their offers' states come back through table chat_offers (bot/phone-control.js).
+    const teammateStates = Boolean(supabase && userId && !isTmsOwner(userId));
+    if (!offersWaiting || (!local && !teammateStates && !(supabase && isTmsOwner(userId)))) return undefined;
     let cancelled = false;
     // This computer asks the chat bot's outbox; the phone reads what the computer reported.
     const readStates = async () => {
+      if (teammateStates) {
+        const { data } = await supabase.from('chat_offers').select('item').eq('user_id', userId).order('at', { ascending: false }).limit(200);
+        return (data || []).map(row => [row.item?.key, offerSendState(row.item || {})]);
+      }
       if (local) {
         const { items = [] } = await fetch('/api/chat-outbox').then(response => response.json());
         return items.map(item => [item.key, offerSendState(item)]);
@@ -10037,13 +10043,22 @@ export default function App({ sharing = null, userId = null } = {}) {
   // 📞 Calls -> Prepare offer: this load's offer box opens with the driver's rate filled in.
   const [offerPrefill, setOfferPrefill] = useState(null);
   const canSeeCalls = Boolean(supabase && userId && isTmsOwner(userId));
-  const chatOffersHere = canSeeCalls && canStartBotHere();
+  // Each agent sees only their own offers (Daniel 2026-12-14): Daniel from the chat bot on this computer, a
+  // teammate from table chat_offers, which the bot PC fills with their offers and replies (bot/phone-control.js).
+  const teammateChatOffers = Boolean(supabase && userId && !isTmsOwner(userId));
+  const chatOffersHere = (canSeeCalls && canStartBotHere()) || teammateChatOffers;
   const readChatOutbox = async () => {
     try {
+      if (teammateChatOffers) {
+        const { data, error } = await supabase.from('chat_offers').select('item').eq('user_id', userId).order('at', { ascending: false }).limit(200);
+        if (error) throw error;
+        setChatOutbox({ items: ownOffers((data || []).map(row => ({ ...row.item, by: userId })), userId), error: '' });
+        return;
+      }
       const response = await fetch('/api/chat-outbox', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
       const reply = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
-      setChatOutbox({ items: reply.items || [], error: '' });
+      setChatOutbox({ items: ownOffers(reply.items || [], userId), error: '' });
     } catch (error) {
       setChatOutbox(current => ({ items: current.items, error: `Could not read the chat bot's offers: ${error.message}` }));
     }
@@ -10079,12 +10094,30 @@ export default function App({ sharing = null, userId = null } = {}) {
   };
   // The panel's Add an offer: a load in the TMS goes through the normal offer (saved on the load, OFFER); any
   // other load number is posted as a plain offer message.
+  // A teammate's offer that is not on a load: through the website's server to Daniel's chat bot, with who sent
+  // it in front ("ANP (Olga Castro): ..."), like sendDriverOffer.
+  const sendTeammateChatOffer = async body => {
+    let email = '';
+    try { email = (await supabase?.auth?.getSession?.())?.data?.session?.user?.email || ''; } catch { /* unknown */ }
+    const person = email.split('@')[0].split(/[._-]+/).filter(Boolean).map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
+    const code = String(profile.postingCode || '').trim().toUpperCase();
+    const label = [code, person && (code ? `(${person})` : person)].filter(Boolean).join(' ');
+    const response = await fetch('/api/team-key', {
+      method: 'POST', headers: await signedInJsonHeaders(),
+      body: JSON.stringify({ action: 'offer', ...body, text: label ? `${label}: ${body.text}` : body.text }), signal: AbortSignal.timeout(15000)
+    });
+    const reply = await response.json().catch(() => ({}));
+    if (!response.ok || !reply.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+  };
   const sendManualOffer = async ({ kind, loadId, rate, note, found }) => {
     if (found) {
       const text = `${buildOfferMessage(found.load, { rate })}${note ? ` ${note.replace(/\.?$/, '.')}` : ''}`;
       await sendDriverOffer(found.customer, found.load, { driverRate: rate, margin: 0, rate, eta: '', notes: note, text, kind });
+    } else if (teammateChatOffers) {
+      await sendTeammateChatOffer({ kind, text: manualOfferText(loadId, rate, note), key: `manual|${kind}|${loadId}|${Date.now()}`, loadId });
+      pushNotice(`💬 Offer on load ${loadId} ($${rate.toLocaleString('en-US')}) saved; Daniel's computer posts it in the chat within a minute.`, 'auto');
     } else {
-      await postChatOutbox({ kind, text: manualOfferText(loadId, rate, note), key: `manual|${kind}|${loadId}|${Date.now()}`, loadId });
+      await postChatOutbox({ kind, text: manualOfferText(loadId, rate, note), key: `manual|${kind}|${loadId}|${Date.now()}`, loadId, by: userId });
       pushNotice(`💬 Offer on load ${loadId} ($${rate.toLocaleString('en-US')}) goes to the chat in a few seconds.`, 'auto');
     }
     setTimeout(readChatOutbox, 1500);
@@ -10095,7 +10128,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     const at = Date.now();
     const key = `manual|${kind}|${loadId}|${at}`;
     const text = found ? buildOfferMessage(found.load, { rate }) : manualOfferText(loadId, rate, note);
-    await postChatOutbox({ kind, text, key, loadId, manual: true });
+    if (teammateChatOffers) await sendTeammateChatOffer({ kind, text, key, loadId, manual: true });
+    else await postChatOutbox({ kind, text, key, loadId, manual: true, by: userId });
     if (found) {
       patchParamountLoad(found.customer, found.load.id, current => ({
         ...current, status: 'OFFER', tag: 'OFFER',

@@ -44,7 +44,27 @@ function offerLoadId(text) {
 
 // manual: an offer Daniel made in the chat himself, written down in the TMS (Daniel 2026-12-14: "put a little
 // section where we can put in the offers manually"); it is never posted, only watched for replies.
-function addToOutbox({ kind, text, key, manual = false, loadId = '' }, now = Date.now(), folder = OUTBOX_DIR) {
+// Who sent an offer (Daniel 2026-12-14: "every offer goes to the agent that put the offer in. I only want to see
+// my offers but I want my teammates to see their offers as well and their TMS"): the sender's user id in `by`.
+// Older offers without it: a teammate's text starts "SNB (Ivan Lopez): ...", Daniel's does not.
+const TMS_OWNER_ID = '1ad2f272-4490-4fe8-9c7d-bd692e107f8a'; // src/lib/teamAdmin.js
+const TEAMMATE_TEXT = /^[A-Z]{2,4}(?:\s*\([^)]{1,40}\))?:\s/;
+const cleanUserId = value => (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || '').trim()) ? String(value).trim().toLowerCase() : '');
+// -> the sender's user id; '' for an older teammate offer whose sender is not known.
+function offerOwnerId(item) {
+  return cleanUserId(item?.by) || (TEAMMATE_TEXT.test(String(item?.text || '')) ? '' : TMS_OWNER_ID);
+}
+// A teammate's offers, as rows for the chat_offers table (each agent reads only their own rows).
+function teammateOfferRows(items) {
+  return (items || []).filter(item => item.kind !== 'team').flatMap(item => {
+    const userId = offerOwnerId(item);
+    if (!userId || userId === TMS_OWNER_ID) return [];
+    const { name, by, ...rest } = item;
+    return [{ key: String(item.key), user_id: userId, at: new Date(Number(item.at) || 0).toISOString(), item: rest }];
+  });
+}
+
+function addToOutbox({ kind, text, key, manual = false, loadId = '', by = '' }, now = Date.now(), folder = OUTBOX_DIR) {
   const cleanKind = String(kind || '');
   const cleanText = String(text || '').trim().slice(0, 1000);
   const cleanKey = String(key || '').slice(0, 200);
@@ -56,7 +76,8 @@ function addToOutbox({ kind, text, key, manual = false, loadId = '' }, now = Dat
   fs.mkdirSync(folder, { recursive: true });
   const name = `out-${now}-${crypto.createHash('sha1').update(cleanKey).digest('hex').slice(0, 8)}.json`;
   const id = String(loadId || '').replace(/\D/g, '').slice(0, 12) || offerLoadId(cleanText);
-  const item = { kind: cleanKind, text: cleanText, key: cleanKey, state: manual ? 'manual' : 'queued', at: now, ...(id ? { loadId: id } : {}), ...(manual ? { doneAt: now } : {}) };
+  const sender = cleanUserId(by);
+  const item = { kind: cleanKind, text: cleanText, key: cleanKey, state: manual ? 'manual' : 'queued', at: now, ...(id ? { loadId: id } : {}), ...(manual ? { doneAt: now } : {}), ...(sender ? { by: sender } : {}) };
   writeJson(path.join(folder, name), item);
   return { queued: true, item: { name, ...item } };
 }
@@ -89,4 +110,4 @@ function addReplies(name, replies, now = Date.now(), folder = OUTBOX_DIR) {
   return fresh.length;
 }
 
-module.exports = { OUTBOX_DIR, listOutbox, addToOutbox, markOutbox, addReplies, offerLoadId };
+module.exports = { OUTBOX_DIR, TMS_OWNER_ID, listOutbox, addToOutbox, markOutbox, addReplies, offerLoadId, offerOwnerId, teammateOfferRows };

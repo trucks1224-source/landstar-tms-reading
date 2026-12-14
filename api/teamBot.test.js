@@ -95,6 +95,12 @@ test("a teammate's offer on their own load goes into Daniel's chat queue once (O
   await call(offer, { authorization: 'Bearer olga-token' });
   assert.deepEqual(JSON.parse(client.rows.chatOutbox), [{ kind: 'rxo', text: offer.text, key: offer.key, at: 2000, by: 'olga' }]);
   assert.equal((await call({ ...offer, kind: 'email' }, { authorization: 'Bearer olga-token' })).status, 400);
+  // An offer she made in the chat by hand (only written down) and a CH offer (12/14).
+  await call({ ...offer, key: 'manual|rxo|24900002|3', manual: true, loadId: '#24900002' }, { authorization: 'Bearer olga-token' });
+  await call({ ...offer, kind: 'ch', key: 'offer|CH|5|4' }, { authorization: 'Bearer olga-token' });
+  const list = JSON.parse(client.rows.chatOutbox);
+  assert.deepEqual(list[1], { kind: 'rxo', text: offer.text, key: 'manual|rxo|24900002|3', at: 2000, by: 'olga', manual: true, loadId: '24900002' });
+  assert.equal(list[2].kind, 'ch');
 });
 
 test("a teammate bot's rate raises go in its cloud report (Daniel 2026-12-07: ATZ showed no ⬆ RAISED)", () => {

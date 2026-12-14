@@ -11,3 +11,21 @@ test('renaming a booked load does not log a new booking per letter (12/11: 43 No
   assert.equal(log[0].loadId, '9901774');
   assert.equal(summarizeBookings(log).weeks[0].loads, 1);
 });
+
+test('total booked is what the customer pays; line haul is that minus fuel (12/14)', async () => {
+  const { summarizeBookings, bookingAmounts } = await import('./bookings.js');
+  const rates = { east: '0.7', west: '0.86', midwest: '0.69', newEngland: '0.78' };
+  // Booked after 12/05: the rate already includes fuel.
+  const now = { customer: 'AMERI 18347- ATZ', loadId: '2555927', at: '2026-12-14T16:54:13.000Z', lineHaul: 3800, miles: 1186, origSt: 'WY' };
+  const week = summarizeBookings([now], rates).weeks[0];
+  assert.equal(week.total, 3800);
+  assert.equal(week.lineHaul, Math.round((3800 - 1186 * 0.86) * 100) / 100);
+  assert.equal(week.potential, week.lineHaul * 0.05, 'pay is a share of the line haul');
+  // Before 12/05 the log held the line haul; fuel went on top.
+  const before = bookingAmounts({ at: '2026-11-20T10:00:00Z', lineHaul: 2000, miles: 1000 }, 0.88);
+  assert.deepEqual(before, { total: 2880, lineHaul: 2000, fuel: 880 });
+  // A booking Landstar already paid keeps its paid amount as the line haul.
+  assert.equal(bookingAmounts({ at: '2026-12-10T10:00:00Z', lineHaul: 1500, paidGross: 1500, miles: 100 }, 0.7).lineHaul, 1500);
+  // No fuel rates: both are the customer's pay.
+  assert.deepEqual(bookingAmounts(now, null), { total: 3800, lineHaul: 3800, fuel: 0 });
+});

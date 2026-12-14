@@ -89,7 +89,7 @@ function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null 
             </div>
             <table className="w-full text-xs text-left">
               <thead>
-                <tr className="text-gray-400"><th className="py-1 font-semibold">Customer</th><th className="py-1 font-semibold text-right">Loads</th><th className="py-1 font-semibold text-right">Line haul</th><th className="py-1 font-semibold text-right" title="Line haul + miles × the pickup region's fuel surcharge rate">Total booked</th><th className="py-1 font-semibold text-right" title="5% of the line haul; straight trucks (D-ST, D-LG, D-RF) pay 11%">Potential</th></tr>
+                <tr className="text-gray-400"><th className="py-1 font-semibold">Customer</th><th className="py-1 font-semibold text-right">Loads</th><th className="py-1 font-semibold text-right">Line haul</th><th className="py-1 font-semibold text-right" title="What the customer pays. Line haul is this minus fuel and extras like loading">Total booked</th><th className="py-1 font-semibold text-right" title="5% of the line haul; straight trucks (D-ST, D-LG, D-RF) pay 11%">Potential</th></tr>
               </thead>
               <tbody>
                 {week.customers.map(entry => (
@@ -118,7 +118,7 @@ function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null 
           <h3 className="font-bold text-emerald-300 mb-2">Monthly totals</h3>
           <table className="w-full text-xs text-left">
             <thead>
-              <tr className="text-gray-400"><th className="py-1 font-semibold">Month</th><th className="py-1 font-semibold text-right">Loads booked</th><th className="py-1 font-semibold text-right">Line haul</th><th className="py-1 font-semibold text-right" title="Line haul + miles × the pickup region's fuel surcharge rate">Total booked</th><th className="py-1 font-semibold text-right" title="5% of the line haul; straight trucks (D-ST, D-LG, D-RF) pay 11%">Potential</th></tr>
+              <tr className="text-gray-400"><th className="py-1 font-semibold">Month</th><th className="py-1 font-semibold text-right">Loads booked</th><th className="py-1 font-semibold text-right">Line haul</th><th className="py-1 font-semibold text-right" title="What the customer pays. Line haul is this minus fuel and extras like loading">Total booked</th><th className="py-1 font-semibold text-right" title="5% of the line haul; straight trucks (D-ST, D-LG, D-RF) pay 11%">Potential</th></tr>
             </thead>
             <tbody>
               {months.map(month => (

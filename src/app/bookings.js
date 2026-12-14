@@ -123,9 +123,25 @@ function getBookingWeekStart(at) {
   return date.getTime();
 }
 
+// Since 12/05 a load's rate is what the customer pays, fuel included (the Landstar posting splits it into
+// line haul + flat fuel). Daniel 2026-12-14: "Total book is whatever we get paid by the customer", and the
+// line haul is that minus the extras (fuel, loading). Bookings from before then were logged at their line
+// haul, with fuel on top.
+export const ALL_IN_RATES_SINCE = new Date(2026, 11, 5).getTime();
+// -> { total (customer pays), lineHaul (total minus fuel and extras), fuel } for one booking.
+export function bookingAmounts(entry, fscRate = null) {
+  const logged = Number(entry?.lineHaul) || 0;
+  const fuel = Math.round((Number(entry?.miles) || 0) * (Number(fscRate) || 0) * 100) / 100;
+  const extras = Number(entry?.accessorials) || 0;
+  const at = Date.parse(entry?.at || '');
+  const allIn = Number.isFinite(at) && at >= ALL_IN_RATES_SINCE && !(Number(entry?.paidGross) > 0);
+  if (allIn) return { total: logged, lineHaul: Math.max(0, Math.round((logged - fuel - extras) * 100) / 100), fuel };
+  return { total: logged + fuel + extras, lineHaul: logged, fuel };
+}
+
 // Weekly totals (newest first, with a per-customer breakdown) and monthly totals.
-// The full booked amount per load is line haul + miles × the pickup region's fuel
-// surcharge rate (from ⚙ My Settings / the weekly fuel email).
+// Total booked = what the customer pays; line haul = that minus fuel (miles × the pickup region's fuel
+// surcharge rate from ⚙ My Settings / the weekly fuel email) and extras.
 function summarizeBookings(log, fuelRates = null) {
   const weeks = new Map();
   const months = new Map();
@@ -133,11 +149,11 @@ function summarizeBookings(log, fuelRates = null) {
     if (entry.removed) continue;
     const at = Date.parse(entry.at);
     if (!Number.isFinite(at)) continue;
-    const lineHaul = Number(entry.lineHaul) || 0;
-    const potential = getBookingPotential(entry);
     const origSt = entry.origSt || String(entry.origin || '').split(',').pop();
     const fscRate = getFuelSurchargeRate(fuelRates, origSt);
-    const total = lineHaul + (Number(entry.miles) || 0) * (fscRate || 0);
+    const { total, lineHaul } = bookingAmounts(entry, fscRate);
+    // The agent's pay is a share of the line haul, not of the fuel.
+    const potential = getBookingPotential({ ...entry, lineHaul });
     const weekStart = getBookingWeekStart(at);
     const week = weeks.get(weekStart) || { start: weekStart, loads: 0, lineHaul: 0, total: 0, potential: 0, customers: new Map(), snb: { loads: 0, lineHaul: 0, total: 0, potential: 0 } };
     week.loads += 1;

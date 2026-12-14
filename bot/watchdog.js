@@ -220,6 +220,10 @@ async function restartStuckBots(postingStatus, ratesStatus) {
 }
 
 log('Watchdog on. Keeping the TMS, posting, helper, removal, rate, refresh workers and email bot running.');
+// The update check lives in this process (bot/self-update.js), so a change to it only counts once the
+// watchdog itself restarts (12/14: the one-minute check was installed, but the running watchdog kept the
+// old 30-minute one). new-pc/update.ps1 now restarts the watchdog when self-update.js changes too.
+log(`It looks for a TMS update on GitHub every ${Math.round(require('./self-update').CHECK_EVERY_MS / 1000)} seconds.`);
 log('Close this window to turn the watchdog off.');
 
 // At sign-in the TMS is usually not running yet: start it right away instead of

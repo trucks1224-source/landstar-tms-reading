@@ -95,4 +95,4 @@ function startUpdater() {
   child.unref();
 }
 
-module.exports = { planUpdate, checkForUpdate, OFF_FILE };
+module.exports = { planUpdate, checkForUpdate, OFF_FILE, CHECK_EVERY_MS };

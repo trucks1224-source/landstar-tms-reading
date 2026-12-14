@@ -110,7 +110,8 @@ $botScripts = 'upload\.js|helper\.js|removal\.js|rates\.js|refresh-bot\.js|email
 # The watchdog is only restarted when its own file changed (2026-12-07: an update stopped it with
 # the bots and the TMS server, and nothing came back for 11 minutes, until the keeper task). A running
 # watchdog starts the bots and the TMS server again by itself within about a minute.
-if ($changed -contains 'bot/watchdog.js') { $botScripts += '|watchdog\.js' }
+# ...or the update check it runs inside itself (bot/self-update.js, 2026-12-14).
+if (($changed -contains 'bot/watchdog.js') -or ($changed -contains 'bot/self-update.js')) { $botScripts += '|watchdog\.js' }
 if ($botFiles.Count) {
   # bot\update-hold.json asks the bots not to start another file while this waits (bot\update-hold.js);
   # the file in progress is finished first, so no upload is cut off in the middle.

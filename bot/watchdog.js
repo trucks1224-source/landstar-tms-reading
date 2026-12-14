@@ -112,9 +112,33 @@ function scriptRunning(script) {
   }
 }
 const stillRunningLogged = {};
+// The Chat bot only (12/14: frozen 11 minutes, "slow to answer but still running", until an update restarted
+// it): when it has been running without a sign of life for FROZEN_KILL_MS, it is closed and started again.
+// It closes itself after 5 minutes stuck (chat-bot.js stuck guard); this is for a freeze so hard it cannot.
+const FROZEN_KILL_MS = 10 * 60 * 1000;
+const frozen = {};
+function frozenLongEnough(batFile, now = Date.now(), state = frozen, limit = FROZEN_KILL_MS) {
+  const seen = state[batFile];
+  // A new episode when it was last seen frozen more than 5 minutes ago.
+  if (!seen || now - seen.last > 5 * 60 * 1000) { state[batFile] = { since: now, last: now }; return false; }
+  seen.last = now;
+  return now - seen.since >= limit;
+}
+function stopScript(script) {
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-Command',
+      `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match '${script.replace('.', '\\.')}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`],
+    { timeout: 20000, windowsHide: true });
+  } catch { /* tried again on the next round */ }
+}
 
 function launch(batFile, title) {
   const script = BOT_SCRIPTS[batFile];
+  if (script === 'chat-bot.js' && scriptRunning(script) && frozenLongEnough(batFile)) {
+    log(`${title} has been running without a sign of life for 10 minutes - closing it and starting it again.`);
+    stopScript(script);
+    delete frozen[batFile];
+  }
   if (script && scriptRunning(script)) {
     if (!stillRunningLogged[batFile] || Date.now() - stillRunningLogged[batFile] > 10 * 60 * 1000) {
       log(`${title} is slow to answer but still running (${script}) - not starting a second copy.`);

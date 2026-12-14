@@ -32,6 +32,28 @@ const MIN_HEIGHT = 150;
 
 const log = message => console.log(`[${new Date().toLocaleTimeString()}] ${message}`);
 
+// 🧯 Stuck guard (Daniel 2026-12-14, "Fix the chat bot stall": at 6:03 PM the bot froze in one step of a check
+// and stayed frozen 11 minutes; the watchdog saw it but never starts a second copy of a running bot, so
+// nothing happened until an update restarted it). Every step of a check says where it is (step). When no step
+// has been reached for STUCK_MS the bot writes where it froze and closes, and the watchdog starts it again
+// within a minute. Nothing is lost: offers wait in their files, and lists are read again on the next check.
+const STUCK_MS = 5 * 60 * 1000;
+const progress = { at: Date.now(), stage: 'starting' };
+function step(stage, now = Date.now()) { progress.at = now; progress.stage = String(stage || ''); }
+// '' while things move; the step it froze in once STUCK_MS passed.
+function stuckAt(now = Date.now(), state = progress, limit = STUCK_MS) { return now - state.at > limit ? state.stage || 'an unknown step' : ''; }
+function startStuckGuard({ exit = code => process.exit(code), every = 15000 } = {}) {
+  step('starting the checks');
+  return setInterval(() => {
+    const stage = stuckAt();
+    if (!stage) return;
+    const minutes = Math.round((Date.now() - progress.at) / 60000);
+    log(`Stuck for ${minutes} minutes at: ${stage}. Closing so the watchdog starts the Chat bot again.`);
+    try { writeChatStatus('blocked', `Stuck at: ${stage}. Restarting.`); } catch { /* closing anyway */ }
+    exit(1);
+  }, every);
+}
+
 // Which of the pictures on the page are list screenshots, and the key that identifies each.
 // candidates = [{ src, width, height, sender, postedAt }] from the page.
 function pickListImages(candidates) {
@@ -549,6 +571,7 @@ async function saveSheetGroup(context, page, chat, group) {
   const first = group.sheets[0];
   const parts = [];
   for (const sheet of group.sheets) {
+    step(`${chat.name}: downloading ${sheet.fileName}`);
     const bytes = await downloadSpreadsheet(context, sheet, page);
     // 2026-11-27 6:18 PM: the "fbs" download came back as the big list again (same bytes), so
     // the flatbed list was never imported. A file identical to a different list saved in the
@@ -1224,6 +1247,7 @@ async function main() {
   const forgotten = forgetMissedFiles(seen);
   if (forgotten) log(`Reading again ${forgotten} RXO file(s) from 12/14 12-2 PM that were skipped by mistake.`);
   startOfferSender(context, tabs);
+  startStuckGuard();
   let lastReload = Date.now();
   let failingSince = 0;
   for (;;) {
@@ -1238,6 +1262,9 @@ async function main() {
       const reload = Date.now() - lastReload > RELOAD_MS;
       let chatFailed = '';
       for (const tab of tabs) {
+        // A long check (scrolling up, several downloads) is not a bot that is down: the status says it is working.
+        step(`${tab.chat.name}: opening its tab`);
+        writeChatStatus('running', `Checking ${tab.chat.name}`, Date.now(), failingSince ? { failingSince } : {});
         if (tab.page.isClosed()) {
           log(`${tab.chat.name}: its tab was closed; opening it again.`);
           tab.page = await context.newPage();
@@ -1246,21 +1273,26 @@ async function main() {
           await waitForSignIn(tab.page);
         }
         if (reload) {
+          step(`${tab.chat.name}: reloading the chat`);
           await tab.page.goto(tab.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
           await waitForSignIn(tab.page);
         }
+        step(`${tab.chat.name}: bringing its tab to the front`);
         // In front before it is read (Daniel 2026-12-14: the 12:56 PM RXO lists were never picked up after the
         // offers got their own sending tab): Google Chat may not update a tab that is behind another one.
         await tab.page.bringToFront().catch(() => {});
         await tab.page.waitForTimeout(3000);
         try {
+          step(`${tab.chat.name}: reading the chat for new lists`);
           await checkChat(context, tab, seen);
+          step(`${tab.chat.name}: reading its reply threads`);
           if (tab.chat.kind === 'rxo') await checkReplyThreads(context, tab, seen);
         } catch (error) {
           log(`${tab.chat.name}: check failed: ${error.message}`);
           chatFailed = `${tab.chat.name}: ${error.message}`;
         }
       }
+      step('waiting for the next check');
       if (reload) lastReload = Date.now();
       if (chatFailed) {
         if (!failingSince) failingSince = Date.now();
@@ -1274,6 +1306,7 @@ async function main() {
       // Signed out: close; the watchdog starts the bot again and it asks for the sign-in.
       if (/signed the Chat bot out/.test(error.message)) throw error;
       log(`Check failed: ${error.message}`);
+      step('waiting for the next check (the last one failed)');
       if (!failingSince) failingSince = Date.now();
       writeChatStatus('running', `Last check failed: ${error.message}`, Date.now(), { failingSince });
     }
@@ -1289,4 +1322,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { replyCountOf, isRecentExportName, sameAsEarlierSheet, rememberSheetBytes, pickListImages, imageKey, fullSizeUrl, pickSpreadsheets, attachmentId, spreadsheetDownloadUrl, pickListLabel, isSignedInUrl, newAfterLastSeen, groupSheetParts, mergeSheetParts };
+module.exports = { step, stuckAt, STUCK_MS, replyCountOf, isRecentExportName, sameAsEarlierSheet, rememberSheetBytes, pickListImages, imageKey, fullSizeUrl, pickSpreadsheets, attachmentId, spreadsheetDownloadUrl, pickListLabel, isSignedInUrl, newAfterLastSeen, groupSheetParts, mergeSheetParts };

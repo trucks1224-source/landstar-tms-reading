@@ -147,3 +147,12 @@ test('reply thread buttons and recent RXO export names', () => {
   assert.equal(isRecentExportName('allLoadsSearch_Export - 2026-11-20T210512.123.xlsx', now), false, 'old history');
   assert.equal(isRecentExportName('panels.xlsx', now), false, 'no time in the name: left for Daniel');
 });
+
+test('the stuck guard names the step the bot froze in, only after five minutes without a new step (12/14)', () => {
+  const { stuckAt, STUCK_MS } = require('./chat-bot');
+  const state = { at: 1000, stage: 'LANDJA18 (RXO): reading its reply threads' };
+  assert.equal(stuckAt(1000 + STUCK_MS - 1, state), '');
+  assert.equal(stuckAt(1000 + STUCK_MS + 1, state), 'LANDJA18 (RXO): reading its reply threads');
+  assert.equal(stuckAt(1000 + STUCK_MS + 1, { at: 1000, stage: '' }), 'an unknown step');
+  assert.equal(stuckAt(2000, { at: 1000, stage: 'x' }, 500), 'x');
+});

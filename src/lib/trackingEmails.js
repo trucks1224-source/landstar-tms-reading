@@ -333,6 +333,20 @@ export function hasReachedReceiver(tracking = {}) {
   return !(Number.isFinite(eta) && eta > (Date.parse(tracking.lastLocationAt) || 0));
 }
 
+// Checked in at the receiver, the stop marked done, and the truck's GPS now well away from it: unloaded
+// and gone. Daniel 2026-12-14 ("Tracking fixes"): three loads sat "At Delivery" for days because Clarity
+// gave no delivery time and nobody pressed Send on "is it unloaded?". Needs a real check-in time, so a
+// stop marked done while the truck is still on its way (12/02) never counts.
+export const LEFT_RECEIVER_MIN_MINUTES = 30;
+export function hasLeftReceiver(tracking = {}) {
+  if (!tracking?.deliveredAt) return false;
+  const arrived = Date.parse(tracking.arrivedReceiverAt);
+  const ping = Date.parse(tracking.lastLocationAt);
+  if (!Number.isFinite(arrived) || !Number.isFinite(ping) || ping - arrived < LEFT_RECEIVER_MIN_MINUTES * 60000) return false;
+  const miles = milesBetween(tracking.truckPoint, tracking.deliveryPoint);
+  return miles !== null && miles > NEAR_STOP_HOLD_MILES;
+}
+
 // When the truck got to the receiver: Clarity's check-in, else when the TMS first saw the stop done.
 function atReceiverSince(load, tracking = {}) {
   return [tracking.arrivedReceiverAt, tracking.deliveryDoneSeenAt, load?.paramountTracking?.deliveryDoneSeenAt]
@@ -345,6 +359,7 @@ export function isDeliveryConfirmed(load, tracking = load?.paramountTracking || 
   if (!tracking.deliveredAt) return false;
   if (isTime(tracking.deliveredAt) || load?.settlementPaid) return true;
   if (tracking.deliveredStatus && tracking.arrivedReceiverAt) return true;
+  if (hasLeftReceiver(tracking)) return true;
   const since = atReceiverSince(load, tracking);
   return since !== null && Date.parse(load?.paperworkReceivedAt) >= since;
 }

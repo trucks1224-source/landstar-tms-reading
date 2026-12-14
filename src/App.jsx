@@ -26,7 +26,7 @@ import { applyBackgroundBrightness, readBackgroundBrightness } from './lib/backg
 import { isUploadedLogo, nflTeams, normalizeTeamLogo, teamLogoName, teamLogoSrc } from './lib/teamLogos.js';
 import { getTeamRateRaise, newerHotLanes, teamHotLanesKey } from './lib/teamData.js';
 import {
-  splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, isNtgAccount, isLaneTrackingAccount, laneTrackingName, trackingThreadParams, mustAskBeforeSending, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
+  splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, cleanPickupEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, isNtgAccount, isLaneTrackingAccount, laneTrackingName, trackingThreadParams, mustAskBeforeSending, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
   trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail,
   sendsCustomerEmail, countsAsDeliveredWithoutCustomerEmail,
   matchCarrierBills, getsDriverEtaEmail
@@ -249,7 +249,7 @@ import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
-import { trackingProblems, offerTrackingLinkAgain, isTeammateAccount, draftsWithoutCard } from './app/trackingBoard.js';
+import { trackingProblems, offerTrackingLinkAgain, isTeammateAccount, draftsWithoutCard, oldDeliveredLoads, OLD_DELIVERED_DAYS } from './app/trackingBoard.js';
 import { otherLoadsForTruck, landstarAssignmentWarning } from './app/truckGuard.js';
 import { dayChoices, deliveryChoices, withDay, withHours, readSchedule, HOUR_CHOICES, hoursLabel, dayText as scheduleDayText } from './app/scheduleQuick.js';
 import StatePicker from './app/StatePicker.jsx';
@@ -1839,6 +1839,33 @@ function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, o
                 />
               </div>
             ))}
+          </div>
+        );
+      })()}
+      {(() => {
+        const old = oldDeliveredLoads(entries, now);
+        if (old.length < 2) return null;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-600 p-3 bg-[#121829]" aria-label="Old delivered loads">
+            <p className="text-xs text-gray-200">
+              🧹 {old.length} loads were delivered more than {OLD_DELIVERED_DAYS} days ago and have no POD recorded.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                if (!window.confirm(`Move these ${old.length} delivered loads to Completed? Their POD reminders stop. Nothing is emailed, and each one has a "Back to booked" button.`)) return;
+                const at = new Date().toISOString();
+                old.forEach(({ customer, load }) => onUpdate(customer, load.id, {
+                  ...load, paperworkReceivedAt: at, paperworkDone: true,
+                  notes: [load.notes, `Cleared to Completed: delivered more than ${OLD_DELIVERED_DAYS} days ago, no POD recorded`].filter(Boolean).join('\n')
+                }));
+              }}
+              title="Moves them to Completed and stops their POD reminders. Asks first. Nothing is emailed."
+              className="bg-slate-700 hover:bg-slate-600 text-white text-xs px-3 rounded font-semibold cursor-pointer"
+              style={{ minHeight: 38 }}
+            >
+              Clear old delivered loads
+            </button>
           </div>
         );
       })()}
@@ -12524,7 +12551,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                   </div>
                   <div>
                     <label htmlFor="assignment-pickup-eta" className="tms-detail-label">Pickup ETA</label>
-                    <input id="assignment-pickup-eta" type="text" value={selectedOrder.pickupEta || ''} onChange={(e) => handleFieldChange('pickupEta', e.target.value)} placeholder="MM/DD/YYYY HH:mm (local)" className="tms-slim-input w-full" />
+                    <input id="assignment-pickup-eta" type="text" value={selectedOrder.pickupEta || ''} onChange={(e) => handleFieldChange('pickupEta', e.target.value)} onBlur={(e) => { const time = cleanPickupEta(e.target.value); if (time && time !== e.target.value) handleFieldChange('pickupEta', time); }} placeholder="MM/DD/YYYY HH:mm (local)" className="tms-slim-input w-full" />
                   </div>
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.emptyLocation || '', 'Previous empty')} title="Click to copy the previous empty" className="tms-copy-label">Previous empty<span aria-hidden="true">⧉</span></button>

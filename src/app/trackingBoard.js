@@ -11,6 +11,11 @@ const HOUR = 3600000;
 export const NO_PING_HOURS = 4;
 // Delivered this long with no POD in.
 export const POD_LATE_HOURS = 24;
+// A load Clarity stopped answering for while the other loads were still read, this long behind them.
+export const STALE_READ_HOURS = 2;
+// Delivered loads with no POD recorded are offered for clearing after this many days.
+export const OLD_DELIVERED_DAYS = 7;
+const timeOf = value => (Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : Date.parse(value));
 
 const lastDate = text => {
   const dates = [...String(text || '').matchAll(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g)];
@@ -20,7 +25,8 @@ const lastDate = text => {
 };
 
 // -> [{ level: 'red'|'amber', text, fix }]  fix: 'resendLink' | 'orderNumber' | 'open' (just open the load)
-export function trackingIssues(customer, load, now = Date.now()) {
+// latestRead: when Clarity was last read for any of the loads (trackingProblems works it out).
+export function trackingIssues(customer, load, now = Date.now(), { latestRead = null } = {}) {
   if (!load || String(load.status || '').toUpperCase() !== 'BOOKED') return [];
   const issues = [];
   const tracking = load.paramountTracking || {};
@@ -49,6 +55,17 @@ export function trackingIssues(customer, load, now = Date.now()) {
       issues.push({ level: 'amber', text: hours === null ? 'No GPS location from the truck yet.' : `No GPS location for ${hours} hours. Call the driver.`, fix: 'open' });
     }
   }
+  // Clarity found this load before and no longer does, while the other loads are still read (12/14:
+  // RXO Flat #24953230, picking up that day, had no reading for 3 days and nothing said so: the bot's
+  // "no freight bill with this truck" answer was dropped). Usually the truck came off the freight bill.
+  const read = timeOf(tracking.checkedAt);
+  const pickupAt = parseScheduleStart(load.pickupTime);
+  if (tracking.freightBill && stage !== 'Delivered' && Number.isFinite(latestRead) && Number.isFinite(read)
+    && latestRead - read > STALE_READ_HOURS * HOUR && (!Number.isFinite(pickupAt) || pickupAt - now < 24 * HOUR)) {
+    const hours = Math.floor((now - read) / HOUR);
+    const age = hours >= 48 ? `${Math.floor(hours / 24)} days` : `${hours} hours`;
+    issues.push({ level: 'red', text: `Clarity has not shown this load for ${age} (freight bill ${tracking.freightBill}${load.truck ? `, truck ${load.truck}` : ''}). The truck may be off the freight bill. Call the driver.`, fix: 'open' });
+  }
   const deliveryEnd = lastDate(load.deliveryTime);
   if (stage !== 'Delivered' && Number.isFinite(deliveryEnd) && now > deliveryEnd) {
     issues.push({ level: 'red', text: `Delivery date passed and the load is still "${stage}". Confirm with the driver.`, fix: 'open' });
@@ -74,8 +91,19 @@ export function draftsWithoutCard(drafts, entries) {
   const shown = new Set((entries || []).map(({ customer, load }) => `${customer}|${load?.id}`));
   return (drafts || []).filter(draft => !OWN_PANEL_DRAFT_KINDS.includes(draft.kind) && !shown.has(`${draft.customer}|${draft.loadId}`));
 }
+// Delivered loads with no POD recorded, their delivery day more than OLD_DELIVERED_DAYS ago (12/14: ten
+// of them from 12/02-12/10 sat on Ivan's list). For the "Clear old delivered loads" button.
+export function oldDeliveredLoads(entries, now = Date.now()) {
+  return (entries || []).filter(({ load }) => {
+    if (!load || load.trackingStage !== 'Delivered' || load.paperworkReceivedAt || load.paperworkDone) return false;
+    const end = lastDate(load.deliveryTime);
+    return Number.isFinite(end) && now - end > OLD_DELIVERED_DAYS * 24 * HOUR;
+  });
+}
 export function trackingProblems(entries, now = Date.now()) {
-  return (entries || []).filter(({ customer }) => !isTeammateAccount(customer)).map(({ customer, load }) => ({ customer, load, issues: trackingIssues(customer, load, now) }))
+  const reads = (entries || []).map(({ load }) => timeOf(load?.paramountTracking?.checkedAt)).filter(Number.isFinite);
+  const latestRead = reads.length ? Math.max(...reads) : null;
+  return (entries || []).filter(({ customer }) => !isTeammateAccount(customer)).map(({ customer, load }) => ({ customer, load, issues: trackingIssues(customer, load, now, { latestRead }) }))
     .filter(item => item.issues.length)
     .sort((a, b) => Number(b.issues.some(i => i.level === 'red')) - Number(a.issues.some(i => i.level === 'red'))
       || (parseScheduleStart(a.load.pickupTime) ?? Infinity) - (parseScheduleStart(b.load.pickupTime) ?? Infinity));

@@ -537,3 +537,20 @@ test('a driver ETA goes to every customer with tracking emails, RXO too, never A
   for (const customer of ['Para 1522166 - HAZ', 'R X O 2429200 - Flat', 'R X O 2429200 - VAN', 'COOLM 2698845 - FLAT', 'Nolan 965974 - VAN']) assert.equal(getsDriverEtaEmail(customer), true, customer);
   for (const customer of ['AMERI 18347- ATZ', 'AMERI 18347- ATZ - HAZ', 'Square 2570577- ATZ', '']) assert.equal(getsDriverEtaEmail(customer), false, customer);
 });
+
+import { hasLeftReceiver, isDeliveryConfirmed as confirmedDelivery, applyParamountTrackingInfo as applyInfo, getDueParamountEmails as dueEmails } from './trackingEmails.js';
+test('checked in, stop done and the truck gone from the receiver: delivered without anyone pressing Send (12/14)', () => {
+  const receiver = { lat: 36.66, lng: -87.44 };
+  const base = { deliveredAt: 'done', arrivedReceiverAt: '2026-12-12T01:46:00Z', deliveryPoint: receiver };
+  const gone = { ...base, lastLocationAt: '2026-12-12T09:00:00Z', truckPoint: { lat: 37.2, lng: -86.9 } };
+  assert.equal(hasLeftReceiver(gone), true);
+  assert.equal(hasLeftReceiver({ ...base, lastLocationAt: '2026-12-12T02:30:00Z', truckPoint: receiver }), false, 'still at the dock');
+  assert.equal(hasLeftReceiver({ ...gone, lastLocationAt: '2026-12-12T01:50:00Z' }), false, 'a ping minutes after check-in is not enough');
+  assert.equal(hasLeftReceiver({ ...gone, arrivedReceiverAt: '' }), false, 'no check-in time: marked done on the way does not count');
+  assert.equal(hasLeftReceiver({ ...gone, deliveredAt: '' }), false);
+  const load = { id: '24938490', status: 'BOOKED', trackingStage: 'At Delivery', pickupTime: '12/09/2026 1830', deliveryTime: '12/10/2026 1200', paramountTracking: { freightBill: '6938814', emails: { initial: { at: 1 }, arrivedDelivery: { at: 2 } } } };
+  assert.equal(confirmedDelivery(load, gone), true);
+  const info = { ok: true, ...gone, pickupScheduled: '2026-12-09T23:30:00Z' };
+  assert.equal(applyInfo(load, info).trackingStage, 'Delivered');
+  assert.deepEqual(dueEmails(load, info, Date.parse('2026-12-12T10:00:00Z')), ['delivered']);
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { trackingIssues, trackingProblems, offerTrackingLinkAgain, draftsWithoutCard } from './trackingBoard.js';
+import { trackingIssues, trackingProblems, offerTrackingLinkAgain, draftsWithoutCard, oldDeliveredLoads } from './trackingBoard.js';
 
 const NOW = new Date(2026, 11, 11, 17, 0).getTime();
 const booked = extra => ({ id: '2294313', status: 'BOOKED', truck: '437029', driver: 'Mike', pickupTime: '12/11/2026 0800', deliveryTime: '12/14/2026 0800 - 1600', paramountTracking: { freightBill: '1' }, ...extra });
@@ -60,4 +60,33 @@ test('a waiting tracking email whose load has no card is still found (12/14 "1 t
   ];
   assert.deepEqual(draftsWithoutCard(drafts, entries).map(draft => draft.id), ['b', 'c']);
   assert.deepEqual(draftsWithoutCard([], entries), []);
+});
+
+test('a load Clarity stopped showing while the others are still read is a red problem (12/14 RXO Flat #24953230)', () => {
+  const now = new Date(2026, 11, 14, 7, 40).getTime();
+  const fresh = now - 5 * 60000;
+  const base = { status: 'BOOKED', truck: '580911', pickupTime: '12/14/2026 1200 - 1500', deliveryTime: '12/15/2026 0800' };
+  const entries = [
+    { customer: 'R X O 2429200 - Flat', load: { ...base, id: '1', paramountTracking: { freightBill: '7227166', checkedAt: now - 60 * 3600000 } } },
+    { customer: 'R X O 2429200 - Flat', load: { ...base, id: '2', paramountTracking: { freightBill: '7048341', checkedAt: fresh } } },
+    { customer: 'R X O 2429200 - Flat', load: { ...base, id: '3', pickupTime: '12/18/2026 0800', deliveryTime: '12/19/2026 0800', paramountTracking: { freightBill: '7', checkedAt: now - 60 * 3600000 } } }
+  ];
+  const problems = trackingProblems(entries, now);
+  assert.deepEqual(problems.map(item => item.load.id), ['1'], 'only the load picking up soon; a fresh one and a far-off one are fine');
+  assert.match(problems[0].issues[0].text, /Clarity has not shown this load for 2 days \(freight bill 7227166, truck 580911\)/);
+  assert.equal(problems[0].issues[0].level, 'red');
+  // Nothing read for hours (the bot is off overnight): no load is singled out.
+  const allOld = entries.slice(0, 1).concat([{ ...entries[1], load: { ...entries[1].load, paramountTracking: { freightBill: '7048341', checkedAt: now - 59 * 3600000 } } }]);
+  assert.deepEqual(trackingProblems(allOld, now), []);
+});
+
+test('old delivered loads with no POD are found for the clear button', () => {
+  const now = new Date(2026, 11, 14, 8).getTime();
+  const entries = [
+    { customer: 'A', load: { id: '1', trackingStage: 'Delivered', deliveryTime: '12/02/2026 0730 - 1200' } },
+    { customer: 'A', load: { id: '2', trackingStage: 'Delivered', deliveryTime: '12/10/2026 0900' } },
+    { customer: 'A', load: { id: '3', trackingStage: 'Delivered', deliveryTime: '12/02/2026 0900', paperworkReceivedAt: '2026-12-03T10:00:00Z' } },
+    { customer: 'A', load: { id: '4', trackingStage: 'Loaded', deliveryTime: '12/02/2026 0900' } }
+  ];
+  assert.deepEqual(oldDeliveredLoads(entries, now).map(({ load }) => load.id), ['1']);
 });

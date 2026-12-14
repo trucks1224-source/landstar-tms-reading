@@ -9724,7 +9724,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       const { account, loads } = ownerPost;
       loads.forEach(load => triedIn(account).add(String(load.id)));
       pushNotice(`🚀 ${loads.length} load${loads.length === 1 ? '' : 's'} in ${account}: posting under your code with that list's call-back phone...`, 'auto');
-      queueAutoExport(account, { force: true, ids: loads.map(load => String(load.id)) });
+      queueAutoExport(account, { ids: loads.map(load => String(load.id)) });
     }, TEAM_EXPORT_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [ownerPostKey, autoExportFor, pendingChatSheet]);

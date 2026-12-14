@@ -268,6 +268,12 @@ function enqueue(task) {
 function hasPending() {
   return Boolean(Object.keys(pending).length || pendingLoads.size || pendingRates.size || pendingOrder.size);
 }
+// Changes not in the cloud yet: the TMS never reloads itself for an update while this is true
+// (src/lib/appUpdate.js; Daniel's values live in memory until they are uploaded).
+export function hasUnsavedChanges() {
+  return hasPending() || status === 'saving';
+}
+if (typeof window !== 'undefined') window.__tmsUnsaved = hasUnsavedChanges;
 
 function scheduleFlush() {
   setStatus('saving');

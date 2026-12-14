@@ -1,5 +1,6 @@
 // Daniel's own computer updates itself (Daniel 2026-12-05, step 6: teammates' bots already do;
-// his still needed a double-click on "Update Landstar TMS"). The watchdog asks every 30 minutes;
+// his still needed a double-click on "Update Landstar TMS"). The watchdog asks every minute (12/14:
+// "Auto-update"; it was every 30 minutes, so he still ran the update by hand about ten times a day);
 // when GitHub has newer code it runs that same updater (new-pc/update.ps1: download, install
 // packages, restart the bots and the TMS server only when their files changed).
 // It never updates when:
@@ -16,8 +17,9 @@ const { execFile, spawn } = require('child_process');
 const ROOT = process.env.SELF_UPDATE_ROOT || path.resolve(__dirname, '..'); // tests use a scratch copy
 const OFF_FILE = path.join(__dirname, 'no-auto-update.txt');
 const UPDATER = path.join(ROOT, 'new-pc', 'update.ps1');
-const CHECK_EVERY_MS = 30 * 60 * 1000;
-const BUSY_RETRY_MS = 2 * 60 * 1000;
+const CHECK_EVERY_MS = 60 * 1000;
+const BUSY_RETRY_MS = 60 * 1000;
+const ERROR_RETRY_MS = 5 * 60 * 1000; // GitHub not reachable: not every minute
 
 // What to do: { action: 'none' | 'skip' | 'wait' | 'update', reason } (pure, for the tests).
 function planUpdate({ off, branch, behind, ahead, dirty, busy }) {
@@ -38,11 +40,12 @@ const git = args => new Promise((resolve, reject) => {
   execFile(gitCommand(), args, { cwd: ROOT, windowsHide: true, timeout: 120000 }, (error, stdout) => (error ? reject(error) : resolve(String(stdout).trim())));
 });
 
-let nextCheckAt = Date.now() + 5 * 60 * 1000; // not right at start-up
+let nextCheckAt = Date.now() + 2 * 60 * 1000; // not right at start-up
 let running = false;
 let lastSkipReason = '';
+let lastError = '';
 
-// One pass (the watchdog calls it every 10 seconds; it works at most every 30 minutes).
+// One pass (the watchdog calls it every 10 seconds; it works at most every minute).
 async function checkForUpdate({ log = console.log, busy = false, now = Date.now(), runUpdater = startUpdater } = {}) {
   if (running || now < nextCheckAt) return null;
   running = true;
@@ -61,6 +64,7 @@ async function checkForUpdate({ log = console.log, busy = false, now = Date.now(
         busy
       };
     }
+    lastError = '';
     const plan = planUpdate(facts);
     if (plan.action === 'skip' && plan.reason !== lastSkipReason) {
       log(`A TMS update is on GitHub, but it is not installed by itself: ${plan.reason}. Double-click "Update Landstar TMS" when ready.`);
@@ -73,7 +77,9 @@ async function checkForUpdate({ log = console.log, busy = false, now = Date.now(
     }
     return plan;
   } catch (error) {
-    log(`Could not check for a TMS update (tried again in 30 minutes): ${error.message}`);
+    nextCheckAt = now + ERROR_RETRY_MS;
+    if (lastError !== error.message) log(`Could not check for a TMS update (tried again every 5 minutes): ${error.message}`);
+    lastError = error.message;
     return null;
   } finally {
     running = false;

@@ -14,3 +14,12 @@ test('safeToReload waits until he is not using the TMS', () => {
   assert.equal(safeToReload({ idleFor: 200_000, typing: true, visible: true }), false);
   assert.equal(safeToReload({ idleFor: 0, typing: false, visible: false }), true);
 });
+
+test("Daniel's own TMS reloads after 20 quiet seconds, never over an open window or while typing (12/14)", async () => {
+  const { safeToReload } = await import('./appUpdate.js');
+  assert.equal(safeToReload({ idleFor: 25000, typing: false, visible: true, idleMs: 20000 }), true);
+  assert.equal(safeToReload({ idleFor: 10000, typing: false, visible: true, idleMs: 20000 }), false);
+  assert.equal(safeToReload({ idleFor: 25000, typing: true, visible: true, idleMs: 20000 }), false);
+  assert.equal(safeToReload({ idleFor: 999999, typing: false, visible: true, idleMs: 20000, windowOpen: true }), false);
+  assert.equal(safeToReload({ idleFor: 25000, typing: false, visible: true }), false, 'the website still waits 2 minutes');
+});

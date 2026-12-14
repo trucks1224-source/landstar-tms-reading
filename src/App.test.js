@@ -33,6 +33,7 @@ import * as snbLists from './lib/snbLists.js';
 import * as rxoPosting from './lib/rxoPosting.js';
 import * as offers from './lib/offers.js';
 import * as chatReplies from './lib/chatReplies.js';
+import { confirmedDeliveryEta, driverEtaPatch } from './lib/trackingEmails.js';
 import * as mixedLists from './lib/mixedLists.js';
 import * as ordersJsonLib from './lib/ordersJson.js';
 import * as savedLoadsLib from './lib/savedLoads.js';
@@ -4554,7 +4555,19 @@ test('Paramount tracking emails: both Para accounts, the right emails at the rig
   const left = { ...arrived, leftShipperAt: '2026-11-06T15:00:00Z', deliveryEta: '2026-11-07T14:00:00Z' };
   assert.deepEqual([...policy.getDueParamountEmails(sent, left, now)], ['departed'], 'left before the arrived email went out: one email covers both');
   assert.equal(policy.applyParamountTrackingInfo(sent, left).trackingStage, 'Loaded');
-  assert.match(policy.buildParamountEmail('departed', booked, left), /left the shipper in Kearny, NJ .*heading to Jacksonville, FL\. The estimated arrival at delivery is 11\/07 at 09:00 EST/);
+  // 12/14: Clarity's delivery ETA (11/07 at 09:00) is never sent; only an ETA the driver confirmed, and only while fresh.
+  assert.match(policy.buildParamountEmail('departed', booked, left), /left the shipper in Kearny, NJ .*heading to Jacksonville, FL\. We will send the delivery ETA as soon as the driver confirms it\./);
+  assert.doesNotMatch(policy.buildParamountEmail('departed', booked, left), /09:00|estimated arrival/);
+  const etaNow = Date.parse('2026-11-06T16:00:00Z');
+  const confirmed = { ...booked, deliveryEta: 'ETA 2:30 PM', deliveryEtaAt: '2026-11-06T15:00:00Z' };
+  assert.match(policy.buildParamountEmail('departed', confirmed, left, { now: etaNow }), /heading to Jacksonville, FL\. The driver's estimated arrival at delivery is 2:30 PM\./);
+  assert.match(policy.buildParamountEmail('location', confirmed, { ...left, lastLocation: 'Florence, SC' }, { now: etaNow }), /the truck is in Florence, SC.*The driver's estimated arrival at delivery is 2:30 PM\./);
+  assert.doesNotMatch(policy.buildParamountEmail('location', booked, { ...left, lastLocation: 'Florence, SC' }, { now: etaNow }), /estimated arrival|09:00/, 'a location email still goes, without an ETA');
+  assert.doesNotMatch(policy.buildParamountEmail('departed', confirmed, left, { now: etaNow + 19 * 60 * 60 * 1000 }), /2:30 PM/, 'an ETA given 19 hours ago is not sent');
+  assert.equal(confirmedDeliveryEta({ deliveryEta: '2:30 PM' }, etaNow), '', 'no time it was given: not confirmed');
+  assert.deepEqual(driverEtaPatch(booked, left, 'ETA 2:30 PM', etaNow), { deliveryEta: '2:30 PM', deliveryEtaAt: '2026-11-06T16:00:00.000Z' }, 'loaded: the driver\'s answer is the delivery ETA');
+  assert.deepEqual(driverEtaPatch(booked, {}, 'I will be there at 11:00 AM', etaNow), { pickupEta: '11:00 AM' }, 'not loaded: the pickup ETA');
+  assert.deepEqual(driverEtaPatch(booked, left, 'on my way', etaNow), {});
   const done = policy.markParamountEmail(sent, 'departed');
   assert.equal(done.paramountTracking.emails.arrived.skipped, true);
   assert.deepEqual([...policy.getDueParamountEmails(done, left)], []);
@@ -4594,7 +4607,9 @@ test('RXO update requests: reply with status, location, typed pickup ETA and tra
   assert.equal(email.complete, true);
   email = policy.buildRxoUpdateEmail(booked, { ...tracking, leftShipperAt: 'done', deliveryEta: '2026-11-06T18:00:00Z', deliveryTimezone: 'America/New_York' });
   assert.match(email.text, /loaded and on the way to Pittston, PA/);
-  assert.match(email.text, /Delivery ETA: 11\/06 at 13:00 EST/);
+  // 12/14: not Clarity's ETA (11/06 at 13:00); the driver's, or a line saying it is being confirmed.
+  assert.match(email.text, /Delivery ETA: we are confirming it with the driver and will send it shortly\./);
+  assert.doesNotMatch(email.text, /13:00/);
   assert.doesNotMatch(email.text, /Pickup ETA/);
   assert.equal(email.complete, true);
   assert.equal(policy.buildRxoUpdateEmail(booked, {}).complete, false, 'not found in Clarity yet');

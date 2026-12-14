@@ -29,7 +29,7 @@ import {
   splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, cleanPickupEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, isNtgAccount, isLaneTrackingAccount, laneTrackingName, trackingThreadParams, mustAskBeforeSending, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
   trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail,
   sendsCustomerEmail, countsAsDeliveredWithoutCustomerEmail,
-  matchCarrierBills, getsDriverEtaEmail
+  matchCarrierBills, getsDriverEtaEmail, driverEtaPatch
 } from './lib/trackingEmails.js';
 import Prospects from './Prospects.jsx';
 import ChOffers from './ChOffers.jsx';
@@ -614,7 +614,7 @@ function removeCapacity(load) {
     trackingStartedByHand, paperworkReceivedAt, paperworkFiles, paperworkSince, paperworkDone,
     paperworkSentAt, driverReplyIds, driverRepliesSeenAt, etaReplyIds, customerStatusReplyIds,
     customerStatusReportedAt, landstarPostFirst, ...rest } = load || {};
-  return { ...rest, manualEntry: true, needsCapacity: 'true', status: 'OPEN', tag: 'OPEN', driver: '', driverPhone: '', truck: '', trailer: '', pickupEta: '', emptyLocation: '' };
+  return { ...rest, manualEntry: true, needsCapacity: 'true', status: 'OPEN', tag: 'OPEN', driver: '', driverPhone: '', truck: '', trailer: '', pickupEta: '', deliveryEta: '', deliveryEtaAt: '', emptyLocation: '' };
 }
 
 function getPostingRefreshDetails(load) {
@@ -3293,6 +3293,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       updatedOrder = applyLocationInput(selectedOrder, field, value, locationData);
     }
     if (field === 'miles') updatedOrder.milesSource = 'manual';
+    // The Delivery ETA is the driver's: typed here after talking to him, it counts from now (12/14).
+    if (field === 'deliveryEta') updatedOrder.deliveryEtaAt = String(value || '').trim() ? new Date().toISOString() : '';
     if (field === 'driverPhone') updatedOrder = moveToOfferWithDriverPhone(updatedOrder);
     if (field === 'eCode' && isTeamEquipment(selectedOrder.eCode)) {
       updatedOrder.team = 'true';
@@ -7944,7 +7946,8 @@ export default function App({ sharing = null, userId = null } = {}) {
               const id = `eta|${reply.id}`;
               if (paramountBusy.has(id)) continue;
               paramountBusy.add(id);
-              patchParamountLoad(customer, load.id, current => ({ ...current, etaReplyIds: [...(current.etaReplyIds || []), reply.id].slice(-30) }));
+              // The driver's ETA is kept on the load (Pickup ETA, or Delivery ETA once loaded): the only ETA a customer email uses.
+              patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, eta), etaReplyIds: [...(current.etaReplyIds || []), reply.id].slice(-30) }));
               try {
                 const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) });
                 const draft = {
@@ -10194,6 +10197,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (etaEmail) {
           const { customer, load } = found;
           const id = `eta|text|${call.call_sid}`;
+          patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, textEta) }));
           try {
             const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) });
             const draft = {
@@ -12970,6 +12974,10 @@ export default function App({ sharing = null, userId = null } = {}) {
                   <div>
                     <label htmlFor="assignment-pickup-eta" className="tms-detail-label">Pickup ETA</label>
                     <input id="assignment-pickup-eta" type="text" value={selectedOrder.pickupEta || ''} onChange={(e) => handleFieldChange('pickupEta', e.target.value)} onBlur={(e) => { const time = cleanPickupEta(e.target.value); if (time && time !== e.target.value) handleFieldChange('pickupEta', time); }} placeholder="MM/DD/YYYY HH:mm (local)" className="tms-slim-input w-full" />
+                  </div>
+                  <div>
+                    <label htmlFor="assignment-delivery-eta" className="tms-detail-label" title="The driver's own ETA to the receiver. Customer emails only give a delivery ETA that is here, and only for 18 hours after it was given.">Delivery ETA (from the driver)</label>
+                    <input id="assignment-delivery-eta" type="text" value={selectedOrder.deliveryEta || ''} onChange={(e) => handleFieldChange('deliveryEta', e.target.value)} onBlur={(e) => { const time = cleanPickupEta(e.target.value); if (time && time !== e.target.value) handleFieldChange('deliveryEta', time); }} placeholder="What the driver said, e.g. 2:30 PM" className="tms-slim-input w-full" />
                   </div>
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.emptyLocation || '', 'Previous empty')} title="Click to copy the previous empty" className="tms-copy-label">Previous empty<span aria-hidden="true">⧉</span></button>

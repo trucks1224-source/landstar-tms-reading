@@ -33,6 +33,7 @@ import * as snbLists from './lib/snbLists.js';
 import * as rxoPosting from './lib/rxoPosting.js';
 import * as offers from './lib/offers.js';
 import * as chatReplies from './lib/chatReplies.js';
+import * as mixedLists from './lib/mixedLists.js';
 import * as callLeads from './lib/callLeads.js';
 import * as boardPostings from './lib/boardPostings.js';
 import * as repostDropped from './lib/repostDropped.js';
@@ -180,6 +181,7 @@ const context = {
       if (name === './lib/rxoPosting.js') return rxoPosting;
       if (name === './lib/offers.js') return offers;
       if (name === './lib/chatReplies.js') return chatReplies;
+      if (name === './lib/mixedLists.js') return mixedLists;
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
       if (name === './lib/repostDropped.js') return repostDropped;
@@ -1744,6 +1746,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/rxoPosting.js') return rxoPosting;
       if (name === './lib/offers.js') return offers;
       if (name === './lib/chatReplies.js') return chatReplies;
+      if (name === './lib/mixedLists.js') return mixedLists;
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
       if (name === './lib/repostDropped.js') return repostDropped;
@@ -1996,6 +1999,7 @@ function createSyncContext(storage) {
       if (name === './lib/rxoPosting.js') return rxoPosting;
       if (name === './lib/offers.js') return offers;
       if (name === './lib/chatReplies.js') return chatReplies;
+      if (name === './lib/mixedLists.js') return mixedLists;
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
       if (name === './lib/repostDropped.js') return repostDropped;

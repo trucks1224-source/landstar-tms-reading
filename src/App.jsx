@@ -245,6 +245,7 @@ import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
 import ChatOffersPanel from './app/ChatOffersPanel.jsx';
+import { mixedListKinds, splitSheetFile } from './lib/mixedLists.js';
 import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText } from './lib/chatReplies.js';
 import DatRateCard from './app/DatRateCard.jsx';
 import { landstarExportChunks } from './app/exportChunks.js';
@@ -6213,6 +6214,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [chatItem, setChatItem] = useState(null);
   const [chatSheet, setChatSheet] = useState(null);
   const [pendingChatSheet, setPendingChatSheet] = useState(null);
+  // The second half of a mixed chat list (src/lib/mixedLists.js: "reefr/fb"), imported right after the first.
+  const splitChatQueue = useRef([]);
   // Where the chat inbox is: the local TMS server for Daniel's TMS on this computer; a teammate's
   // own bot (bot/team-chat.js) for a teammate on the website. Daniel's TMS on the website reads
   // none, so his lists are never imported twice (his local TMS takes them).
@@ -6444,6 +6447,12 @@ export default function App({ sharing = null, userId = null } = {}) {
         // One list at a time: the next one is taken after this one is saved AND exported
         // (Daniel 2026-12-04: "do not let new list come in unless you finish the old import").
         if (chatImportGuard.running || pendingChatSheet || autoExportQueue.length || exportGuard.running) return;
+        if (splitChatQueue.current.length) {
+          const next = splitChatQueue.current.shift();
+          if (next.customer !== selectedBroker) handleSelectBroker(next.customer);
+          setPendingChatSheet(next);
+          return;
+        }
         const response = await fetch(chatInboxBase);
         if (!response.ok) return;
         const { items = [] } = await response.json();
@@ -6532,6 +6541,25 @@ export default function App({ sharing = null, userId = null } = {}) {
             finishChatItem(item.name);
             importHotLanes(await readOrderExportRows(file), file);
             return;
+          }
+          // One RXO file with two lists in it ("reefr/fb", Daniel 2026-12-14: "Yes, split it"): reefers into the
+          // Reefer list, the rest into Flat, each as that list's new full list, one after the other.
+          const mixed = item.type === 'spreadsheet' && item.kind === 'rxo' ? mixedListKinds(item.label) : null;
+          const reeferAccount = mixed ? findListedAccount(mixed.reefer, brokers) : '';
+          const flatAccount = mixed ? findListedAccount(mixed.flat, brokers) : '';
+          if (mixed && brokers.includes(reeferAccount) && brokers.includes(flatAccount)) {
+            await loadXlsx();
+            const parts = splitSheetFile(XLSX, new Uint8Array(await blob.arrayBuffer()), item.fileName || item.name);
+            if (parts && (parts.reefer || parts.flat)) {
+              finishChatItem(item.name);
+              const jobs = [[reeferAccount, parts.reefer], [flatAccount, parts.flat]].filter(([, part]) => part)
+                .map(([customer, part]) => ({ file: part, customer, snbList: snbListOf(''), panelList: panelListOf(''), label: item.label || '' }));
+              pushNotice(`💬 "${item.label}" from Google Chat has two lists in one file: ${parts.reeferCount} reefer load(s) into ${reeferAccount}, ${parts.flatCount} other(s) into ${flatAccount}.`, 'auto');
+              splitChatQueue.current.push(...jobs.slice(1));
+              if (jobs[0].customer !== selectedBroker) handleSelectBroker(jobs[0].customer);
+              setPendingChatSheet(jobs[0]);
+              return;
+            }
           }
           if (item.type === 'spreadsheet' && known) {
             finishChatItem(item.name);

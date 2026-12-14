@@ -582,6 +582,27 @@ function isRecentExportName(fileName, now = Date.now(), hours = THREAD_FILE_HOUR
 }
 // A file nobody had seen, with no seen file on the page above it: new when its name is this recent.
 const NEW_FILE_HOURS = 3;
+// How far back the RXO chat is scrolled to find the last list read (each step loads older messages).
+const SCROLL_UP_STEPS = 12;
+// The chat's message list scrolled to the top (older messages load) or the bottom. -> whether it moved.
+async function scrollChat(page, where) {
+  let moved = false;
+  for (const frame of page.frames()) {
+    const done = await frame.evaluate(to => {
+      const boxes = Array.from(document.querySelectorAll('div, c-wiz, main, section'))
+        .filter(element => element.scrollHeight > element.clientHeight + 50 && element.querySelector('[data-message-id], [data-topic-id]'))
+        .filter(element => /(auto|scroll)/.test(getComputedStyle(element).overflowY));
+      if (!boxes.length) return false;
+      // The innermost scrolling box that holds the messages.
+      const box = boxes.find(element => !boxes.some(other => other !== element && element.contains(other))) || boxes[0];
+      const before = box.scrollTop;
+      box.scrollTop = to === 'top' ? 0 : box.scrollHeight;
+      return to === 'top' ? before > 0 : true;
+    }, where).catch(() => false);
+    if (done) moved = true;
+  }
+  return moved;
+}
 const lastPageNote = new Map();
 // One time (12/14): the RXO files posted 12:00-1:59 PM on 12/14 were marked seen without being saved (the
 // bug above); they are forgotten so they are read now.
@@ -948,7 +969,18 @@ async function checkChat(context, tab, seen) {
   if (SEND_ONLY_KINDS.has(chat.kind)) return;
   // RXO's chat sends spreadsheets: its pictures are only the files' previews, never lists.
   const images = chat.kind === 'rxo' ? [] : pickListImages(await readPageImages(page));
-  const sheets = pickSpreadsheets(await readPageFiles(page));
+  // Gmail loads only the newest messages; with offers going into the same chat all day (40 between 12:56 and
+  // 2:17 PM on 12/14) the lists were above what was loaded and the bot saw 0 files. The chat is scrolled
+  // up until a file read before shows again (so everything below it is on the page), then back down next time.
+  await scrollChat(page, 'bottom');
+  let sheets = pickSpreadsheets(await readPageFiles(page));
+  if (chat.kind === 'rxo' && seen.started.has(chat.url)) {
+    for (let step = 0; step < SCROLL_UP_STEPS && !sheets.some(item => seen.keys.has(item.key)); step += 1) {
+      if (!(await scrollChat(page, 'top'))) break;
+      await page.waitForTimeout(1500);
+      sheets = pickSpreadsheets(await readPageFiles(page));
+    }
+  }
   if (!sheets.length) await writeFileDebug(page, chat);
   // What the bot sees, logged when it changes (12/14: lists were missed and nothing said why).
   const pageNote = `${sheets.length} file(s), newest ${sheets.length ? `"${sheets[sheets.length - 1].fileName}" (${seen.keys.has(sheets[sheets.length - 1].key) ? 'seen' : 'not seen'})` : '-'}`;

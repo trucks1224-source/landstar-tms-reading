@@ -1489,17 +1489,55 @@ body.tms-drawer-open .tms-sidebar {
 }
 .tms-day-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
 .tms-shell .tms-filters-toggle { margin-left: auto; }
-.tms-date-pick { position: relative; display: inline-flex; }
-.tms-shell .tms-date-input {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-  color-scheme: dark;
+/* 📅 Pickup-day calendar (src/app/PickupCalendar.jsx): big days and month arrows, easy to click
+   (Daniel 2026-12-14); the small green number is the loads picking up that day. */
+.tms-cal {
+  max-width: 420px;
+  margin-bottom: 8px;
+  padding: 10px;
+  background: var(--pro-panel);
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  border-radius: 10px;
 }
+.tms-cal-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.tms-shell .tms-cal-title { flex: 1 1 auto; text-align: center; font-size: 14px; font-weight: 700; letter-spacing: 0.02em; color: #fff; }
+.tms-shell .tms-cal-close { margin-left: 4px; }
+.tms-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.tms-shell .tms-cal-weekday { padding: 2px 0; text-align: center; font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--pro-dim); }
+.tms-shell .tms-cal-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-height: 42px;
+  padding: 2px 0;
+  color: var(--pro-dim);
+  background: rgba(30, 41, 59, 0.45);
+  border: 1px solid var(--pro-line);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.tms-shell .tms-cal-day[data-loads='true'] { color: #f8fafc; background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.5); }
+.tms-shell .tms-cal-day[data-out='true'] { opacity: 0.5; }
+.tms-shell .tms-cal-day[data-today='true'] { box-shadow: inset 0 0 0 2px var(--pro-accent); }
+.tms-shell .tms-cal-day:hover { color: #fff; background: rgba(167, 139, 250, 0.3); border-color: rgb(167, 139, 250); opacity: 1; }
+.tms-shell .tms-cal-day:focus-visible { outline: 2px solid var(--pro-accent); outline-offset: 1px; }
+.tms-shell .tms-cal-day[aria-pressed='true'] {
+  color: #fff;
+  background: linear-gradient(180deg, rgba(167, 139, 250, 0.8), rgba(167, 139, 250, 0.55));
+  border-color: rgb(167, 139, 250);
+  opacity: 1;
+}
+.tms-shell .tms-cal-num { font-size: 15px; font-weight: 700; line-height: 1.1; }
+.tms-shell .tms-cal-count { min-height: 12px; font-size: 10.5px; font-weight: 600; line-height: 1.1; color: #6ee7b7; }
+.tms-shell .tms-cal-day[aria-pressed='true'] .tms-cal-count { color: #fff; }
+.tms-cal-type { display: flex; gap: 6px; margin-top: 8px; }
+.tms-shell .tms-cal-type .tms-slim-input { flex: 1 1 auto; min-width: 0; }
+.tms-shell .tms-cal-note,
+.tms-shell .tms-cal-hint { margin-top: 6px; font-size: 11.5px; color: var(--pro-dim); }
+.tms-shell .tms-cal-hint { color: #fcd34d; }
 .tms-filter-panel {
   display: flex;
   flex-direction: column;

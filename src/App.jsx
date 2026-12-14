@@ -245,6 +245,8 @@ import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
 import ChatOffersPanel from './app/ChatOffersPanel.jsx';
+import PickupCalendar from './app/PickupCalendar.jsx';
+import { dayLabel as pickupDayLabel } from './lib/pickupCalendar.js';
 import { mixedListKinds, splitSheetFile } from './lib/mixedLists.js';
 import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText } from './lib/chatReplies.js';
 import DatRateCard from './app/DatRateCard.jsx';
@@ -9430,7 +9432,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // Typing stays instant: the list catches up with the search box a moment later (Daniel 2026-12-12:
   // Ivan's search box took up to 2 seconds per key with 2,700 SNB loads).
   const listSearchQuery = useDeferredValue(searchQuery);
-  const { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts } = useMemo(() => {
+  const { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts, pickupDayCounts } = useMemo(() => {
   const statusOrderEntries = getLoadSearchEntries(customerOrdersMap, selectedBroker, listSearchQuery, filter === 'OFFER')
     .filter(({ order: ord }) => isGlobalSearch || filter === 'ALL' || ord.status === filter);
   const rateCountOrders = statusOrderEntries.filter(({ customer }) => isAllCustomersView || customer === selectedBroker).map(({ order }) => order);
@@ -9440,10 +9442,12 @@ export default function App({ sharing = null, userId = null } = {}) {
   const maxMilesFilter = Number(loadFilters.maxMiles);
   const hasMinMiles = loadFilters.minMiles !== '' && Number.isFinite(minMilesFilter);
   const hasMaxMiles = loadFilters.maxMiles !== '' && Number.isFinite(maxMilesFilter);
+  // 📅 How many loads pick up on each day with every other filter on (src/app/PickupCalendar.jsx shows it on
+  // the days), counted in the same pass as the list.
+  const pickupDayCounts = {};
   const visibleOrderEntries = statusOrderEntries.filter(({ order: ord }) => {
     // A truck, trailer, load # or freight bill typed in full always shows (src/app/search.js).
     if (isGlobalSearch && isExactNumberMatch(ord, listSearchQuery)) return true;
-    if (loadFilters.pickupDate && getPickupDay(ord) !== loadFilters.pickupDate) return false;
     if (loadFilters.posting && getPostingState(ord) !== loadFilters.posting) return false;
     // Searching all customers still honors the state, rate and miles filters (Daniel 2026-11-27:
     // "searching Chicago, the Texas drop-down doesn't work").
@@ -9456,6 +9460,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (hasMinMiles && !(miles >= minMilesFilter)) return false;
       if (hasMaxMiles && !(miles <= maxMilesFilter)) return false;
     }
+    // The day filter last: a load that passes everything else counts on its day in the calendar.
+    const pickupDay = getPickupDay(ord);
+    if (pickupDay) pickupDayCounts[pickupDay] = (pickupDayCounts[pickupDay] || 0) + 1;
+    if (loadFilters.pickupDate && pickupDay !== loadFilters.pickupDate) return false;
     return true;
   }).sort(({ order: left, customer: leftCustomer }, { order: right, customer: rightCustomer }) => {
     const priority = Number(Boolean(String(right.needsCapacity || '').trim()))
@@ -9494,7 +9502,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   });
   const postingCounts = { posted: 0, sent: 0, unposted: 0, error: 0 };
   rateCountOrders.forEach(order => { const state = getPostingState(order); if (state) postingCounts[state] += 1; });
-  return { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts };
+  return { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts, pickupDayCounts };
   }, [customerOrdersMap, selectedBroker, listSearchQuery, filter, loadFilters, laneSort, isGlobalSearch, hotLanes]);
   // Load cards are drawn a page at a time; more appear as you scroll to the bottom.
   const [listLimit, setListLimit] = useState(LOAD_LIST_PAGE);
@@ -9502,7 +9510,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   useEffect(() => { setListLimit(LOAD_LIST_PAGE); }, [selectedBroker, searchQuery, filter, loadFilters, laneSort]);
   // The filters that are on, as tags under the day row (tap one to turn it off).
   const activeFilterTags = [
-    loadFilters.pickupDate && { key: 'date', label: `Pickup ${loadFilters.pickupDate.slice(5).replace('-', '/')}`, clear: () => setLoadFilters(prev => ({ ...prev, pickupDate: '' })) },
+    loadFilters.pickupDate && { key: 'date', label: `Pickup ${pickupDayLabel(loadFilters.pickupDate) || loadFilters.pickupDate.slice(5).replace('-', '/')}`, clear: () => setLoadFilters(prev => ({ ...prev, pickupDate: '' })) },
     (loadFilters.pickupState || loadFilters.deliveryState) && { key: 'states', label: `${loadFilters.pickupState || 'Any'} → ${loadFilters.deliveryState || 'Any'}`, clear: () => setLoadFilters(prev => ({ ...prev, pickupState: '', deliveryState: '' })) },
     loadFilters.rate && { key: 'rate', label: loadFilters.rate === 'with' ? 'With rate' : 'No rate', clear: () => setLoadFilters(prev => ({ ...prev, rate: '' })) },
     (loadFilters.minMiles || loadFilters.maxMiles) && { key: 'miles', label: `${loadFilters.minMiles || 0}–${loadFilters.maxMiles || '∞'} mi`, clear: () => setLoadFilters(prev => ({ ...prev, minMiles: '', maxMiles: '' })) },
@@ -9625,6 +9633,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [showImportMenu, setShowImportMenu] = useState(false);
   const [showDataMenu, setShowDataMenu] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
+  // 📅 The pickup-day calendar under the day row (src/app/PickupCalendar.jsx).
+  const [showDatePicker, setShowDatePicker] = useState(false);
   const [showPostingDetails, setShowPostingDetails] = useState(false);
   const [openSchedulePickers, setOpenSchedulePickers] = useState({});
   const [chatWaitingCount, setChatWaitingCount] = useState(0);
@@ -10909,7 +10919,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           <div className="tms-day-row" role="group" aria-label="Quick pickup dates">
             <button
               type="button"
-              onClick={() => { setLoadFilters(prev => ({ ...prev, pickupDate: '' })); setSelectedIds([]); }}
+              onClick={() => { setLoadFilters(prev => ({ ...prev, pickupDate: '' })); setSelectedIds([]); setShowDatePicker(false); }}
               aria-label="Clear pickup date filter"
               data-tone="slate"
               aria-pressed={!loadFilters.pickupDate}
@@ -10926,42 +10936,34 @@ export default function App({ sharing = null, userId = null } = {}) {
                 onClick={() => {
                   setLoadFilters(prev => ({ ...prev, pickupDate: pickupDayFromToday(offset) }));
                   setSelectedIds([]);
+                  setShowDatePicker(false);
                 }}
                 className="tms-slim-btn tms-toggle"
               >
                 {label}
               </button>
             ))}
-            <span className="tms-date-pick">
-              <input
-                id="pickup-date-filter"
-                type="date"
-                value={loadFilters.pickupDate}
-                onClick={event => {
-                  if (typeof event.currentTarget.showPicker === 'function') event.currentTarget.showPicker();
-                }}
-                onChange={e => { setLoadFilters(prev => ({ ...prev, pickupDate: e.target.value })); setSelectedIds([]); }}
-                className="tms-date-input focus-visible:ring-2"
-                title="Show only loads picking up on this day"
-                tabIndex={-1}
-              />
-              <button
-                type="button"
-                aria-label="Open pickup date calendar"
-                data-tone="violet"
-                aria-controls="pickup-date-filter"
-                aria-pressed={Boolean(loadFilters.pickupDate) && ![0, 1].some(offset => pickupDayFromToday(offset) === loadFilters.pickupDate)}
-                title="Pick a pickup day"
-                onClick={event => {
-                  const input = event.currentTarget.parentElement.querySelector('input');
-                  input.focus();
-                  if (typeof input.showPicker === 'function') input.showPicker();
-                }}
-                className="tms-slim-btn tms-toggle"
-              >
-                Date
-              </button>
-            </span>
+            {/* 📅 Opens the big calendar under this row (Daniel 2026-12-14: "make this calendar more user
+                friendly"; it was the browser's own small date picker). A picked day shows on the button. */}
+            {(() => {
+              const otherDay = Boolean(loadFilters.pickupDate) && ![0, 1].some(offset => pickupDayFromToday(offset) === loadFilters.pickupDate);
+              return (
+                <button
+                  type="button"
+                  aria-label="Open pickup date calendar"
+                  data-tone="violet"
+                  aria-controls="pickup-date-filter"
+                  aria-expanded={showDatePicker}
+                  aria-pressed={otherDay}
+                  title="Pick a pickup day from the calendar, or type one (Friday, 12/18)"
+                  onClick={() => setShowDatePicker(open => !open)}
+                  className="tms-slim-btn tms-toggle"
+                >
+                  {otherDay ? pickupDayLabel(loadFilters.pickupDate) || 'Date' : 'Date'}
+                  <span className="tms-caret" aria-hidden="true">▾</span>
+                </button>
+              );
+            })()}
             <button
               type="button"
               onClick={() => setShowFilters(open => !open)}
@@ -10985,6 +10987,15 @@ export default function App({ sharing = null, userId = null } = {}) {
               Clear All Filters
             </button>
           </div>
+          <PickupCalendar
+            id="pickup-date-filter"
+            open={showDatePicker}
+            value={loadFilters.pickupDate}
+            counts={pickupDayCounts}
+            today={pickupDayFromToday(0)}
+            onChange={e => { setLoadFilters(prev => ({ ...prev, pickupDate: e.target.value })); setSelectedIds([]); }}
+            onClose={() => setShowDatePicker(false)}
+          />
 
           {/* Landstar posting (Daniel 2026-11-27): posted, not posted yet, and errors. */}
           <div className="tms-day-row" role="group" aria-label="Landstar posting">

@@ -292,7 +292,7 @@ import {
   CarrierOffersPanel,
   readApprovedCount
 } from './app/LoadEmailBox.jsx';
-import { findAmeriLoadForInquiry, isAmeriLoadNumber, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck, carrierEmailsForTeammate, buildAgentSignature } from './lib/carrierOffers.js';
+import { findAmeriLoadForInquiry, isAmeriLoadNumber, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck, carrierEmailsForTeammate, buildAgentSignature, repeatedInquiryThreads } from './lib/carrierOffers.js';
 import {
   readCanvasStrip,
   voteNtgLoadNumber,
@@ -7564,6 +7564,16 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (!mc) return null;
         try { return await callParamountEmail({ action: 'carrierCheck', mc }); } catch (error) { return { error: error.message }; }
       };
+      // One answer per carrier per load (12/14: NFOX Trucking asked twice in two emails, Mike Wilson
+      // three times in two minutes): only their newest question is answered, and not the ones they
+      // sent before the answer went out. A question after the answer is answered as before.
+      const repeats = repeatedInquiryThreads(threads.map(thread => {
+        const found = findAmeriLoadForInquiry(paramountLatest.map, thread.inquiry);
+        return found ? {
+          threadId: thread.threadId, carrier: thread.carrier, loadKey: found.customer + '|' + found.load.id,
+          replied: thread.replied, askedAt: thread.askedAt, repliedAt: thread.repliedAt
+        } : null;
+      }).filter(Boolean));
       for (const thread of threads) {
         if (cancelled) return;
         const match = findAmeriLoadForInquiry(paramountLatest.map, thread.inquiry);
@@ -7577,6 +7587,10 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (!thread.replied) {
           const id = `carrierOffer|${thread.firstMessageId}`;
           if (handled.has(id) || paramountBusy.has(id) || load.status === 'BOOKED' || load.coveredAt) continue;
+          if (repeats.has(thread.threadId)) {
+            markCarrierHandled(id);
+            continue;
+          }
           // A question more than a day old gets no automatic answer (12/14: after the replies were stuck
           // since Friday, Saturday's questions would have been answered two days late): answer it by hand.
           const askedAt = Date.parse(thread.askedAt || '');

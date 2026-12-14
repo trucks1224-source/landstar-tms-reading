@@ -59,7 +59,10 @@ export function parseLaneSubject(subject) {
   const text = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '');
   // Anywhere in the subject (12/09: "1209BEN1 - Colony, WY to Bentonville, AR load",
   // "Load from Belle Fourche, SD to Saginaw, MI", "Vancouver, WA to Lovell, WY 948 1 12/8").
-  const match = text.match(/([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b\s*(?:to\b|->|→|-|–|\/)?\s*([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b(?:.*?\b(\d{1,2})\/(\d{1,2})\b)?/i);
+  // A number in brackets between the two places is the truck's miles to the pickup, as DAT's search
+  // shows it (Daniel 2026-12-14, "Why hasn't there been any reply to this email": NFOX Trucking's
+  // "Aladdin, WY (77) Plainview, TX" was not read as a lane and got no answer).
+  const match = text.match(/([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b\s*(?:\(\s*\d{1,4}\s*(?:mi|miles)?\.?\s*\)\s*)?(?:to\b|->|→|-|–|\/)?\s*(?:\(\s*\d{1,4}\s*(?:mi|miles)?\.?\s*\)\s*)?([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b(?:.*?\b(\d{1,2})\/(\d{1,2})\b)?/i);
   if (!match) return null;
   // Words in front of a city ("Can I get info on your Aladdin, WY ...") are not the city.
   const city = value => value.replace(/^.*\b(?:your|the|from|on|for|about|load|loads|lane|pick\s*up|pu)\s+(?=\S)/i, '')
@@ -90,9 +93,44 @@ export function findLoadIdInSubject(subject) {
 // teammates. Their emails can name a lane too ("Fw: Colony, WY to Loveland, CO") and must never get an offer.
 const NOT_CARRIER_DOMAINS = /@(?:mineralstech\.com|landstar\.com|landstarmail\.com|landstaronline\.com|rxo\.com|rlglobal\.com|dat\.com)$/i;
 const NOT_CARRIER_ADDRESSES = new Set(['trucks0221@live.com', 'trucks1224@gmail.com', 'keepontrucking@live.com', 'freightmover05@gmail.com', 'keeptrucking1@outlook.com']);
+const senderEmail = from => (String(from || '').match(/<([^>]+)>/)?.[1] || String(from || '')).trim().toLowerCase();
 export function isNotCarrierSender(from) {
-  const email = (String(from || '').match(/<([^>]+)>/)?.[1] || String(from || '')).trim().toLowerCase();
+  const email = senderEmail(from);
   return !email || NOT_CARRIER_DOMAINS.test(email) || NOT_CARRIER_ADDRESSES.has(email);
+}
+
+// One answer per carrier per load. 12/14 inbox: NFOX Trucking wrote two emails about one load 50 minutes
+// apart, and Mike Wilson three in two minutes, which all three got the same answer.
+// Of several emails from one carrier about one load, the ones that get no answer of their own:
+// items: [{ threadId, carrier, loadKey, replied, askedAt, repliedAt }] -> Map threadId -> 'answered'
+// (asked before Daniel's answer to them about that load in another email) or 'older' (a newer question
+// from them is waiting: that one gets the answer). A question asked after the answer is a new question
+// and is answered as before, so a carrier who writes again is never left without a reply.
+export function repeatedInquiryThreads(items) {
+  const groups = new Map();
+  for (const item of items || []) {
+    const email = senderEmail(item?.carrier);
+    if (!email || !item.loadKey || !item.threadId) continue;
+    const key = email + '|' + item.loadKey;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  const skip = new Map();
+  const asked = item => Date.parse(item.askedAt || '') || 0;
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const lastAnswer = Math.max(0, ...group.filter(item => item.replied).map(item => Date.parse(item.repliedAt || '') || 0));
+    const fresh = [];
+    for (const item of group) {
+      if (item.replied) continue;
+      if (lastAnswer && asked(item) && asked(item) <= lastAnswer) skip.set(item.threadId, 'answered');
+      else fresh.push(item);
+    }
+    if (fresh.length < 2) continue;
+    const newest = fresh.reduce((best, item) => (asked(item) > asked(best) ? item : best), fresh[0]);
+    fresh.forEach(item => { if (item !== newest) skip.set(item.threadId, 'older'); });
+  }
+  return skip;
 }
 
 // What a carrier's email is about. The lane in the subject; or, when the subject names no lane, the AMERI

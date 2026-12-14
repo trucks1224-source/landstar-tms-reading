@@ -144,6 +144,59 @@ test("carriers' own emails: a lane subject without DAT's format, matched to the 
   assert.equal(findAmeriLoadForInquiry(map, parseLaneSubject('Alvin, TX to Lovell, WY for 12/16'), new Date(2026, 11, 9)).load.id, 'later');
 });
 
+test("DAT's miles to the pickup between the two places: 'Aladdin, WY (77) Plainview, TX' (12/14, NFOX Trucking got no answer)", async () => {
+  const { parseLaneSubject, parseCarrierInquiry, isCarrierInquiry, findAmeriLoadForInquiry, findMcNumber } = await import('./carrierOffers.js');
+  const lane = { origCity: 'Aladdin', origSt: 'WY', destCity: 'Plainview', destSt: 'TX', month: null, day: null, loadId: '' };
+  assert.deepEqual(parseLaneSubject('Aladdin, WY (77) Plainview, TX'), lane);
+  assert.deepEqual(parseLaneSubject('Re: Aladdin, WY (77) Plainview, TX'), lane);
+  assert.deepEqual(parseLaneSubject('Aladdin, WY (77 mi) to Plainview, TX'), lane);
+  assert.deepEqual(parseLaneSubject('Aladdin, WY - (77) Plainview, TX'), lane);
+  assert.equal(parseLaneSubject('Aladdin, WY (77) Plainview, TX 12/16').day, 16);
+  assert.deepEqual(parseCarrierInquiry('Aladdin, WY (77) Plainview, TX', 'MC 1502940'), lane);
+  assert.equal(isCarrierInquiry('Aladdin, WY (77) Plainview, TX', 'MC 1502940', 'NFOX TRUCKING <dispatch@nfoxtrucking.com>'), true);
+  assert.equal(findMcNumber('MC 1502940'), '1502940');
+  // Words in brackets, a ZIP or a load number are still not a lane.
+  assert.equal(parseLaneSubject('Aladdin, WY (see notes) Plainview, TX'), null);
+  assert.equal(parseLaneSubject('Aladdin, WY (82710) Plainview, TX'), null);
+  assert.equal(parseLaneSubject('Colonial Heights, VA 23834 to Orlando, FL 32809'), null);
+  // Aladdin is the Colony, WY pickup: the soonest open load on the lane from today on.
+  const map = { 'AMERI 18347- ATZ': [
+    { id: '2555145', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'PLAINVIEW', destSt: 'TX', pickupTime: '12/16/2026 0800 - 1600' },
+    { id: '2555931', status: 'OFFER', origCity: 'COLONY', origSt: 'WY', destCity: 'PLAINVIEW', destSt: 'TX', pickupTime: '12/14/2026 0800 - 1600' },
+    { id: '2555000', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'SANGER', destSt: 'TX', pickupTime: '12/14/2026 0800 - 1600' }
+  ] };
+  assert.equal(findAmeriLoadForInquiry(map, parseLaneSubject('Aladdin, WY (77) Plainview, TX'), new Date(2026, 11, 14, 16)).load.id, '2555931');
+  assert.equal(findAmeriLoadForInquiry(map, parseLaneSubject('Aladdin, WY (77) Plainview, TX'), new Date(2026, 11, 15, 9)).load.id, '2555145');
+});
+
+test('one answer per carrier per load: the newest question, and not the ones sent before the answer', async () => {
+  const { repeatedInquiryThreads } = await import('./carrierOffers.js');
+  const nfox = 'NFOX TRUCKING <dispatch@nfoxtrucking.com>';
+  const first = { threadId: 'a', carrier: nfox, loadKey: 'AMERI 18347- ATZ|2555931', replied: false, askedAt: '2026-12-14T19:58:28.000Z', repliedAt: '' };
+  const second = { threadId: 'b', carrier: 'Nfox Trucking <Dispatch@NfoxTrucking.com>', loadKey: 'AMERI 18347- ATZ|2555931', replied: false, askedAt: '2026-12-14T20:49:00.000Z', repliedAt: '' };
+  assert.deepEqual([...repeatedInquiryThreads([first, second])], [['a', 'older']], 'the newest question gets the answer');
+  assert.deepEqual([...repeatedInquiryThreads([second, first])], [['a', 'older']], 'whatever the order');
+  // Answered (by the TMS or by hand) in the other email after both were sent: the first needs no answer.
+  const answered = { ...second, replied: true, repliedAt: '2026-12-14T21:40:00.000Z' };
+  assert.deepEqual([...repeatedInquiryThreads([first, answered])], [['a', 'answered']]);
+  // Mike Wilson: three emails in two minutes, one answer.
+  const mike = (threadId, askedAt, repliedAt = '') => ({ threadId, carrier: 'Mike Wilson <mike@truckingservicesinc.net>', loadKey: 'AMERI 18347- ATZ - REEFER|1214LOV1', replied: Boolean(repliedAt), askedAt, repliedAt });
+  assert.deepEqual([...repeatedInquiryThreads([mike('m1', '2026-12-14T20:31:30.000Z'), mike('m2', '2026-12-14T20:32:09.000Z'), mike('m3', '2026-12-14T20:32:40.000Z')])].sort(), [['m1', 'older'], ['m2', 'older']]);
+  assert.deepEqual([...repeatedInquiryThreads([mike('m1', '2026-12-14T20:31:30.000Z'), mike('m2', '2026-12-14T20:32:09.000Z'), mike('m3', '2026-12-14T20:32:40.000Z', '2026-12-14T20:37:30.000Z')])].sort(), [['m1', 'answered'], ['m2', 'answered']]);
+  // Transport Cargo: asked again 38 minutes after the answer. A new question: answered as before.
+  const cargo = (threadId, askedAt, repliedAt = '') => ({ threadId, carrier: 'Dispatch team <transportcargoinc@gmail.com>', loadKey: 'AMERI 18347- ATZ|1215SEA1', replied: Boolean(repliedAt), askedAt, repliedAt });
+  assert.deepEqual([...repeatedInquiryThreads([cargo('c1', '2026-12-14T20:31:00.000Z', '2026-12-14T20:37:44.000Z'), cargo('c2', '2026-12-14T21:15:48.000Z')])], []);
+  // ...and of two new questions after the answer, the newest one.
+  assert.deepEqual([...repeatedInquiryThreads([cargo('c1', '2026-12-14T20:31:00.000Z', '2026-12-14T20:37:44.000Z'), cargo('c2', '2026-12-14T21:15:48.000Z'), cargo('c3', '2026-12-14T21:20:00.000Z')])], [['c2', 'older']]);
+  // An answered email whose time is not known (an older server) never stops an answer.
+  assert.deepEqual([...repeatedInquiryThreads([first, { ...second, replied: true, repliedAt: '' }])], []);
+  assert.deepEqual([...repeatedInquiryThreads([{ ...first, replied: true, repliedAt: '2026-12-14T20:00:00.000Z' }, answered])], []);
+  assert.deepEqual([...repeatedInquiryThreads([first])], [], 'one email: answered as before');
+  assert.deepEqual([...repeatedInquiryThreads([first, { ...second, loadKey: 'AMERI 18347- ATZ|2555145' }])], [], 'another load: both answered');
+  assert.deepEqual([...repeatedInquiryThreads([first, { ...second, carrier: 'Other Carrier <dispatch@other.com>' }])], [], 'another carrier: both answered');
+  assert.deepEqual([...repeatedInquiryThreads(null)], []);
+});
+
 test('lane subjects with a load # or extra words in front (12/09 inbox)', async () => {
   const { parseLaneSubject, findLoadIdInSubject } = await import('./carrierOffers.js');
   const ben = parseLaneSubject('1209BEN1 - Colony, WY to Bentonville, AR load');

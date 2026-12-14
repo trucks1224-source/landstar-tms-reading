@@ -4702,6 +4702,14 @@ export default function App({ sharing = null, userId = null } = {}) {
         // Panels gets two lists ("panels", "solar"): the other list's loads count as still listed,
         // so each list replaces only its own loads (src/lib/panelLists.js, Daniel 2026-11-30).
         const panelList = options.panelList && accountKey(selectedBroker) === PANELS_ACCOUNT_KEY ? options.panelList : '';
+        // RXO hazmat is Daniel's only (Daniel 2026-12-14: "I should be the only one getting the hazmat for
+        // RXO, no other agent should be"): hazmat rows of an agent's own list (Ivan's Lowes and $$) go to
+        // Daniel's R X O 2429200 - Haz list instead. (The big list split keeps them already.)
+        const agentList = [SNB_ACCOUNT_KEY, accountKey(BIG_LIST_AHP)].includes(accountKey(selectedBroker));
+        const hazRows = agentList ? importedRows.filter(load => isHazmatLoad(load)) : [];
+        const hazAccount = hazRows.length ? findListedAccount('R X O 2429200 - Haz', brokers) : '';
+        if (hazRows.length && hazRows.length < importedRows.length) importedRows = importedRows.filter(load => !isHazmatLoad(load));
+        const hazFrom = map => addToSnbList((map || {})[hazAccount] || [], hazRows).list;
         const replaceRows = panelList ? [...importedRows, ...otherListLoads(existingLoads, importedRows, panelList)] : importedRows;
         const replacement = replaceImportedCustomerLoads(selectedBroker, replaceRows, existingLoads);
         queueDroppedPostings(replacement, existingLoads);
@@ -4713,7 +4721,9 @@ export default function App({ sharing = null, userId = null } = {}) {
         // 2026-11-30: chat lists come 6-7 at a time and import side by side; each one that
         // finished put the other accounts back to their older lists).
         if (snbShare) snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
-        const imported = { [selectedBroker]: finalLoads, ...(snbOrders ? { [snbAccount]: snbOrders } : {}), ...(ahpOrders ? { [ahpAccount]: ahpOrders } : {}) };
+        const hazOrders = hazAccount && hazRows.length && !importedRows.some(load => isHazmatLoad(load)) ? hazFrom(paramountLatest.map || customerOrdersMap) : null;
+        if (hazOrders) pushNotice(`☢ ${hazRows.length} hazmat load(s) on ${selectedBroker}'s list went to ${hazAccount} (RXO hazmat is Daniel's only).`, 'info');
+        const imported = { [selectedBroker]: finalLoads, ...(snbOrders ? { [snbAccount]: snbOrders } : {}), ...(ahpOrders ? { [ahpAccount]: ahpOrders } : {}), ...(hazOrders ? { [hazAccount]: hazOrders } : {}) };
         const keepWorked = map => Object.fromEntries(Object.entries(imported).map(([account, loads]) => [account, keepNewerDriverInfo(loads, map?.[account])]));
         const nextOrders = { ...(paramountLatest.map || customerOrdersMap), ...keepWorked(paramountLatest.map) };
         const saved = persistAppData(brokers, nextOrders);

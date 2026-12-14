@@ -143,12 +143,73 @@ export function instantSearch(text, now = new Date()) {
   return { search, words: said.join(' ') };
 }
 
+// 🛣 A lane said with its states (Daniel 2026-12-14; his most asked question, and each one waited 2 to 5
+// seconds for the AI): "Laredo Texas going to Jacksonville Florida", "Florence KY to Miami FL tomorrow",
+// "going to Maryland", "Martinsburg WV going to Maryland". Open loads on that lane, found on the page.
+// Each place needs its state (a city alone is left to the load finder and the AI); numbers, questions
+// and requests to do something are not lanes.
+const NOT_A_LANE = /\d|\b(post|repost|unpost|book|create|make|add|copy|set|change|raise|lower|delete|cancel|remove|text|call|send|email|mark|put|move|offer|note|rate|how|who|when|where|why|does|did|can|could|should|tell)\b/i;
+// Two letters that are also everyday words: only a state when a city comes before them.
+const WORD_CODES = new Set(['in', 'or', 'me', 'hi', 'ok', 'oh', 'la', 'pa', 'ma', 'id', 'de', 'co', 'al', 'mo', 'ms', 'md']);
+const NOT_CITY_WORDS = new Set(['i', 'you', 'we', 'he', 'she', 'they', 'it', 'a', 'an', 'the', 'though', 'thought', 'think', 'do', 'have', 'has', 'need', 'want', 'got',
+  'is', 'are', 'was', 'any', 'anything', 'something', 'one', 'that', 'this', 'there', 'here', 'what', 'which', 'and', 'or', 'but', 'just', 'like', 'driver', 'truck', 'load', 'loads']);
+const titleCase = words => words.map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
+function lanePlace(tokens) {
+  if (!tokens.length || tokens.length > 5) return null;
+  for (const size of [2, 1]) {
+    if (tokens.length < size) continue;
+    const tail = tokens.slice(-size).join(' ');
+    const city = tokens.slice(0, -size);
+    const code = STATES[tail] || (size === 1 && STATE_CODES.has(tail.toUpperCase()) && (city.length || !WORD_CODES.has(tail)) ? tail.toUpperCase() : '');
+    if (!code) continue;
+    // Words no city has ("I thought Arkansas going to..."): a sentence, left to the AI.
+    if (city.some(word => !/^[a-z'.-]+$/.test(word) || NOT_CITY_WORDS.has(word)) || city.length > 3) return null;
+    return { city: titleCase(city), state: code };
+  }
+  return null;
+}
+export function instantLane(text, now = new Date()) {
+  const raw = String(text || '');
+  if (raw.includes('?') || NOT_A_LANE.test(raw)) return null;
+  let tokens = raw.toLowerCase().replace(/[.!,]/g, ' ').replace(/→|->/g, ' to ').replace(/\s+/g, ' ').trim().replace(LEAD, '').split(' ').filter(Boolean);
+  while (['open', 'available', 'loads', 'load', 'the', 'my', 'from', 'leaving'].includes(tokens[0])) tokens = tokens.slice(1);
+  if (!tokens.length || tokens.length > 12) return null;
+  // The day at the end: "tomorrow", "for Tuesday", "picking up Monday".
+  const pickupDates = [];
+  let dayWord = '';
+  const last = tokens[tokens.length - 1];
+  if (last === 'today' || last === 'tomorrow' || WEEKDAYS.includes(last)) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (last === 'tomorrow') day.setDate(day.getDate() + 1);
+    else if (last !== 'today') day.setDate(day.getDate() + (WEEKDAYS.indexOf(last) - day.getDay() + 7) % 7);
+    pickupDates.push(asDate(day));
+    dayWord = last === 'today' || last === 'tomorrow' ? last : titleCase([last]);
+    tokens = tokens.slice(0, -1);
+    while (['for', 'on', 'up', 'picking', 'pickup', 'pick'].includes(tokens[tokens.length - 1])) tokens = tokens.slice(0, -1);
+  }
+  const toAt = tokens.findIndex(word => word === 'to' || word === 'into');
+  if (toAt < 0 || toAt === tokens.length - 1) return null;
+  let left = tokens.slice(0, toAt);
+  if (['going', 'headed', 'heading', 'delivering'].includes(left[left.length - 1])) left = left.slice(0, -1);
+  const from = left.length ? lanePlace(left) : null;
+  const to = lanePlace(tokens.slice(toAt + 1));
+  if (!to || (left.length && !from)) return null;
+  const search = {
+    ...BLANK_SEARCH, statuses: ['OPEN'], pickupDates,
+    originCities: from?.city ? [from.city] : [], originStates: from ? [from.state] : [],
+    destCities: to.city ? [to.city] : [], destStates: [to.state]
+  };
+  const name = place => (place.city ? `${place.city}, ${place.state}` : place.state);
+  const words = `open loads ${from ? `from ${name(from)} ` : ''}to ${name(to)}${dayWord ? ` picking up ${dayWord}` : ''}`;
+  return { search, words };
+}
+
 // -> null (not a clear command: ask the AI), { kind: 'action', action, found }, or
 //    { kind: 'search', answer } where answer has the AI's shape (reply with {count}, search, action).
 export function instantCommand(customerOrdersMap, text, now = new Date()) {
   const change = instantAction(customerOrdersMap, text);
   if (change) return { kind: 'action', ...change };
-  const found = instantSearch(text, now);
+  const found = instantSearch(text, now) || instantLane(text, now);
   if (found) return { kind: 'search', answer: { reply: `{count} ${found.words}.`, search: found.search, action: { ...ACTION_BLANK, type: 'show_loads' } } };
   return null;
 }

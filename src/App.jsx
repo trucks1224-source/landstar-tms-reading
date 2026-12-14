@@ -264,7 +264,7 @@ import StatePicker from './app/StatePicker.jsx';
 import { IMPORT_RECORDS_KEY, addImportRecord, readImportRecords } from './app/importRecords.js';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
 import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex, rulesFor } from './lib/settlement.js';
-import { applyAssistantAction, planLoadCopies, nextCopyId, planNewLoads } from './lib/assistantActions.js';
+import { applyAssistantAction, planLoadCopies, nextCopyId, planNewLoads, accountForNewLoad } from './lib/assistantActions.js';
 import ToolbarMenu from './app/ToolbarMenu.jsx';
 import CallsPanel, { dismissCallsFromPhone, countNewCalls, readDismissed as readDismissedCalls, DISMISSED_KEY as CALLS_DISMISSED_KEY } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
@@ -3747,8 +3747,15 @@ export default function App({ sharing = null, userId = null } = {}) {
     // 🎤 A new load from what was said (Daniel 2026-12-10: "just create a load if I tell it to"): one per
     // pickup day, ZIPs from the city names, miles from Google, then posted when asked.
     if (action.type === 'create_load') {
-      const account = String(action.customer || '').trim();
-      if (!customerOrdersMap[account]) return `There is no customer named "${account}". Say which customer.`;
+      const saidAccount = String(action.customer || '').trim();
+      // Short names and sections: "COOLM" + a van load -> "COOLM 2698845 - VAN" (12/14).
+      const picked = accountForNewLoad(saidAccount, Object.keys(customerOrdersMap || {}), action.newLoad?.equipment);
+      const account = picked.account;
+      if (!account) {
+        return picked.choices.length
+          ? `"${saidAccount}" fits more than one customer: ${picked.choices.join(', ')}. Say which one.`
+          : `There is no customer named "${saidAccount}". Say which customer.`;
+      }
       const plan = planNewLoads(action, Date.now());
       if (plan.problem) return plan.problem;
       let zipData = null;

@@ -386,3 +386,22 @@ test('near a city: loads within the miles asked, closest first; none in the city
   assert.equal(none.nearby.asked, false);
   assert.equal(searchLoads(map, { originCities: ['Memphis'], originStates: ['TN'] }, now).count, 0, 'without the ZIP data (the TMS page): as before');
 });
+
+test('a new load goes to the account the short name and the equipment mean (Daniel 2026-12-14: "COOLM and post that 2700")', async () => {
+  const { accountForNewLoad, equipmentSection } = await import('./assistantActions.js');
+  const names = ['COOLM 2698845 - VAN', 'COOLM 2698845 - FLAT', 'COOLM 2698845 - REEFER', 'COOLM 2698845 - HAZ', 'AMERI 18347- ATZ', 'AMERI 18347- ATZ - FLAT',
+    'R X O 2429200 - VAN', 'R X O 2429200 - REEFER', 'R X O 2429200 - SNB', 'Para 1522166 - VAN', 'Para 1522166 - HAZ', 'Square 2570577 - ATZ'];
+  const pick = (said, equipment) => accountForNewLoad(said, names, equipment).account;
+  assert.equal(pick('COOLM 2698845', 'van'), 'COOLM 2698845 - VAN');
+  assert.equal(pick('COOLM', ''), 'COOLM 2698845 - VAN');
+  assert.equal(pick('Coolmore', 'reefer'), 'COOLM 2698845 - REEFER');
+  assert.equal(pick('coolm', 'step deck'), 'COOLM 2698845 - FLAT');
+  assert.equal(pick('square', 'hazmat'), 'Square 2570577 - ATZ', 'the only account of that name, whatever the equipment');
+  assert.equal(pick('Americo', 'van'), 'AMERI 18347- ATZ', 'a van load and no VAN section: the plain account');
+  assert.equal(pick('AMERI', 'flatbed'), 'AMERI 18347- ATZ - FLAT');
+  assert.equal(pick('rxo', 'van'), 'R X O 2429200 - VAN');
+  assert.equal(pick('COOLM 2698845 - HAZ', 'van'), 'COOLM 2698845 - HAZ', 'a full name is taken as said');
+  assert.deepEqual(accountForNewLoad('para', names, 'flatbed'), { account: '', choices: ['Para 1522166 - VAN', 'Para 1522166 - HAZ'] }, 'no such section: it asks');
+  assert.deepEqual(accountForNewLoad('Nolan', names, 'van'), { account: '', choices: [] });
+  assert.deepEqual(['van', 'dry van', 'reefer', 'flatbed', 'step deck', 'hazmat van', ''].map(equipmentSection), ['van', 'van', 'reefer', 'flatbed', 'flatbed', 'hazmat', 'van']);
+});

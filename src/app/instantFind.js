@@ -9,6 +9,17 @@ const ASKS = /\b(post|repost|unpost|book|booked|create|make|add|copy|set|change|
 const FILLER = /^(?:please\s+)?(?:open|find|pull up|bring up|look up|go to|search|search for|get)?\s*(?:the\s+)?(?:load\s*(?:number|#)?|order\s*(?:number|#)?|landstar\s*(?:number|#)?)?\s*/i;
 const MAX_SHOWN = 8;
 
+// Background talk the microphone picks up (Daniel 2026-12-14: hands-free heard "Yeah", "Huh", "Sorry",
+// "Hola", "Power", "Lancer" and opened loads for them): a few words that are all small talk mean nothing.
+const SMALL_TALK = new Set(['yeah', 'yes', 'yep', 'yup', 'no', 'nope', 'nah', 'huh', 'what', 'sorry', 'hola', 'hello', 'hi', 'hey', 'ok', 'okay', 'alright', 'right',
+  'thanks', 'thank', 'you', 'um', 'uh', 'hmm', 'mm', 'ah', 'oh', 'well', 'so', 'and', 'but', 'the', 'a', 'sure', 'bye', 'please', 'wait', 'hold', 'on', 'one', 'second',
+  'sec', 'minute', 'copy', 'cool', 'good', 'great', 'gracias', 'si', 'bueno', 'mhm', 'see', 'i', 'it', 'is', 'that', 'this', 'man', 'bro', 'sir']);
+export function isSmallTalk(text) {
+  const words = String(text || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+  if (/\d/.test(String(text || ''))) return false;
+  return words.length > 0 && words.length <= 4 && words.every(word => SMALL_TALK.has(word));
+}
+
 // The words, or '' when this is a question or request for the AI.
 export function instantQuery(text) {
   const words = String(text || '').trim();
@@ -28,6 +39,13 @@ export function instantFind(customerOrdersMap, text) {
   let entries = getLoadSearchEntries(customerOrdersMap || {}, '', query, true)
     .map(({ customer, order }) => ({ customer, load: order }));
   if (truck) entries = entries.filter(({ load }) => String(load.truck || '').replace(/\D/g, '') === truck);
+  // One plain word (12/14: "Hola" opened a Nicholasville load, "Power" a Powder Springs one): it must be the
+  // start of a city, driver or carrier word on the load, not letters somewhere inside one or a near miss.
+  if (/^[a-z]+$/i.test(query)) {
+    const word = query.toLowerCase();
+    const starts = value => String(value || '').toLowerCase().split(/[^a-z0-9]+/).some(part => part.startsWith(word));
+    entries = entries.filter(({ load }) => [load.origCity, load.destCity, load.driver, load.carrier, load.id].some(starts));
+  }
   if (!entries.length) return null;
   // Covered and finished loads only when nothing else matches.
   const live = entries.filter(({ load }) => String(load.status || '').toUpperCase() !== 'ENT');

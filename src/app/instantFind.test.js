@@ -21,3 +21,15 @@ test('instant open: numbers, lanes and trucks are found here; questions and requ
   }
   assert.equal(instantQuery('please pull up load 24943649.'), '24943649');
 });
+
+test('background talk is not a search, and one plain word must start a city or driver word (Daniel 2026-12-14)', async () => {
+  const { instantFind, isSmallTalk } = await import('./instantFind.js');
+  for (const text of ['Yeah', 'Huh', 'Sorry', 'Hola', 'ok thank you', 'no', 'copy', 'um']) assert.equal(isSmallTalk(text), true, text);
+  for (const text of ['Texas', 'Uh Wednesday', 'Yeah 24000001', 'Blytheville', 'post it', 'Do you have enough', '']) assert.equal(isSmallTalk(text), false, text);
+  const map = { 'Nolan 965974 - VAN': [
+    { id: '1', status: 'OPEN', origCity: 'NICHOLASVILLE', origSt: 'KY', destCity: 'POWDER SPRINGS', destSt: 'GA', route: 'NICHOLASVILLE, KY → POWDER SPRINGS, GA' },
+    { id: '2', status: 'OPEN', origCity: 'LANCASTER', origSt: 'PA', destCity: 'MIAMI', destSt: 'FL', route: 'LANCASTER, PA → MIAMI, FL', driver: 'Hollis Reed' } ] };
+  for (const text of ['Hola', 'Power', 'Lancer', 'Sorry']) assert.equal(instantFind(map, text), null, text);
+  for (const text of ['Lancaster', 'Lanc', 'Miami', 'Hollis']) assert.equal(instantFind(map, text)?.open?.load.id, '2', text);
+  assert.equal(instantFind(map, 'Nicholasville')?.open?.load.id, '1');
+});

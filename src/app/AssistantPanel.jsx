@@ -15,11 +15,11 @@
 //   - every question is kept with how long it took (assistantLog.js).
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { describeAction, describeBulkAction, findActionLoad, needsConfirm, relevantLoads, withSearchResults, APP_ACTIONS } from '../lib/assistantActions.js';
+import { describeAction, describeBulkAction, findActionLoad, accountForNewLoad, needsConfirm, relevantLoads, withSearchResults, APP_ACTIONS } from '../lib/assistantActions.js';
 import { makeLocate } from '../lib/locatePlace.js';
 import { smsLink } from './LoadQuickActions.jsx';
 import { fixVoiceWords, spokenAnswer } from './voiceWords.js';
-import { instantFind } from './instantFind.js';
+import { instantFind, isSmallTalk } from './instantFind.js';
 import { instantCommand } from './instantCommand.js';
 import { recordOutcome, recordQuestion, startAssistantLog } from './assistantLog.js';
 
@@ -149,8 +149,11 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
         waitFor({ action, found, label: describeBulkAction(action, found), logId }, result.reply);
       }
     } else if (action.type === 'create_load') {
-      // A new load (12/10): nothing to find, the card says what will be made.
-      waitFor({ action, found: null, label: describeAction(action, null), logId }, result.reply);
+      // A new load (12/10): nothing to find, the card says what will be made. The card names the real
+      // account ("COOLM" + a van load -> "COOLM 2698845 - VAN"), so a wrong pick is seen before Do it.
+      const picked = accountForNewLoad(action.customer, Object.keys(customerOrdersMap || {}), action.newLoad?.equipment);
+      const named = picked.account ? { ...action, customer: picked.account } : action;
+      waitFor({ action: named, found: null, label: describeAction(named, null), logId }, result.reply);
     } else if (action.type && action.type !== 'none') {
       const found = findActionLoad(customerOrdersMap, action);
       if (!found) {
@@ -203,6 +206,12 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
       setMessages(current => [...current, { who: 'me', text }, { who: 'tms', text: 'OK. Tap 🎤 Talk (or press F2) when you need me.' }]);
       return;
     }
+    // Background talk ("yeah", "huh", "sorry", "hola"): nothing is looked up or opened (12/14).
+    if (isSmallTalk(text)) {
+      setDraft('');
+      listenAgain();
+      return;
+    }
     const history = messages.map(item => ({ who: item.who, text: item.text }));
     // A question asked while a card waits drops the card (nothing is changed).
     if (pending) { recordOutcome(pending.logId, 'cancelled'); setPending(null); setCountdown(null); }
@@ -217,7 +226,13 @@ function AssistantPanelBody({ supabase, siteUrl, customerOrdersMap, onClose, onO
         const logId = recordQuestion({ q: text, how: 'instant', action: command.action.type, ms: clock() - startedAt });
         waitFor({ action: command.action, found: command.found, label, logId });
       } else {
-        const result = withSearchResults(command.answer, customerOrdersMap, new Date());
+        // A lane names cities: the place finder gives "near" answers, like the AI's searches.
+        const search = command.answer.search || {};
+        let locate = null;
+        if ([...(search.originCities || []), ...(search.destCities || [])].some(Boolean)) {
+          try { locate = await loadLocate(); } catch { locate = null; }
+        }
+        const result = withSearchResults(command.answer, customerOrdersMap, new Date(), { locate });
         recordQuestion({ q: text, how: 'instant', action: 'show_loads', ms: clock() - startedAt });
         showAnswer(result, '');
       }

@@ -87,3 +87,28 @@ test('offers by voice: "offer 24972030", "put an offer on 24972030 at 2500" (12/
   assert.equal(instantAction(orders, 'offer 24972030 at 25'), null, 'not a rate');
   assert.equal(instantAction(orders, 'offer the Canton load to Mike'), null, 'a lane or a driver goes to the AI');
 });
+
+test('a lane said with its states is searched at once, open loads only (Daniel 2026-12-14, his logged questions)', async () => {
+  const { instantLane, instantCommand } = await import('./instantCommand.js');
+  const now = new Date(2026, 11, 14, 9);
+  const lane = text => instantLane(text, now)?.search;
+  assert.deepEqual([lane('Laredo Texas going to Jacksonville Florida').originCities, lane('Laredo Texas going to Jacksonville Florida').originStates, lane('Laredo Texas going to Jacksonville Florida').destCities, lane('Laredo Texas going to Jacksonville Florida').destStates],
+    [['Laredo'], ['TX'], ['Jacksonville'], ['FL']]);
+  assert.deepEqual(lane('Florence Kentucky to Miami Florida').statuses, ['OPEN']);
+  assert.deepEqual([lane('Going to Maryland').originStates, lane('Going to Maryland').destStates, lane('Going to Maryland').destCities], [[], ['MD'], []]);
+  assert.deepEqual([lane('Martinsburg WV going to Maryland').originCities, lane('Martinsburg WV going to Maryland').destStates], [['Martinsburg'], ['MD']]);
+  assert.deepEqual(lane('New York New York to Newark New Jersey tomorrow').pickupDates, ['12/15/2026']);
+  assert.deepEqual(lane('Columbus MS to McDonough GA for Tuesday').pickupDates, ['12/15/2026']);
+  assert.equal(instantLane('Laporte Texas to Laredo Texas', now).words, 'open loads from Laporte, TX to Laredo, TX');
+  // Not lanes: a city without its state, a sentence, a command, a question, small words that are also state codes.
+  for (const text of ['Blytheville Arkansas', 'Texas', 'Blytheville to Vonore', 'I though Arkansas going to Lenoir Tennessee', 'Blytheville AR to Vonore TN Post one Tuesday Wednesday Thursday',
+    'set 24000001 to 2500', 'can you send that offer to the customer', 'going to me', 'what is going to Texas?', 'add a note to 24000001: going to Texas']) {
+    assert.equal(instantLane(text, now), null, text);
+  }
+  const map = { 'Nolan 965974 - VAN': [
+    { id: '3', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'JACKSONVILLE', destSt: 'FL', pickupTime: '12/15/2026 0800' },
+    { id: '4', status: 'BOOKED', origCity: 'LAREDO', origSt: 'TX', destCity: 'JACKSONVILLE', destSt: 'FL', pickupTime: '12/15/2026 0800' } ] };
+  const command = instantCommand(map, 'Laredo Texas going to Jacksonville Florida', now);
+  assert.equal(command.kind, 'search');
+  assert.equal(command.answer.reply, '{count} open loads from Laredo, TX to Jacksonville, FL.');
+});

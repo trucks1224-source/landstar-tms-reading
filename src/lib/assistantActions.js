@@ -188,6 +188,39 @@ export function accountsNamed(said, accountNames) {
   return new Set(names.filter(account => known.every(word => fits(word, account))).map(account => account.name));
 }
 
+// The account a new load goes in (Daniel 2026-12-14: "COOLM and post that 2700" failed with 'no customer
+// named "COOLM 2698845"' because the account is split into VAN / FLAT / REEFER / HAZ sections; it took him
+// five tries). The exact name; or the only account the words fit; or, of several sections, the one for
+// the load's equipment. -> { account } or { account: '', choices: [names] }.
+const SECTION_WORDS = { van: ['van'], flatbed: ['flat', 'flatbed'], reefer: ['reefer'], hazmat: ['haz', 'hazmat', 'h'] };
+export function equipmentSection(equipment) {
+  const said = String(equipment || '').toLowerCase();
+  if (/haz/.test(said)) return 'hazmat';
+  if (/reefer|refrigerat|\bref\b/.test(said)) return 'reefer';
+  if (/flat|step|deck|conestoga/.test(said)) return 'flatbed';
+  return 'van';
+}
+export function accountForNewLoad(said, accountNames, equipment = '') {
+  const names = [...(accountNames || [])];
+  const text = String(said || '').trim();
+  const exact = names.find(name => name === text) || names.find(name => name.toLowerCase() === text.toLowerCase());
+  if (exact) return { account: exact, choices: [] };
+  const fits = [...(accountsNamed(text, names) || [])];
+  if (fits.length === 1) return { account: fits[0], choices: [] };
+  if (!fits.length) return { account: '', choices: [] };
+  const section = equipmentSection(equipment);
+  const sectionOf = name => {
+    const words = accountWords(name);
+    return Object.keys(SECTION_WORDS).find(key => SECTION_WORDS[key].some(word => words.includes(word))) || '';
+  };
+  const inSection = fits.filter(name => sectionOf(name) === section);
+  if (inSection.length === 1) return { account: inSection[0], choices: [] };
+  // A van load and no VAN section: the plain account (no section word) when there is exactly one.
+  const plain = fits.filter(name => !sectionOf(name));
+  if (section === 'van' && !inSection.length && plain.length === 1) return { account: plain[0], choices: [] };
+  return { account: '', choices: (inSection.length ? inSection : fits).slice(0, 6) };
+}
+
 // Daniel 2026-11-30 ("this is my main search"): the assistant can only read a few hundred lines,
 // and the TMS has thousands of loads. The loads matching what was said (load / Landstar #,
 // cities, states, driver, truck, customer) go first; then other current loads up to the limit.

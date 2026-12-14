@@ -25,6 +25,34 @@ const isAmeriAccountName = name => /^AMERI(?:CO)?18347/.test(String(name || '').
 // and hazmat stay manual.
 const isCoolmNonVan = name => /^COOLM\b/i.test(String(name || '').trim()) && !/\bVAN\b/i.test(String(name || ''));
 
+// A shared account whose new loads a teammate's TMS exports by itself (the rule below for shared
+// accounts), so its postings are up under that teammate's code, not the owner's (12/14: the owner's
+// board copy must leave them alone; src/lib/boardPostings.js isForeignPosting).
+export function isTeammateAutoExported(name, { ownerExports = () => false } = {}) {
+  return !isAmeriAccountName(name) && !ownerExports(name) && !isCoolmNonVan(name);
+}
+
+// A teammate's TMS holds its automatic exports while its bot is not running (Daniel 2026-12-14: "make
+// sure everybody's imports and exports are working properly"; AHP's TMS had marked 2,400 loads as
+// exported with his bot off, so none was on Landstar, and the bot never posts a file from before
+// today). The loads stay as they are and go out by themselves once the bot runs. Only on a browser
+// that has seen its bot running before: some never reach the bot at all (Jorge's Chrome), and those
+// keep exporting as before.
+export const holdTeamExport = ({ state = '', everOn = false } = {}) => Boolean(everOn) && state === 'off';
+
+// An export from an earlier day that Landstar never confirmed: no confirmation, no Landstar #, no
+// error to fix first. Its file is set aside by the bot, never posted late (bot/stale-exports.js), so
+// the load would stay "exported" for good (12/14: 12 of Ivan's loads exported at 10:33 PM with his bot
+// off; 829 of AHP's from the day before). It exports again, once a day at most.
+export function isStaleUnconfirmedExport(load, now = Date.now()) {
+  const exportedAt = Date.parse(load?.landstarExportedAt || '');
+  if (!Number.isFinite(exportedAt)) return false;
+  if (load.landstarConfirmedAt || load.landstarLoadId || load.landstarOffBoardAt || load.landstarError || load.exportError) return false;
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  return exportedAt < today.getTime();
+}
+
 export function getTeamAutoExportAccounts({ userId, ownerId, sharedCustomers, brokers, ownerExports = () => false, postingCode = '' }) {
   if (!userId || !ownerId || userId === ownerId) return [];
   if (NO_TEAM_AUTO_EXPORT_CODES.includes(String(postingCode || '').trim().toUpperCase())) return [];
@@ -50,13 +78,14 @@ export function isPickupPast(load, now = Date.now()) {
   return last.getTime() < today.getTime();
 }
 
-// Open loads never posted, not taken off Landstar, pickup not past, and not tried yet this
+// Open loads never posted (or exported on an earlier day and never confirmed: isStaleUnconfirmedExport),
+// not taken off Landstar, pickup not past, and not tried yet this
 // session (a load whose export failed is not retried in a loop; it waits for the next TMS start).
 // skipHandAdded: in a teammate's own accounts a load typed by hand is exported by hand.
 export function getLoadsToAutoExport(orders, tried = new Set(), { skipHandAdded = false, now = Date.now() } = {}) {
   return (orders || []).filter(load => load
     && String(load.status || '').trim().toUpperCase() === 'OPEN'
-    && !load.landstarExportedAt
+    && (!load.landstarExportedAt || isStaleUnconfirmedExport(load, now))
     && !load.landstarRemoval
     && !(skipHandAdded && load.manualEntry)
     && !isPickupPast(load, now)

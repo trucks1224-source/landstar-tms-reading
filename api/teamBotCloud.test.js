@@ -32,3 +32,13 @@ test('a bot report keeps a code for each file and how its last update check went
   assert.equal('codeFiles' in plain, false);
   assert.equal('updateCheck' in plain, false);
 });
+
+test('a bot report keeps the NEWEST 15 export files (12/14: it kept the 15 oldest of a busy day)', async () => {
+  const { reportExports } = await import('./_lib/teamBotCloud.js');
+  // The bot lists them newest first (bot/activity.js).
+  const list = Array.from({ length: 40 }, (_, index) => ({ file: `f${index}.xlsx`, customer: 'X', stage: 'uploaded', label: 'Uploaded to Landstar', exportedAt: 1000 - index, changedAt: 1000 - index }));
+  const kept = reportExports(list);
+  assert.equal(kept.length, 15);
+  assert.deepEqual(kept.map(item => item.file), list.slice(0, 15).map(item => item.file));
+  assert.deepEqual(reportExports(list.slice().reverse()).map(item => item.file), list.slice(0, 15).map(item => item.file), 'whatever order they come in');
+});

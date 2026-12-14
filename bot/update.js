@@ -19,6 +19,7 @@ const RAW_BASE = process.env.TEAM_UPDATE_BASE || 'https://raw.githubusercontent.
 // /team-key). Until the repo is private, public GitHub still works as a fallback.
 const SITE_BASE = process.env.TEAM_UPDATE_SITE || 'https://landstar-tms-reading-cffe.vercel.app/api/team-update?file=';
 const KEY_FILE = 'team-key.json';
+const MANIFEST = 'team-files.json';
 const PRIVATE = /^(agent-config|protected-loads|auth|uploaded-ledger|team-key|.*queue.*|.*-state|.*-status|bot-results)\.json$|^\.env|browser-profile/i;
 const SAFE_NAME = /^[\w.-]+\.(js|cjs|json)$/;
 const KEY_FORMAT = /^[\w-]{20,100}$/;
@@ -53,8 +54,9 @@ function checkFile(name, text) {
 
 // The remote file list and contents: [{ name, text }] (throws on anything wrong).
 async function downloadFrom(base, fetchImpl, headers) {
-  const manifest = JSON.parse(await fetchText(`${base}team-files.json`, fetchImpl, headers));
-  const names = (manifest.files || []).filter(name => SAFE_NAME.test(name) && !PRIVATE.test(name));
+  const manifestText = await fetchText(`${base}${MANIFEST}`, fetchImpl, headers);
+  const manifest = JSON.parse(manifestText);
+  const names =(manifest.files || []).filter(name => SAFE_NAME.test(name) && !PRIVATE.test(name));
   if (!names.includes('upload.js')) throw new Error('team-files.json has no upload.js');
   // Eight at a time (2026-12-13): one after the other the 67 files took most of a minute, longer when
   // the website was slow, at every start and every check. Any file that fails still fails the lot.
@@ -71,6 +73,10 @@ async function downloadFrom(base, fetchImpl, headers) {
     }
   };
   await Promise.all(Array.from({ length: Math.min(DOWNLOADS_AT_ONCE, names.length) }, worker));
+  // The list itself too (2026-12-14): it does not name itself, so a bot kept the copy from the day it
+  // was installed. Ivan's was from 11/30 (42 of 66 files), and the bot's code ID (team-cloud.js, worked
+  // out over the local list) never matched the repo's although every file was current.
+  files.push({ name: MANIFEST, text: manifestText });
   return files;
 }
 

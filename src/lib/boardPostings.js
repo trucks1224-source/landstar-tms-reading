@@ -54,6 +54,31 @@ export function dropForeignPosting(load) {
   return rest;
 }
 
+// Whose posting it is (Daniel 2026-12-14: "make sure everybody's imports and exports are working").
+// A board copy holds only the postings under its own computer's codes, but a shared list has loads
+// posted by several agents: Ivan's TMS posts the Coolmore vans under SNB, Daniel's the flatbeds
+// under ANQ. Each TMS judged every load by its own board, so Daniel's marked Ivan's 15 live Coolmore
+// vans "off the board" (8:03 AM) while Ivan's put them back, back and forth at every board read.
+// Now each posting remembers the code it went up under (landstarPosting.code, set at export and
+// when a board copy finds it live), and a board copy leaves another code's postings alone.
+export const postingCodeOf = load => String(load?.landstarPosting?.code || '').trim().toUpperCase();
+// The codes a board copy covers: the bot's own list (snapshot.codes), every agency it shows, and
+// this TMS's posting code.
+export function snapshotCodes(snapshot, ...extra) {
+  const codes = [
+    ...(Array.isArray(snapshot?.codes) ? snapshot.codes : []),
+    ...Object.values(snapshot?.postings && typeof snapshot.postings === 'object' ? snapshot.postings : {}).map(item => item?.agency),
+    ...extra
+  ];
+  return [...new Set(codes.map(code => String(code || '').trim().toUpperCase()).filter(Boolean))];
+}
+// Another agent's posting: its code is not one of this board copy's. A load with no code yet (exported
+// before 12/14) counts as someone else's only where `othersExport` says the account is theirs.
+export function isForeignPosting(load, ownCodes = [], othersExport = false) {
+  const code = postingCodeOf(load);
+  return code ? !ownCodes.includes(code) : Boolean(othersExport);
+}
+
 // A posting key's lane and pickup day: "35673|93608|12/01/26 01:00|44000" -> "35673|93608|12/01/26".
 const laneDayOfKey = key => {
   const [origin, dest, thru] = String(key || '').split('|');
@@ -88,7 +113,9 @@ const REMOVAL_FAILED_WAIT_MS = 2 * 60 * 60 * 1000;
 // strays: [{ customer, loadId, posting }] = ENT loads still live on the board, for the removal bot
 // (not one already sent there in the last 30 minutes, nor one removed after this board read).
 // fixedRate(customer): contract-rate accounts (AMERI) whose rate the board never changes.
-export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Date.now(), { skip = () => false, fixedRate = () => false } = {}) {
+// foreign(customer, load): a load another agent posted under their own code (isForeignPosting); this
+// board copy says nothing about it, so it is left exactly as it is.
+export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Date.now(), { skip = () => false, fixedRate = () => false, foreign = () => false } = {}) {
   const at = Number(snapshot?.at) || 0;
   const postings = snapshot?.postings && typeof snapshot.postings === 'object' ? snapshot.postings : null;
   if (!postings || !at || now - at > SNAPSHOT_FRESH_MS) return { orders: customerOrdersMap, onBoard: 0, changed: 0, strays: [] };
@@ -97,6 +124,7 @@ export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Dat
   for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
     if (skip(customer)) continue;
     for (const load of loads || []) {
+      if (load && foreign(customer, load)) continue;
       const key = load?.landstarPosting ? keyOf(load) : '';
       if (key && keyHasZips(key) && postings[key]) claimed.add(key);
     }
@@ -114,7 +142,7 @@ export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Dat
   for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
     if (skip(customer)) continue;
     for (const load of loads || []) {
-      if (!load || String(load.status || '').toUpperCase() === 'BOOKED') continue;
+      if (!load || String(load.status || '').toUpperCase() === 'BOOKED' || foreign(customer, load)) continue;
       const key = load.landstarPosting ? keyOf(load) : '';
       if (key && postings[key]) continue;
       if (laneDayOfLoad(load)) unlinked.push(load);
@@ -137,10 +165,12 @@ export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Dat
     let customerChanged = false;
     const next = (loads || []).map(original => {
       let load = original;
+      if (load && foreign(customer, load)) return load;
       const relinkKey = load ? relinked.get(load) : '';
       if (relinkKey) {
         const live = postings[relinkKey];
-        const posting = { ...postingFromKey(relinkKey), ...(load.landstarPosting?.refreshDetails ? { refreshDetails: load.landstarPosting.refreshDetails } : {}) };
+        const agency = String(live.agency || '').trim().toUpperCase();
+        const posting = { ...postingFromKey(relinkKey), ...(load.landstarPosting?.refreshDetails ? { refreshDetails: load.landstarPosting.refreshDetails } : {}), ...(agency ? { code: agency } : {}) };
         load = {
           ...load,
           landstarPosting: posting,
@@ -165,6 +195,9 @@ export function applyBoardSnapshot(customerOrdersMap, snapshot, keyOf, now = Dat
       if (live) {
         onBoard += 1;
         const loadId = String(live.loadId || '');
+        // Live on this board and no code on it yet: it is posted under the board's code (once per load).
+        const agency = String(live.agency || '').trim().toUpperCase();
+        if (agency && !postingCodeOf(load)) load = { ...load, landstarPosting: { ...load.landstarPosting, code: agency } };
         // A covered load keeps its own rate (it is coming off the board, not being priced).
         const priced = isOffBoardStatus(load) || fixedRate(customer) ? load : withPostedRate(load, live.revenue, loadId, at);
         if (load === original && load.landstarLoadId === loadId && !load.landstarOffBoardAt && priced === load) return load;

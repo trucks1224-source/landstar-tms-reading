@@ -62,7 +62,7 @@ import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTru
 import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBigListLane } from './lib/bigListSplit.js';
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
 import { PANELS_ACCOUNT_KEY, panelListOf, otherListLoads, tagPanelLists } from './lib/panelLists.js';
-import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS } from './lib/teamAutoExport.js';
+import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS, isTeammateAutoExported, holdTeamExport } from './lib/teamAutoExport.js';
 import { isPastPickupLoad, removePastPickupLoads } from './lib/pastPickupCleanup.js';
 import { aiRowToLoad, imageForAi } from './lib/aiScreenshot.js';
 import { chOfferToTmsLoad, getTodaysExportedLanes, CH_TMS_ACCOUNT } from './lib/chOffers.js';
@@ -266,7 +266,7 @@ import { applyCounters } from './lib/rxoCounters.js';
 import { pruneExportedRegistry } from './lib/exportHistory.js';
 import { mergeStaleOrders, mergeStaleBrokers } from './lib/staleMerge.js';
 import { clearPostedMarks, countOpenLoads, officeAwayAccounts, officePostedLoads, markAwayRepost, backInOfficeIds, clearAwayRepost } from './lib/rxoPosting.js';
-import { applyBoardSnapshot, dropForeignPosting } from './lib/boardPostings.js';
+import { applyBoardSnapshot, dropForeignPosting, snapshotCodes, isForeignPosting } from './lib/boardPostings.js';
 import { cleanRateText, hasRateWords, rateNumber } from './lib/rateText.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
 import { fillFromClarity } from './lib/clarityFill.js';
@@ -2562,6 +2562,19 @@ const botStatusStyles = {
 const BOT_START_URL = '/api/bot/start';
 const BOT_START_GRACE_MS = 45_000;
 
+// Whether this computer's bot runs, as the light below last saw it (for a teammate's automatic
+// exports: src/lib/teamAutoExport.js holdTeamExport). everOn is remembered in this browser.
+const BOT_SEEN_ON_KEY = 'landstar_botSeenOn';
+const teamBotSeen = { state: '', everOn: false, told: false };
+try { teamBotSeen.everOn = localStorage.getItem(BOT_SEEN_ON_KEY) === '1'; } catch { /* no storage */ }
+function noteTeamBot(state) {
+  teamBotSeen.state = String(state || 'off');
+  if (teamBotSeen.state !== 'off' && !teamBotSeen.everOn) {
+    teamBotSeen.everOn = true;
+    try { localStorage.setItem(BOT_SEEN_ON_KEY, '1'); } catch { /* remembered for this visit only */ }
+  }
+}
+
 export function BotStatusLight() {
   const [status, setStatus] = useState({ state: 'off', message: 'Upload bot is not running' });
   const startRequestedAt = useRef(0);
@@ -2580,6 +2593,7 @@ export function BotStatusLight() {
         const response = await fetch(`${BOT_STATUS_URL}?removalsSince=${readRemovalSeenAt()}`, { cache: 'no-store', signal: controller.signal });
         const next = await response.json();
         if (!cancelled) setStatus(botStatusStyles[next.state] ? next : offStatus());
+        noteTeamBot(botStatusStyles[next.state] ? next.state : 'off');
         // Rates the bot raised on Landstar -> the load's rate and the ⬆ RAISED badge (one event per
         // batch). A teammate's TMS too (Daniel 2026-12-07: ATZ showed no banners for raises).
         const raises = takeNewRateRaises(next.rateRaises);
@@ -2631,6 +2645,7 @@ export function BotStatusLight() {
         // Not reachable here: a teammate's bot may still report through the cloud.
         const cloud = showOnly ? await readCloudBotStatus() : null;
         if (!cancelled) setStatus(cloud && botStatusStyles[cloud.state] ? cloud : offStatus());
+        noteTeamBot(cloud && botStatusStyles[cloud.state] ? cloud.state : 'off');
         // The teammate bot's raises come with its cloud report (Jorge's Chrome blocks 127.0.0.1).
         const cloudRaises = takeNewRateRaises(cloud?.raises);
         if (cloudRaises.length) window.dispatchEvent(new CustomEvent('landstar-rate-raises', { detail: cloudRaises }));
@@ -6510,6 +6525,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     return () => { cancelled = true; clearInterval(timer); };
   }, [pastedImage, chatItem, chatSheet, pendingChatSheet, isImportingScreenshot, brokers, selectedBroker]);
   paramountLatest.map = customerOrdersMap;
+  paramountLatest.sharedCustomers = sharedCustomers;
+  paramountLatest.brokers = brokers;
   paramountLatest.phone = profile.phone;
   paramountLatest.postingCode = profile.postingCode;
   paramountLatest.drafts = paramountDrafts;
@@ -6962,6 +6979,32 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     void syncPostingMaintenance();
     const maintenanceTimer = setInterval(syncPostingMaintenance, 10000);
+    // Another agent's posting (12/14, src/lib/boardPostings.js): this computer's bot says nothing about
+    // it. With its code on the posting: any code that is not this computer's. Without one (exported
+    // before 12/14): in the owner's TMS, the shared accounts a teammate's TMS exports by itself (SNB,
+    // AHP, the Coolmore vans); in a teammate's TMS, the shared accounts it does not export by itself.
+    let boardCodes = [];
+    const myTeamExportAccounts = () => getTeamAutoExportAccounts({
+      userId, ownerId: TMS_OWNER_ID, sharedCustomers: paramountLatest.sharedCustomers || {}, brokers: paramountLatest.brokers || [],
+      ownerExports: isDanielsChatAccount, postingCode: paramountLatest.postingCode
+    }).map(item => item.account);
+    // One check per pass over the loads: the codes and each account's answer are worked out once.
+    const foreignCheck = () => {
+      const ownCodes = snapshotCodes({ codes: boardCodes }, paramountLatest.postingCode);
+      const owner = isTmsOwner(userId);
+      const mine = owner ? null : new Set(myTeamExportAccounts());
+      const byAccount = new Map();
+      const othersExport = customer => {
+        if (!byAccount.has(customer)) {
+          const shared = (paramountLatest.sharedCustomers || {})[customer];
+          byAccount.set(customer, !shared ? false
+            : owner ? Boolean(shared.isOwner) && isTeammateAutoExported(customer, { ownerExports: isDanielsChatAccount })
+              : !shared.isOwner && !mine.has(customer));
+        }
+        return byAccount.get(customer);
+      };
+      return (customer, load) => isForeignPosting(load, ownCodes, othersExport(customer));
+    };
     // Uploads Landstar confirmed (the bot's upload ledger): loads sent to the bot turn Posted.
     const syncPostedConfirmations = async () => {
       if (!canStartBotHere()) return;
@@ -6976,9 +7019,13 @@ export default function App({ sharing = null, userId = null } = {}) {
           if (Number(at) > postedConfirmations.since) postedConfirmations.since = Number(at);
         }
         const confirmedAt = new Date().toISOString();
+        const isForeignHere = foreignCheck();
         for (const [customer, loads] of Object.entries(paramountLatest.map || {})) {
           for (const load of loads || []) {
             if (!load.landstarExportedAt || load.landstarConfirmedAt || !load.landstarPosting) continue;
+            // A teammate's posting is confirmed by the teammate's own bot, never by this one's uploads
+            // (12/14: 145 of AHP's loads showed as posted because the same lanes were in Daniel's ledger).
+            if (isForeignHere(customer, load)) continue;
             if (postedConfirmations.keys.has(landstarPostingKey(load.landstarPosting))) {
               patchParamountLoad(customer, load.id, current => (current.landstarConfirmedAt ? current : { ...current, landstarConfirmedAt: confirmedAt }));
             }
@@ -7027,19 +7074,23 @@ export default function App({ sharing = null, userId = null } = {}) {
         boardSnapshotAt = snapshot.at;
         // Daniel's own board copy has only his codes: it never touches Ivan's shared SNB account.
         const skip = customer => isTmsOwner(userId) && accountKey(customer) === SNB_ACCOUNT_KEY;
+        // ...nor any other agent's posting in a list they share (12/14: Daniel's copy marked Ivan's 15
+        // live Coolmore vans off the board, Ivan's marked Daniel's flatbeds, back and forth).
+        boardCodes = snapshotCodes(snapshot);
+        const foreign = foreignCheck();
         const keyOf = load => landstarPostingKey(load.landstarPosting);
         // Covered (ENT) loads still live on Landstar go to the removal bot (audit 2026-11-30: ~55
         // covered loads had stayed posted). The bot itself never removes a hand-posted load.
         // AMERI posts its contract rate: the board never changes it (Daniel 2026-12-09).
         const fixedRate = customer => isAmeriCustomer(customer);
-        const { strays } = applyBoardSnapshot(paramountLatest.map || {}, snapshot, keyOf, Date.now(), { skip, fixedRate });
+        const { strays } = applyBoardSnapshot(paramountLatest.map || {}, snapshot, keyOf, Date.now(), { skip, fixedRate, foreign });
         if (strays.length) {
           addToUnpostQueue(strays);
           void sendUnpostQueueToBot();
         }
         const strayKeys = new Set(strays.map(item => `${item.customer}|${item.loadId}`));
         setCustomerOrdersMap(prev => {
-          const { orders } = applyBoardSnapshot(prev, snapshot, keyOf, Date.now(), { skip, fixedRate });
+          const { orders } = applyBoardSnapshot(prev, snapshot, keyOf, Date.now(), { skip, fixedRate, foreign });
           if (!strayKeys.size) return orders;
           return Object.fromEntries(Object.entries(orders).map(([customer, loads]) => [customer,
             (loads || []).map(load => (strayKeys.has(`${customer}|${load?.id}`) ? markRemovalQueued(load, 'covered') : load))]));
@@ -9594,15 +9645,28 @@ export default function App({ sharing = null, userId = null } = {}) {
   const teamExportKey = teamExport ? `${teamExport.account}\n${teamExport.loads.map(load => load.id).join(',')}` : '';
   useEffect(() => {
     if (!teamExport) return undefined;
-    const timer = setTimeout(() => {
+    let timer = null;
+    const attempt = () => {
       if (exportGuard.running || autoExportFor || pendingChatSheet) return;
       const { account, loads } = teamExport;
+      // The bot on this computer is not running: the loads wait as they are (not marked exported) and
+      // go out by themselves once it runs (src/lib/teamAutoExport.js holdTeamExport, 12/14).
+      if (holdTeamExport(teamBotSeen)) {
+        if (!teamBotSeen.told) {
+          teamBotSeen.told = true;
+          pushNotice(`⏸ Your Landstar bot is not running, so ${loads.length} new load${loads.length === 1 ? '' : 's'} in ${account} wait${loads.length === 1 ? 's' : ''}. Start the bot (Start Landstar Bot) and they export by themselves.`, 'warn');
+        }
+        timer = setTimeout(attempt, 15000);
+        return;
+      }
+      teamBotSeen.told = false;
       loads.forEach(load => triedIn(account).add(String(load.id)));
       handleSelectBroker(account);
       setSelectedIds(loads.map(load => selectionKey(account, load.id)));
       pushNotice(`🚀 ${loads.length} new load${loads.length === 1 ? '' : 's'} in ${account}: exporting to Landstar for your bot...`, 'auto');
       queueAutoExport(account);
-    }, TEAM_EXPORT_SETTLE_MS);
+    };
+    timer = setTimeout(attempt, TEAM_EXPORT_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [teamExportKey, autoExportFor, pendingChatSheet]);
 

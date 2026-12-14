@@ -23,12 +23,16 @@ const postingZip = value => {
 };
 
 function buildLandstarPosting(record) {
+  // The posting code it goes up under (12/14): a board copy only judges its own code's postings
+  // (src/lib/boardPostings.js isForeignPosting).
+  const code = String(record['Load Posting Code'] || '').trim().toUpperCase();
   return {
     originZip: postingZip(record['Origin Zipcode(Required)']),
     destZip: postingZip(record['Destination Zipcode(Required)']),
     pickupThru: excelSerialToBoardTime(record['Pickup Date (Thru)(Required)']),
     deliveryThru: excelSerialToBoardTime(record['Delivery Date (Thru)(Required)']),
-    weight: Number(record['Weight(Required)']) || 0
+    weight: Number(record['Weight(Required)']) || 0,
+    ...(code ? { code } : {})
   };
 }
 

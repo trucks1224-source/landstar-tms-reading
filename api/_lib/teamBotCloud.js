@@ -198,9 +198,11 @@ export function approveRequest(keys, requests, hash, userId, email, now = new Da
   return { keys: nextKeys, requests: nextRequests };
 }
 
-// The newest export files and where each stands (uploaded, needs review, failed...).
+// The newest export files and where each stands (uploaded, needs review, failed...). The bot lists
+// them newest first (bot/activity.js); until 12/14 this kept the LAST 15, so a busy bot's report
+// showed only its 15 oldest files of the day and none of the uploads happening now.
 export function reportExports(exports) {
-  return (Array.isArray(exports) ? exports : []).slice(-15).map(item => ({
+  return (Array.isArray(exports) ? exports : []).slice().sort((a, b) => (Number(b?.changedAt) || 0) - (Number(a?.changedAt) || 0)).slice(0, 15).map(item => ({
     file: clean(item?.file, 90), customer: clean(item?.customer, 60), stage: clean(item?.stage, 30), label: clean(item?.label, 120),
     exportedAt: Number(item?.exportedAt) || 0, changedAt: Number(item?.changedAt) || 0
   }));

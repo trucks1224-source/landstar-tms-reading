@@ -25,7 +25,8 @@ test('a teammate bot takes the new files from GitHub, keeps a .bak, never touche
   };
   assert.equal(await updateAvailable({ dir, base: 'https://x/bot/', fetchImpl: remote(files) }), true);
   const result = await applyUpdate({ dir, base: 'https://x/bot/', fetchImpl: remote(files), log: () => {} });
-  assert.deepEqual(result.changed, ['upload.js']);
+  assert.deepEqual(result.changed, ['upload.js', 'team-files.json'], 'the changed file, and the file list itself (12/14)');
+  assert.equal(fs.readFileSync(path.join(dir, 'team-files.json'), 'utf8'), files['team-files.json'], 'the bot keeps the current list');
   assert.equal(fs.readFileSync(path.join(dir, 'upload.js'), 'utf8'), 'console.log("new");');
   assert.equal(fs.readFileSync(path.join(dir, 'upload.js.bak'), 'utf8'), 'console.log("old");');
   assert.equal(fs.readFileSync(path.join(dir, 'agent-config.json'), 'utf8'), '{"postingCodes":["SNB"]}', 'their posting code is never replaced');
@@ -90,7 +91,7 @@ test('bot files are downloaded eight at a time, kept in order, and one bad file 
     return { ok: true, status: 200, text: async () => text };
   };
   const files = await downloadTeamFiles({ base: 'https://example.test/bot/', dir, fetchImpl: serve('') });
-  assert.deepEqual(files.map(file => file.name), names, 'in the order of the list');
+  assert.deepEqual(files.map(file => file.name), [...names, 'team-files.json'], 'in the order of the list, then the list itself');
   assert.ok(most > 1 && most <= 8, `several at once, never more than 8 (was ${most})`);
   await assert.rejects(() => downloadTeamFiles({ base: 'https://example.test/bot/', dir, fetchImpl: serve('file7.js') }));
 });
@@ -101,8 +102,24 @@ test('the bot remembers how its last update check went, so a failed download no 
   fs.writeFileSync(path.join(dir, 'upload.js'), 'console.log("old");');
   const files = { 'team-files.json': JSON.stringify({ files: ['upload.js'] }), 'upload.js': 'console.log("new");' };
   await updateAvailable({ dir, base: 'https://x/bot/', fetchImpl: remote(files), now: () => 5 });
-  assert.deepEqual(lastUpdateCheck(), { at: 5, result: 'update waiting', changed: ['upload.js'] });
+  assert.deepEqual(lastUpdateCheck(), { at: 5, result: 'update waiting', changed: ['upload.js', 'team-files.json'] });
   await updateAvailable({ dir, base: 'https://x/bot/', fetchImpl: remote({}), now: () => 6 });
   assert.equal(lastUpdateCheck().result, 'failed');
   assert.match(lastUpdateCheck().error, /404/);
+});
+
+test('a bot with an old copy of the file list takes the new list, so its code ID matches the repo (12/14: Ivan\'s list was from 11/30)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'teambot-'));
+  fs.writeFileSync(path.join(dir, 'upload.js'), 'console.log("same");');
+  fs.writeFileSync(path.join(dir, 'team-files.json'), JSON.stringify({ files: ['upload.js'] }));
+  const files = {
+    'team-files.json': JSON.stringify({ files: ['upload.js', 'rate-check.js'] }),
+    'upload.js': 'console.log("same");',
+    'rate-check.js': 'module.exports = 1;'
+  };
+  assert.equal(await updateAvailable({ dir, base: 'https://x/bot/', fetchImpl: remote(files) }), true);
+  const result = await applyUpdate({ dir, base: 'https://x/bot/', fetchImpl: remote(files), log: () => {} });
+  assert.deepEqual(result.changed, ['rate-check.js', 'team-files.json']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'team-files.json'), 'utf8')).files, ['upload.js', 'rate-check.js']);
+  assert.equal(await updateAvailable({ dir, base: 'https://x/bot/', fetchImpl: remote(files) }), false, 'then it is up to date: no restart loop');
 });

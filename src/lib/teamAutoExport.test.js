@@ -76,3 +76,48 @@ test('Coolmore: a teammate exports only the VAN section by itself (12/13, "only 
   const got = getTeamAutoExportAccounts({ userId: 'ivan', ownerId: 'owner', sharedCustomers, brokers: names, postingCode: 'SNB' }).map(item => item.account);
   assert.deepEqual(got, ['COOLM 2698845 - VAN', 'R X O 2429200 - SNB']);
 });
+
+test('a teammate export waits while the bot is off, only where the TMS has seen its bot before (12/14 AHP: 2,400 loads marked exported, bot off)', async () => {
+  const { holdTeamExport } = await import('./teamAutoExport.js');
+  assert.equal(holdTeamExport({ state: 'off', everOn: true }), true);
+  assert.equal(holdTeamExport({ state: 'off', everOn: false }), false, 'a browser that never reaches its bot keeps exporting as before');
+  assert.equal(holdTeamExport({ state: 'logged-in', everOn: true }), false);
+  assert.equal(holdTeamExport({ state: 'uploading', everOn: true }), false);
+  assert.equal(holdTeamExport({ state: 'signing-in', everOn: true }), false, 'the bot runs: the file waits for the sign-in');
+  assert.equal(holdTeamExport({ state: '', everOn: true }), false, 'not checked yet');
+  assert.equal(holdTeamExport(), false);
+});
+
+test('an export from an earlier day that Landstar never confirmed goes out again; today\'s and confirmed ones do not (12/14)', async () => {
+  const { getLoadsToAutoExport, isStaleUnconfirmedExport } = await import('./teamAutoExport.js');
+  const now = new Date(2026, 11, 14, 8, 0).getTime();
+  const lastNight = new Date(2026, 11, 13, 22, 33).toISOString();
+  const thisMorning = new Date(2026, 11, 14, 7, 31).toISOString();
+  const base = { status: 'OPEN', pickupTime: '12/15/2026 0800 - 1600' };
+  const loads = [
+    { ...base, id: 'never' },
+    { ...base, id: 'stale', landstarExportedAt: lastNight },
+    { ...base, id: 'today', landstarExportedAt: thisMorning },
+    { ...base, id: 'confirmed', landstarExportedAt: lastNight, landstarConfirmedAt: lastNight },
+    { ...base, id: 'numbered', landstarExportedAt: lastNight, landstarLoadId: '194277836' },
+    { ...base, id: 'refused', landstarExportedAt: lastNight, landstarError: { message: 'bad ZIP' } },
+    { ...base, id: 'offboard', landstarExportedAt: lastNight, landstarOffBoardAt: thisMorning },
+    { ...base, id: 'removed', landstarExportedAt: lastNight, landstarRemoval: { state: 'done' } },
+    { ...base, id: 'covered', status: 'ENT', landstarExportedAt: lastNight }
+  ];
+  assert.deepEqual(getLoadsToAutoExport(loads, new Set(), { now }).map(load => load.id), ['never', 'stale']);
+  assert.equal(isStaleUnconfirmedExport(loads[1], now), true);
+  assert.equal(isStaleUnconfirmedExport(loads[2], now), false);
+  assert.deepEqual(getLoadsToAutoExport(loads, new Set(['stale']), { now }).map(load => load.id), ['never'], 'once per session');
+});
+
+test('the shared accounts a teammate exports by itself: SNB, AHP and the Coolmore vans; not AMERI, Daniel\'s chat lists or other Coolmore sections', async () => {
+  const { isTeammateAutoExported } = await import('./teamAutoExport.js');
+  const ownerExports = name => name === 'R X O 2429200 - VAN';
+  assert.equal(isTeammateAutoExported('R X O 2429200 - SNB', { ownerExports }), true);
+  assert.equal(isTeammateAutoExported('R X O 2429200 - AHP', { ownerExports }), true);
+  assert.equal(isTeammateAutoExported('COOLM 2698845 - VAN', { ownerExports }), true);
+  assert.equal(isTeammateAutoExported('COOLM 2698845 - FLAT', { ownerExports }), false);
+  assert.equal(isTeammateAutoExported('AMERI 18347- ATZ', { ownerExports }), false);
+  assert.equal(isTeammateAutoExported('R X O 2429200 - VAN', { ownerExports }), false);
+});

@@ -580,6 +580,20 @@ function isRecentExportName(fileName, now = Date.now(), hours = THREAD_FILE_HOUR
   const at = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]), Number(match[6])).getTime();
   return at <= now + 10 * 60 * 1000 && now - at <= hours * 60 * 60 * 1000;
 }
+// A file nobody had seen, with no seen file on the page above it: new when its name is this recent.
+const NEW_FILE_HOURS = 3;
+// One time (12/14): the RXO files posted 12:00-1:59 PM on 12/14 were marked seen without being saved (the
+// bug above); they are forgotten so they are read now.
+const FORGET_MISSED_FILES = /^file\|allLoadsSearch_Export - 2026-12-14T1[23]\d{4}/;
+function forgetMissedFiles(seen) {
+  const marker = 'fix|missed-files-20261214';
+  if (seen.started.has(marker)) return 0;
+  let count = 0;
+  for (const key of [...seen.keys]) if (FORGET_MISSED_FILES.test(key)) { seen.keys.delete(key); count++; }
+  seen.started.add(marker);
+  writeSeen(seen);
+  return count;
+}
 const threadKey = (chatUrl, thread) => `thread|${chatUrl}|${thread.anchor}|${thread.count}`;
 
 // The reply buttons on the page: [{ frame, index, label, count, anchor }]. anchor names the
@@ -958,8 +972,15 @@ async function checkChat(context, tab, seen) {
   }
   // Only items below the last one already seen are new; older history Gmail loads above them
   // is marked seen and never sent.
-  const takeNew = (items, isSeen, keysOf) => {
-    const fresh = newAfterLastSeen(items, isSeen);
+  // fallback(item): when NO item on the page was seen before (Daniel 2026-12-14: the 12:56 PM big list and $$$
+  // were never picked up - offers and chatter had pushed the 11:21 files out of what Gmail loads, so the
+  // whole page counted as old history), the items that pass it are new anyway (RXO files by the time in their name).
+  const takeNew = (items, isSeen, keysOf, fallback = null) => {
+    let fresh = newAfterLastSeen(items, isSeen);
+    if (!fresh.length && fallback && items.length && !items.some(isSeen)) {
+      fresh = items.filter(item => !isSeen(item) && fallback(item));
+      if (fresh.length) log(`${chat.name}: no file seen before is on the page any more; ${fresh.length} recent one(s) taken by the time in their name.`);
+    }
     let changed = false;
     for (const item of items) {
       if (!fresh.includes(item) && !isSeen(item)) { keysOf(item).forEach(key => seen.keys.add(key)); changed = true; }
@@ -968,7 +989,7 @@ async function checkChat(context, tab, seen) {
     return fresh;
   };
   const newLoads = takeNew(loadMessages, item => seen.keys.has(item.key), item => [item.key]);
-  const newSheets = takeNew(sheets, item => seen.keys.has(item.key), item => [item.key]);
+  const newSheets = takeNew(sheets, item => seen.keys.has(item.key), item => [item.key], item => isRecentExportName(item.fileName, Date.now(), NEW_FILE_HOURS));
   // Pictures by content (their addresses change on every page load); each address is
   // downloaded once per run.
   for (const image of images) {
@@ -1145,6 +1166,8 @@ async function main() {
 
   const seen = readSeen();
   rememberSavedPictures(seen);
+  const forgotten = forgetMissedFiles(seen);
+  if (forgotten) log(`Reading again ${forgotten} RXO file(s) from 12/14 12-2 PM that were skipped by mistake.`);
   startOfferSender(context, tabs);
   let lastReload = Date.now();
   let failingSince = 0;

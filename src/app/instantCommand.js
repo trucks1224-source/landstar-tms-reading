@@ -8,6 +8,7 @@
 // show the Do it card first, so a wrong reading is seen before anything happens.
 // Tested in instantCommand.test.js.
 import { findActionLoad, STATES } from '../lib/assistantActions.js';
+import { getLoadSearchEntries } from './search.js';
 
 const NUM = '(?:the\\s+)?(?:load|order|landstar)?\\s*(?:number|no\\.?|#)?\\s*([a-z0-9][a-z0-9 #-]{1,26}?)';
 const END = '\\s*[.!]?$';
@@ -31,6 +32,9 @@ function saidLoadId(raw) {
   if (/^[\d\s#-]+$/.test(text)) return text.replace(/\D/g, '');
   return text.replace(/[\s#]/g, '');
 }
+
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const asDate = date => `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}/${date.getFullYear()}`;
 
 const ACTION_BLANK = { customer: '', loadId: '', rate: '', driver: '', truck: '', note: '', dates: [], post: false, deliveryDays: '', bulk: '' };
 
@@ -62,14 +66,72 @@ export function instantAction(customerOrdersMap, text) {
   return null;
 }
 
+// 📅 The same load on several days (Daniel 2026-12-14: "Blytheville AR to Vonore TN Post one Tuesday
+// Wednesday Thursday" waited 5 seconds for the AI and its card was dropped): a load number or a lane, then
+// post / copy and the days. The days are worked out here (the next such day, today counts) and the card
+// names them ("Tue 12/15, Wed 12/16, Thu 12/17") before anything is made. "post one" also posts them.
+const DAY_WORD = '(?:today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)';
+const COPY_SHAPE = new RegExp(`^(.{3,80}?)[\\s,.:;-]+(post|copy|make|put)\\s+(?:me\\s+)?(?:one|it|a copy|another|another one|that|them)?\\s*(?:up\\s+)?(?:for|on|to)?\\s*((?:${DAY_WORD}(?:\\s*,?\\s*(?:and\\s+)?)?)+)\\s*[.!]?$`, 'i');
+const COPY_NUMBER_FIRST = new RegExp(`^(?:please\\s+)?(post|copy)\\s+(.{3,60}?)\\s+(?:for|on|to)\\s+((?:${DAY_WORD}(?:\\s*,?\\s*(?:and\\s+)?)?)+)\\s*[.!]?$`, 'i');
+const pickupDay = load => {
+  const match = String(load?.pickupTime || load?.puDate || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  return match ? new Date(match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]), Number(match[1]) - 1, Number(match[2])).getTime() : 0;
+};
+const laneKey = load => `${String(load.origCity || '').toUpperCase()}|${String(load.origSt || '').toUpperCase()}|${String(load.destCity || '').toUpperCase()}|${String(load.destSt || '').toUpperCase()}`;
+// The load meant: a load number, or a lane that is one lane of one customer (its newest pickup day).
+function copySource(customerOrdersMap, said) {
+  const words = String(said || '').trim().replace(/^(?:the\s+|my\s+)/i, '');
+  if (/\d/.test(words)) {
+    const loadId = saidLoadId(words.replace(/^(?:load|order)\s*(?:number|#)?\s*/i, ''));
+    return loadId.length >= 2 ? findActionLoad(customerOrdersMap, { loadId }) : null;
+  }
+  const lane = instantLane(words);
+  let entries;
+  if (lane && lane.search.originStates.length) {
+    const same = (a, b) => !b || String(a || '').toUpperCase() === String(b).toUpperCase();
+    const { originCities: [origCity], originStates: [origSt], destCities: [destCity], destStates: [destSt] } = lane.search;
+    entries = Object.entries(customerOrdersMap || {}).flatMap(([customer, loads]) => (loads || [])
+      .filter(load => load && same(load.origCity, origCity) && same(load.origSt, origSt) && same(load.destCity, destCity) && same(load.destSt, destSt))
+      .map(load => ({ customer, load })));
+  } else {
+    if (!/\bto\b/i.test(words)) return null;
+    entries = getLoadSearchEntries(customerOrdersMap || {}, '', words, true).map(({ customer, order }) => ({ customer, load: order }));
+  }
+  entries = entries.filter(({ load }) => String(load.status || '').toUpperCase() !== 'ENT');
+  if (!entries.length) return null;
+  // More than one customer or lane: not clear which load, the AI asks.
+  if (new Set(entries.map(({ customer, load }) => `${customer}|${laneKey(load)}`)).size !== 1) return null;
+  return entries.sort((a, b) => pickupDay(b.load) - pickupDay(a.load))[0];
+}
+export function instantCopy(customerOrdersMap, text, now = new Date()) {
+  const words = String(text || '').trim().replace(/\s+/g, ' ');
+  if (!words || words.includes('?') || /\bnext\b|\bevery\b|\bweek\b/i.test(words)) return null;
+  let said; let verb; let days;
+  const numberFirst = words.match(COPY_NUMBER_FIRST);
+  const laneFirst = words.match(COPY_SHAPE);
+  if (numberFirst && /\d/.test(numberFirst[2])) [, verb, said, days] = numberFirst;
+  else if (laneFirst) [, said, verb, days] = laneFirst;
+  else return null;
+  const dates = [];
+  for (const word of days.toLowerCase().match(new RegExp(DAY_WORD, 'g')) || []) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (word === 'tomorrow') day.setDate(day.getDate() + 1);
+    else if (word !== 'today') day.setDate(day.getDate() + (WEEKDAYS.indexOf(word) - day.getDay() + 7) % 7);
+    const date = asDate(day);
+    if (!dates.includes(date)) dates.push(date);
+  }
+  if (!dates.length) return null;
+  const found = copySource(customerOrdersMap, said);
+  if (!found) return null;
+  return { action: { ...ACTION_BLANK, type: 'copy_load', customer: found.customer, loadId: String(found.load.id), dates, post: /^post$/i.test(verb) }, found };
+}
+
 // 🔎 A plain search by status, equipment, states and day ("what's open going to Texas tomorrow",
 // "any open reefer loads from Georgia to Florida", "booked loads tomorrow"). Cities and everything
 // else go to the AI.
 const LEAD = /^(?:please\s+)?(?:what(?:'s| is|s)?|what do (?:i|we) have|show(?: me)?|list|find(?: me)?|give me|get me|any(?:thing)?|do (?:i|we) have(?: any(?:thing)?)?|are there any|is there anything)\s+/i;
 const STATE_CODES = new Set(Object.values(STATES));
 const EQUIPMENT = { van: 'van', vans: 'van', reefer: 'reefer', reefers: 'reefer', flatbed: 'flatbed', flatbeds: 'flatbed', flat: 'flatbed', flats: 'flatbed', hazmat: 'hazmat', haz: 'hazmat' };
-const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-const asDate = date => `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}/${date.getFullYear()}`;
 
 const BLANK_SEARCH = { statuses: [], originStates: [], destStates: [], originCities: [], destCities: [], pickupDates: [], equipment: '', customer: '', posted: '', minRate: '', maxRate: '', driver: '', radiusMiles: '', sort: '' };
 
@@ -207,7 +269,7 @@ export function instantLane(text, now = new Date()) {
 // -> null (not a clear command: ask the AI), { kind: 'action', action, found }, or
 //    { kind: 'search', answer } where answer has the AI's shape (reply with {count}, search, action).
 export function instantCommand(customerOrdersMap, text, now = new Date()) {
-  const change = instantAction(customerOrdersMap, text);
+  const change = instantCopy(customerOrdersMap, text, now) || instantAction(customerOrdersMap, text);
   if (change) return { kind: 'action', ...change };
   const found = instantSearch(text, now) || instantLane(text, now);
   if (found) return { kind: 'search', answer: { reply: `{count} ${found.words}.`, search: found.search, action: { ...ACTION_BLANK, type: 'show_loads' } } };

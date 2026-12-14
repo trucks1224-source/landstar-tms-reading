@@ -68,7 +68,7 @@ test("teammates' chat offers are copied to table chat_offers, only when they cha
     { name: 'out-2.json', kind: 'rxo', text: 'ANP (Olga Castro): Offer on load #2: $1,500.', key: 'hers', at: 2000, state: 'queued', by: olga }
   ];
   const run = (list, now) => publishTeammateOffers({ supabaseUrl: 'https://x.supabase.co/', headers: {}, fetchImpl, now, items: list });
-  const now = Date.UTC(2026, 11, 14, 22);
+  const now = Date.now() + 24 * 60 * 60 * 1000; // after anything an earlier test in this file did
   assert.equal(await run(items, now), 1);
   const upsert = calls.find(call => call.method === 'POST');
   assert.match(upsert.url, /\/rest\/v1\/chat_offers\?on_conflict=key$/);

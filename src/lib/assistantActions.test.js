@@ -129,7 +129,7 @@ test('copy_load: the same load on other pickup days, dates moved together, never
   assert.equal(nextCopyId(load, '12/15/2026', taken), 'IMG-1-0-ALTB');
   assert.equal(nextCopyId({ id: '1209BLY1' }, '12/15/2026', new Set(['1215BLY1'])), '1215BLY2', 'AMERI numbers get the new day');
   assert.match(describeAction({ type: 'copy_load', loadId: 'IMG-1-0', dates: ['12/14/2026', '12/15/2026'], post: true }, { customer: 'COOLM 698845', load }),
-    /Copy load IMG-1-0 \(BLYTHEVILLE → PRINCE GEORGE\) to 2 pickup days \(12\/14, 12\/15\) and post them on Landstar/);
+    /Copy load IMG-1-0 \(BLYTHEVILLE → PRINCE GEORGE\) to 2 pickup days \(Mon 12\/14, Tue 12\/15\) and post them on Landstar/);
 });
 
 test('copy_load ids are all different, even when a normalizer turns every -ALT id into the same digits (12/09)', async () => {

@@ -619,7 +619,15 @@ export function describeAction(action, found) {
   }
 }
 
-const shortDay = text => String(text || '').replace(/^(\d{1,2})\/(\d{1,2})\/\d{2,4}$/, '$1/$2');
+// "12/15/2026" -> "Tue 12/15": the card names the weekday (Daniel 2026-12-14, with a copy card waiting:
+// "what is Monday the 21st is what day").
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const shortDay = text => {
+  const match = String(text || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (!match) return String(text || '');
+  const date = new Date(match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]), Number(match[1]) - 1, Number(match[2]));
+  return `${Number.isNaN(date.getTime()) ? '' : `${DAY_NAMES[date.getDay()]} `}${match[1]}/${match[2]}`;
+};
 
 // ---------- copy_load: the same load on other pickup days ----------
 // Fields a copy keeps (like the order editor's Copy Load): lane, schedule, weight, miles, equipment,

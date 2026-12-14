@@ -112,3 +112,27 @@ test('a lane said with its states is searched at once, open loads only (Daniel 2
   assert.equal(command.kind, 'search');
   assert.equal(command.answer.reply, '{count} open loads from Laredo, TX to Jacksonville, FL.');
 });
+
+test('the same load on several days is understood at once, and the card names the weekdays (Daniel 2026-12-14)', async () => {
+  const { instantCopy, instantCommand } = await import('./instantCommand.js');
+  const { describeAction } = await import('../lib/assistantActions.js');
+  const now = new Date(2026, 11, 14, 9); // a Monday
+  const L = (id, oc, os, dc, ds, pu, status = 'OPEN') => ({ id, status, origCity: oc, origSt: os, destCity: dc, destSt: ds, route: `${oc}, ${os} → ${dc}, ${ds}`, pickupTime: `${pu} 0800 - 1600` });
+  const map = {
+    'COOLM 2698845 - VAN': [L('1214VON1', 'BLYTHEVILLE', 'AR', 'VONORE', 'TN', '12/14/2026'), L('1211VON1', 'BLYTHEVILLE', 'AR', 'VONORE', 'TN', '12/11/2026', 'BOOKED'), L('24972030', 'DALLAS', 'TX', 'MIAMI', 'FL', '12/15/2026')],
+    'Nolan 965974 - VAN': [L('9911', 'DALLAS', 'TX', 'MIAMI', 'FL', '12/15/2026')]
+  };
+  const said = instantCopy(map, 'Blytheville AR to Vonore TN Post one Tuesday Wednesday Thursday', now);
+  assert.deepEqual([said.action.type, said.action.loadId, said.action.customer, said.action.dates, said.action.post],
+    ['copy_load', '1214VON1', 'COOLM 2698845 - VAN', ['12/15/2026', '12/16/2026', '12/17/2026'], true], 'the newest pickup day of the lane is the one copied');
+  assert.match(describeAction(said.action, said.found), /to 3 pickup days \(Tue 12\/15, Wed 12\/16, Thu 12\/17\) and post them on Landstar/);
+  assert.deepEqual(instantCopy(map, 'Blytheville Arkansas to Vonore Tennessee post one for Tuesday, Wednesday and Thursday', now).action.dates, ['12/15/2026', '12/16/2026', '12/17/2026']);
+  const copy = instantCopy(map, 'copy 24972030 to tomorrow and Friday', now);
+  assert.deepEqual([copy.action.loadId, copy.action.dates, copy.action.post], ['24972030', ['12/15/2026', '12/18/2026'], false]);
+  assert.deepEqual(instantCopy(map, '24972030 post one Monday', now).action.dates, ['12/14/2026'], 'today counts');
+  assert.equal(instantCommand(map, 'Blytheville AR to Vonore TN Post one Tuesday', now).kind, 'action');
+  // Left to the AI: two customers have the lane, no such load, "every day next week", a plain post.
+  for (const text of ['Dallas TX to Miami FL post one Tuesday', 'Laredo TX to Miami FL post one Tuesday', 'Blytheville AR to Vonore TN post one every day next week', 'what is Tuesday?']) assert.equal(instantCopy(map, text, now), null, text);
+  assert.equal(instantCopy(map, 'post 24972030', now), null);
+  assert.equal(instantCommand(map, 'post 24972030', now).action.type, 'post_load');
+});

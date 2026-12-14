@@ -694,8 +694,48 @@ async function typeInChat(page, text, { send }) {
   await box.fill(text);
   if (!send) return 'typed';
   await box.press('Enter');
-  await page.waitForTimeout(4000);
-  return (await countInChat(page, text)) > before ? 'sent' : 'check';
+  for (let i = 0; i < 12; i++) {
+    await page.waitForTimeout(500);
+    if ((await countInChat(page, text)) > before) return 'sent';
+  }
+  return 'check';
+}
+
+// Offers go out on their own (Daniel 2026-12-14, twice: "Why are my offers taking so long to go into the
+// chat"): they waited for the bot to finish reading every chat and reply thread (20-60 seconds), and each
+// one reloaded the chat first. Now every chat that takes offers has a second tab used only for sending,
+// always on the main conversation, and this loop looks at the outbox every second, whatever the reading
+// loop is doing. One offer at a time; an offer is still never sent twice.
+function startOfferSender(context, tabs) {
+  const sendTabs = [];
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    const { listOutbox } = require('./chat-outbox');
+    let queued = [];
+    try { queued = listOutbox().filter(entry => entry.state === 'queued'); } catch { return; }
+    if (!queued.length) return;
+    busy = true;
+    try {
+      for (const kind of new Set(queued.map(item => item.kind))) {
+        const watched = tabs.find(entry => entry.chat.kind === kind);
+        let tab = sendTabs.find(entry => entry.chat.kind === kind);
+        if (watched && (!tab || tab.page.isClosed())) {
+          const page = await context.newPage();
+          await page.goto(watched.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
+          for (let i = 0; i < 30 && !(await findComposeBox(page)); i++) await page.waitForTimeout(1000);
+          if (tab) tab.page = page; else sendTabs.push(tab = { chat: watched.chat, page });
+          log(`${watched.chat.name}: opened its sending tab (offers go out from here).`);
+        }
+      }
+      await sendQueuedMessages(sendTabs);
+    } catch (error) {
+      log(`Outbox: ${error.message}`);
+    } finally {
+      busy = false;
+    }
+  };
+  return setInterval(() => { void tick(); }, 1000);
 }
 
 // The pause between checks, cut short as soon as an offer is queued (12/14): it goes out within a second
@@ -728,10 +768,13 @@ async function sendQueuedMessages(tabs) {
       // spreadsheets, and an inline thread stays open: its reply box was the last message box on the
       // page, so offers went into the list's reply thread, and the check (the text anywhere on the
       // page) still said "sent". Nothing is typed yet, so the chat is opened fresh before each message.
-      await tab.page.keyboard.press('Escape').catch(() => {});
-      await tab.page.goto(tab.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
-      await tab.page.waitForTimeout(2000);
-      for (let i = 0; i < 20 && !(await findComposeBox(tab.page)); i++) await tab.page.waitForTimeout(1500);
+      // Sent from the chat's own sending tab (startOfferSender): it only ever shows the main
+      // conversation, so nothing has to be reloaded first. Reloaded only when its message box is gone.
+      if (!(await findComposeBox(tab.page))) {
+        await tab.page.keyboard.press('Escape').catch(() => {});
+        await tab.page.goto(tab.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
+        for (let i = 0; i < 30 && !(await findComposeBox(tab.page)); i++) await tab.page.waitForTimeout(1000);
+      }
       const result = await typeInChat(tab.page, item.text, { send: true });
       markOutbox(item.name, result, result === 'sent' ? '' : 'Sent, but it did not show in the chat; check the chat before sending again.');
       log(`${tab.chat.name}: ${result === 'sent' ? 'sent' : 'sent (not confirmed)'}: ${item.text}`);
@@ -962,6 +1005,7 @@ async function main() {
 
   const seen = readSeen();
   rememberSavedPictures(seen);
+  startOfferSender(context, tabs);
   let lastReload = Date.now();
   let failingSince = 0;
   for (;;) {
@@ -973,16 +1017,6 @@ async function main() {
         return;
       }
       trimChatMemory();
-      // Offers first (Daniel 2026-12-14: "Why are my offers taking so long to get on the chat"): they
-      // waited for the read of every chat and reply thread, then up to 20 seconds more.
-      // (Only with every chat tab open: a closed tab is reopened by the check below first.)
-      if (tabs.every(tab => !tab.page.isClosed())) {
-        try {
-          await sendQueuedMessages(tabs);
-        } catch (error) {
-          log(`Outbox: ${error.message}`);
-        }
-      }
       const reload = Date.now() - lastReload > RELOAD_MS;
       let chatFailed = '';
       for (const tab of tabs) {
@@ -1007,15 +1041,10 @@ async function main() {
         }
       }
       if (reload) lastReload = Date.now();
-      try {
-        await sendQueuedMessages(tabs);
-      } catch (error) {
-        log(`Outbox: ${error.message}`);
-      }
       if (chatFailed) {
         if (!failingSince) failingSince = Date.now();
         writeChatStatus('running', `Last check failed: ${chatFailed}`, Date.now(), { failingSince });
-        await waitOrOffer(CHECK_MS);
+        await new Promise(resolve => setTimeout(resolve, CHECK_MS));
         continue;
       }
       failingSince = 0;
@@ -1027,7 +1056,7 @@ async function main() {
       if (!failingSince) failingSince = Date.now();
       writeChatStatus('running', `Last check failed: ${error.message}`, Date.now(), { failingSince });
     }
-    await waitOrOffer(CHECK_MS);
+    await new Promise(resolve => setTimeout(resolve, CHECK_MS));
   }
 }
 

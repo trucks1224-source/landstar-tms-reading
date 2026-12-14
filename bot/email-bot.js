@@ -28,6 +28,7 @@ const { EMAIL_BOT_STATUS_FILE } = require('./health');
 
 const REPORT_FILE = process.env.EMAIL_BOT_REPORT_FILE || path.join(__dirname, 'email-bot-report.json');
 const CHECK_MS = 2 * 60 * 1000;
+const RXO_COUNTERS_ON = false;
 const BOT_ONLY_AFTER_MS = 30 * 60 * 1000;
 // Email ids of the kinds this dry run decides (others belong to later stages).
 const COVERED_ID = /^(driver\|[^|]+\|[^|]+\|(dispatch|pickupMorning|pickedUp|deliveryMorning|pod|podReminder)(\||$)|dailyCustomer\||(?!driver\||rxo\||customer\||paperwork\||eta\||driverStatus\||checkCall\||mg\|)[^|]+\|[^|]+\|[a-zA-Z]+$)/;
@@ -175,7 +176,9 @@ async function main() {
           log(`Settlement check failed: ${error.message}`);
         }
         // 💬 RXO offer counters go to whoever made the offer (bot/rxo-counters.js, Daniel 2026-12-04).
-        try {
+        // OFF since 12/14 (Daniel: "counter emails are not coming in anymore, you can stop that"): the check read
+        // Gmail every 2 minutes all day and ran into Gmail's limit. RXO_COUNTERS_ON = true brings it back.
+        if (RXO_COUNTERS_ON) try {
           const countersLib = await import('../src/lib/rxoCounters.js');
           const routed = await require('./rxo-counters').checkRxoCounters({
             gmail, lib: countersLib, readMap: () => readWorkspace(serviceClient()), ownerId: TMS_OWNER_ID, log

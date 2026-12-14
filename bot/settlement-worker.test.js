@@ -95,3 +95,18 @@ test('each teammate whose code is in the settlements gets only their part, in th
   assert.equal(JSON.parse(writes[0].value).settlements[0].totals.SNB.commission, 315.57);
   assert.equal(writes[0].value.includes('ANQ'), false);
 });
+
+test('settlements are read from Gmail on Saturday and Sunday only, and once on a weekday after a missed weekend (12/14)', () => {
+  const { isSettlementReadDue, CHECK_MS } = require('./settlement-worker');
+  const at = (y, m, d, h = 10) => new Date(y, m - 1, d, h).getTime();
+  const iso = time => new Date(time).toISOString();
+  // 12/14/2026 is a Monday; 12/12 a Saturday; 12/13 a Sunday.
+  assert.equal(isSettlementReadDue(iso(at(2026, 12, 13, 20)), at(2026, 12, 14)), false, 'Monday, read on Sunday: not again');
+  assert.equal(isSettlementReadDue(iso(at(2026, 12, 13, 20)), at(2026, 12, 18, 16)), false, 'Friday: still waits');
+  assert.equal(isSettlementReadDue(iso(at(2026, 12, 13, 20)), at(2026, 12, 19, 9)), true, 'Saturday: read');
+  assert.equal(isSettlementReadDue(iso(at(2026, 12, 19, 9)), at(2026, 12, 19, 10)), false, 'not again within 3 hours');
+  assert.equal(isSettlementReadDue(iso(at(2026, 12, 19, 9)), at(2026, 12, 19, 9) + CHECK_MS), true);
+  assert.equal(isSettlementReadDue(iso(at(2026, 12, 19, 9)), at(2026, 12, 20, 9)), true, 'Sunday: read');
+  assert.equal(isSettlementReadDue(iso(at(2026, 12, 11, 15)), at(2026, 12, 14)), true, 'Monday, nothing read since Friday: the weekend was missed');
+  assert.equal(isSettlementReadDue('', at(2026, 12, 16)), true, 'never read: once');
+});

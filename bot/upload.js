@@ -690,7 +690,10 @@ async function watchSession(context, isStopping) {
     files = hotFirst(files
       .filter(file => !isLockedByHelper(file)) // the helper is rate-checking these right now
       .filter(file => !dedicatedRates || checkRatesHere || isPrechecked(file)))
-      .slice(0, WATCH_BATCH_FILES);
+      // A bot with no helper (every teammate) also puts the trucks on booked loads, between rounds: one
+      // file per round, so a Book Load waits for one file, not five (Daniel 2026-12-14: Olga's Book Load
+      // sat behind a round of big RXO VAN files and the driver was not added on Landstar).
+      .slice(0, helperActive() ? WATCH_BATCH_FILES : 1);
 
     const helperOn = helperActive();
     if (!helperOn && hasDueMercuryGateJob() && !dueAssignQueue().length) {

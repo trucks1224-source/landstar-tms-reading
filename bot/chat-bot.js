@@ -604,6 +604,12 @@ async function scrollChat(page, where) {
   return moved;
 }
 const lastPageNote = new Map();
+// Files read once more (once each): the 12/14 12:56 PM "reefr/fb" list went whole into Flat before the TMS
+// could split it (src/lib/mixedLists.js); read again, it splits into Reefer and Flat.
+const REREAD_FILES = ['allLoadsSearch_Export - 2026-12-14T125638.442.xlsx'];
+// Not before the TMS page has reloaded with the split (F5 after the update).
+const REREAD_AFTER_MS = 10 * 60 * 1000;
+const botStartedAt = Date.now();
 // One time (12/14): the RXO files posted 12:00-1:59 PM on 12/14 were marked seen without being saved (the
 // bug above); they are forgotten so they are read now.
 const FORGET_MISSED_FILES = /^file\|allLoadsSearch_Export - 2026-12-14T1[23]\d{4}/;
@@ -1029,6 +1035,16 @@ async function checkChat(context, tab, seen) {
   };
   const newLoads = takeNew(loadMessages, item => seen.keys.has(item.key), item => [item.key]);
   const newSheets = takeNew(sheets, item => seen.keys.has(item.key), item => [item.key], item => isRecentExportName(item.fileName, Date.now(), NEW_FILE_HOURS));
+  if (Date.now() - botStartedAt > REREAD_AFTER_MS) {
+    for (const sheet of sheets) {
+      const marker = `reread|${sheet.fileName}`;
+      if (!REREAD_FILES.includes(sheet.fileName) || seen.started.has(marker) || newSheets.includes(sheet)) continue;
+      seen.started.add(marker);
+      writeSeen(seen);
+      newSheets.push(sheet);
+      log(`${chat.name}: reading "${sheet.label}" (${sheet.fileName}) once more.`);
+    }
+  }
   // Pictures by content (their addresses change on every page load); each address is
   // downloaded once per run.
   for (const image of images) {

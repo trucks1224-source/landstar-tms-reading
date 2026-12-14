@@ -3,6 +3,7 @@
 // Used by the local TMS server (vite.config.js -> /api/paramount-email).
 import { pdfText, pdfTextFull, readTurvoRateCon } from './pdfText.js';
 import { getAccessToken, getMessageText, getServiceClient } from './server.js';
+import { findPaperworkLink, listUploadedPaperwork, downloadUploadedPaperwork } from './paperworkUpload.js';
 import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/prospects.js';
 import JSZip from 'jszip';
 import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVAN_SETTLEMENT_EMAIL } from '../../src/lib/settlement.js';
@@ -1151,11 +1152,29 @@ async function sendLargeMessage(accessToken, raw, threadId) {
   return result;
 }
 
-async function handlePaperwork({ action, freightBill, since, orderNumber, target, text, postingCode, lane }) {
+// Files the driver sent through the load's paperwork link (api/_lib/paperworkUpload.js), for that freight
+// bill only. Nothing when the link or the storage cannot be read: emailed paperwork still works.
+async function uploadedPaperwork(uploadToken, bill) {
+  if (!uploadToken) return [];
+  try {
+    const db = getServiceClient();
+    if (!db) return [];
+    const link = await findPaperworkLink(db, uploadToken);
+    if (!link || String(link.freight_bill) !== bill) return [];
+    return await listUploadedPaperwork(db, link.token);
+  } catch (error) {
+    console.error('Uploaded paperwork could not be read:', error.message);
+    return [];
+  }
+}
+
+async function handlePaperwork({ action, freightBill, since, orderNumber, target, text, postingCode, lane, uploadToken }) {
   const bill = String(freightBill || '').trim();
   if (!/^\d{5,}$/.test(bill)) return { status: 400, body: { error: 'A Landstar freight bill number is needed.' } };
   const { accessToken, myEmail } = await connect();
-  const { files, saidSent } = await findDriverPaperwork(accessToken, myEmail, bill, since);
+  const emailed = await findDriverPaperwork(accessToken, myEmail, bill, since);
+  const { saidSent } = emailed;
+  const files = [...emailed.files, ...await uploadedPaperwork(String(uploadToken || ''), bill)];
   if (action === 'driverPaperwork') return { status: 200, body: { files, saidSent } };
   // sendPaperwork: reply-all on the customer's tracking thread with the driver's files.
   const order = String(orderNumber || '').trim();
@@ -1180,8 +1199,13 @@ async function handlePaperwork({ action, freightBill, since, orderNumber, target
   let total = 0;
   const attachments = [];
   for (const file of files) {
-    const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(file.messageId)}/attachments/${encodeURIComponent(file.attachmentId)}`);
-    const data = Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    let data;
+    if (file.uploadPath) {
+      data = await downloadUploadedPaperwork(getServiceClient(), file.uploadPath);
+    } else {
+      const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(file.messageId)}/attachments/${encodeURIComponent(file.attachmentId)}`);
+      data = Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    }
     total += data.length;
     if (total > MAX_PAPERWORK_BYTES) return { status: 413, body: { error: 'The paperwork files are too big for one email (over 20 MB): send them by hand.' } };
     attachments.push({ filename: file.filename, mimeType: file.mimeType, data: data.toString('base64') });

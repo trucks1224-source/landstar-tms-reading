@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { sendPaperworkLinkText } from './_lib/paperworkUpload.js';
 import { getServiceClient, secretsMatch } from './_lib/server.js';
 import { waitUntil } from '@vercel/functions';
 import { greeting, nextCallTurn, nextCallReply } from './_lib/callAgent.js';
@@ -305,6 +306,25 @@ export default async function handler(req, res) {
     } catch (error) {
       console.error('Check-in texts failed:', error);
       return res.status(500).json({ error: 'Check-in texts failed.' });
+    }
+  }
+  // 📎 The paperwork link by text (api/_lib/paperworkUpload.js): the owner's TMS asks, once per link.
+  if (mode === 'podlink') {
+    const origin = String(req.headers.origin || '');
+    if (NOTIFY_ORIGINS.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    }
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+    try {
+      const host = req.headers['x-forwarded-host'] || req.headers.host;
+      const result = await sendPaperworkLinkText({ authorization: req.headers.authorization, body: readParams(req), site: `https://${host}` }, { db: getServiceClient(), text: sendSms });
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      console.error('Paperwork link text failed:', error);
+      return res.status(500).json({ error: 'The text was not sent.' });
     }
   }
   if (mode === 'notify') {

@@ -13,6 +13,10 @@
     {
       "source": "/i/:token",
       "destination": "/inquire.html"
+    },
+    {
+      "source": "/p/:token",
+      "destination": "/paperwork.html"
     }
   ],
   "functions": {

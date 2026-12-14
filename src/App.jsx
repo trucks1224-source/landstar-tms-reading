@@ -2529,7 +2529,8 @@ function emailRecordMeta(draft) {
 async function checkBeforePodRequest(load, tracking, readPaperwork = callParamountEmail) {
   if (load.paperworkReceivedAt) return { received: true, files: [] };
   const result = await readPaperwork({
-    action: 'driverPaperwork', freightBill: tracking.freightBill, since: getPaperworkSince(load, tracking)
+    action: 'driverPaperwork', freightBill: tracking.freightBill, since: getPaperworkSince(load, tracking),
+    ...(load.paperworkToken ? { uploadToken: load.paperworkToken } : {})
   });
   if (!Array.isArray(result.files)) throw new Error('Could not verify driver paperwork: invalid attachment response.');
   // saidSent: the driver wrote that it is sent, or mailed it under another subject (stops reminders).
@@ -6914,7 +6915,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (isPaperwork) {
         const sent = await sendEmail({
           action: 'sendPaperwork', freightBill: draft.freightBill, since: draft.since,
-          orderNumber: draft.loadId, target: draft.target, text: draft.text, postingCode, ...laneParams
+          orderNumber: draft.loadId, target: draft.target, text: draft.text, postingCode, ...laneParams,
+          ...(currentLoad?.paperworkToken ? { uploadToken: currentLoad.paperworkToken } : {})
         });
         patchParamountLoad(draft.customer, draft.loadId, load => ({
           ...load, paperworkDone: true, paperworkSentAt: new Date().toISOString(),
@@ -7003,6 +7005,8 @@ export default function App({ sharing = null, userId = null } = {}) {
             'Please open the Trucker Tools app and start tracking for this load on the day of pickup.');
         await sendEmail({ action: 'driverSend', freightBill: draft.freightBill, text, postingCode });
         patchParamountLoad(draft.customer, draft.loadId, load => markDriverEmail(load, draft.driverKind));
+        // 📎 With the first POD request the same link goes to the driver's cell by text (once per load).
+        if (draft.driverKind === 'pod') void textPaperworkLink(draft.customer, draft.loadId);
       } else if (draft.kind === 'rxoForward') {
         throw new Error('Separate forwards to Ivan are disabled. Use reply-all on the customer request.');
       } else if (draft.kind === 'customerUpdate') {
@@ -7834,9 +7838,14 @@ export default function App({ sharing = null, userId = null } = {}) {
               }
             }
             const thread = await callParamountEmail({ action: 'driverThread', freightBill: tracking.freightBill });
+            // 📎 POD requests carry the load's own upload link (made once; without the cloud the email goes without it).
+            let uploadLink = '';
+            if (['pod', 'podReminder'].includes(driverKind)) {
+              try { uploadLink = await ensurePaperworkLink(customer, load, tracking); } catch (error) { console.error('Paperwork link not made:', error); }
+            }
             const draft = {
               id, kind: 'driver', driverKind, customer, loadId: String(load.id), freightBill: tracking.freightBill,
-              text: buildDriverEmail(driverKind, load, tracking, { phone: paramountLatest.phone, customer }),
+              text: buildDriverEmail(driverKind, load, tracking, { phone: paramountLatest.phone, customer, uploadLink }),
               to: thread.to || [], cc: thread.cc || []
             };
             if (readApprovedCount(driverApprovedKey) >= PARAMOUNT_AUTO_SEND_AFTER) {
@@ -7875,7 +7884,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           // Received but not sent yet (e.g. the tab reloaded before the Send click):
           // skip straight to rebuilding the waiting email below.
           if (!load.paperworkReceivedAt) {
-            const { files = [] } = await callParamountEmail({ action: 'driverPaperwork', freightBill: tracking.freightBill, since });
+            const { files = [] } = await callParamountEmail({ action: 'driverPaperwork', freightBill: tracking.freightBill, since, ...(load.paperworkToken ? { uploadToken: load.paperworkToken } : {}) });
             if (cancelled || !files.length) { paramountBusy.delete(id); continue; }
             const receivedAt = files[files.length - 1].at;
             names = files.map(file => file.filename);
@@ -8252,6 +8261,45 @@ export default function App({ sharing = null, userId = null } = {}) {
     const { error: saveError } = await supabase.from('load_inquiry_links').upsert(rows, { onConflict: 'token' });
     if (saveError) throw saveError;
     return tokens;
+  };
+
+  // 📎 The load's paperwork upload link for the driver (api/_lib/paperworkUpload.js, public/paperwork.html):
+  // made once per load (table paperwork_links) and kept on the load. -> the link, or '' without the cloud.
+  const ensurePaperworkLink = async (customer, load, tracking = {}) => {
+    const bill = String(tracking.freightBill || load.paramountTracking?.freightBill || '').trim();
+    if (!supabase || !userId || !/^\d{5,}$/.test(bill)) return '';
+    const token = load.paperworkToken || createInquiryToken();
+    const place = (city, state) => [String(city || '').trim(), String(state || '').trim()].filter(Boolean).join(', ');
+    const { error } = await supabase.from('paperwork_links').upsert({
+      token, owner_id: userId, customer, load_id: String(load.id), freight_bill: bill,
+      details: { origin: place(load.origCity, load.origSt), destination: place(load.destCity, load.destSt), driver: String(load.driver || '').trim() },
+      driver_phone: String(load.driverPhone || '').trim(), active: true, updated_at: new Date().toISOString()
+    }, { onConflict: 'token' });
+    if (error) throw error;
+    if (load.paperworkToken !== token) patchParamountLoad(customer, load.id, current => (current.paperworkToken ? current : { ...current, paperworkToken: token }));
+    return `${publicSiteUrl.replace(/\/$/, '')}/p/${token}`;
+  };
+  // The same link by text from the phone line, once per load (the website sends it and remembers).
+  const textPaperworkLink = async (customer, loadId) => {
+    try {
+      const load = findParamountLoad(customer, loadId);
+      if (!load?.paperworkToken || load.paperworkLinkTextedAt || !String(load.driverPhone || '').trim()) return;
+      const response = await fetch(`${publicSiteUrl}/api/voice?mode=podlink`, {
+        method: 'POST', headers: await signedInJsonHeaders(), body: JSON.stringify({ token: load.paperworkToken }), signal: AbortSignal.timeout(20000)
+      });
+      const reply = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+      if (reply.sent || reply.already) {
+        patchParamountLoad(customer, loadId, current => ({
+          ...current, paperworkLinkTextedAt: new Date().toISOString(),
+          notes: reply.sent ? [current.notes, 'Paperwork upload link texted to the driver'].filter(Boolean).join('\n') : current.notes
+        }));
+      } else if (reply.note) {
+        pushNotice(`📎 Load ${loadId}: the paperwork link was not texted (${reply.note}). It is in the POD email.`, 'info');
+      }
+    } catch (error) {
+      pushNotice(`📎 Load ${loadId}: the paperwork link was not texted (${error.message}). It is in the POD email.`, 'warn');
+    }
   };
 
   const describeLinkError = error => (/does not exist|schema cache/i.test(error?.message || '')

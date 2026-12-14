@@ -924,7 +924,7 @@ export function trackingAppNotice(customer) {
     + `Keep ${app || 'it'} on and tracking for the ENTIRE trip, from pickup to delivery. The customer charges back if tracking is not used.\n\n`;
 }
 
-export function buildDriverEmail(kind, load, tracking = {}, { phone = '', customer = '' } = {}) {
+export function buildDriverEmail(kind, load, tracking = {}, { phone = '', customer = '', uploadLink = '' } = {}) {
   const first = titleCase(String(load.driver || '').trim().split(/\s+/)[0] || '');
   const notice = kind === 'pod' || kind === 'podReminder' ? '' : trackingAppNotice(customer);
   const hello = `${first ? `Hi ${first},` : 'Hi,'}\n\n${notice}`.trimEnd();
@@ -954,12 +954,18 @@ export function buildDriverEmail(kind, load, tracking = {}, { phone = '', custom
       + 'Are you good for delivery? What is your ETA?' + sign;
   }
   const chargeBack = `The paperwork must be sent within ${PAPERWORK_DUE_HOURS} hours of delivery, or the customer can charge back.`;
+  // 📎 The load's own upload page (12/14): pictures straight from the phone, no email needed.
+  const byLink = uploadLink ? `\n\nThe fastest way: open this link on your phone, take a picture of each page and tap Send:\n${uploadLink}\n\nOr reply` : '';
   if (kind === 'podReminder') {
-    return `${hello}\n\nReminder: I still need the signed POD / paperwork for ${bill} delivered in ${deliveryPlace}. ${chargeBack} `
-      + 'Please reply to this email today with a clear photo or scan of it.' + sign;
+    return `${hello}\n\nReminder: I still need the signed POD / paperwork for ${bill} delivered in ${deliveryPlace}. ${chargeBack}`
+      + (byLink ? `${byLink} to this email today with a clear photo or scan of it.` : ' Please reply to this email today with a clear photo or scan of it.') + sign;
   }
-  return `${hello}\n\nThank you for delivering ${bill} in ${deliveryPlace}! Please send the signed POD as soon as you can. `
-    + `Just reply to this email with a clear photo or scan of it. ${chargeBack}` + sign;
+  if (!byLink) {
+    return `${hello}\n\nThank you for delivering ${bill} in ${deliveryPlace}! Please send the signed POD as soon as you can. `
+      + `Just reply to this email with a clear photo or scan of it. ${chargeBack}` + sign;
+  }
+  return `${hello}\n\nThank you for delivering ${bill} in ${deliveryPlace}! Please send the signed POD as soon as you can. ${chargeBack}`
+    + `${byLink} to this email with a clear photo or scan of it.` + sign;
 }
 
 // The customer email that goes with the driver's POD files (reply-all on their tracking thread).

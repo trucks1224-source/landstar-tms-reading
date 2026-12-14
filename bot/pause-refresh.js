@@ -80,6 +80,21 @@ function selectDue(postings, { ameriSignatures, ownCodes, state = {}, now = Date
     - (Number(state[b.loadId]?.refreshedAt) || postedAt(b.posting)));
 }
 
+// A load left paused from before the last local midnight is gone: Landstar deletes paused loads at
+// midnight, and its page shows neither PAUSE nor UNPAUSE (2026-12-14: #193981141 and #194010043 were
+// retried on every pass from 7:15 AM, 30 seconds each, with an "unpause it by hand" error that could
+// not be acted on). Also given up after GONE_AFTER_TRIES passes with no PAUSE/UNPAUSE on its page.
+const GONE_AFTER_TRIES = 3;
+function startOfLocalDay(now = Date.now()) {
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  return day.getTime();
+}
+function isGonePaused(entry, shown, now = Date.now()) {
+  if (shown !== 'unknown') return false;
+  return Number(entry?.pausedAt) < startOfLocalDay(now) || (Number(entry?.missingTries) || 0) + 1 >= GONE_AFTER_TRIES;
+}
+
 // Loads the bot paused and has not confirmed unpaused (must be unpaused before anything else).
 function leftPaused(state) {
   return Object.entries(state).filter(([, entry]) => entry.pausedAt && !(entry.unpausedAt >= entry.pausedAt))
@@ -191,7 +206,14 @@ async function runPauseRefresh(context, { log = console.log, shouldYield, stateP
       const ok = shown === 'active' || (shown === 'paused' && await unpause(page, loadId, log));
       const state = readState(statePath);
       if (ok) state[loadId] = { ...state[loadId], unpausedAt: Date.now(), error: '' };
-      else problems.push(`Load #${loadId} is still PAUSED on Landstar; unpause it by hand (deleted at midnight).`);
+      else if (isGonePaused(state[loadId], shown)) {
+        // Deleted by Landstar (paused over midnight): nothing to unpause any more. Reported once.
+        state[loadId] = { ...state[loadId], goneAt: Date.now(), unpausedAt: Date.now(), error: 'deleted by Landstar while paused' };
+        log(`  ! Pause refresh: #${loadId} is no longer on Landstar (paused loads are deleted at midnight); stopped trying. Export it again if it is still needed.`);
+      } else {
+        if (shown === 'unknown') state[loadId] = { ...state[loadId], missingTries: (Number(state[loadId]?.missingTries) || 0) + 1 };
+        problems.push(`Load #${loadId} is still PAUSED on Landstar; unpause it by hand (deleted at midnight).`);
+      }
       writeJson(statePath, state);
     } finally {
       await page.close().catch(() => {});
@@ -248,6 +270,7 @@ async function runPauseRefresh(context, { log = console.log, shouldYield, stateP
 }
 
 module.exports = {
+  isGonePaused,
   runPauseRefresh, pauseAndUnpause, selectDue, leftPaused, readSettings, AMERI_EXPORT, buttonName,
   AMERI_REFRESH_MS, HAZMAT_REFRESH_MS
 };

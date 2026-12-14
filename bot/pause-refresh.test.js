@@ -135,3 +135,14 @@ test('a Colony (82710) posting is AMERI even when its export file is gone (Jorge
   assert.equal(due.length, 1);
   assert.equal(due[0].group, 'AMERI');
 });
+
+test('a load left paused over midnight is gone: no more "unpause it by hand" on every pass (12/14)', () => {
+  const { isGonePaused } = require('./pause-refresh');
+  const now = new Date(2026, 11, 14, 9, 0).getTime();
+  const lastNight = new Date(2026, 11, 13, 22, 0).getTime();
+  const thisMorning = new Date(2026, 11, 14, 8, 50).getTime();
+  assert.equal(isGonePaused({ pausedAt: lastNight }, 'unknown', now), true, 'paused before midnight and its page is gone');
+  assert.equal(isGonePaused({ pausedAt: thisMorning }, 'unknown', now), false, 'paused today: try again');
+  assert.equal(isGonePaused({ pausedAt: thisMorning, missingTries: 2 }, 'unknown', now), true, 'three passes with no page');
+  assert.equal(isGonePaused({ pausedAt: lastNight }, 'paused', now), false, 'still there and paused: keep trying to unpause');
+});

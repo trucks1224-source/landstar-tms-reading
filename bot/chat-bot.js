@@ -698,6 +698,17 @@ async function typeInChat(page, text, { send }) {
   return (await countInChat(page, text)) > before ? 'sent' : 'check';
 }
 
+// The pause between checks, cut short as soon as an offer is queued (12/14): it goes out within a second
+// or two instead of after the rest of the pause.
+async function waitOrOffer(ms) {
+  const { listOutbox } = require('./chat-outbox');
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (listOutbox().some(entry => entry.state === 'queued')) return;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
+
 // Queued messages (bot/chat-outbox.js) go out, one at a time, in the chat of their kind. A message
 // is never sent twice: if it cannot be confirmed it is marked "check the chat" for Daniel.
 async function sendQueuedMessages(tabs) {
@@ -962,6 +973,16 @@ async function main() {
         return;
       }
       trimChatMemory();
+      // Offers first (Daniel 2026-12-14: "Why are my offers taking so long to get on the chat"): they
+      // waited for the read of every chat and reply thread, then up to 20 seconds more.
+      // (Only with every chat tab open: a closed tab is reopened by the check below first.)
+      if (tabs.every(tab => !tab.page.isClosed())) {
+        try {
+          await sendQueuedMessages(tabs);
+        } catch (error) {
+          log(`Outbox: ${error.message}`);
+        }
+      }
       const reload = Date.now() - lastReload > RELOAD_MS;
       let chatFailed = '';
       for (const tab of tabs) {
@@ -994,7 +1015,7 @@ async function main() {
       if (chatFailed) {
         if (!failingSince) failingSince = Date.now();
         writeChatStatus('running', `Last check failed: ${chatFailed}`, Date.now(), { failingSince });
-        await new Promise(resolve => setTimeout(resolve, CHECK_MS));
+        await waitOrOffer(CHECK_MS);
         continue;
       }
       failingSince = 0;
@@ -1006,7 +1027,7 @@ async function main() {
       if (!failingSince) failingSince = Date.now();
       writeChatStatus('running', `Last check failed: ${error.message}`, Date.now(), { failingSince });
     }
-    await new Promise(resolve => setTimeout(resolve, CHECK_MS));
+    await waitOrOffer(CHECK_MS);
   }
 }
 

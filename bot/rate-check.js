@@ -199,6 +199,17 @@ function isNolanFile(fileName) {
   return NOLAN_FILE.test(fileName);
 }
 
+// Daniel 2026-12-14: "For customer NOLAN we can not jack up other agent rates, we must post at the rate
+// that is posted on DAT, except for agent RPP we can match the agent's rate" and "do not drop the rate if
+// RPP's load is lower than what's posted on DAT, stay with the DAT". So the DAT rate is the floor, never
+// raised to beat anyone; only RPP posting the same load higher moves it, to exactly RPP's rate.
+// -> the new rate, or null to keep the posted (DAT) rate.
+function nolanRate(load, competitors) {
+  const rpp = (competitors || []).find(b => String(b.Agency || '').trim().toUpperCase() === MATCH_AGENCY_FOR_NOLAN);
+  const theirs = Number(rpp?.TotalRevenue);
+  return Number.isFinite(theirs) && theirs > Number(load.rate) ? theirs : null;
+}
+
 function getChPostingRate(fileName, load, topCompetitor, now = new Date()) {
   if (!/^Landstar_Bulk_CH_593772(?:_|\.xlsx$)/i.test(fileName)) return null;
   const today = `${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}/${now.getFullYear()}`;
@@ -577,14 +588,15 @@ async function checkFiles(page, files, { apply, log = console.log }) {
         Number(b.TotalRevenue) > 0
       );
       if (isNolanFile(fileName)) {
-        // Nolan: only RPP's posting of the same load changes the rate (to exactly theirs), and never up:
-        // Nolan's posted rate is the most (Daniel 2026-12-09: "even if other agents have it posted higher").
+        // Nolan: the DAT rate, never raised to beat other agents; only RPP posting the same load higher
+        // moves it, to exactly RPP's rate, and RPP lower never drops it (nolanRate, Daniel 2026-12-14).
         const rpp = competitors.find(b => String(b.Agency || '').trim().toUpperCase() === MATCH_AGENCY_FOR_NOLAN);
-        if (rpp && Number(rpp.TotalRevenue) < load.rate) {
-          changes.push({ rowNumber: load.rowNumber, newRate: Number(rpp.TotalRevenue) });
-          log(`  row ${load.rowNumber}: ${lane}  ${load.rate} -> ${rpp.TotalRevenue}  (Nolan: matching RPP)`);
+        const matched = nolanRate(load, competitors);
+        if (matched !== null) {
+          changes.push({ rowNumber: load.rowNumber, newRate: matched });
+          log(`  row ${load.rowNumber}: ${lane}  ${load.rate} -> ${matched}  (Nolan: matching RPP's higher rate)`);
         } else {
-          log(`  row ${load.rowNumber}: ${lane}  ${load.rate}  (Nolan: posting rate${rpp ? ', same as RPP' : ''})`);
+          log(`  row ${load.rowNumber}: ${lane}  ${load.rate}  (Nolan: DAT rate${rpp ? `; RPP has $${rpp.TotalRevenue}, not higher` : ''})`);
         }
         continue;
       }
@@ -633,7 +645,7 @@ module.exports = {
   getWorkPage, openBoard, showLoggedIn, searchBoard, boardForLoad, checkFiles, sameCity, abbreviates, OWN_POSTING_CODES, isSameLoadNearby,
   getTrailerGroups, boardPickupDate, OUTBID_BY, isSkipAgencyPosting, removeRowsFromSheetXml, SKIP_IF_POSTED_BY,
   isContractRateFile, POSTS_OVER_ATZ_CUSTOMER_NUMBERS,
-  matchesTopCompetitor, isNolanFile, MATCH_AGENCY_FOR_NOLAN, getChPostingRate, readLoads, writeRates, removeRows
+  matchesTopCompetitor, isNolanFile, nolanRate, MATCH_AGENCY_FOR_NOLAN, getChPostingRate, readLoads, writeRates, removeRows
 };
 
 // ---------- standalone report ----------

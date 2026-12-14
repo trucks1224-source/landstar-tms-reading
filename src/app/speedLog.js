@@ -139,11 +139,21 @@ export function speedTimer(name) {
 }
 
 // From now until the screen has drawn the result (switching customers, opening a page).
+// Not timed while the TMS tab is in the background: the browser draws nothing there, so the wait until the
+// tab came back was counted as the step (12/14: a customer switch made by an import "took" 261 seconds,
+// and the day's average said 15 seconds, while a switch really takes about a tenth of a second).
+const tabHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 export function speedUntilDrawn(name) {
   const startedAt = clock();
   session.lastStep = { name, at: startedAt };
-  if (typeof requestAnimationFrame !== 'function') return;
-  requestAnimationFrame(() => setTimeout(() => speedStep(name, clock() - startedAt), 0));
+  if (typeof requestAnimationFrame !== 'function' || tabHidden()) return;
+  let wasHidden = false;
+  const onHide = () => { if (tabHidden()) wasHidden = true; };
+  if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', onHide);
+  requestAnimationFrame(() => setTimeout(() => {
+    if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', onHide);
+    if (!wasHidden && !tabHidden()) speedStep(name, clock() - startedAt);
+  }, 0));
 }
 
 // The TMS has its loads on screen: `ms` since the page started loading.

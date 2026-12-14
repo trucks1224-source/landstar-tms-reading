@@ -249,7 +249,7 @@ import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
-import { trackingProblems, offerTrackingLinkAgain, isTeammateAccount } from './app/trackingBoard.js';
+import { trackingProblems, offerTrackingLinkAgain, isTeammateAccount, draftsWithoutCard } from './app/trackingBoard.js';
 import { otherLoadsForTruck, landstarAssignmentWarning } from './app/truckGuard.js';
 import { dayChoices, deliveryChoices, withDay, withHours, readSchedule, HOUR_CHOICES, hoursLabel, dayText as scheduleDayText } from './app/scheduleQuick.js';
 import StatePicker from './app/StatePicker.jsx';
@@ -1813,6 +1813,35 @@ function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, o
           ← Back to loads
         </button>
       </div>
+      {emails && (() => {
+        // Waiting emails with no load card below (the toolbar button counts them too).
+        const loose = draftsWithoutCard(emails.drafts, entries);
+        if (!loose.length) return null;
+        const groups = [...new Map(loose.map(draft => [`${draft.customer}|${draft.loadId}`, draft])).values()];
+        return (
+          <div data-email-draft="waiting" className="rounded-lg border-2 border-amber-400 p-3 bg-[#1f1a0d]" aria-label="Emails for loads not on this list">
+            <p className="text-sm font-bold text-amber-200">✉ Emails waiting for loads not on this list ({loose.length})</p>
+            <p className="text-xs text-gray-300">The load is completed, back to OPEN, or no longer booked here. Send it or skip it.</p>
+            {groups.map(({ customer, loadId }) => (
+              <div key={`loose-${customer}|${loadId}`} className="mt-2">
+                <p className="text-xs text-gray-300">
+                  <span className="text-gray-400">{customer}</span>{' · '}
+                  <button type="button" onClick={() => onOpen(customer, loadId)} className="font-bold text-white hover:underline cursor-pointer">#{loadId}</button>
+                </p>
+                <LoadEmailBox
+                  drafts={loose.filter(draft => draft.customer === customer && String(draft.loadId) === String(loadId))}
+                  replies={[]}
+                  onChangeText={emails.onChangeText}
+                  onChangeManual={emails.onChangeManual}
+                  onSend={emails.onSend}
+                  onSkip={emails.onSkip}
+                  onDismissReply={emails.onDismissReply}
+                />
+              </div>
+            ))}
+          </div>
+        );
+      })()}
       {emails && emails.replies.some(reply => !reply.loadId) && (
         <div className="rounded-lg border border-sky-500 p-3 bg-[#121829]">
           <p className="text-sm font-bold text-sky-200">💬 Driver replies on loads not booked in the TMS</p>

@@ -64,6 +64,16 @@ export function trackingIssues(customer, load, now = Date.now()) {
 // Only his own loads (Daniel 2026-12-11: "I only want to see my tracking"): teammates' own lists (Ivan's
 // SNB accounts; AHP's and HJK's from 12/14) are left out.
 export const isTeammateAccount = isTeammateList;
+
+// Tracking emails waiting for Send whose load has no card on Booked loads (completed, moved back to
+// OPEN, or not booked here). Daniel 2026-12-14: "it says one tracking email to send but there's nothing
+// I see": the button counted them, but an email only showed on its own load's card. Carrier offers and
+// AMERI 'still available?' emails have their own panel, so they are left out (the button leaves them out too).
+export const OWN_PANEL_DRAFT_KINDS = ['carrierOffer', 'ameriAvailability'];
+export function draftsWithoutCard(drafts, entries) {
+  const shown = new Set((entries || []).map(({ customer, load }) => `${customer}|${load?.id}`));
+  return (drafts || []).filter(draft => !OWN_PANEL_DRAFT_KINDS.includes(draft.kind) && !shown.has(`${draft.customer}|${draft.loadId}`));
+}
 export function trackingProblems(entries, now = Date.now()) {
   return (entries || []).filter(({ customer }) => !isTeammateAccount(customer)).map(({ customer, load }) => ({ customer, load, issues: trackingIssues(customer, load, now) }))
     .filter(item => item.issues.length)

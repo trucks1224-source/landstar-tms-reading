@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { trackingIssues, trackingProblems, offerTrackingLinkAgain } from './trackingBoard.js';
+import { trackingIssues, trackingProblems, offerTrackingLinkAgain, draftsWithoutCard } from './trackingBoard.js';
 
 const NOW = new Date(2026, 11, 11, 17, 0).getTime();
 const booked = extra => ({ id: '2294313', status: 'BOOKED', truck: '437029', driver: 'Mike', pickupTime: '12/11/2026 0800', deliveryTime: '12/14/2026 0800 - 1600', paramountTracking: { freightBill: '1' }, ...extra });
@@ -47,4 +47,17 @@ test('teammates\' own lists (SNB, and AHP and HJK from 12/14) are not his loads'
   for (const name of ['R X O 2429200 - VAN', 'AMERI 18347- ATZ', 'CH 593772- Atz H', 'Para 1522166 - HAZ', 'COOLM 2698845 - FLAT']) assert.equal(isTeammateList(name), false, name);
   const late = { id: '1', status: 'BOOKED', truck: '437029', pickupTime: '12/08/2026 0800', deliveryTime: '12/09/2026 0800', paramountTracking: { freightBill: '1' } };
   assert.deepEqual(trackingProblems([{ customer: 'R X O 2429200 - AHP', load: late }, { customer: 'R X O 2429200 - Flat', load: late }], NOW).map(item => item.customer), ['R X O 2429200 - Flat']);
+});
+
+test('a waiting tracking email whose load has no card is still found (12/14 "1 tracking email to send but nothing I see")', () => {
+  const entries = [{ customer: 'R X O 2429200 - VAN', load: { id: '111' } }];
+  const drafts = [
+    { id: 'a', kind: 'initial', customer: 'R X O 2429200 - VAN', loadId: '111' },
+    { id: 'b', kind: 'driverEta', customer: 'R X O 2429200 - VAN', loadId: '222' },
+    { id: 'c', kind: 'initial', customer: 'COOLM 1 - VAN', loadId: '111' },
+    { id: 'd', kind: 'carrierOffer', customer: 'X', loadId: '9' },
+    { id: 'e', kind: 'ameriAvailability', customer: 'X', loadId: '9' }
+  ];
+  assert.deepEqual(draftsWithoutCard(drafts, entries).map(draft => draft.id), ['b', 'c']);
+  assert.deepEqual(draftsWithoutCard([], entries), []);
 });

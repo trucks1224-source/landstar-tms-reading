@@ -5671,7 +5671,20 @@ export default function App({ sharing = null, userId = null } = {}) {
     const companyGroups = datGroupsOfCompany(company, datAccounts());
     try {
       if (!result) {
-        const response = await fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company, groups: companyGroups }) });
+        // The TMS server can be away for a few seconds (restarting after "Update Landstar TMS"): the browser
+        // then says only "Failed to fetch" (Daniel 2026-12-14). Asked again for up to about 30 seconds.
+        const askDat = () => fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company, groups: companyGroups }) });
+        let response;
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            response = await askDat();
+            break;
+          } catch (networkError) {
+            if (attempt >= 4) throw new Error('the TMS server did not answer (it may be restarting); try again in a minute');
+            // eslint-disable-next-line no-await-in-loop
+            await new Promise(resolve => setTimeout(resolve, 8000));
+          }
+        }
         result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || `The TMS server answered HTTP ${response.status}.`);
         // DAT's list was cut off (12/10: Nolan came back 3,327 of 4,009 postings for hours and nothing said so).

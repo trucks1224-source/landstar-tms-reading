@@ -94,3 +94,15 @@ test('bot files are downloaded eight at a time, kept in order, and one bad file 
   assert.ok(most > 1 && most <= 8, `several at once, never more than 8 (was ${most})`);
   await assert.rejects(() => downloadTeamFiles({ base: 'https://example.test/bot/', dir, fetchImpl: serve('file7.js') }));
 });
+
+test('the bot remembers how its last update check went, so a failed download no longer looks up to date (12/14)', async () => {
+  const { lastUpdateCheck } = require('./update');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'teambot-'));
+  fs.writeFileSync(path.join(dir, 'upload.js'), 'console.log("old");');
+  const files = { 'team-files.json': JSON.stringify({ files: ['upload.js'] }), 'upload.js': 'console.log("new");' };
+  await updateAvailable({ dir, base: 'https://x/bot/', fetchImpl: remote(files), now: () => 5 });
+  assert.deepEqual(lastUpdateCheck(), { at: 5, result: 'update waiting', changed: ['upload.js'] });
+  await updateAvailable({ dir, base: 'https://x/bot/', fetchImpl: remote({}), now: () => 6 });
+  assert.equal(lastUpdateCheck().result, 'failed');
+  assert.match(lastUpdateCheck().error, /404/);
+});

@@ -109,16 +109,24 @@ async function applyUpdate({ dir = __dirname, base = RAW_BASE, fetchImpl = fetch
   return { changed: changed.map(file => file.name), packagesChanged };
 }
 
+// How the last check went, for the bot report (2026-12-14): a failed download used to look the same as
+// "nothing new", so a bot that could not reach the update site seemed up to date.
+let lastCheck = null;
+const lastUpdateCheck = () => lastCheck;
+
 // Is newer code waiting on GitHub? (The running bot asks every 30 minutes.)
-async function updateAvailable({ dir = __dirname, base = RAW_BASE, fetchImpl = fetch } = {}) {
+async function updateAvailable({ dir = __dirname, base = RAW_BASE, fetchImpl = fetch, now = Date.now } = {}) {
   try {
-    return changedFiles(await downloadTeamFiles({ base, dir, fetchImpl }), dir).length > 0;
-  } catch {
+    const changed = changedFiles(await downloadTeamFiles({ base, dir, fetchImpl }), dir).map(file => file.name);
+    lastCheck = { at: now(), result: changed.length ? 'update waiting' : 'up to date', changed: changed.slice(0, 20) };
+    return changed.length > 0;
+  } catch (error) {
+    lastCheck = { at: now(), result: 'failed', error: String(error?.message || error).slice(0, 200) };
     return false;
   }
 }
 
-module.exports = { applyUpdate, updateAvailable, downloadTeamFiles, checkFile, PRIVATE, saveTeamKey, readTeamKey, hasWorkingKey };
+module.exports = { applyUpdate, updateAvailable, lastUpdateCheck, downloadTeamFiles, checkFile, PRIVATE, saveTeamKey, readTeamKey, hasWorkingKey };
 
 if (require.main === module) {
   (async () => {

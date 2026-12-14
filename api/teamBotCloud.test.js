@@ -18,3 +18,17 @@ test('a bot report keeps which code the bot runs and since when (12/13)', async 
   assert.equal('code' in old, false);
   assert.equal('startedAt' in old, false);
 });
+
+test('a bot report keeps a code for each file and how its last update check went (12/14)', async () => {
+  const { makeReport } = await import('./_lib/teamBotCloud.js');
+  const report = makeReport({
+    state: 'logged-in',
+    codeFiles: { 'upload.js': '0123abcd', 'gone.js': 'missing', '../evil.js': '0123abcd', 'bad.js': '<b>' },
+    updateCheck: { at: 7, result: 'failed', error: 'team-files.json: HTTP 500' }
+  }, 10);
+  assert.deepEqual(report.codeFiles, { 'upload.js': '0123abcd', 'gone.js': 'missing' });
+  assert.deepEqual(report.updateCheck, { at: 7, result: 'failed', error: 'team-files.json: HTTP 500' });
+  const plain = makeReport({ state: 'logged-in', updateCheck: { at: 7, result: 'whatever' } }, 10);
+  assert.equal('codeFiles' in plain, false);
+  assert.equal('updateCheck' in plain, false);
+});

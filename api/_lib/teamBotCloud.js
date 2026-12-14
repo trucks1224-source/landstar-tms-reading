@@ -49,6 +49,10 @@ export function makeReport(status, now = Date.now(), computer = '') {
     // Which code the bot runs (a fingerprint of its files) and since when (12/13): shows a bot on old code.
     ...(/^[0-9a-f]{12}$/.test(String(status?.code || '')) ? { code: String(status.code) } : {}),
     ...(Number(status?.startedAt) > 0 ? { startedAt: Number(status.startedAt) } : {}),
+    // File by file, and how its last update check went (12/14): which file differs, and whether the
+    // updater could reach the update site at all.
+    ...(() => { const files = reportCodeFiles(status?.codeFiles); return Object.keys(files).length ? { codeFiles: files } : {}; })(),
+    ...(() => { const check = reportUpdateCheck(status?.updateCheck); return check ? { updateCheck: check } : {}; })(),
     // The bot's rate raises on Landstar (Daniel 2026-12-07: "ATZ is not showing banners when the
     // bots jack up the loads"): the teammate's TMS sets the load's rate and shows ⬆ RAISED.
     ...(() => { const raises = reportRaises(status?.rateRaises); return raises.length ? { raises } : {}; })(),
@@ -62,6 +66,25 @@ export function makeReport(status, now = Date.now(), computer = '') {
     ...(() => { const exports = reportExports(status?.activityExports); return exports.length ? { exports } : {}; })(),
     ...(() => { const board = reportBoard(status?.boardPostings); return board ? { board } : {}; })(),
     at: now
+  };
+}
+
+export function reportCodeFiles(files) {
+  const out = {};
+  if (!files || typeof files !== 'object' || Array.isArray(files)) return out;
+  for (const [name, mark] of Object.entries(files).slice(0, 150)) {
+    if (/^[\w.-]{1,60}$/.test(name) && /^([0-9a-f]{8}|missing)$/.test(String(mark))) out[name] = String(mark);
+  }
+  return out;
+}
+export function reportUpdateCheck(check) {
+  if (!check || typeof check !== 'object' || !(Number(check.at) > 0)) return null;
+  const result = ['up to date', 'update waiting', 'failed'].includes(check.result) ? check.result : '';
+  if (!result) return null;
+  return {
+    at: Number(check.at), result,
+    ...(Array.isArray(check.changed) && check.changed.length ? { changed: check.changed.slice(0, 20).map(name => clean(name, 60)) } : {}),
+    ...(check.error ? { error: clean(check.error, 200) } : {})
   };
 }
 

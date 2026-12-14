@@ -15,21 +15,32 @@ const crypto = require('crypto');
 // report, a teammate's bot on old code shows as such (the same fingerprint is worked out from the repo).
 const STARTED_AT = Date.now();
 let codeMark = null;
+let codeFileMarks = null;
 function codeFingerprint(dir = __dirname) {
   if (codeMark !== null) return codeMark;
   try {
     const names = (JSON.parse(fs.readFileSync(path.join(dir, 'team-files.json'), 'utf8')).files || []).map(String).sort();
     const hash = crypto.createHash('sha1');
+    codeFileMarks = {};
     for (const name of names) {
       let text = '(missing)';
       try { text = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { /* counted as missing */ }
-      hash.update(`${name}\n${text.replace(/\r\n/g, '\n')}\n`);
+      const plain = text.replace(/\r\n/g, '\n');
+      hash.update(`${name}\n${plain}\n`);
+      codeFileMarks[name] = text === '(missing)' ? 'missing' : crypto.createHash('sha1').update(plain).digest('hex').slice(0, 8);
     }
     codeMark = hash.digest('hex').slice(0, 12);
   } catch {
     codeMark = '';
+    codeFileMarks = {};
   }
   return codeMark;
+}
+// The same, file by file (Daniel 2026-12-14: Ivan's bot showed another code than the repo while its
+// updater found nothing new): the report names which file differs instead of one code for all.
+function codeFiles(dir = __dirname) {
+  codeFingerprint(dir);
+  return codeFileMarks || {};
 }
 
 const SITE = process.env.TEAM_CLOUD_URL || 'https://landstar-tms-reading-cffe.vercel.app/api/team-key';
@@ -63,6 +74,8 @@ async function localStatus(fetchImpl = fetch) {
       } catch { return undefined; }
     };
     status.code = codeFingerprint();
+    status.codeFiles = codeFiles();
+    try { status.updateCheck = require('./update').lastUpdateCheck(); } catch { /* no updater here */ }
     status.startedAt = STARTED_AT;
     status.activityExports = await extra('http://127.0.0.1:47615/activity', body => body?.exports);
     status.boardPostings = await extra('http://127.0.0.1:47615/board-postings', body => body);
@@ -132,4 +145,4 @@ async function syncTeamCloud({ fetchImpl = fetch, keyStore = require('./update')
 
 const resetTeamCloud = () => { nextAt = 0; running = false; acks = []; lastNote = ''; };
 
-module.exports = { syncTeamCloud, resetTeamCloud, codeFingerprint, SITE };
+module.exports = { syncTeamCloud, resetTeamCloud, codeFingerprint, codeFiles, SITE };

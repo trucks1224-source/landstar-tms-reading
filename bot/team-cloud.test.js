@@ -79,3 +79,20 @@ test('the bot says which code it runs: the same fingerprint whatever the line en
   assert.equal(unix, windows, 'a Windows checkout and a downloaded copy of the same code agree');
   assert.notEqual(unix, changed, 'any changed file changes it');
 });
+
+test('the bot also gives a code for each file, the same whatever the line endings (12/14)', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const make = ending => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-code-'));
+    fs.writeFileSync(path.join(dir, 'team-files.json'), JSON.stringify({ files: ['a.js', 'gone.js'] }));
+    fs.writeFileSync(path.join(dir, 'a.js'), ['const a = 1;', ''].join(ending));
+    return dir;
+  };
+  const fresh = () => { delete require.cache[require.resolve('./team-cloud')]; return require('./team-cloud').codeFiles; };
+  const unix = fresh()(make('\n'));
+  assert.match(unix['a.js'], /^[0-9a-f]{8}$/);
+  assert.equal(unix['gone.js'], 'missing');
+  assert.deepEqual(fresh()(make('\r\n')), unix);
+});

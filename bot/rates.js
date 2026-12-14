@@ -61,6 +61,11 @@ async function main() {
     // If its window cannot post (not signed in to Bulk Postings), it stops trying for a while.
     const postingHelp = require('./helper-upload');
     const mayPost = !sweepOnly && !assist;
+    // Book Load first (Daniel 2026-12-14: "can we make booking trucks a priority, sometimes we got to get
+    // these trucks rolling right away"): on a teammate's computer (assist mode) this worker has its own
+    // signed-in Landstar window, so it puts the truck on a booked load at once instead of waiting for the
+    // posting bot to finish its upload. assign.js lets only one bot at a time work the queue.
+    const mayAssign = mayPost || assist;
     let postingRetryAt = 0;
     const report = (state, message) => setStatus(hazmatError && state === 'logged-in' ? 'blocked' : state,
       hazmatError ? `${message}. Hazmat check needs attention: ${hazmatError}` : message);
@@ -90,11 +95,11 @@ async function main() {
         // worker assigns it. Only one bot at a time can (assign.js claims the queue).
         const helper = readHelperStatus();
         const helperBusy = helper.state === 'working' && !/assign/i.test(String(helper.message || ''));
-        if (mayPost && helperBusy && dueAssignQueue().length && !require('./update-hold').updateHoldActive()) {
+        if (mayAssign && (assist || helperBusy) && dueAssignQueue().length && !require('./update-hold').updateHoldActive()) {
           setStatus('working', 'Assigning capacity');
           try {
             const assigned = await require('./assign').processAssignQueue(context, { log: line => console.log(line) });
-            if (assigned) console.log(`[${new Date().toLocaleTimeString()}] Assigned ${assigned} booked load(s) while the helper was busy.`);
+            if (assigned) console.log(`[${new Date().toLocaleTimeString()}] Assigned ${assigned} booked load(s) ${assist ? 'right away (Book Load comes first)' : 'while the helper was busy'}.`);
           } catch (error) {
             if (closed) break;
             console.error(`Assigning capacity failed: ${error.message}`);
@@ -128,7 +133,7 @@ async function main() {
               apply: true,
               progress: sweepProgress,
               shouldYield: sweepOnly ? undefined : () => waitingFiles(sourceFolder).length > 0
-                || (mayPost && dueAssignQueue().length > 0)
+                || (mayAssign && dueAssignQueue().length > 0)
                 || (mayPost && Date.now() >= postingRetryAt && postingHelp.postingHelpWanted(sourceFolder))
             });
             // Interrupted for new exports: it stays due (same due time, so the overdue limit still
@@ -162,7 +167,7 @@ async function main() {
           pauseRefreshDueAt = Date.now() + PAUSE_REFRESH_CHECK_MS;
           setStatus('working', 'Refreshing AMERI and hazmat postings (pause/unpause)');
           try {
-            const result = await runPauseRefresh(context, { shouldYield: () => pendingRateFiles(sourceFolder).length > 0 });
+            const result = await runPauseRefresh(context, { shouldYield: () => pendingRateFiles(sourceFolder).length > 0 || (mayAssign && dueAssignQueue().length > 0) });
             pauseRefreshError = result.problems.join(' ');
             if (result.problems.length) console.error(`Pause refresh needs attention: ${pauseRefreshError}`);
           } catch (error) {

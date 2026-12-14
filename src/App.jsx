@@ -9614,6 +9614,13 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   const isGlobalSearch = Boolean(searchQuery.trim());
   const isAllCustomersView = isGlobalSearch || filter === 'OFFER';
+  // An offer is this agent's when they made it; one with no name on it counts on their own lists (for
+  // Daniel: not Ivan's SNB or AHP's list).
+  const isOwnOffer = (customer, load) => {
+    const by = String(load?.offer?.by?.userId || '');
+    if (by) return !userId || by === userId;
+    return !(isTmsOwner(userId) && isTeammateAccount(customer));
+  };
   const handleGlobalSearch = value => {
     setSearchQuery(value);
     if (value.trim()) setView('loads');
@@ -9625,7 +9632,9 @@ export default function App({ sharing = null, userId = null } = {}) {
   const listSearchQuery = useDeferredValue(searchQuery);
   const { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts, pickupDayCounts } = useMemo(() => {
   const statusOrderEntries = getLoadSearchEntries(customerOrdersMap, selectedBroker, listSearchQuery, filter === 'OFFER')
-    .filter(({ order: ord }) => isGlobalSearch || filter === 'ALL' || ord.status === filter);
+    .filter(({ order: ord }) => isGlobalSearch || filter === 'ALL' || ord.status === filter)
+    // The Offer tab: only this agent's own offers (Daniel 2026-12-14: "I only want to see my offers").
+    .filter(({ customer, order: ord }) => isGlobalSearch || filter !== 'OFFER' || isOwnOffer(customer, ord));
   const rateCountOrders = statusOrderEntries.filter(({ customer }) => isAllCustomersView || customer === selectedBroker).map(({ order }) => order);
   const withRateCount = rateCountOrders.filter(hasLoadRate).length;
   const noRateCount = rateCountOrders.length - withRateCount;
@@ -10582,7 +10591,7 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   const entCount = orders.filter(o => o.status === 'ENT').length;
   const bookedCount = orders.filter(o => o.status === 'BOOKED').length;
-  const offerCount = Object.values(customerOrdersMap || {}).flat().filter(o => o?.status === 'OFFER').length;
+  const offerCount = Object.entries(customerOrdersMap || {}).reduce((sum, [account, loads]) => sum + (loads || []).filter(o => o?.status === 'OFFER' && isOwnOffer(account, o)).length, 0);
   // Daniel sees only his own booked loads on Booked Loads (12/11: Ivan's SNB loads hidden); Ivan still sees his.
   const ownBookedMap = isTmsOwner(userId) ? Object.fromEntries(Object.entries(customerOrdersMap || {}).filter(([account]) => !isTeammateAccount(account))) : customerOrdersMap;
   const allBookedCount = Object.values(ownBookedMap || {}).flat().filter(o => o?.status === 'BOOKED').length;
@@ -11375,7 +11384,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         </div>
 
         <div className="tms-list-bar">
-          <span className="tms-list-bar-title" title={selectedBroker}>{selectedBroker}</span>
+          {/* The Offer tab and a search show every customer's loads (12/14: with "NOLAN" up here, RXO offers looked like they were in Nolan). */}
+          <span className="tms-list-bar-title" title={isAllCustomersView ? 'Every customer' : selectedBroker}>{isAllCustomersView ? (isGlobalSearch ? 'All customers · search' : 'All customers · your offers') : selectedBroker}</span>
           <button
             type="button"
             onClick={() => setListView(view => (view === 'table' ? 'cards' : 'table'))}

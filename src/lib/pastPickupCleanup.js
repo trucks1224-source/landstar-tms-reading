@@ -4,10 +4,16 @@
 // several days counts by its last day. Tested in pastPickupCleanup.test.js.
 
 const REMOVABLE = new Set(['OPEN', 'ENT', 'ON HOLD']);
+// An offer that was never booked (Daniel 2026-12-14: 330 loads sat under OFFER, 149 of them with a pickup
+// day long gone, back to 11/24, still tagged export error): it goes OFFER_GRACE_DAYS full days after its
+// pickup day, with or without a driver's name on it. A booked load is never an offer.
+export const OFFER_GRACE_DAYS = 2;
 
 export function isPastPickupLoad(load, now = Date.now()) {
-  if (!load || !REMOVABLE.has(String(load.status || '').trim().toUpperCase())) return false;
-  if (String(load.truck || '').trim() || String(load.carrier || '').trim()) return false;
+  const status = String(load?.status || '').trim().toUpperCase();
+  const offer = status === 'OFFER';
+  if (!load || !(REMOVABLE.has(status) || offer)) return false;
+  if (!offer && (String(load.truck || '').trim() || String(load.carrier || '').trim())) return false;
   // Read off a customer's list today (Daniel 2026-12-04: AMERI lists show the EARLY pickup day, so a
   // load still on today's list can have an early pickup that passed): it stays until tomorrow.
   const listed = Date.parse(load.listedAt || '');
@@ -20,6 +26,7 @@ export function isPastPickupLoad(load, now = Date.now()) {
   if (Number.isNaN(lastDay.getTime())) return false;
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);
+  if (offer) today.setDate(today.getDate() - OFFER_GRACE_DAYS);
   return lastDay.getTime() < today.getTime();
 }
 

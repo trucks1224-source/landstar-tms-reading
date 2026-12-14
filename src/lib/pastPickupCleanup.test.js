@@ -39,3 +39,16 @@ test('a load read off a customer list today stays until tomorrow (AMERI early pi
   assert.equal(isPastPickupLoad({ ...load, listedAt: new Date(2026, 11, 4, 8, 30).toISOString() }, now), false);
   assert.equal(isPastPickupLoad({ ...load, listedAt: new Date(2026, 11, 3, 8, 30).toISOString() }, now), true, 'listed yesterday: goes');
 });
+
+test('an offer that was never booked goes two days after its pickup day; a booked load never (12/14)', async () => {
+  const { isPastPickupLoad } = await import('./pastPickupCleanup.js');
+  const now = new Date(2026, 11, 14, 18).getTime();
+  const offer = pickupTime => ({ id: '1', status: 'OFFER', truck: '583737', driver: 'MIKE', pickupTime });
+  assert.equal(isPastPickupLoad(offer('12/01/2026 0800'), now), true);
+  assert.equal(isPastPickupLoad(offer('12/11/2026 0800'), now), true, 'three days ago');
+  assert.equal(isPastPickupLoad(offer('12/12/2026 0800'), now), false, 'two days ago: still kept');
+  assert.equal(isPastPickupLoad(offer('12/13/2026 0800'), now), false);
+  assert.equal(isPastPickupLoad(offer('12/14/2026 0800'), now), false);
+  assert.equal(isPastPickupLoad({ ...offer('12/01/2026 0800'), status: 'BOOKED' }, now), false);
+  assert.equal(isPastPickupLoad({ id: '2', status: 'OPEN', truck: '583737', pickupTime: '12/01/2026 0800' }, now), false, 'an open load with a truck stays, as before');
+});

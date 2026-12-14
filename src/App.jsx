@@ -11953,7 +11953,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             onSendIvan={approveIvanSettlement}
           />
         ) : view === 'report' ? (
-          <BookingsReportPage onBack={() => setView('loads')} fuelRates={profile.fuelSurcharge} loadTeamBookings={isTmsOwner(userId) ? loadTeamBookings : null} />
+          <BookingsReportPage onBack={() => setView('loads')} fuelRates={profile.fuelSurcharge} paidIndex={settlementState?.paid || null} loadTeamBookings={isTmsOwner(userId) ? loadTeamBookings : null} />
         ) : view === 'booked' ? (
           <BookedLoadsPage
             entries={getBookedLoads(ownBookedMap)}

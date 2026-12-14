@@ -29,3 +29,15 @@ test('total booked is what the customer pays; line haul is that minus fuel (12/1
   // No fuel rates: both are the customer's pay.
   assert.deepEqual(bookingAmounts(now, null), { total: 3800, lineHaul: 3800, fuel: 0 });
 });
+
+test("a booking Landstar has paid uses Landstar's own gross and line haul (12/14)", async () => {
+  const { summarizeBookings, addBookingEntry } = await import('./bookings.js');
+  const log = addBookingEntry([], 'R X O 2429200 - VAN', { id: '1', rateInput: '1600', miles: '300', origSt: 'TX', bookedAt: '2026-12-08T10:00:00Z', landstarFreightBill: '1013422' });
+  assert.equal(log[0].freightBill, '1013422');
+  const paid = { 1013422: { gross: 1600, commissionRevenue: 1372.19 } };
+  const week = summarizeBookings(log, { midwest: '0.69' }, paid).weeks[0];
+  assert.equal(week.total, 1600);
+  assert.equal(week.lineHaul, 1372.19);
+  // Not paid yet: the fuel estimate.
+  assert.equal(summarizeBookings(log, { midwest: '0.69' }, {}).weeks[0].lineHaul, Math.round((1600 - 300 * 0.69) * 100) / 100);
+});

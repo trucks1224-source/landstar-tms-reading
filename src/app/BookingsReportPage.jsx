@@ -12,7 +12,7 @@ const bookingLogKey = 'landstar_bookingLog';
 // for which customers, and the total line haul.
 // loadTeamBookings (owner only): Olga's (ANP) booked loads from the server, counted in My bookings
 // under the same customers as Daniel's (Daniel 2026-12-07: "me and ANP follow the same report").
-function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null }) {
+function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null, paidIndex = null }) {
   const [log, setLog] = useState([]);
   const [teamLog, setTeamLog] = useState([]);
   const [teamError, setTeamError] = useState('');
@@ -56,7 +56,7 @@ function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null 
   // Teammates' own-account bookings (server): Olga's go to Mine, Ivan's (named "... - SNB") to his tab.
   const ivanLog = [...log, ...teamLog].filter(entry => isSnbBooking(entry?.customer));
   const shownLog = view === 'ivan' ? ivanLog : [...log, ...teamLog].filter(entry => !isSnbBooking(entry?.customer));
-  const { weeks, months } = summarizeBookings(shownLog, fuelRates);
+  const { weeks, months } = summarizeBookings(shownLog, fuelRates, paidIndex);
   const tab = active => `rounded-lg px-4 text-sm font-semibold cursor-pointer ${active ? 'bg-sky-700 text-white' : 'bg-slate-700 hover:bg-slate-600 text-gray-100'}`;
   const money = value => `$${(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const dayLabel = time => {

@@ -25,6 +25,8 @@ function addBookingEntry(log, customer, load) {
   }
   const lineHaul = parseLineHaul(load);
   const miles = Number(normalizeMilesValue(load.miles)) || 0;
+  // Its freight bill finds Landstar's settlement for it (gross and line haul; 12/14).
+  const freightBill = String(load?.paramountTracking?.freightBill || load?.landstarFreightBill || '').trim();
   const origSt = String(load.origSt || '').trim().toUpperCase();
   // A removed booking (capacity fell off) stays removed until the load is booked again
   // (a re-booking gets a fresh bookedAt, which no longer matches the removed entry's).
@@ -47,7 +49,8 @@ function addBookingEntry(log, customer, load) {
   const refresh = !existing || existing.removed || String(existing.loadId) !== String(load.id)
     || (lineHaul > 0 && existing.lineHaul !== lineHaul && !paidGross)
     || (miles > 0 && !(Number(existing.miles) > 0))
-    || (origSt && !existing.origSt);
+    || (origSt && !existing.origSt)
+    || (freightBill && !existing.freightBill);
   if (!refresh) return entries;
   // Landstar's details (freight bill, agent code, paid amount) stay on a refreshed booking.
   const landstar = existing && (!existing.removed || autoRemoved)
@@ -59,6 +62,7 @@ function addBookingEntry(log, customer, load) {
     at: recovered || (existing?.recoveredAt && !existing.removed) ? existing.at : load.bookedAt || (existing?.removed && !autoRemoved ? '' : existing?.at) || new Date().toISOString(),
     ...(recovered || existing?.bookedAt ? { bookedAt: load.bookedAt || existing.bookedAt } : {}),
     ...(recovered ? { recoveredAt: load.bookedAt } : existing?.recoveredAt ? { recoveredAt: existing.recoveredAt } : {}),
+    ...(freightBill && !landstar.freightBill ? { freightBill } : {}),
     lineHaul: paidGross || lineHaul || Number(existing?.lineHaul) || 0, miles, origSt,
     eCode: String(load.eCode || '').trim().toUpperCase(),
     origin: [load.origCity, load.origSt].filter(Boolean).join(', '),
@@ -129,7 +133,13 @@ function getBookingWeekStart(at) {
 // haul, with fuel on top.
 export const ALL_IN_RATES_SINCE = new Date(2026, 11, 5).getTime();
 // -> { total (customer pays), lineHaul (total minus fuel and extras), fuel } for one booking.
-export function bookingAmounts(entry, fscRate = null) {
+// paid: Landstar's settlement for its freight bill ({ gross, commissionRevenue }): exact, fuel and every
+// accessorial already taken out by Landstar (Daniel 2026-12-14: "can't you just look at my freight bills on
+// Landstar and see what accessorials I have"). Without one, fuel is estimated from the miles.
+export function bookingAmounts(entry, fscRate = null, paid = null) {
+  const gross = Number(paid?.gross);
+  const revenue = Number(paid?.commissionRevenue);
+  if (gross > 0 && revenue > 0) return { total: gross, lineHaul: revenue, fuel: Math.round((gross - revenue) * 100) / 100, exact: true };
   const logged = Number(entry?.lineHaul) || 0;
   const fuel = Math.round((Number(entry?.miles) || 0) * (Number(fscRate) || 0) * 100) / 100;
   const extras = Number(entry?.accessorials) || 0;
@@ -142,7 +152,7 @@ export function bookingAmounts(entry, fscRate = null) {
 // Weekly totals (newest first, with a per-customer breakdown) and monthly totals.
 // Total booked = what the customer pays; line haul = that minus fuel (miles × the pickup region's fuel
 // surcharge rate from ⚙ My Settings / the weekly fuel email) and extras.
-function summarizeBookings(log, fuelRates = null) {
+function summarizeBookings(log, fuelRates = null, paidIndex = null) {
   const weeks = new Map();
   const months = new Map();
   for (const entry of dedupeBookingEntries(log)) {
@@ -151,7 +161,8 @@ function summarizeBookings(log, fuelRates = null) {
     if (!Number.isFinite(at)) continue;
     const origSt = entry.origSt || String(entry.origin || '').split(',').pop();
     const fscRate = getFuelSurchargeRate(fuelRates, origSt);
-    const { total, lineHaul } = bookingAmounts(entry, fscRate);
+    const paid = paidIndex && entry.freightBill ? paidIndex[String(entry.freightBill)] : null;
+    const { total, lineHaul } = bookingAmounts(entry, fscRate, paid);
     // The agent's pay is a share of the line haul, not of the fuel.
     const potential = getBookingPotential({ ...entry, lineHaul });
     const weekStart = getBookingWeekStart(at);

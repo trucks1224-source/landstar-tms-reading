@@ -701,23 +701,149 @@ async function typeInChat(page, text, { send }) {
   return 'check';
 }
 
+// 💬 Replies to offers (Daniel 2026-12-14: "read the replies that we get back from the chat with the offers and
+// put it somewhere in my TMS"). Every message on the page (Google Chat marks each with data-message-id):
+// one in the same thread as an offer, after it, or one anywhere that names the offered load number, is that
+// offer's reply. Offers themselves ("Offer on load #", a teammate's "SNB (Ivan Lopez): Offer on load #") and
+// load posts ("Load Number:") are not replies. -> { messages, replies: [{ loadId, key, text, from }], threads }
+async function readChatMessages(page, loadIds) {
+  const all = { messages: [], replies: [], threads: [] };
+  for (const frame of page.frames()) {
+    const found = await frame.evaluate(({ ids, replyPattern }) => {
+      const clean = value => String(value || '').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
+      const isOffer = text => /(^|\n|:\s)Offer on load #\d+/i.test(text);
+      const isLoadPost = text => /Load Number\s*:\s*\d{5,12}/i.test(text);
+      const named = text => ids.filter(id => new RegExp(`(^|\\D)${id}(\\D|$)`).test(text));
+      const elements = Array.from(document.querySelectorAll('[data-message-id]'));
+      const messages = elements.filter(element => !elements.some(other => other !== element && element.contains(other)));
+      const replyRe = new RegExp(replyPattern, 'i');
+      const out = { messages: [], replies: [], threads: [] };
+      const offerInTopic = new Map();
+      messages.forEach((element, index) => {
+        const text = clean(element.innerText).slice(0, 800);
+        const key = element.getAttribute('data-message-id');
+        const topic = element.closest('[data-topic-id]')?.getAttribute('data-topic-id') || '';
+        const from = element.querySelector('[data-name]')?.getAttribute('data-name')
+          || element.querySelector('[data-member-id] [aria-label], [data-member-id]')?.getAttribute('aria-label') || '';
+        out.messages.push(key);
+        if (isOffer(text)) {
+          for (const id of named(text)) {
+            if (topic) offerInTopic.set(topic, id);
+            // A thread under the offer: its "N replies" button, to open it when the count grows.
+            const holder = topic ? element.closest('[data-topic-id]') : null;
+            const button = holder && Array.from(holder.querySelectorAll('[role="button"], button'))
+              .find(item => replyRe.test(`${item.getAttribute('aria-label') || ''} ${item.innerText || ''}`) && String(item.innerText || '').length < 80);
+            if (button) {
+              button.dataset.chatBotOfferThread = `${index}`;
+              out.threads.push({ loadId: id, topic, index, label: `${button.getAttribute('aria-label') || ''} ${button.innerText || ''}`.trim().slice(0, 80) });
+            }
+          }
+          return;
+        }
+        if (!text || isLoadPost(text)) return;
+        const loadIds = new Set(named(text));
+        if (topic && offerInTopic.has(topic)) loadIds.add(offerInTopic.get(topic));
+        for (const loadId of loadIds) out.replies.push({ loadId, key, text, from });
+      });
+      return out;
+    }, { ids: loadIds, replyPattern: REPLY_COUNT.source }).catch(() => null);
+    if (!found) continue;
+    all.messages.push(...found.messages);
+    all.replies.push(...found.replies);
+    all.threads.push(...found.threads.map(thread => ({ ...thread, frame })));
+  }
+  return all;
+}
+
+// The offers of the last day in this chat get their replies saved on them (bot/chat-outbox.js addReplies).
+// A thread under an offer whose reply count grew is opened; the messages that show up then are its replies.
+// The tab goes back to the main conversation afterwards, so the next offer is not typed into a thread.
+const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const offerThreadCounts = new Map();
+let noMessagesLogged = false;
+async function checkOfferReplies(tab, now = Date.now()) {
+  const { listOutbox, addReplies } = require('./chat-outbox');
+  const offers = listOutbox().filter(item => item.kind === tab.chat.kind && item.loadId
+    && ['sent', 'check', 'manual'].includes(item.state) && now - Number(item.at) < REPLY_WINDOW_MS);
+  if (!offers.length) return;
+  const ids = [...new Set(offers.map(item => item.loadId))];
+  const save = replies => {
+    for (const offer of offers) {
+      const mine = replies.filter(reply => reply.loadId === offer.loadId && reply.key);
+      const added = mine.length ? addReplies(offer.name, mine) : 0;
+      if (added) log(`${tab.chat.name}: ${added} repl${added === 1 ? 'y' : 'ies'} to the offer on load #${offer.loadId}.`);
+    }
+  };
+  const first = await readChatMessages(tab.page, ids);
+  if (!first.messages.length) {
+    if (!noMessagesLogged) log(`${tab.chat.name}: no chat messages found on the page (Google Chat layout?); offer replies are not read.`);
+    noMessagesLogged = true;
+    return;
+  }
+  save(first.replies);
+  let opened = false;
+  for (const thread of first.threads) {
+    const count = replyCountOf(thread.label);
+    const threadKey = `${tab.chat.url}|${thread.topic}`;
+    if (!count || count <= (offerThreadCounts.get(threadKey) || 0)) continue;
+    const clicked = await thread.frame.evaluate(index => {
+      const button = document.querySelector(`[data-chat-bot-offer-thread="${index}"]`);
+      if (!button) return false;
+      button.click();
+      return true;
+    }, thread.index).catch(() => false);
+    if (!clicked) continue;
+    opened = true;
+    await tab.page.waitForTimeout(2500);
+    const before = new Set(first.messages);
+    const after = await readChatMessages(tab.page, ids);
+    // In the open thread: every message that was not on the page before, except offers, answers this offer.
+    const inThread = after.messages.filter(key => !before.has(key));
+    const replies = after.replies.filter(reply => inThread.includes(reply.key));
+    const unnamed = (await Promise.all(tab.page.frames().map(frame => frame.evaluate(keys => keys.map(key => {
+      const element = document.querySelector(`[data-message-id="${CSS.escape(key)}"]`);
+      const text = String(element?.innerText || '').replace(/[ \t]+/g, ' ').trim().slice(0, 800);
+      const from = element?.querySelector('[data-name]')?.getAttribute('data-name') || '';
+      return element ? { key, text, from } : null;
+    }).filter(Boolean), inThread).catch(() => [])))).flat();
+    for (const message of unnamed) {
+      if (!message.text || /(^|\n|:\s)Offer on load #\d+/i.test(message.text) || replies.some(reply => reply.key === message.key)) continue;
+      replies.push({ loadId: thread.loadId, ...message });
+    }
+    save(replies.map(reply => ({ ...reply, loadId: thread.loadId })));
+    offerThreadCounts.set(threadKey, count);
+    await tab.page.keyboard.press('Escape').catch(() => {});
+  }
+  if (opened) {
+    await tab.page.goto(tab.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
+    for (let i = 0; i < 30 && !(await findComposeBox(tab.page)); i++) await tab.page.waitForTimeout(1000);
+  }
+}
+
 // Offers go out on their own (Daniel 2026-12-14, twice: "Why are my offers taking so long to go into the
 // chat"): they waited for the bot to finish reading every chat and reply thread (20-60 seconds), and each
 // one reloaded the chat first. Now every chat that takes offers has a second tab used only for sending,
 // always on the main conversation, and this loop looks at the outbox every second, whatever the reading
 // loop is doing. One offer at a time; an offer is still never sent twice.
+const REPLY_CHECK_MS = 30 * 1000;
 function startOfferSender(context, tabs) {
   const sendTabs = [];
   let busy = false;
+  let lastReplyCheck = 0;
   const tick = async () => {
     if (busy) return;
     const { listOutbox } = require('./chat-outbox');
-    let queued = [];
-    try { queued = listOutbox().filter(entry => entry.state === 'queued'); } catch { return; }
-    if (!queued.length) return;
+    let items = [];
+    try { items = listOutbox(); } catch { return; }
+    const queued = items.filter(entry => entry.state === 'queued');
+    const now = Date.now();
+    const replyKinds = now - lastReplyCheck >= REPLY_CHECK_MS
+      ? new Set(items.filter(entry => entry.loadId && ['sent', 'check', 'manual'].includes(entry.state) && now - Number(entry.at) < REPLY_WINDOW_MS).map(entry => entry.kind))
+      : new Set();
+    if (!queued.length && !replyKinds.size) return;
     busy = true;
     try {
-      for (const kind of new Set(queued.map(item => item.kind))) {
+      for (const kind of new Set([...queued.map(item => item.kind), ...replyKinds])) {
         const watched = tabs.find(entry => entry.chat.kind === kind);
         let tab = sendTabs.find(entry => entry.chat.kind === kind);
         if (watched && (!tab || tab.page.isClosed())) {
@@ -728,7 +854,17 @@ function startOfferSender(context, tabs) {
           log(`${watched.chat.name}: opened its sending tab (offers go out from here).`);
         }
       }
-      await sendQueuedMessages(sendTabs);
+      if (queued.length) await sendQueuedMessages(sendTabs);
+      if (replyKinds.size) {
+        lastReplyCheck = Date.now();
+        for (const tab of sendTabs.filter(entry => replyKinds.has(entry.chat.kind) && !entry.page.isClosed())) {
+          try {
+            await checkOfferReplies(tab);
+          } catch (error) {
+            log(`${tab.chat.name}: reading offer replies: ${error.message}`);
+          }
+        }
+      }
     } catch (error) {
       log(`Outbox: ${error.message}`);
     } finally {

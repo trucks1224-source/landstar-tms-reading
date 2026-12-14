@@ -244,6 +244,8 @@ import TeamStatusPanel from './app/TeamStatusPanel.jsx';
 import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
+import ChatOffersPanel from './app/ChatOffersPanel.jsx';
+import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText } from './lib/chatReplies.js';
 import DatRateCard from './app/DatRateCard.jsx';
 import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
@@ -9873,12 +9875,88 @@ export default function App({ sharing = null, userId = null } = {}) {
   // 📞 Calls the AI phone helper answered (src/app/CallsPanel.jsx), Daniel only: the button shows
   // how many are new, checked every minute.
   const [showCalls, setShowCalls] = useState(false);
+  // 💬 Chat offers and the chat's replies to them (src/app/ChatOffersPanel.jsx; Daniel 2026-12-14). The chat
+  // bot's outbox on this computer, read every 30 seconds; reply keys already looked at are kept in this browser.
+  const [showChatOffers, setShowChatOffers] = useState(false);
+  const [chatOutbox, setChatOutbox] = useState({ items: null, error: '' });
+  const [chatReplySeen, setChatReplySeen] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('landstar_chatReplySeen') || '[]')); } catch { return new Set(); }
+  });
   const [newCallCount, setNewCallCount] = useState(0);
   // ⚙ Status menu: how many things the system check says to fix (a red count on the menu).
   const [systemProblems, setSystemProblems] = useState(0);
   // 📞 Calls -> Prepare offer: this load's offer box opens with the driver's rate filled in.
   const [offerPrefill, setOfferPrefill] = useState(null);
   const canSeeCalls = Boolean(supabase && userId && isTmsOwner(userId));
+  const chatOffersHere = canSeeCalls && canStartBotHere();
+  const readChatOutbox = async () => {
+    try {
+      const response = await fetch('/api/chat-outbox', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      const reply = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+      setChatOutbox({ items: reply.items || [], error: '' });
+    } catch (error) {
+      setChatOutbox(current => ({ items: current.items, error: `Could not read the chat bot's offers: ${error.message}` }));
+    }
+  };
+  useEffect(() => {
+    if (!chatOffersHere) return undefined;
+    void readChatOutbox();
+    const timer = setInterval(readChatOutbox, showChatOffers ? 10000 : 30000);
+    return () => clearInterval(timer);
+  }, [chatOffersHere, showChatOffers]);
+  const newChatReplies = unreadReplyCount(chatOutbox.items, chatReplySeen);
+  // Opening the panel marks every reply seen (the newest 500 keys are kept).
+  useEffect(() => {
+    if (!showChatOffers || !newChatReplies) return;
+    const next = new Set([...chatReplySeen, ...replyKeys(chatOutbox.items)]);
+    setChatReplySeen(next);
+    try { localStorage.setItem('landstar_chatReplySeen', JSON.stringify([...next].slice(-500))); } catch { /* this browser only */ }
+  }, [showChatOffers, newChatReplies]);
+  const findLoadById = id => {
+    const wanted = String(id || '').replace(/\D/g, '');
+    if (!wanted) return null;
+    for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+      const load = (loads || []).find(item => String(item?.id || '').replace(/-ALT[A-Z]+$/i, '') === wanted);
+      if (load) return { customer, load };
+    }
+    return null;
+  };
+  const postChatOutbox = async body => {
+    const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const reply = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+    return reply;
+  };
+  // The panel's Add an offer: a load in the TMS goes through the normal offer (saved on the load, OFFER); any
+  // other load number is posted as a plain offer message.
+  const sendManualOffer = async ({ kind, loadId, rate, note, found }) => {
+    if (found) {
+      const text = `${buildOfferMessage(found.load, { rate })}${note ? ` ${note.replace(/\.?$/, '.')}` : ''}`;
+      await sendDriverOffer(found.customer, found.load, { driverRate: rate, margin: 0, rate, eta: '', notes: note, text, kind });
+    } else {
+      await postChatOutbox({ kind, text: manualOfferText(loadId, rate, note), key: `manual|${kind}|${loadId}|${Date.now()}`, loadId });
+      pushNotice(`💬 Offer on load ${loadId} ($${rate.toLocaleString('en-US')}) goes to the chat in a few seconds.`, 'auto');
+    }
+    setTimeout(readChatOutbox, 1500);
+    return '';
+  };
+  // Save only: an offer already made in the chat by hand; written down (and on the load), never posted.
+  const saveManualOffer = async ({ kind, loadId, rate, note, found }) => {
+    const at = Date.now();
+    const key = `manual|${kind}|${loadId}|${at}`;
+    const text = found ? buildOfferMessage(found.load, { rate }) : manualOfferText(loadId, rate, note);
+    await postChatOutbox({ kind, text, key, loadId, manual: true });
+    if (found) {
+      patchParamountLoad(found.customer, found.load.id, current => ({
+        ...current, status: 'OFFER', tag: 'OFFER',
+        offer: { driverRate: rate, margin: 0, rate, eta: '', notes: note, at, key, sendState: 'manual' }
+      }));
+    }
+    void readChatOutbox();
+    return '';
+  };
+
   // A load with the driver's cell that is now an offer (typing the phone moves it to OFFER): that
   // driver's calls come off 📞 Calls (Daniel 2026-11-30). Each load and number is handled once.
   const offerPhoneDone = useRef(new Set());
@@ -11260,6 +11338,28 @@ export default function App({ sharing = null, userId = null } = {}) {
               >
                 📞 Calls{newCallCount ? ` (${newCallCount} new)` : ''}
               </button>
+            )}
+            {chatOffersHere && (
+              <button
+                type="button"
+                onClick={() => { setShowChatOffers(true); void readChatOutbox(); }}
+                title="Your chat offers, what the chat answered, and a box to add an offer by hand"
+                className={`text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal ${newChatReplies ? 'bg-amber-600 hover:bg-amber-500' : 'bg-slate-700 hover:bg-slate-600'}`}
+              >
+                💬 Chat offers{newChatReplies ? ` (${newChatReplies} new)` : ''}
+              </button>
+            )}
+            {showChatOffers && (
+              <ChatOffersPanel
+                items={chatOutbox.items}
+                error={chatOutbox.error}
+                seen={chatReplySeen}
+                onClose={() => setShowChatOffers(false)}
+                findLoad={findLoadById}
+                onOpenLoad={(customer, load) => { setShowChatOffers(false); handleSelectSearchResult(customer, load); }}
+                onSend={sendManualOffer}
+                onSaveOnly={saveManualOffer}
+              />
             )}
             {(canSeeCalls || isTeammate) && (
               <button
@@ -12691,6 +12791,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                   customer={selectedBroker}
                   defaultMargin={profile.offerMargin ?? 200}
                   onSend={offer => sendDriverOffer(selectedBroker, selectedOrder, offer)}
+                  replies={repliesForOffer(chatOutbox.items, selectedOrder.offer?.key)}
                 />
               </div>
                 );

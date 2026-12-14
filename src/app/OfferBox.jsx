@@ -8,12 +8,12 @@
 import React, { useState } from 'react';
 import { DEFAULT_OFFER_MARGIN, offerChatKind, offerRate, buildOfferMessage, postedRate, offerDetails } from '../lib/offers.js';
 
-const chatNames = { rxo: 'LANDJA18 (RXO)', para: 'the Para group' };
-const stateText = { relay: "waiting for Daniel's computer", queued: 'waiting for the chat bot', sent: 'sent', check: 'sent, check the chat', failed: 'not sent' };
+const chatNames = { rxo: 'LANDJA18 (RXO)', para: 'the Para group', ch: "Josh's Hangout (CH)" };
+const stateText = { relay: "waiting for Daniel's computer", queued: 'waiting for the chat bot', sent: 'sent', check: 'sent, check the chat', failed: 'not sent', manual: 'made by hand in the chat' };
 
 // prefillRate: from 📞 Calls -> Change before sending (the driver's rate from the call); the offer
 // opens with it filled in, and nothing is sent until Daniel taps Send.
-export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER_MARGIN, onSend, prefillRate = '', startOpen = false }) {
+export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER_MARGIN, onSend, prefillRate = '', startOpen = false, replies = [] }) {
   const posted = postedRate(load);
   const startRate = () => String(prefillRate || posted || '');
   const [open, setOpen] = useState(Boolean(prefillRate) || startOpen);
@@ -76,6 +76,18 @@ export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER
             {last.counter.salesRep ? ` · sales rep ${last.counter.salesRep}` : ''}
             {last.counter.at ? ` · ${new Date(last.counter.at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}
           </span>
+        )}
+        {/* What the chat answered under this offer (bot/chat-bot.js checkOfferReplies; Daniel 2026-12-14). */}
+        {replies.length > 0 && (
+          <ul className="w-full border-l-2 border-amber-400 pl-2 space-y-1" data-kind="chat-replies">
+            {replies.map(reply => (
+              <li key={reply.key} className="text-sm text-gray-100">
+                <span className="text-amber-200 font-semibold">{reply.from || 'Chat reply'}</span>
+                <span className="text-xs text-gray-400"> · {new Date(reply.at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+                <span className="block whitespace-pre-wrap">{reply.text}</span>
+              </li>
+            ))}
+          </ul>
         )}
         {quick && !open ? (
           <button type="button" onClick={sendQuick} disabled={busy}

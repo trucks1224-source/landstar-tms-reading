@@ -8,7 +8,8 @@ const path = require('path');
 const crypto = require('crypto');
 
 const OUTBOX_DIR = process.env.CHAT_OUTBOX_DIR || path.join(__dirname, 'chat-outbox');
-const KINDS = new Set(['rxo', 'para', 'team']);
+// ch: Josh's Hangout (Ivan's and Daniel's CH 593772 offers, src/lib/offers.js offerChatKind).
+const KINDS = new Set(['rxo', 'para', 'team', 'ch']);
 const NAME = /^out-\d{13}-[a-f0-9]{8}\.json$/;
 const KEEP_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -36,7 +37,14 @@ function listOutbox(now = Date.now(), folder = OUTBOX_DIR) {
 }
 
 // { kind, text, key } -> the saved item. The same key (one offer) is only queued once.
-function addToOutbox({ kind, text, key }, now = Date.now(), folder = OUTBOX_DIR) {
+// The load number an offer is about ("Offer on load #24950817 ..."), to find the chat's replies to it.
+function offerLoadId(text) {
+  return String(text || '').match(/load\s*#?\s*(\d{5,12})/i)?.[1] || '';
+}
+
+// manual: an offer Daniel made in the chat himself, written down in the TMS (Daniel 2026-12-14: "put a little
+// section where we can put in the offers manually"); it is never posted, only watched for replies.
+function addToOutbox({ kind, text, key, manual = false, loadId = '' }, now = Date.now(), folder = OUTBOX_DIR) {
   const cleanKind = String(kind || '');
   const cleanText = String(text || '').trim().slice(0, 1000);
   const cleanKey = String(key || '').slice(0, 200);
@@ -47,7 +55,8 @@ function addToOutbox({ kind, text, key }, now = Date.now(), folder = OUTBOX_DIR)
   if (existing) return { queued: false, item: existing };
   fs.mkdirSync(folder, { recursive: true });
   const name = `out-${now}-${crypto.createHash('sha1').update(cleanKey).digest('hex').slice(0, 8)}.json`;
-  const item = { kind: cleanKind, text: cleanText, key: cleanKey, state: 'queued', at: now };
+  const id = String(loadId || '').replace(/\D/g, '').slice(0, 12) || offerLoadId(cleanText);
+  const item = { kind: cleanKind, text: cleanText, key: cleanKey, state: manual ? 'manual' : 'queued', at: now, ...(id ? { loadId: id } : {}), ...(manual ? { doneAt: now } : {}) };
   writeJson(path.join(folder, name), item);
   return { queued: true, item: { name, ...item } };
 }
@@ -62,4 +71,22 @@ function markOutbox(name, state, detail = '', now = Date.now(), folder = OUTBOX_
   return true;
 }
 
-module.exports = { OUTBOX_DIR, listOutbox, addToOutbox, markOutbox };
+// The chat's answers to an offer (Daniel 2026-12-14: "read the replies that we get back from the chat with the
+// offers and put it somewhere in my TMS"), read by the chat bot: [{ key, text, from }]. Each answer once; the
+// newest 20 are kept. Returns how many were new.
+function addReplies(name, replies, now = Date.now(), folder = OUTBOX_DIR) {
+  if (!NAME.test(String(name || ''))) throw new Error('Unknown outbox message');
+  const file = path.join(folder, name);
+  const item = readJson(file, null);
+  if (!item) return 0;
+  const known = new Set((item.replies || []).map(reply => reply.key));
+  const fresh = (replies || [])
+    .map(reply => ({ key: String(reply?.key || '').slice(0, 120), text: String(reply?.text || '').trim().slice(0, 600), from: String(reply?.from || '').trim().slice(0, 80) }))
+    .filter(reply => reply.key && reply.text && !known.has(reply.key) && known.add(reply.key))
+    .map(reply => ({ ...reply, at: now }));
+  if (!fresh.length) return 0;
+  writeJson(file, { ...item, replies: [...(item.replies || []), ...fresh].slice(-20) });
+  return fresh.length;
+}
+
+module.exports = { OUTBOX_DIR, listOutbox, addToOutbox, markOutbox, addReplies, offerLoadId };

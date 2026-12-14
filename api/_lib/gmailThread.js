@@ -381,6 +381,7 @@ export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_
     return [{
       threadId: id, subject, inquiry: parseCarrierInquiry(subject, getMessageText(first.payload || {})), carrier: header(first, 'From'),
       firstMessageId: first.id, latestMessageId: latest.id, replied: mine.length > 0,
+      askedAt: new Date(Number(first.internalDate) || 0).toISOString(),
       mc: carrierTexts.map(findMcNumber).find(Boolean) || '',
       inquiryText: carrierTexts[0]?.slice(0, 400) || '',
       answers: answers.map(message => {

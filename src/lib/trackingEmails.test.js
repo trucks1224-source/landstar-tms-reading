@@ -554,3 +554,11 @@ test('checked in, stop done and the truck gone from the receiver: delivered with
   assert.equal(applyInfo(load, info).trackingStage, 'Delivered');
   assert.deepEqual(dueEmails(load, info, Date.parse('2026-12-12T10:00:00Z')), ['delivered']);
 });
+
+test('carrier offers and the "still available?" email on an AMERI load are not tracking emails: they go (12/14)', async () => {
+  const { sendsCustomerEmail } = await import('./trackingEmails.js');
+  assert.equal(sendsCustomerEmail({ kind: 'carrierOffer', customer: 'AMERI 18347- ATZ' }), true);
+  assert.equal(sendsCustomerEmail({ kind: 'ameriAvailability', customer: 'AMERI 18347- ATZ' }), true);
+  assert.equal(sendsCustomerEmail({ kind: 'dailyCustomer', customer: 'AMERI 18347- ATZ' }), false, 'tracking emails to AMERI still never go');
+  assert.equal(sendsCustomerEmail({ kind: 'driverStatus', customer: 'AMERI 18347- ATZ' }), false);
+});

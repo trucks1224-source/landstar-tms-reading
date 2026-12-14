@@ -1144,8 +1144,13 @@ export function getTrackingEmailBroker(customer) {
 // AMERI is the one customer that gets no tracking emails at all (Daniel 2026-12-11); its drivers do.
 const isAmeriAccount = customer => /^AMERI\b/i.test(String(customer || '').trim());
 // false for an email to the customer of an AMERI load; emails to the driver always go.
+// Emails that are not tracking emails to the customer: to the driver, to a carrier asking about an AMERI
+// load (the 78% offer), and AMERI's own "is it still available?" to Teresa or Tego. Daniel 2026-12-14: "Why
+// are my carriers not getting emails back" - from 12/11 4:15 PM every carrier reply was dropped here,
+// because the offer belongs to an AMERI load.
+export const NOT_CUSTOMER_TRACKING_KINDS = ['driver', 'carrierOffer', 'ameriAvailability'];
 export function sendsCustomerEmail(draft) {
-  return draft?.kind === 'driver' || !isAmeriAccount(draft?.customer);
+  return NOT_CUSTOMER_TRACKING_KINDS.includes(draft?.kind) || !isAmeriAccount(draft?.customer);
 }
 // A booked load of a customer that gets no "delivered" email (no tracking emails for that customer):
 // at the receiver long enough, with nobody to ask whether it is unloaded -> it counts as delivered.

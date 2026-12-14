@@ -2532,6 +2532,8 @@ const ameriListContactKey = 'landstar_ameriListContact';
 function readAmeriListContact() {
   try { return ameriContactKey(localStorage.getItem(ameriListContactKey)); } catch { return ''; }
 }
+// A carrier's question older than this gets no automatic answer (12/14).
+const CARRIER_REPLY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 function markCarrierHandled(key) {
   try { localStorage.setItem(carrierHandledKey, JSON.stringify([...readCarrierHandled(), key].slice(-500))); } catch { /* shown again next time */ }
 }
@@ -7423,6 +7425,14 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (!thread.replied) {
           const id = `carrierOffer|${thread.firstMessageId}`;
           if (handled.has(id) || paramountBusy.has(id) || load.status === 'BOOKED' || load.coveredAt) continue;
+          // A question more than a day old gets no automatic answer (12/14: after the replies were stuck
+          // since Friday, Saturday's questions would have been answered two days late): answer it by hand.
+          const askedAt = Date.parse(thread.askedAt || '');
+          if (Number.isFinite(askedAt) && askedAt > 0 && Date.now() - askedAt > CARRIER_REPLY_MAX_AGE_MS) {
+            markCarrierHandled(id);
+            pushNotice(`A carrier's email about AMERI ${lane} is more than a day old and was not answered by itself. Answer it by hand if the load is still open.`, 'info');
+            continue;
+          }
           paramountBusy.add(id);
           if (!offer) {
             markCarrierHandled(id);

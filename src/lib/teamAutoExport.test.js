@@ -115,9 +115,33 @@ test('the shared accounts a teammate exports by itself: SNB, AHP and the Coolmor
   const { isTeammateAutoExported } = await import('./teamAutoExport.js');
   const ownerExports = name => name === 'R X O 2429200 - VAN';
   assert.equal(isTeammateAutoExported('R X O 2429200 - SNB', { ownerExports }), true);
-  assert.equal(isTeammateAutoExported('R X O 2429200 - AHP', { ownerExports }), true);
+  assert.equal(isTeammateAutoExported('R X O 2429200 - AHP', { ownerExports }), false, 'Daniel posts AHP list for now (12/14)');
   assert.equal(isTeammateAutoExported('COOLM 2698845 - VAN', { ownerExports }), true);
   assert.equal(isTeammateAutoExported('COOLM 2698845 - FLAT', { ownerExports }), false);
   assert.equal(isTeammateAutoExported('AMERI 18347- ATZ', { ownerExports }), false);
   assert.equal(isTeammateAutoExported('R X O 2429200 - VAN', { ownerExports }), false);
+});
+
+test("AHP's list is posted by Daniel for now: AHP's own TMS exports nothing from it; Daniel takes what is not under his code (12/14)", async () => {
+  const { ownerPostsFor, getOwnerPostLoads, isTeammateAutoExported } = await import('./teamAutoExport.js');
+  assert.equal(ownerPostsFor('R X O 2429200 - AHP'), true);
+  assert.equal(ownerPostsFor('R X O 2429200 - SNB'), false);
+  assert.equal(isTeammateAutoExported('R X O 2429200 - AHP'), false);
+  const accounts = getTeamAutoExportAccounts({
+    userId: 'ahp-id', ownerId: DANIEL, brokers: ['R X O 2429200 - AHP', 'My own account'],
+    sharedCustomers: { 'R X O 2429200 - AHP': { ownerId: DANIEL, isOwner: false } }
+  });
+  assert.deepEqual(accounts.map(item => item.account), ['My own account']);
+  const now = new Date(2026, 11, 14, 13).getTime();
+  const base = { status: 'OPEN', pickupTime: '12/15/2026 0800 - 1600' };
+  const loads = [
+    { ...base, id: 'new' },
+    { ...base, id: 'ahp-marked', landstarExportedAt: '2026-12-14T12:54:54Z', landstarPosting: { originZip: '1', destZip: '2' } },
+    { ...base, id: 'mine', landstarExportedAt: '2026-12-14T17:00:00Z', landstarPosting: { code: 'ANQ' } },
+    { ...base, id: 'covered', status: 'ENT' },
+    { ...base, id: 'old', pickupTime: '12/12/2026 0800' },
+    { ...base, id: 'removed', landstarRemoval: { state: 'gone' } }
+  ];
+  assert.deepEqual(getOwnerPostLoads(loads, ['anq'], new Set(), now).map(load => load.id), ['new', 'ahp-marked']);
+  assert.deepEqual(getOwnerPostLoads(loads, ['ANQ'], new Set(['new']), now).map(load => load.id), ['ahp-marked']);
 });

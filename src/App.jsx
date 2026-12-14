@@ -62,7 +62,7 @@ import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTru
 import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBigListLane, danielsRxoOrderIds } from './lib/bigListSplit.js';
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
 import { PANELS_ACCOUNT_KEY, panelListOf, otherListLoads, tagPanelLists } from './lib/panelLists.js';
-import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS, isTeammateAutoExported, holdTeamExport } from './lib/teamAutoExport.js';
+import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS, isTeammateAutoExported, holdTeamExport, OWNER_POSTS_FOR, getOwnerPostLoads } from './lib/teamAutoExport.js';
 import { isPastPickupLoad, removePastPickupLoads } from './lib/pastPickupCleanup.js';
 import { aiRowToLoad, imageForAi } from './lib/aiScreenshot.js';
 import { chOfferToTmsLoad, getTodaysExportedLanes, CH_TMS_ACCOUNT } from './lib/chOffers.js';
@@ -9708,6 +9708,26 @@ export default function App({ sharing = null, userId = null } = {}) {
     timer = setTimeout(attempt, TEAM_EXPORT_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [teamExportKey, autoExportFor, pendingChatSheet]);
+
+  // Lists Daniel posts for a teammate (AHP until his code works on Landstar, 12/14): from the TMS on his
+  // computer only, under his code, with the list's call-back phone. Same 90-second settle as above.
+  const ownerPost = canStartBotHere() && isTmsOwner(userId)
+    ? OWNER_POSTS_FOR.map(name => findListedAccount(name, brokers)).filter(Boolean)
+      .map(account => ({ account, loads: getOwnerPostLoads(customerOrdersMap[account] || [], [profile.postingCode], triedIn(account)) }))
+      .find(entry => entry.loads.length)
+    : null;
+  const ownerPostKey = ownerPost ? `${ownerPost.account}\n${ownerPost.loads.map(load => load.id).join(',')}` : '';
+  useEffect(() => {
+    if (!ownerPost) return undefined;
+    const timer = setTimeout(() => {
+      if (exportGuard.running || autoExportFor || pendingChatSheet) return;
+      const { account, loads } = ownerPost;
+      loads.forEach(load => triedIn(account).add(String(load.id)));
+      pushNotice(`🚀 ${loads.length} load${loads.length === 1 ? '' : 's'} in ${account}: posting under your code with that list's call-back phone...`, 'auto');
+      queueAutoExport(account, { force: true, ids: loads.map(load => String(load.id)) });
+    }, TEAM_EXPORT_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [ownerPostKey, autoExportFor, pendingChatSheet]);
 
   // Loads whose pickup day has passed are deleted (Daniel 2026-11-27), checked whenever the
   // loads change and every 30 minutes (a new day). Booked loads and loads with a truck stay.

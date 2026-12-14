@@ -25,11 +25,32 @@ const isAmeriAccountName = name => /^AMERI(?:CO)?18347/.test(String(name || '').
 // and hazmat stay manual.
 const isCoolmNonVan = name => /^COOLM\b/i.test(String(name || '').trim()) && !/\bVAN\b/i.test(String(name || ''));
 
+// A teammate's list the OWNER posts for now (Daniel 2026-12-14: "we're still waiting for his code to be
+// fully set up on Landstar ... anything from 0-450 from the vans is gonna be posted under my code using his
+// number"): AHP's list goes up from Daniel's TMS under Daniel's code, with AHP's call-back phone (the
+// list's customer rule). AHP's own TMS exports nothing from it meanwhile. Take the name out when AHP's
+// code works on Landstar.
+export const OWNER_POSTS_FOR = ['R X O 2429200 - AHP'];
+const nameKey = name => String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export const ownerPostsFor = name => OWNER_POSTS_FOR.some(item => nameKey(item) === nameKey(name));
+// The loads of such a list Daniel's TMS still has to post: open, pickup not past, not taken off Landstar,
+// and not already posted under one of his codes (a load AHP's TMS marked "exported" was never posted:
+// his bot has no working code). Each load once per session.
+export function getOwnerPostLoads(orders, ownCodes = [], tried = new Set(), now = Date.now()) {
+  const mine = new Set(ownCodes.map(code => String(code || '').trim().toUpperCase()).filter(Boolean));
+  return (orders || []).filter(load => load
+    && String(load.status || '').trim().toUpperCase() === 'OPEN'
+    && !load.landstarRemoval
+    && !isPickupPast(load, now)
+    && !mine.has(String(load.landstarPosting?.code || '').trim().toUpperCase())
+    && !tried.has(String(load.id)));
+}
+
 // A shared account whose new loads a teammate's TMS exports by itself (the rule below for shared
 // accounts), so its postings are up under that teammate's code, not the owner's (12/14: the owner's
 // board copy must leave them alone; src/lib/boardPostings.js isForeignPosting).
 export function isTeammateAutoExported(name, { ownerExports = () => false } = {}) {
-  return !isAmeriAccountName(name) && !ownerExports(name) && !isCoolmNonVan(name);
+  return !isAmeriAccountName(name) && !ownerExports(name) && !isCoolmNonVan(name) && !ownerPostsFor(name);
 }
 
 // A teammate's TMS holds its automatic exports while its bot is not running (Daniel 2026-12-14: "make
@@ -62,7 +83,7 @@ export function getTeamAutoExportAccounts({ userId, ownerId, sharedCustomers, br
     if (isAmeriAccountName(name)) continue;
     const shared = sharedCustomers?.[name];
     if (!shared || shared.isOwner) accounts.push({ account: name, own: true });
-    else if (shared.ownerId === ownerId && !ownerExports(name) && !isCoolmNonVan(name)) accounts.push({ account: name, own: false });
+    else if (shared.ownerId === ownerId && !ownerExports(name) && !isCoolmNonVan(name) && !ownerPostsFor(name)) accounts.push({ account: name, own: false });
   }
   return accounts;
 }

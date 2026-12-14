@@ -339,3 +339,10 @@ test('the DAT check stays fast at Nolan VAN size (12/14: about 2 seconds of froz
   // About 80 ms alone; well under the old 1.9 s even when every test file runs at once.
   assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
 });
+
+test('RXO loads from DAT come in only with a load number as their reference ID; other customers all (12/14)', async () => {
+  const { keepRxoDatLoads } = await import('./datSync.js');
+  const loads = [{ id: '24950817', datReference: '24950817' }, { id: 'DAT-7FIM78' }, { id: 'ABC12', datReference: 'LANDJA' }, { id: '32331234' }];
+  assert.deepEqual(keepRxoDatLoads('R X O 2429200 - VAN', loads).map(load => load.id), ['24950817', '32331234']);
+  assert.equal(keepRxoDatLoads('Nolan 965974 - VAN', loads).length, 4);
+});

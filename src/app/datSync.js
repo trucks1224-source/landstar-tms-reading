@@ -332,6 +332,11 @@ export function applyDatRateRule(load, customer) {
 // RXO (Daniel 2026-12-10: "export the RXO loads but I only want the ones that have a reference ID"):
 // such loads are never exported. A reference ID is RXO's own order number.
 export const isDatLoadWithoutReference = load => Boolean(load?.fromDat) && !String(load?.datReference || '').trim() && /^(DAT|IMG)-/i.test(String(load?.id || ''));
+// RXO's DAT loads come into the TMS only with RXO's load number as their reference ID (Daniel 2026-12-14: "any
+// loads that are being brought from DAT for RXO, if they don't have a load number in their reference ID, do not
+// bring it into my TMS; any other customer doesn't matter"). A load number = 5 or more digits.
+export const hasDatLoadNumber = load => /\d{5,}/.test(String(load?.datReference || '')) || (/^\d{5,}$/.test(String(load?.id || '').replace(/-ALT[A-Z]+$/i, '')));
+export const keepRxoDatLoads = (customer, loads) => (isRxoAccount(customer) ? (loads || []).filter(hasDatLoadNumber) : loads);
 export const isRxoAccount = name => /^RXO2429200/.test(String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
 // AHP (12/11): 0-450 miles go to AHP's list once this TMS has it (hasAhp).
 // Daniel 2026-12-14: the agents get loads only from the big list ("this is only on the big list"), so RXO

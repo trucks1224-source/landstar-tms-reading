@@ -854,10 +854,14 @@ function startOfferSender(context, tabs) {
           log(`${watched.chat.name}: opened its sending tab (offers go out from here).`);
         }
       }
-      if (queued.length) await sendQueuedMessages(sendTabs);
+      if (queued.length) {
+        for (const tab of sendTabs) await tab.page.bringToFront().catch(() => {});
+        await sendQueuedMessages(sendTabs);
+      }
       if (replyKinds.size) {
         lastReplyCheck = Date.now();
         for (const tab of sendTabs.filter(entry => replyKinds.has(entry.chat.kind) && !entry.page.isClosed())) {
+          await tab.page.bringToFront().catch(() => {});
           try {
             await checkOfferReplies(tab);
           } catch (error) {
@@ -1167,6 +1171,9 @@ async function main() {
           await tab.page.goto(tab.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
           await waitForSignIn(tab.page);
         }
+        // In front before it is read (Daniel 2026-12-14: the 12:56 PM RXO lists were never picked up after the
+        // offers got their own sending tab): Google Chat may not update a tab that is behind another one.
+        await tab.page.bringToFront().catch(() => {});
         await tab.page.waitForTimeout(3000);
         try {
           await checkChat(context, tab, seen);

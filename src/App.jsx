@@ -48,7 +48,7 @@ import SpeedLogger from './app/SpeedLogger.jsx';
 import LaneRateTidy from './app/LaneRateTidy.jsx';
 import { slimOrders } from './app/slimLoads.js';
 import { speedTimer, speedUntilDrawn } from './app/speedLog.js';
-import { planDatSync, applyDatSync, isDatLoadWorked, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, isDatLoadWithoutReference, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
+import { planDatSync, applyDatSync, isDatLoadWorked, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, isDatLoadWithoutReference, keepRxoDatLoads, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
@@ -5725,7 +5725,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         return ruled;
       });
       // RXO (Daniel 2026-12-09): DAT loads split like the big list: 450-900 miles to SNB (Ivan), the rest here.
-      const split = splitRxoDatLoads(customer, mine, { snbAccount: BIG_LIST_SNB, hasSnb: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_SNB]),
+      const split = splitRxoDatLoads(customer, keepRxoDatLoads(customer, mine), { snbAccount: BIG_LIST_SNB, hasSnb: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_SNB]),
         ahpAccount: BIG_LIST_AHP, hasAhp: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_AHP]) });
       await syncDatAccount(customer, split.mine, { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company });
       if (split.ahp?.length || split.forAhp) await syncDatAccount(BIG_LIST_AHP, split.ahp || [], { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company, foreign: true });

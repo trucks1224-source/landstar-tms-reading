@@ -582,6 +582,7 @@ function isRecentExportName(fileName, now = Date.now(), hours = THREAD_FILE_HOUR
 }
 // A file nobody had seen, with no seen file on the page above it: new when its name is this recent.
 const NEW_FILE_HOURS = 3;
+const lastPageNote = new Map();
 // One time (12/14): the RXO files posted 12:00-1:59 PM on 12/14 were marked seen without being saved (the
 // bug above); they are forgotten so they are read now.
 const FORGET_MISSED_FILES = /^file\|allLoadsSearch_Export - 2026-12-14T1[23]\d{4}/;
@@ -949,6 +950,12 @@ async function checkChat(context, tab, seen) {
   const images = chat.kind === 'rxo' ? [] : pickListImages(await readPageImages(page));
   const sheets = pickSpreadsheets(await readPageFiles(page));
   if (!sheets.length) await writeFileDebug(page, chat);
+  // What the bot sees, logged when it changes (12/14: lists were missed and nothing said why).
+  const pageNote = `${sheets.length} file(s), newest ${sheets.length ? `"${sheets[sheets.length - 1].fileName}" (${seen.keys.has(sheets[sheets.length - 1].key) ? 'seen' : 'not seen'})` : '-'}`;
+  if (lastPageNote.get(chat.url) !== pageNote) {
+    lastPageNote.set(chat.url, pageNote);
+    log(`${chat.name}: on the page: ${pageNote}`);
+  }
   // Single loads posted as messages (RXO's chat only).
   const loadMessages = chat.kind === 'rxo' ? await readLoadMessages(page) : [];
   // Load messages already in the chat before this kind was read (2026-11-27) count as seen.

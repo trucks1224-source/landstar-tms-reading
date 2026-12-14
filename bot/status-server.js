@@ -497,7 +497,10 @@ function start() {
     if (req.method === 'GET' && route === '/activity') {
       try {
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify(require('./activity').buildActivity()));
+        const logOf = new URL(req.url, 'http://x').searchParams;
+        res.end(JSON.stringify(logOf.get('log')
+          ? { lines: require('./activity').botLogLines(logOf.get('log'), { limit: logOf.get('limit') }) }
+          : require('./activity').buildActivity()));
       } catch (error) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: error.message }));

@@ -313,3 +313,17 @@ test('a load DAT dropped that was booked afterwards is never opened again when D
   assert.equal(forced.loads.find(load => load.id === 'IMG-1796851797685-7').status, 'BOOKED');
   assert.equal(forced.restored, 0);
 });
+
+test('the DAT check stays fast at Nolan VAN size (12/14: about 2 seconds of frozen screen every 15 minutes)', () => {
+  const make = (i, extra = {}) => ({
+    id: `DAT-${i}`, origCity: `CITY${(i * 7) % 400}`, origSt: 'TX', origZip: String(10000 + ((i * 7) % 400) * 37),
+    destCity: `CITY${(i * 13 + 5) % 400}`, destSt: 'OH', destZip: String(10000 + ((i * 13 + 5) % 400) * 37),
+    pickupTime: `12/1${4 + (i % 3)}/2026 0800 - 1600`, status: 'OPEN', fromDat: 'true', eCode: 'V', ...extra
+  });
+  const existing = Array.from({ length: 1150 }, (_, i) => make(i));
+  const datLoads = Array.from({ length: 1100 }, (_, i) => make(i + 60, { datReference: `REF${i}` }));
+  const started = Date.now();
+  const plan = planDatSync({ existing, datLoads, allDatLoads: datLoads, groups: ['van'], answered: ['van'], complete: true, now: 1 });
+  assert.equal(plan.fresh.length, 10);
+  assert.ok(Date.now() - started < 600, `took ${Date.now() - started} ms`);
+});

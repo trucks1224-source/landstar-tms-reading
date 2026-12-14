@@ -38,7 +38,18 @@ export function isDatLoadWorked(load) {
 // A load's lane-day keys: by city names (the TMS's usual key) and by ZIP codes, because DAT spells the
 // same city two ways ("PLEASANT PR" / "PLEASANT PRAIRIE", "N BRUNSWICK" / "NORTH BRUNSWICK", 12/09).
 const zip5 = value => String(value || '').replace(/\D/g, '').slice(0, 5);
+// Worked out once per load object (2026-12-14 speed fix: the 15-minute DAT check took about 2 seconds of
+// frozen screen for Nolan VAN's 1,150 loads, mostly building these keys again and again). Load objects
+// are never changed in place, so a cached answer is never stale.
+const keysCache = new WeakMap();
+const dayCache = new WeakMap();
 export function laneDayKeys(load) {
+  if (!load || typeof load !== 'object') return computeLaneDayKeys(load);
+  let keys = keysCache.get(load);
+  if (!keys) { keys = computeLaneDayKeys(load); keysCache.set(load, keys); }
+  return keys;
+}
+function computeLaneDayKeys(load) {
   const city = createLaneDayKey(load);
   if (!city) return [];
   const date = JSON.parse(city)[4];
@@ -70,10 +81,11 @@ const sameCity = (a, b) => {
   return short === long || (short.length >= 6 && long.startsWith(short));
 };
 const dayKey = load => {
+  if (load && typeof load === 'object' && dayCache.has(load)) return dayCache.get(load);
   const key = createLaneDayKey(load);
-  if (!key) return '';
-  const parts = JSON.parse(key);
-  return `${parts[1]}|${parts[3]}|${parts[4]}`;
+  const day = key ? (parts => `${parts[1]}|${parts[3]}|${parts[4]}`)(JSON.parse(key)) : '';
+  if (load && typeof load === 'object') dayCache.set(load, day);
+  return day;
 };
 export function sameLaneDay(a, b) {
   const day = dayKey(a);
@@ -88,7 +100,10 @@ export function laneDayFinder(loads) {
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day).push(load);
   });
-  return load => (byDay.get(dayKey(load)) || []).filter(other => other !== load && (laneDayKeys(other).some(key => laneDayKeys(load).includes(key)) || sameLaneDay(other, load)));
+  return load => {
+    const mine = laneDayKeys(load);
+    return (byDay.get(dayKey(load)) || []).filter(other => other !== load && (laneDayKeys(other).some(key => mine.includes(key)) || sameLaneDay(other, load)));
+  };
 }
 const keySet = loads => new Set((loads || []).flatMap(laneDayKeys));
 
@@ -117,11 +132,16 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
   }));
   const findHere = laneDayFinder(existing);
   const fresh = [];
+  const freshKeys = new Set();
+  const freshByDay = new Map();
   datLoads.forEach(load => {
     const keys = laneDayKeys(load);
     if (!keys.length || keys.some(key => byKey.has(key)) || findHere(load).length) return;
-    if (laneDayFinder(fresh)(load).length || fresh.some(other => laneDayKeys(other).some(key => keys.includes(key)))) return;
+    if (keys.some(key => freshKeys.has(key)) || (freshByDay.get(dayKey(load)) || []).some(other => sameLaneDay(other, load))) return;
     fresh.push(load);
+    keys.forEach(key => freshKeys.add(key));
+    const day = dayKey(load);
+    if (day) { if (!freshByDay.has(day)) freshByDay.set(day, []); freshByDay.get(day).push(load); }
   });
   const restore = [];
   const adopt = [];
@@ -180,11 +200,18 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
   // DAT's reference ID is the load number (Daniel 2026-12-09): a load already here takes it, unless it is
   // posted or worked (the Landstar link stays on its number; the reference goes in its notes).
   const findDat = laneDayFinder(datLoads);
+  const datByKey = new Map();
+  datLoads.forEach(item => { if (item.datReference) laneDayKeys(item).forEach(key => { if (!datByKey.has(key)) datByKey.set(key, item); }); });
+  const firstByKey = load => {
+    // The first DAT load (in DAT's order) sharing a key, as the old datLoads.find did.
+    const hits = laneDayKeys(load).map(key => datByKey.get(key)).filter(Boolean);
+    return hits.length ? hits.reduce((a, b) => (datLoads.indexOf(a) <= datLoads.indexOf(b) ? a : b)) : undefined;
+  };
   const used = new Set(existing.map(load => String(load.id).toUpperCase()));
   const renames = [];
   for (const load of existing) {
     if (!load.fromDat || statusOf(load) === 'ENT' || load.datGoneAt) continue;
-    const match = datLoads.find(item => item.datReference && laneDayKeys(item).some(key => laneDayKeys(load).includes(key))) || findDat(load).find(item => item.datReference);
+    const match = firstByKey(load) || findDat(load).find(item => item.datReference);
     const reference = match?.datReference;
     if (!reference || String(load.id).toUpperCase() === reference || load.datReference === reference) continue;
     const keep = posted(load) || isDatLoadWorked(load) || used.has(reference);

@@ -46,8 +46,10 @@ import { applyDatScheduleDefaults } from './app/datSchedule.js';
 import { rateLockKeysOf } from './app/rateLocks.js';
 import SpeedLogger from './app/SpeedLogger.jsx';
 import LaneRateTidy from './app/LaneRateTidy.jsx';
-import { slimOrders } from './app/slimLoads.js';
-import { speedTimer, speedUntilDrawn } from './app/speedLog.js';
+import { slimOrders, slimLoad } from './app/slimLoads.js';
+import { encodeOrders, encodeCounts, rememberParts, partsOf, sameEntries, decodeOrders, forgetOrderTexts } from './lib/ordersJson.js';
+import { normalizeSavedLoad, isNormalizedSavedLoad } from './lib/savedLoads.js';
+import { speedTimer, speedUntilDrawn, speedInfo } from './app/speedLog.js';
 import { planDatSync, applyDatSync, isDatLoadWorked, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, isDatLoadWithoutReference, keepRxoDatLoads, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
@@ -1278,6 +1280,21 @@ const syncedDataKeys = [
 let syncGuardReady = false;
 const lastSavedValues = {};
 const lastSavedVersions = {};
+// ⚡ The pieces of the load list text last saved or adopted (src/lib/ordersJson.js), when they are known. Two
+// 21 MB texts of the same length can only be compared by reading both to the end; their pieces say whether
+// they are the same list at once.
+let lastSavedOrdersParts = null;
+const ORDERS_KEY = 'landstar_customerOrdersMap';
+// Is `value` the load list text this tab last saved or adopted?
+function isLastSavedOrdersText(value) {
+  const saved = lastSavedValues[ORDERS_KEY];
+  if (typeof value !== 'string' || typeof saved !== 'string') return saved === value;
+  if (value.length !== saved.length) return false;
+  const parts = lastSavedOrdersParts && lastSavedOrdersParts.exact ? partsOf(value) : null;
+  if (parts && parts.exact) return sameEntries(parts.entries, lastSavedOrdersParts.entries);
+  return saved === value;
+}
+const isLastSavedText = (key, value) => (key === ORDERS_KEY ? isLastSavedOrdersText(value) : lastSavedValues[key] === value);
 
 // Edits are saved shortly after the last change, not on every keystroke (Daniel 2026-12-05: each
 // typed character re-saved the whole 4 MB load list). What is waiting is saved at once when the tab
@@ -1289,6 +1306,36 @@ let pendingSaveTimer = null;
 // Set by typing in a load's boxes (handleInputChange): only typing waits; every other change
 // (moves, bookings, imports, bot results) still saves at once.
 let deferNextSave = false;
+// ⚡ Fast saves (Daniel 2026-12-14, "Speed first"; src/lib/ordersJson.js): the load list's text is put together
+// from each load's text kept from last time, after checking load by load that nothing in it changed, instead
+// of writing all ~15,000 loads again on every save. Off with My Settings' fastSaves: false (then the long
+// way, as before), and by itself for the rest of the visit should the check below ever find a difference.
+let fastSaves = true;
+// The fast text is compared with the long way's on the first save of a visit and every 10 minutes after
+// (and on every save in the tests): a difference is reported, saved the long way and fast saves stop.
+const SAVE_CHECK_EVERY_MS = 10 * 60 * 1000;
+let lastSaveCheckAt = 0;
+const saveTotals = { checks: 0, failed: 0, written: 0, reused: 0 };
+function checkedOrdersText(fastText, orders, skipSlim) {
+  const everySave = globalThis.__tmsCheckSaves === true;
+  const totals = encodeCounts();
+  saveTotals.written += totals.written;
+  saveTotals.reused += totals.reused;
+  if (!everySave && Date.now() - lastSaveCheckAt < SAVE_CHECK_EVERY_MS) return fastText;
+  lastSaveCheckAt = Date.now();
+  saveTotals.checks += 1;
+  const exact = JSON.stringify(slimOrders(orders, skipSlim));
+  const same = exact === fastText;
+  if (!same) {
+    saveTotals.failed += 1;
+    fastSaves = false;
+    forgetOrderTexts();
+    console.error('Fast save: the quick text of the load list differed from the full one; saved the full one and went back to full saves for this visit.');
+    if (everySave) throw new Error('Fast save text differs from JSON.stringify.');
+  }
+  speedInfo({ fastSaves: same, saveChecks: saveTotals.checks, saveChecksFailed: saveTotals.failed, saveLoadsWritten: saveTotals.written, saveLoadsKept: saveTotals.reused });
+  return same ? fastText : exact;
+}
 function scheduleSave(save) {
   pendingSave = save;
   clearTimeout(pendingSaveTimer);
@@ -1333,6 +1380,7 @@ function initSyncGuardFromStorage() {
     }
     lastSavedVersions[key] = versions[key] || 0;
   });
+  lastSavedOrdersParts = partsOf(lastSavedValues[ORDERS_KEY]);
 }
 
 function getLastSavedValue(key) {
@@ -1351,6 +1399,7 @@ function writeSyncedKey(key, value) {
   localStorage.setItem(dataVersionKey, JSON.stringify(nextVersions));
   lastSavedValues[key] = value;
   lastSavedVersions[key] = nextVersions[key];
+  if (key === ORDERS_KEY) lastSavedOrdersParts = partsOf(value);
   return true;
 }
 
@@ -1363,9 +1412,10 @@ function markStorageAdopted(values) {
     if (key in values) {
       lastSavedValues[key] = values[key];
       lastSavedVersions[key] = versions[key] || 0;
+      if (key === ORDERS_KEY) lastSavedOrdersParts = partsOf(values[key]);
     } else {
       try {
-        if (localStorage.getItem(key) === lastSavedValues[key]) lastSavedVersions[key] = versions[key] || 0;
+        if (isLastSavedText(key, localStorage.getItem(key))) lastSavedVersions[key] = versions[key] || 0;
       } catch (error) {
         // Keep the previous stamp when storage cannot be read.
       }
@@ -1377,7 +1427,7 @@ function markStorageAdopted(values) {
 function getChangedSyncedKeys(values) {
   initSyncGuardFromStorage();
   return Object.entries(values)
-    .filter(([key, value]) => lastSavedValues[key] !== value)
+    .filter(([key, value]) => !isLastSavedText(key, value))
     .map(([key]) => key);
 }
 
@@ -1392,7 +1442,7 @@ function isUnversionedExternalChange(key) {
   } catch (error) {
     return false;
   }
-  if (current === lastSavedValues[key]) return false;
+  if (isLastSavedText(key, current)) return false;
   const versions = readDataVersions();
   return (versions[key] || 0) <= (lastSavedVersions[key] || 0);
 }
@@ -1646,18 +1696,31 @@ function normalizeCustomerOrders(value) {
     if (!Array.isArray(loads)) return;
     const merged = new Map((normalized[normalizedName] || []).map(load => [load.id, load]));
     loads.forEach(load => {
-      if (!load || load.id == null) return;
       // Visibility group and the default posting code come from each user's My Settings
-      // at export time, so shared loads never carry one teammate's codes to another.
-      const { visibilityGroup, ...rest } = load;
-      const normalizedLoad = { brokerable: 'false', ...rest };
-      const postingCode = String(normalizedLoad.postingCode || '').trim().toUpperCase();
-      if (!postingCode || postingCode === 'ANQ') delete normalizedLoad.postingCode;
-      merged.set(load.id, normalizedLoad);
+      // at export time, so shared loads never carry one teammate's codes to another (src/lib/savedLoads.js).
+      const normalizedLoad = normalizeSavedLoad(load);
+      if (normalizedLoad) merged.set(load.id, normalizedLoad);
     });
     normalized[normalizedName] = Array.from(merged.values());
   });
   return normalized;
+}
+
+// ⚡ The saved list's text as the TMS keeps it. When the text came with its pieces (a list rebuilt by the cloud
+// sync after a teammate's change, src/lib/ordersJson.js), only the loads whose text changed are read; every
+// other load, and every list nothing changed in, is the very object the TMS already has. Otherwise the long
+// way, as before.
+const savedOrderRules = { normalizeName: normalizeCustomerName, normalizeLoad: normalizeSavedLoad, isNormalized: isNormalizedSavedLoad };
+function readSavedOrders(text) {
+  const parts = fastSaves ? partsOf(text) : null;
+  if (parts) {
+    try {
+      return decodeOrders(parts, savedOrderRules).orders;
+    } catch (error) {
+      console.error('Could not read the saved list from its pieces; reading it whole:', error);
+    }
+  }
+  return normalizeCustomerOrders(JSON.parse(text));
 }
 
 const horizontalFlag = (...colors) => `linear-gradient(to bottom, ${colors.map((color, index) => `${color} ${(index * 100) / colors.length}% ${((index + 1) * 100) / colors.length}%`).join(', ')})`;
@@ -2833,9 +2896,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   
   const [customerOrdersMap, setCustomerOrdersMap] = useState(() => {
     try {
-      return removeExpiredExportedLoads(
-        normalizeCustomerOrders(JSON.parse(localStorage.getItem('landstar_customerOrdersMap')))
-      );
+      return removeExpiredExportedLoads(readSavedOrders(localStorage.getItem('landstar_customerOrdersMap')));
     } catch (error) {
       console.error('Could not load saved customer loads:', error);
       return defaultCustomerDatasets;
@@ -2952,6 +3013,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [gmailImportProgress, setGmailImportProgress] = useState('');
   const [storageError, setStorageError] = useState('');
   const [profile, setProfile] = useState(getUserProfile);
+  // ⚡ Fast saves turned off for this user (see fastSaves above): before the first save of the visit.
+  if (profile.fastSaves === false && fastSaves) { fastSaves = false; forgetOrderTexts(); }
   const [profileDraft, setProfileDraft] = useState(null);
   const [sharedCustomers, setSharedCustomers] = useState(() => sharing?.getSharedCustomers() || {});
   const [shareCustomerName, setShareCustomerName] = useState(null);
@@ -3016,13 +3079,26 @@ export default function App({ sharing = null, userId = null } = {}) {
       const brokersValue = JSON.stringify(nextBrokers);
       // Saved without what the loads carry for nothing (src/app/slimLoads.js; Daniel 2026-12-10). Shared
       // accounts are left exactly as they are.
-      const ordersValue = JSON.stringify(slimOrders(nextOrders, name => Boolean(sharedCustomers[name])));
+      const skipSlim = name => Boolean(sharedCustomers[name]);
+      // ⚡ The same text, put together from the loads' kept texts (see fastSaves above); its pieces go with it
+      // to the cloud sync, which then has nothing to read back.
+      let encoded = fastSaves ? encodeOrders(nextOrders, skipSlim, slimLoad) : null;
+      let ordersValue = encoded ? encoded.text : JSON.stringify(slimOrders(nextOrders, skipSlim));
+      if (encoded) {
+        const checked = checkedOrdersText(encoded.text, nextOrders, skipSlim);
+        if (!fastSaves) { encoded = null; ordersValue = checked; }
+      }
       // Nothing changed since the last save (an import saves, then its screen update asks again):
       // skip the browser write, the cloud upload and the version bump.
-      if (brokersValue === lastSavedValues.landstar_brokers && ordersValue === lastSavedValues.landstar_customerOrdersMap) {
+      const ordersSame = encoded && lastSavedOrdersParts && lastSavedOrdersParts.exact
+        ? sameEntries(encoded.entries, lastSavedOrdersParts.entries)
+        : ordersValue === lastSavedValues.landstar_customerOrdersMap;
+      if (brokersValue === lastSavedValues.landstar_brokers && ordersSame) {
         return true;
       }
       localStorage.setItem('landstar_brokers', brokersValue);
+      // The pieces travel with the text (the cloud sync finds them by it).
+      if (encoded) rememberParts(encoded);
       localStorage.setItem('landstar_customerOrdersMap', ordersValue);
       const nextVersions = {
         ...versions,
@@ -3032,6 +3108,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       localStorage.setItem(dataVersionKey, JSON.stringify(nextVersions));
       lastSavedValues.landstar_brokers = brokersValue;
       lastSavedValues.landstar_customerOrdersMap = ordersValue;
+      lastSavedOrdersParts = encoded;
       lastSavedVersions.landstar_brokers = nextVersions.landstar_brokers;
       lastSavedVersions.landstar_customerOrdersMap = nextVersions.landstar_customerOrdersMap;
       setStorageError('');
@@ -4002,7 +4079,10 @@ export default function App({ sharing = null, userId = null } = {}) {
           nextBrokers = normalizeBrokerList(JSON.parse(adopted.landstar_brokers));
         }
         if ('landstar_customerOrdersMap' in adopted) {
-          nextOrders = removeExpiredExportedLoads(normalizeCustomerOrders(JSON.parse(adopted.landstar_customerOrdersMap)));
+          // How long taking in a changed list takes goes in the speed record (a teammate's change, mostly).
+          const reloadTimed = speedTimer('reload list');
+          nextOrders = removeExpiredExportedLoads(readSavedOrders(adopted.landstar_customerOrdersMap));
+          reloadTimed();
         }
         if ('landstar_laneRates' in adopted) {
           const savedRates = JSON.parse(adopted.landstar_laneRates);
@@ -4018,7 +4098,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         }
         if (nextBrokers || nextOrders) {
           brokerList = nextBrokers || normalizeBrokerList(JSON.parse(values.landstar_brokers));
-          ordersMap = nextOrders || removeExpiredExportedLoads(normalizeCustomerOrders(JSON.parse(values.landstar_customerOrdersMap)));
+          ordersMap = nextOrders || removeExpiredExportedLoads(readSavedOrders(values.landstar_customerOrdersMap));
         }
       } catch (error) {
         console.error('Could not load the latest saved data:', error);
@@ -4051,6 +4131,13 @@ export default function App({ sharing = null, userId = null } = {}) {
   }, [selectedBroker]);
 
   useEffect(() => (sharing ? sharing.onSharedCustomersChange(setSharedCustomers) : undefined), [sharing]);
+  // ⚡ Fast saves can be turned off for one user from the database (My Settings' fastSaves: false): this TMS
+  // and its cloud sync then work the long way again, without an update.
+  useEffect(() => {
+    const on = profile.fastSaves !== false;
+    if (!on) { fastSaves = false; forgetOrderTexts(); }
+    sharing?.setFastOrders?.(on && fastSaves);
+  }, [profile.fastSaves, sharing]);
 
   const openProfileSettings = () => setProfileDraft({ ...profile, phone: formatPhone(profile.phone) });
   // The signed-in account bar (bottom right, next to Sign out) opens My Settings through this.

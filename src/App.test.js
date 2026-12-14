@@ -34,6 +34,8 @@ import * as rxoPosting from './lib/rxoPosting.js';
 import * as offers from './lib/offers.js';
 import * as chatReplies from './lib/chatReplies.js';
 import * as mixedLists from './lib/mixedLists.js';
+import * as ordersJsonLib from './lib/ordersJson.js';
+import * as savedLoadsLib from './lib/savedLoads.js';
 import * as pickupCalendarLib from './lib/pickupCalendar.js';
 import * as callLeads from './lib/callLeads.js';
 import * as boardPostings from './lib/boardPostings.js';
@@ -183,6 +185,8 @@ const context = {
       if (name === './lib/offers.js') return offers;
       if (name === './lib/chatReplies.js') return chatReplies;
       if (name === './lib/mixedLists.js') return mixedLists;
+      if (name === './lib/ordersJson.js') return ordersJsonLib;
+      if (name === './lib/savedLoads.js') return savedLoadsLib;
       if (name === './lib/pickupCalendar.js') return pickupCalendarLib;
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
@@ -1704,6 +1708,9 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
   };
   const appContext = {
     Date: TestDate,
+    // Every save in these tests compares the fast text of the load list with JSON.stringify's (App.jsx
+    // checkedOrdersText) and throws on a difference: a load changed in place that the fast save missed.
+    __tmsCheckSaves: true,
     module: { exports: {} },
     console: { ...console, error: (...args) => errors.push(args) },
     localStorage: {
@@ -1751,6 +1758,8 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/offers.js') return offers;
       if (name === './lib/chatReplies.js') return chatReplies;
       if (name === './lib/mixedLists.js') return mixedLists;
+      if (name === './lib/ordersJson.js') return ordersJsonLib;
+      if (name === './lib/savedLoads.js') return savedLoadsLib;
       if (name === './lib/pickupCalendar.js') return pickupCalendarLib;
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
@@ -2005,6 +2014,8 @@ function createSyncContext(storage) {
       if (name === './lib/offers.js') return offers;
       if (name === './lib/chatReplies.js') return chatReplies;
       if (name === './lib/mixedLists.js') return mixedLists;
+      if (name === './lib/ordersJson.js') return ordersJsonLib;
+      if (name === './lib/savedLoads.js') return savedLoadsLib;
       if (name === './lib/pickupCalendar.js') return pickupCalendarLib;
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;

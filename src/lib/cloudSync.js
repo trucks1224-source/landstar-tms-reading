@@ -1,4 +1,5 @@
 import { supabase } from './supabase.js';
+import { partsOf, rememberParts, partsFromText, partsFromEntries, sameEntries } from './ordersJson.js';
 
 // Personal workspace keys, stored per user in app_data.
 export const syncedKeys = [
@@ -51,6 +52,13 @@ const slimCopies = window.__landstarSlimCopies || (window.__landstarSlimCopies =
 // The list without the shared customers, or the same text when there is nothing to leave out.
 function withoutShared(key, text) {
   if (key !== 'landstar_customerOrdersMap') return { slim: text, names: [] };
+  // The save's own pieces (ordersJson.js): the shared accounts are left out without reading the text.
+  const parts = fastOrders ? partsOf(text) : null;
+  if (parts && parts.exact) {
+    const mine = parts.entries.filter(entry => !isSharedName(entry.name));
+    if (mine.length === parts.entries.length) return { slim: text, names: [] };
+    return { slim: partsFromEntries(mine).text, names: parts.entries.filter(entry => isSharedName(entry.name)).map(entry => entry.name) };
+  }
   const names = Object.keys(shared || {}).filter(name => text.includes(JSON.stringify(name)));
   if (!names.length) return { slim: text, names: [] };
   let parsed;
@@ -146,6 +154,36 @@ const ownPushLimit = 3;
 // Shared customers as last saved in the database, keyed by customer name:
 // { ownerId, memberIds, loadOrder: [loadId], loads: { loadId: json }, rates: { rateKey: rate } }
 let shared = {};
+// ⚡ Work from the pieces of the load list (ordersJson.js; Daniel 2026-12-14, "Speed first") instead of
+// reading the whole 21 MB text on every save and every teammate change. Off = the long way, as before
+// (App.jsx turns it off with My Settings' fastSaves: false; tests compare the two ways).
+let fastOrders = true;
+export const fastOrdersOn = () => fastOrders;
+export function setFastOrders(on) {
+  if (fastOrders === Boolean(on)) return;
+  fastOrders = Boolean(on);
+  personalParts = null;
+  localParts = null;
+  builtParts = null;
+  rowTexts = new Map();
+  lastMerged = new Map();
+}
+// The personal list text last split or read, with its pieces: { text, entries, exact }.
+let personalParts = null;
+// The pieces of the list text now in the browser's storage (written by the TMS's save or by this module),
+// and of the text this module built last. Two long texts of the same length can only be told apart by
+// reading both to the end, so the pieces are kept by hand instead of being looked up by the text.
+let localParts = null;
+let builtParts = null;
+function localPartsOf(text) {
+  if (typeof text !== 'string') return null;
+  if (localParts && localParts.text.length === text.length && localParts.text === text) return localParts;
+  return partsOf(text) || partsFromText(text);
+}
+// Each shared row's text as JSON.stringify writes it, by account: Map(name -> Map(id -> { raw, json, loadId })).
+let rowTexts = new Map();
+// Each shared account's list as last put together: Map(name -> { name, json, ids, jsons }).
+let lastMerged = new Map();
 // Shared changes waiting to upload. A null value means delete.
 const pendingLoads = new Map();
 const pendingRates = new Map();
@@ -182,6 +220,7 @@ function parseJson(value, fallback) {
 
 const isPlainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const sharedNames = () => Object.keys(shared);
+const isSharedName = name => Boolean(shared) && Object.prototype.hasOwnProperty.call(shared, name);
 const opKey = (name, id) => `${name}\n${id}`;
 
 function rateCustomer(rateKey) {
@@ -190,6 +229,8 @@ function rateCustomer(rateKey) {
 }
 
 function writeLocal(key, value) {
+  // The list this module just built goes into the browser's storage: its pieces are the storage's pieces.
+  if (key === ordersKey) localParts = value !== null && builtParts && builtParts.text === value ? builtParts : null;
   if (value === null) window.localStorage.removeItem(key);
   else safeSetItem(window.localStorage, key, value);
 }
@@ -235,8 +276,12 @@ function scheduleFlush() {
 }
 
 function queuePush(key, value) {
-  if (lastSynced[key] === value) delete pending[key];
-  else pending[key] = value;
+  if (lastSynced[key] === value) {
+    // The same letters: from now on the cloud's copy is known by this text itself, so the next comparison
+    // with it is instant instead of letter by letter.
+    lastSynced[key] = value;
+    delete pending[key];
+  } else pending[key] = value;
   if (hasPending()) scheduleFlush();
 }
 
@@ -261,6 +306,7 @@ function mergedValue(key, localValue) {
     return JSON.stringify(Array.from(new Set([...ordered, ...personalNames, ...names])));
   }
 
+  if (key === ordersKey && fastOrders) return mergeOrders(personal, localValue).text;
   if (key === ordersKey) {
     const personalMap = parseJson(personal, null);
     const hint = parseJson(localValue, {});
@@ -301,6 +347,99 @@ function mergedValue(key, localValue) {
   return JSON.stringify(result);
 }
 
+// The pieces of a personal list text (the accounts with each load's text). One is kept: the personal list
+// changes only when this TMS saves it or another of the user's browsers does.
+function personalEntriesOf(text) {
+  if (typeof text !== 'string') return [];
+  if (personalParts && personalParts.text.length === text.length && personalParts.text === text) return personalParts.entries;
+  const parts = partsFromText(text);
+  personalParts = { text, entries: parts ? parts.entries : [], exact: false };
+  return personalParts.entries;
+}
+
+// A shared row's text as JSON.stringify writes it (a row edited straight in the database is spaced
+// differently) and the load's own id; json null when the row is not a load. Kept per row until its text changes.
+function canonRow(known, raw) {
+  if (known && known.raw === raw) return known;
+  let json = null;
+  let loadId = null;
+  if (typeof raw === 'string') {
+    try {
+      const value = JSON.parse(raw) ?? null;
+      if (value) {
+        json = JSON.stringify(value);
+        if (json === raw) json = raw;
+        loadId = value && typeof value === 'object' && !Array.isArray(value) && value.id != null ? String(value.id) : null;
+      }
+    } catch {
+      json = null;
+    }
+  }
+  return { raw, json, loadId };
+}
+
+// What mergedValue builds for the load list (the personal accounts plus every shared account's loads, edits
+// still uploading included), put together from texts already at hand: only a load whose text changed is read.
+// -> { text, same }: same = it is the list the browser has now (text is then that very text), known from the
+// pieces without reading either text.
+function mergeOrders(personal, localValue) {
+  const names = sharedNames();
+  const personalEntries = personalEntriesOf(personal);
+  const personalByName = new Map(personalEntries.map(entry => [entry.name, entry]));
+  const hintParts = localPartsOf(localValue);
+  const localByName = hintParts ? new Map(hintParts.entries.map(entry => [entry.name, entry])) : null;
+  const merged = new Map();
+  const nextRows = new Map();
+  names.forEach(name => {
+    const customer = shared[name];
+    const knownRows = rowTexts.get(name);
+    const rows = new Map();
+    // A teammate's private loads under the same customer name join the shared list.
+    const byId = new Map();
+    const mine = personalByName.get(name);
+    if (mine && mine.jsons) {
+      for (let index = 0; index < mine.jsons.length; index += 1) {
+        if (mine.ids[index] !== null) byId.set(mine.ids[index], { json: mine.jsons[index], loadId: mine.ids[index] });
+      }
+    }
+    Object.keys(customer.loads).forEach(id => {
+      const row = canonRow(knownRows && knownRows.get(id), customer.loads[id]);
+      rows.set(id, row);
+      if (row.json) byId.set(id, row);
+    });
+    pendingLoads.forEach(op => {
+      if (op.name !== name) return;
+      if (op.data === null) byId.delete(op.id);
+      else byId.set(op.id, canonRow(null, op.data));
+    });
+    nextRows.set(name, rows);
+    const order = pendingOrder.has(name) ? parseJson(pendingOrder.get(name), []) : customer.loadOrder;
+    const hint = localByName && localByName.get(name);
+    const hintIds = hint && hint.ids ? hint.ids.map(id => (id === null ? 'undefined' : id)) : [];
+    const jsons = [];
+    const ids = [];
+    new Set([...order, ...hintIds, ...byId.keys()]).forEach(id => {
+      const row = byId.get(id);
+      if (row && row.json) { jsons.push(row.json); ids.push(row.loadId); }
+    });
+    // The same loads in the same order as the browser's list, or as last time: that account's very text.
+    const sameAs = entry => Boolean(entry) && Boolean(entry.jsons) && entry.jsons.length === jsons.length && jsons.every((json, index) => json === entry.jsons[index]);
+    const before = lastMerged.get(name);
+    merged.set(name, sameAs(hint) ? hint : sameAs(before) ? before : { name, json: `[${jsons.join(',')}]`, ids, jsons });
+  });
+  rowTexts = nextRows;
+  lastMerged = merged;
+  // The accounts in the order { ...personal, shared ones } gives them.
+  const order = {};
+  personalEntries.forEach(entry => { order[entry.name] = true; });
+  names.forEach(name => { order[name] = true; });
+  const entries = Object.keys(order).map(name => merged.get(name) || personalByName.get(name));
+  if (hintParts && hintParts.exact && sameEntries(entries, hintParts.entries)) return { text: localValue, same: true };
+  builtParts = rememberParts(partsFromEntries(entries));
+  // The browser's text is spaced differently from its pieces (it was not written by this TMS): compared whole.
+  return { text: builtParts.text, same: Boolean(hintParts) && !hintParts.exact && builtParts.text === localValue };
+}
+
 function queueSharedLoads(name, loads) {
   const customer = shared[name];
   if (!customer || !Array.isArray(loads)) return;
@@ -308,6 +447,22 @@ function queueSharedLoads(name, loads) {
   loads.forEach(load => {
     if (load && load.id != null) local.set(String(load.id), JSON.stringify(load));
   });
+  queueSharedLocal(name, customer, local);
+}
+
+// The same from the save's pieces (each load's id and text), with no load read or written again.
+function queueSharedPieces(name, ids, jsons) {
+  const customer = shared[name];
+  if (!customer) return;
+  const local = new Map();
+  for (let index = 0; index < jsons.length; index += 1) {
+    if (ids[index] !== null) local.set(ids[index], jsons[index]);
+  }
+  queueSharedLocal(name, customer, local);
+}
+
+// local: Map(load id -> the load's text) of what this browser has for a shared customer.
+function queueSharedLocal(name, customer, local) {
   local.forEach((data, id) => {
     setPendingOp(pendingLoads, opKey(name, id), customer.loads[id] === data ? null : { name, id, data });
   });
@@ -345,6 +500,22 @@ function handleLocalWrite(key, value) {
   if (key === brokersKey) {
     const list = parseJson(value, null);
     queuePush(key, Array.isArray(list) ? JSON.stringify(list.filter(name => !names.includes(name))) : value);
+    return;
+  }
+  // The save's own pieces (ordersJson.js): shared loads are compared text to text and the personal list is
+  // put together from the accounts' texts, with nothing read back or written again.
+  const parts = fastOrders && key === ordersKey ? partsOf(value) : null;
+  if (key === ordersKey) localParts = parts && parts.exact ? parts : null;
+  if (parts && parts.exact) {
+    const mine = [];
+    parts.entries.forEach(entry => {
+      if (!isSharedName(entry.name)) mine.push(entry);
+      else if (entry.jsons) queueSharedPieces(entry.name, entry.ids, entry.jsons);
+    });
+    if (!(personalParts && personalParts.exact && sameEntries(personalParts.entries, mine))) {
+      personalParts = { text: partsFromEntries(mine).text, entries: mine, exact: true };
+    }
+    queuePush(key, personalParts.text);
     return;
   }
   const parsed = parseJson(value, null);
@@ -558,6 +729,15 @@ function applyMerged() {
   let changed = false;
   mergedKeys.forEach(key => {
     const local = window.localStorage.getItem(key);
+    if (key === ordersKey && fastOrders && sharedNames().length) {
+      // Whether the list changed is known from its pieces: the two 21 MB texts are not compared.
+      const result = mergeOrders(key in pending ? pending[key] : (lastSynced[key] ?? null), local);
+      if (!result.same) {
+        writeLocal(key, result.text);
+        changed = true;
+      }
+      return;
+    }
     const merged = mergedValue(key, local);
     if (merged !== local) {
       writeLocal(key, merged);
@@ -665,6 +845,8 @@ export async function startCloudSync(userId) {
   shared = await fetchShared();
 
   const remote = Object.fromEntries((data || []).map(row => [row.key, row.value]));
+  // ⚡ My Settings' fastSaves: false turns the work-from-pieces off for this user (the long way, as before).
+  setFastOrders(parseJson(remote.landstar_profile, null)?.fastSaves !== false);
   syncedKeys.forEach(key => {
     if (key in remote) lastSynced[key] = remote[key];
     else delete lastSynced[key];
@@ -694,6 +876,13 @@ export function applyRemoteValue(key, value) {
   if ((ownPushes[key] || []).includes(value)) return false;
   lastSynced[key] = value;
   const local = window.localStorage.getItem(key);
+  if (key === ordersKey && fastOrders && sharedNames().length) {
+    const result = mergeOrders(value, local);
+    if (result.same) return false;
+    writeLocal(key, result.text);
+    notifyData();
+    return true;
+  }
   const merged = mergedValue(key, local);
   if (merged === local) return false;
   writeLocal(key, merged);
@@ -754,6 +943,11 @@ export function stopCloudSync() {
   mirrorActive = false;
   currentUserId = null;
   shared = {};
+  personalParts = null;
+  localParts = null;
+  builtParts = null;
+  rowTexts = new Map();
+  lastMerged = new Map();
   Object.keys(pending).forEach(key => delete pending[key]);
   Object.keys(ownPushes).forEach(key => delete ownPushes[key]);
   pendingLoads.clear();

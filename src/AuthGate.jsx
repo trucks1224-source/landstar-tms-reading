@@ -15,6 +15,7 @@ import {
   removeSharedMember,
   shareCustomer,
   startCloudSync,
+  setFastOrders,
   stopCloudSync,
   stopSharingCustomer,
   dataChangedEvent,
@@ -29,7 +30,8 @@ const sharing = {
   addSharedMembers,
   removeSharedMember,
   stopSharingCustomer,
-  leaveSharedCustomer
+  leaveSharedCustomer,
+  setFastOrders
 };
 
 const statusLabels = {

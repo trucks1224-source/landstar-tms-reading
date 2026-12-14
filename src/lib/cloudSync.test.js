@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import { transform } from 'esbuild';
+import * as ordersJson from './ordersJson.js';
 
 const source = await readFile(new URL('./cloudSync.js', import.meta.url), 'utf8');
 const { code: moduleCode } = await transform(source, { loader: 'js', format: 'cjs' });
@@ -72,6 +73,7 @@ function setup(appData, { maxValueLength = Infinity, tables = {} } = {}) {
     console,
     require(name) {
       if (name === './supabase.js') return { supabase };
+      if (name === './ordersJson.js') return ordersJson;
       throw new Error(`Unexpected dependency: ${name}`);
     }
   };

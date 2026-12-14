@@ -23,7 +23,7 @@ const DAT_AT_ONCE = 5;
 // getMiles(load) -> miles (string or number) or throws; getDatRate(load) -> { rate, details } or
 // { error }; readSnb() -> SNB's loads now; writeSnb(next, before) saves them. readAhp / writeAhp: the
 // same for AHP's list; without them AHP's share stays with Daniel.
-export async function presplitBigList({ buffer, XLSX, profile = {}, laneRates = {}, getMiles, getDatRate, readSnb, writeSnb, readAhp = null, writeAhp = null, now = Date.now() }) {
+export async function presplitBigList({ buffer, XLSX, profile = {}, laneRates = {}, getMiles, getDatRate, readSnb, writeSnb, readAhp = null, writeAhp = null, keepIds = null, now = Date.now() }) {
   const customer = BIG_LIST_ACCOUNT;
   const importRules = getCustomerRules(profile.customerRules, customer);
   // A Node Buffer or a browser ArrayBuffer/Uint8Array (Ivan's TMS runs the backup split, 12/09).
@@ -56,7 +56,7 @@ export async function presplitBigList({ buffer, XLSX, profile = {}, laneRates = 
   }
 
   const withAhp = typeof readAhp === 'function' && typeof writeAhp === 'function';
-  const { snb, ahp } = splitBigList(rows, { ahp: withAhp });
+  const { snb, ahp } = splitBigList(rows, { ahp: withAhp, keepIds });
   if (!snb.length && !ahp.length) return { rows: rows.length, snb: 0, ahp: 0, added: 0, milesError };
   const shared = [...snb, ...ahp];
 

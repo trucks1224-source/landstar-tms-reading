@@ -274,20 +274,35 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     }
     importedById.set(key, { ...load, id, sourceLoadId: id });
   });
+  // The customer's own order number on a picture row (AMERI: "AMERI order 2555594"). Two rows on the
+  // same lane and pickup day with different order numbers are two loads (Daniel 2026-12-14: AMERI's
+  // list had two Colony -> Holiday City on 12/14, two York -> Fort Pierce on 12/17 and two York ->
+  // Smyrna on 12/18; the second of each was skipped as a duplicate).
+  const customerOrderOf = load => (String(load?.planningComment || '').match(/AMERI order\s*(\d{6,8})/i) || [])[1] || '';
+  const laneDayOrders = new Map();
   const importedLaneDays = new Set();
   const matchedIds = new Set();
   const mergedLoads = [];
   let laneDayDuplicateCount = 0;
   for (const load of importedById.values()) {
     const laneDay = createLaneDayKey(load);
-    if (laneDay && importedLaneDays.has(laneDay)) {
+    const order = customerOrderOf(load);
+    const seenOrders = laneDay ? laneDayOrders.get(laneDay) : null;
+    const anotherOrder = Boolean(order) && Boolean(seenOrders) && !seenOrders.has(order) && !seenOrders.has('');
+    if (laneDay) {
+      if (!laneDayOrders.has(laneDay)) laneDayOrders.set(laneDay, new Set());
+      laneDayOrders.get(laneDay).add(order);
+    }
+    if (laneDay && importedLaneDays.has(laneDay) && !anotherOrder) {
       laneDayDuplicateCount += 1;
       console.warn(`[import] skipped same-lane/pickup-day duplicate #${getBaseLoadId(load)}: ${load.origCity}, ${load.origSt} → ${load.destCity}, ${load.destSt} pickup ${load.pickupTime || load.puDate || ''}`);
       continue;
     }
     if (laneDay) importedLaneDays.add(laneDay);
+    // By lane and day only a load not already taken by another row of this import (two loads on one
+    // lane and day each keep their own, 12/14).
     const existing = existingLoads.find(order => loadKey(order) === loadKey(load) && !isNewDayForExistingLoad(order, load))
-      || (allowGeneratedIds && existingLoads.find(order => laneDay && createLaneDayKey(order) === laneDay))
+      || (allowGeneratedIds && existingLoads.find(order => laneDay && createLaneDayKey(order) === laneDay && !matchedIds.has(String(order.id))))
       || existingLoads.find(order => loadKey(order) === loadKey(load));
     // DAT import: a load imported another way with the same number or lane and day stays exactly as it is.
     if (keepOtherLoads && existing && !existing.fromDat) continue;

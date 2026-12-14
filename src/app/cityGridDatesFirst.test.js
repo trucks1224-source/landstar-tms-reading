@@ -46,3 +46,14 @@ test('a red pickup date on the left edge (dates-first layout) counts as a past p
   assert.equal(isRedCityGridRow(pixels, width, height, { y0: 0, y1: 9 }), true);
   assert.equal(isRedCityGridRow(new Uint8ClampedArray(width * height * 4).fill(255), width, height, { y0: 0, y1: 9 }), false);
 });
+
+test('a clearly read state is trusted: no city in another state is taken for it (12/14 West Hazleton, PA -> West Pawlet, VT)', async () => {
+  const zip = (await import('zipcodes')).default;
+  const { loads, skippedRows } = parseCityGridScreenshotText([
+    '12/21/2026 0700 12/21/2026 1100 2555660 AVAIL YORK PA WEST HAZLET... PA 106.0',
+    '12/18/2026 0800 12/21/2026 1201 2556121 AVAIL YORK PA SMYRNA DE 110.0'
+  ], zip, 'AMERI 18347- ATZ');
+  assert.deepEqual(loads.map(load => load.route), ['YORK, PA → SMYRNA, DE']);
+  assert.equal(skippedRows.length, 1);
+  assert.match(skippedRows[0], /2555660/);
+});

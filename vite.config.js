@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import * as XLSX from 'xlsx'
 import { presplitBigList, snbChanges, BIG_LIST_ACCOUNT, SNB_ACCOUNT, AHP_ACCOUNT } from './api/_lib/bigListPresplit.js'
+import { danielsRxoOrderIds } from './src/lib/bigListSplit.js'
 import { getChatSheetAccount } from './src/app/chatAccounts.js'
 import { findListedAccount, accountKey } from './src/lib/accountAliases.js'
 import { TMS_OWNER_ID } from './src/lib/teamAdmin.js'
@@ -944,6 +945,8 @@ export default defineConfig(({ mode }) => {
               const { data: shared } = await client.from('shared_customers').select('name').eq('name', SNB_ACCOUNT).maybeSingle()
               if (!shared) { console.log('Big list split: R X O 2429200 - SNB is not shared, nothing sent ahead'); continue }
               const laneRates = await ownerValue(client, 'landstar_laneRates', {})
+              // Orders already on Daniel's own RXO lists stay his (12/14: "I keep the panels loads").
+              const keepIds = danielsRxoOrderIds(await ownerValue(client, 'landstar_customerOrdersMap', {}), [SNB_ACCOUNT, AHP_ACCOUNT])
               const { data: ahpShared } = await client.from('shared_customers').select('name').eq('name', AHP_ACCOUNT).maybeSingle()
               const readList = account => async () => {
                 const { data } = await client.from('shared_loads').select('load_id, data').eq('customer_name', account)
@@ -976,7 +979,7 @@ export default defineConfig(({ mode }) => {
                   return response.body.miles
                 },
                 getDatRate: async load => (await processDatRateRequest({ method: 'POST', body: JSON.stringify({ origin: { city: load.origCity, state: load.origSt, zip: load.origZip }, destination: { city: load.destCity, state: load.destSt, zip: load.destZip }, equipment: load.eCode }) }, getDatConfig())).body,
-                readSnb, writeSnb,
+                readSnb, writeSnb, keepIds,
                 // AHP's share goes to his list once that list is shared (Daniel 2026-12-11).
                 ...(ahpShared ? { readAhp: readList(AHP_ACCOUNT), writeAhp: writeList(AHP_ACCOUNT) } : {})
               })

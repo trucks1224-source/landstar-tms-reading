@@ -59,7 +59,7 @@ import { readExcelLoadRows, getImportedHazmatTanker, isCircleCustomer, estimateR
 import { restoreZipZero } from './lib/usZip.js';
 import { normalizeCircleWorkbook } from './app/circleList.js';
 import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTruck, truckKey } from './lib/capacityBook.js';
-import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBigListLane } from './lib/bigListSplit.js';
+import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBigListLane, danielsRxoOrderIds } from './lib/bigListSplit.js';
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
 import { PANELS_ACCOUNT_KEY, panelListOf, otherListLoads, tagPanelLists } from './lib/panelLists.js';
 import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS, isTeammateAutoExported, holdTeamExport } from './lib/teamAutoExport.js';
@@ -4616,7 +4616,9 @@ export default function App({ sharing = null, userId = null } = {}) {
           }
           const estimate = zipData ? load => estimateRoadMilesFromZips(zipData, load.origZip, load.destZip) : null;
           // 3-way split (Daniel 2026-12-09); AHP's 0-450 goes to AHP once his list is here (12/11).
-          const split = splitBigList(importedRows, { estimate, ahp: Boolean(ahpAccount) });
+          // Orders already on his own RXO lists (Panels, Reefer, Flat, Haz) stay his (12/14).
+          const keepIds = danielsRxoOrderIds(paramountLatest.map || customerOrdersMap, [snbAccount, ahpAccount].filter(Boolean));
+          const split = splitBigList(importedRows, { estimate, ahp: Boolean(ahpAccount), keepIds });
           if (split.snb.length) {
             snbShare = split.snb;
             snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
@@ -5663,7 +5665,11 @@ export default function App({ sharing = null, userId = null } = {}) {
         // DAT's list was cut off (12/10: Nolan came back 3,327 of 4,009 postings for hours and nothing said so).
         if (result.complete === false) pushNotice('\uD83D\uDCE1 ' + company + ': DAT did not give its whole list this time, so some of its loads may be missing and loads that left DAT stay for now. It tries again in 15 minutes.', 'warn');
       }
-      const allLoads = Array.isArray(result.loads) ? result.loads : [];
+      // DAT's "WASHINGTON CH" is Washington Court House (12/14: AMERI's picture and DAT added the same load twice).
+      const courtHouse = city => String(city || '').replace(/\s+CH\.?$/i, ' COURT HOUSE');
+      const allLoads = (Array.isArray(result.loads) ? result.loads : []).map(load => ([load.origCity, load.destCity].some(city => /\sCH\.?$/i.test(String(city || '')))
+        ? { ...load, origCity: courtHouse(load.origCity), destCity: courtHouse(load.destCity), route: String(load.route || '').replace(/\s+CH\.?(?=,)/gi, ' COURT HOUSE') }
+        : load));
       // None on DAT right now: nothing changes (an empty answer never takes loads off).
       if (!allLoads.length) {
         if (!quiet) notify(`DAT has no loads from ${company} right now. Nothing changed.`);

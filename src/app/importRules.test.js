@@ -172,3 +172,21 @@ test('Para: a load that was on Para\'s own list goes when a full list no longer 
   const other = replaceImportedCustomerLoads('TEST 123456 - HAZ', list, existing.map(load => ({ ...load })), { additive: false, keepManualEnt: true, now });
   assert.equal(other.loads.find(load => load.id === '2296654').status, 'OPEN');
 });
+
+test('two AMERI picture rows on the same lane and day with different order numbers are two loads (12/14)', async () => {
+  const { replaceImportedCustomerLoads } = await import('./importRules.js');
+  const row = (id, order) => ({
+    id, origCity: 'COLONY', origSt: 'WY', destCity: 'HOLIDAY CITY', destSt: 'OH', pickupTime: '12/14/2026 0600 - 2300',
+    deliveryTime: '12/17/2026 0700 - 2100', status: 'OPEN', eCode: 'VR', planningComment: order ? `AMERI order ${order}` : ''
+  });
+  const now = new Date(2026, 11, 14, 8).getTime();
+  // One already here from DAT: the first row takes it, the second is a new load.
+  const fromDat = { ...row('DAT-XK6FEA', ''), fromDat: true };
+  const result = replaceImportedCustomerLoads('AMERI 18347- ATZ', [row('1214HOL1', '2555594'), row('1214HOL2', '2555595')], [fromDat], { now });
+  const ids = result.loads.filter(load => load.destCity === 'HOLIDAY CITY').map(load => load.id).sort();
+  assert.deepEqual(ids, ['1214HOL2', 'DAT-XK6FEA']);
+  assert.equal(result.laneDayDuplicateCount, 0);
+  // The same order twice, or rows with no order number: still one load.
+  assert.equal(replaceImportedCustomerLoads('AMERI 18347- ATZ', [row('1214HOL1', '2555594'), row('1214HOL2', '2555594')], [], { now }).laneDayDuplicateCount, 1);
+  assert.equal(replaceImportedCustomerLoads('AMERI 18347- ATZ', [row('1214HOL1', ''), row('1214HOL2', '')], [], { now }).laneDayDuplicateCount, 1);
+});

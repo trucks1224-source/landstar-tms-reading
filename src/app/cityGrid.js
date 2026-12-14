@@ -174,9 +174,13 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
       destWords = words.slice(1);
       if (destWords.length > 1 && isStateToken(destWords[destWords.length - 1])) destStateRaw = destWords.pop();
     }
+    // A state read cleanly (a real 2-letter code) is trusted: no city in another state is taken for it
+    // (Daniel 2026-12-14: "WEST HAZLET..., PA" became West Pawlet, VT, 382 miles instead of 106). Such a row
+    // is listed as not readable, to add by hand.
+    const clearState = stateCodes.has(letters(destStateRaw)) && letters(destStateRaw).length === 2;
     let destination = destWords.length
       ? matchCity(destWords.join(' '), destStateRaw ? stateCandidates(destStateRaw) : allStates)
-        || (destStateRaw ? matchCity(destWords.join(' '), allStates) : null)
+        || (destStateRaw && !clearState ? matchCity(destWords.join(' '), allStates) : null)
       : null;
     // A city the rate sheet has in exactly one state wins over a misread state (Daniel 2026-12-04:
     // 1209MOU1 went out as Mount Pleasant, AR: "IA" read as "|A"). Only a state read clearly as

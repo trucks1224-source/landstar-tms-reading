@@ -70,7 +70,7 @@ export function datGroupOfLoad(load) {
 // The same lane and day with DAT's city spellings (12/09: "PLEASANT PR" vs "PLEASANT PRAIRIE" with different
 // ZIPs): same states and pickup day, and city names equal once short forms are spelled out, or one the
 // start of the other.
-const WORDS = { N: 'NORTH', S: 'SOUTH', E: 'EAST', W: 'WEST', FT: 'FORT', ST: 'SAINT', STE: 'SAINTE', MT: 'MOUNT', VLG: 'VILLAGE', HTS: 'HEIGHTS', SPGS: 'SPRINGS', CTR: 'CENTER', JCT: 'JUNCTION' };
+const WORDS = { N: 'NORTH', S: 'SOUTH', E: 'EAST', W: 'WEST', FT: 'FORT', ST: 'SAINT', STE: 'SAINTE', MT: 'MOUNT', CH: 'COURTHOUSE', VLG: 'VILLAGE', HTS: 'HEIGHTS', SPGS: 'SPRINGS', CTR: 'CENTER', JCT: 'JUNCTION' };
 const cityWord = value => String(value || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
   .map(word => WORDS[word] || word).join('');
 const sameCity = (a, b) => {
@@ -334,10 +334,13 @@ export function applyDatRateRule(load, customer) {
 export const isDatLoadWithoutReference = load => Boolean(load?.fromDat) && !String(load?.datReference || '').trim() && /^(DAT|IMG)-/i.test(String(load?.id || ''));
 export const isRxoAccount = name => /^RXO2429200/.test(String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
 // AHP (12/11): 0-450 miles go to AHP's list once this TMS has it (hasAhp).
+// Daniel 2026-12-14: the agents get loads only from the big list ("this is only on the big list"), so RXO
+// loads from DAT all stay with Daniel. The split below is kept for SPLIT_RXO_DAT_TO_AGENTS = true.
+export const SPLIT_RXO_DAT_TO_AGENTS = false;
 export function splitRxoDatLoads(customer, loads, { snbAccount = '', hasSnb = false, ahpAccount = '', hasAhp = false } = {}) {
   const agent = [snbAccount, ahpAccount].includes(customer);
-  const toSnb = hasSnb && Boolean(snbAccount);
-  const toAhp = hasAhp && Boolean(ahpAccount);
+  const toSnb = SPLIT_RXO_DAT_TO_AGENTS && hasSnb && Boolean(snbAccount);
+  const toAhp = SPLIT_RXO_DAT_TO_AGENTS && hasAhp && Boolean(ahpAccount);
   if (!isRxoAccount(customer) || agent || (!toSnb && !toAhp)) return { mine: loads, snb: [], ahp: [], forSnb: false, forAhp: false };
   const parts = { mine: [], snb: [], ahp: [] };
   (loads || []).forEach(load => {

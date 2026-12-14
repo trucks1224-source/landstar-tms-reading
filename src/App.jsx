@@ -5701,6 +5701,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (plan.misfiledPosted.length && !quiet) pushNotice(`📡 ${customer}: ${plan.misfiledPosted.length} posted load(s) are equipment this account no longer takes from DAT. They were left as they are.`, 'warn');
       // New loads first, removals after, on the account as it is then (12/09: the import saved the list from
     // before the removals and put every removed load back).
+    // Loads the TMS never takes (Mexico, intermodal, oversized) are left out here (Daniel 2026-12-14, "I don't
+    // think the import from DAT is working": Nolan REEFER's only new loads were such loads, so every check
+    // showed "could not be imported ... nothing was imported" although the import itself worked).
+    plan.fresh = plan.fresh.filter(load => !isMexicoLoad(load) && !isSkippableEquipment(load.eCode));
     if (plan.fresh.length) {
         if (!quiet) pushNotice(`📡 ${company}: ${plan.fresh.length} new load(s) on DAT for ${customer} (${groups.join(', ')}).`, 'info');
         await importScreenshotFile([], 'ai', customer, { presetLoads: plan.fresh, quiet });

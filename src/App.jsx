@@ -252,7 +252,7 @@ import ChatOffersPanel from './app/ChatOffersPanel.jsx';
 import PickupCalendar from './app/PickupCalendar.jsx';
 import { dayLabel as pickupDayLabel } from './lib/pickupCalendar.js';
 import { mixedListKinds, splitSheetFile, rxoListFileName } from './lib/mixedLists.js';
-import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText, ownOffers } from './lib/chatReplies.js';
+import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText, ownOffers, offerTarget } from './lib/chatReplies.js';
 import DatRateCard from './app/DatRateCard.jsx';
 import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
@@ -10250,6 +10250,16 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     return null;
   };
+  // The load an offer in the list is about: named in the offer's own key (so a DAT load without a number is
+  // found too), else looked up by its load number (src/lib/chatReplies.js offerTarget).
+  const findOfferLoad = item => {
+    const named = offerTarget(item);
+    if (named) {
+      const load = (customerOrdersMap?.[named.customer] || []).find(entry => String(entry?.id) === named.loadId);
+      if (load) return { customer: named.customer, load };
+    }
+    return item?.loadId ? findLoadById(item.loadId) : null;
+  };
   const postChatOutbox = async body => {
     const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const reply = await response.json().catch(() => ({}));
@@ -11752,6 +11762,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                 seen={chatReplySeen}
                 onClose={() => setShowChatOffers(false)}
                 findLoad={findLoadById}
+                findOfferLoad={findOfferLoad}
                 onOpenLoad={(customer, load) => { setShowChatOffers(false); handleSelectSearchResult(customer, load); }}
                 onSend={sendManualOffer}
                 onSaveOnly={saveManualOffer}

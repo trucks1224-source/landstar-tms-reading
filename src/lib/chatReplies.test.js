@@ -32,3 +32,39 @@ test('each agent sees only their own offers (Daniel 2026-12-14)', async () => {
   assert.deepEqual(ownOffers(items, olga.toUpperCase()).map(item => item.key), ['b']);
   assert.equal(ownOffers(null, daniel), null, 'still loading stays loading');
 });
+
+// Daniel 2026-12-15: "remove offers that are already covered".
+test('a covered offer: only a short message that says just "covered" counts', async () => {
+  const { isCoveredReply, coveredReply, coveredAndSeen, offerId } = await import('./chatReplies.js');
+  for (const text of ['covered', 'cov', 'Covered.', 'COV!', "it's covered", 'this one is covered', 'load is covered', 'already covered', 'covered sorry', 'covered, thanks', 'gone', 'cvrd']) {
+    assert.equal(isCoveredReply(text), true, text);
+  }
+  for (const text of ['', 'not covered yet', 'is it covered?', 'covered at 2800 if he can be there at 8', 'Order # 24997300 Browns Summit, NC → Grand Prairie, TX - 2800', 'checking', 'recover', 'coverage', 'he counted me back at 3200', 'any luck on these']) {
+    assert.equal(isCoveredReply(text), false, text);
+  }
+  const open = { name: 'a.json', text: 'Offer on load #1 A → B: $1,000.', replies: [{ key: 'r1', text: 'Order # 1 A → B - 900' }] };
+  const fresh = { name: 'b.json', text: 'Offer on load #2 A → B: $1,000.', replies: [{ key: 'r2', text: 'checking' }, { key: 'r3', text: 'covered' }] };
+  const old = { name: 'c.json', text: 'Offer on load #3 A → B: $1,000.', replies: [{ key: 'r4', text: 'cov' }] };
+  assert.equal(coveredReply(open), null);
+  assert.equal(coveredReply(fresh).key, 'r3');
+  assert.equal(coveredReply({ replies: [] }), null);
+  // A "covered" he has not looked at yet stays on the list once; after that the offer is left out.
+  const seen = new Set(['r1', 'r4']);
+  assert.deepEqual([...coveredAndSeen([open, fresh, old], seen)], ['c.json']);
+  assert.deepEqual([...coveredAndSeen([open, fresh, old], new Set(['r3', 'r4']))], ['b.json', 'c.json']);
+  assert.deepEqual([...coveredAndSeen(null, seen)], []);
+  assert.equal(offerId({ key: 'k' }), 'k');
+});
+
+test('an offer names its own load (a DAT load has no number) and its rate', async () => {
+  const { offerTarget, offerRate } = await import('./chatReplies.js');
+  assert.deepEqual(offerTarget({ key: 'offer|R X O 2429200 - Flat|32332720|1797348016331' }), { customer: 'R X O 2429200 - Flat', loadId: '32332720' });
+  assert.deepEqual(offerTarget({ key: 'offer|R X O 2429200 - VAN|DAT-1T7N2QI|1797348016331' }), { customer: 'R X O 2429200 - VAN', loadId: 'DAT-1T7N2QI' });
+  assert.deepEqual(offerTarget({ key: 'offer|Odd | name|55555|1797348016331' }), { customer: 'Odd | name', loadId: '55555' });
+  assert.equal(offerTarget({ key: 'manual|rxo|24950817|1797348016331' }), null, 'an offer typed in by number is looked up by that number');
+  assert.equal(offerTarget({}), null);
+  assert.equal(offerRate('Offer on load #24997300 BROWNS SUMMIT, NC → GRAND PRAIRIE, TX: $3,880.'), 3880);
+  assert.equal(offerRate('SNB (Ivan Lopez): Offer on load #24992862 POOLER, GA → INDIANOLA, MS: $2,114. Driver empty now.'), 2114);
+  assert.equal(offerRate('Offer on load #1: $950.'), 950);
+  assert.equal(offerRate('no rate here'), 0);
+});

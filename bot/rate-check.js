@@ -535,6 +535,12 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 
     for (const load of loads) {
       const lane = `${load.originCity}, ${load.originState} -> ${load.destCity}, ${load.destState} on ${load.pickupDate}`;
+      // Hazmat never posts from a blocked place (bot/blocked-origins.js, Daniel 2026-12-15: New Philadelphia, OH).
+      if (require('./blocked-origins').isBlockedHazmatOrigin({ ...load, hazmat: load.hazmat || /(^|_)HAZ(_|\.|$)/i.test(fileName.replace(/^Landstar_Bulk_/, '')) })) {
+        skips.push(load.rowNumber);
+        log(`  row ${load.rowNumber}: ${lane}  SKIPPED - hazmat out of ${load.originCity}: Landstar does not allow posting it`);
+        continue;
+      }
       if (!load.originState || !load.destState || !load.pickupDate || load.originCountry !== 'US' || load.destCountry !== 'US') {
         warnings.push(`row ${load.rowNumber}: skipped (${lane}) - only US loads with a known ZIP and pickup date are checked`);
         continue;
@@ -632,7 +638,7 @@ async function checkFiles(page, files, { apply, log = console.log }) {
     // Rate changes are written first (they use the original row numbers).
     if (skips.length && apply) {
       await removeRows(filePath, skips);
-      log(`  Removed ${skips.length} load(s) already posted by ATZ from ${fileName}`);
+      log(`  Removed ${skips.length} load(s) from ${fileName} (already posted by ATZ, or hazmat from a blocked place)`);
     } else if (skips.length) {
       log(`  ${skips.length} load(s) already posted by ATZ would be removed (report only)`);
     }

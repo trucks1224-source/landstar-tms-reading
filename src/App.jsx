@@ -154,6 +154,7 @@ import {
   getRxoEquipmentListCategory,
   getLandstarCommodity,
   isHazmatLoad,
+  isBlockedHazmatOrigin,
   isTankerLoad,
   rxoSkippedVanOriginStates,
   vanEquipmentCodes,
@@ -8837,8 +8838,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     const notSameCity = notRxoSkipped.filter(o => !isRxoSameCityLoad(exportBroker, o));
     const skippedSameCityCount = notRxoSkipped.length - notSameCity.length;
     // Loads to or from Mexico are never posted.
-    const notMexico = notSameCity.filter(o => !isMexicoLoad(o));
-    const skippedMexicoCount = notSameCity.length - notMexico.length;
+    const notMexicoOnly = notSameCity.filter(o => !isMexicoLoad(o));
+    const skippedMexicoCount = notSameCity.length - notMexicoOnly.length;
+    // Hazmat out of New Philadelphia, OH is never posted, by anyone (Daniel 2026-12-15; src/app/importRules.js).
+    const notMexico = notMexicoOnly.filter(o => !isBlockedHazmatOrigin(o, exportBroker));
+    if (notMexicoOnly.length > notMexico.length) pushNotice(`${notMexicoOnly.length - notMexico.length} hazmat load(s) out of New Philadelphia, OH were left out: Landstar does not allow posting them.`, 'warn');
     // Intermodal ("INT") and oversized equipment is never posted.
     // RXO power-only loads are UPS loads and never post (Daniel 2026-12-03 "do not export any UPS
     // loads"; 2026-12-07: a chat file labeled "panels" held 59 power-only loads and the Panels list
@@ -10273,6 +10277,31 @@ export default function App({ sharing = null, userId = null } = {}) {
       }));
     }
   }, [chatOutbox.items]);
+  // 🚫 Hazmat out of New Philadelphia, OH already on the board comes off it (Daniel 2026-12-15: "make sure no agent
+  // is posting loads out at this location"): the same as the 🚫 Covered button, on this TMS's computer.
+  const blockedHandledRef = useRef(new Set());
+  useEffect(() => {
+    if (!canStartBotHere()) return;
+    const due = [];
+    for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+      for (const load of loads || []) {
+        if (!load?.landstarPosting || load.landstarRemoval?.state || String(load.status).toUpperCase() === 'BOOKED') continue;
+        if (!isBlockedHazmatOrigin(load, customer) || blockedHandledRef.current.has(`${customer}|${load.id}`)) continue;
+        due.push({ customer, load });
+      }
+    }
+    if (!due.length) return;
+    due.forEach(({ customer, load }) => blockedHandledRef.current.add(`${customer}|${load.id}`));
+    addToUnpostQueue(due.map(({ customer, load }) => ({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
+    void sendUnpostQueueToBot();
+    for (const { customer, load } of due) {
+      patchParamountLoad(customer, load.id, current => ({
+        ...markRemovalQueued(current, 'blocked origin'),
+        notes: [current.notes, 'Hazmat out of New Philadelphia, OH: Landstar does not allow posting it; sent to the removal bot'].filter(Boolean).join('\n')
+      }));
+    }
+    pushNotice(`🚫 ${due.length} hazmat load(s) out of New Philadelphia, OH were posted: sent to the removal bot to take them off Landstar.`, 'warn');
+  }, [customerOrdersMap]);
   // ✕ Remove on an offer in the list: hidden on this computer (the newest 500 are kept).
   const [hiddenOffers, setHiddenOffers] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem('landstar_hiddenOffers') || '[]')); } catch { return new Set(); }

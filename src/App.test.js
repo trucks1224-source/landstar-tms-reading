@@ -1071,6 +1071,17 @@ test('2279568 preserves VERNON rather than the preferred postal city for ZIP 900
   assert.equal(policy.getLandstarCity('MT. VERNON', { city: 'Mount Vernon' }), 'Mount Vernon');
 });
 
+// Daniel 2026-12-15: "We cannot post New Philadelphia hazmat loads" (Landstar's ESM agency).
+test('hazmat loads out of New Philadelphia, OH are never posted', async () => {
+  const { isBlockedHazmatOrigin } = await import('./app/importRules.js');
+  const load = { origCity: 'NEW PHILADELPHIA', origSt: 'OH', origZip: '44663', eCode: 'V' };
+  assert.equal(isBlockedHazmatOrigin({ ...load, hazmat: 'true' }), true);
+  assert.equal(isBlockedHazmatOrigin(load, 'R X O 2429200 - Haz'), true, 'a Haz list counts as hazmat');
+  assert.equal(isBlockedHazmatOrigin(load, 'R X O 2429200 - VAN'), false, 'not hazmat: still posts');
+  assert.equal(isBlockedHazmatOrigin({ ...load, origSt: 'PA', origZip: '17959' }, 'Para 1522166 - HAZ'), false, 'New Philadelphia, PA');
+  assert.equal(isBlockedHazmatOrigin({ origCity: 'Dover', origSt: 'OH', origZip: '44663' }, 'COOLM 2698845 - HAZ'), true, 'by ZIP');
+});
+
 test('Landstar city names are capped at 18 characters with known abbreviations', () => {
   assert.equal(policy.toLandstarCity('Washington Court House'), 'Washington CH');
   assert.equal(policy.toLandstarCity('WASHINGTON COURT HOUSE'), 'Washington CH');

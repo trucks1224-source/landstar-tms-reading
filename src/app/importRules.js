@@ -124,6 +124,19 @@ function isHazmatLoad(load) {
     || /\bhazmat\b/i.test(String(load?.planningComment || ''));
 }
 
+// Hazmat never posts from these places (Daniel 2026-12-15, Landstar's ESM agency: "We cannot post New Philadelphia
+// hazmat loads. Please make sure no agent is posting loads out at this location"). The bots' copy, which also takes
+// such rows out of every export file, is bot/blocked-origins.js. customer: a Haz list counts as hazmat too.
+const BLOCKED_HAZMAT_ORIGINS = [{ city: 'NEWPHILADELPHIA', state: 'OH', zips: ['44663'] }];
+function isBlockedHazmatOrigin(load, customer = '') {
+  const hazmat = isHazmatLoad(load) || /\bHAZ\b/i.test(String(customer || ''));
+  if (!hazmat) return false;
+  const city = String(load?.origCity || '').toUpperCase().replace(/\bNEW\s*PHILA\b\.?/, 'NEW PHILADELPHIA').replace(/[^A-Z]/g, '');
+  const state = String(load?.origSt || '').trim().toUpperCase();
+  const zip = String(load?.origZip || '').trim().slice(0, 5);
+  return BLOCKED_HAZMAT_ORIGINS.some(place => place.zips.includes(zip) || (city === place.city && (!state || state === place.state)));
+}
+
 function isTankerLoad(load) {
   return String(load?.tanker || '').toLowerCase() === 'true' || /tanker/i.test(String(load?.planningComment || ''));
 }
@@ -574,6 +587,7 @@ export {
   getRxoEquipmentListCategory,
   getLandstarCommodity,
   isHazmatLoad,
+  isBlockedHazmatOrigin,
   isTankerLoad,
   rxoSkippedVanOriginStates,
   vanEquipmentCodes,

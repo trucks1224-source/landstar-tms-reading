@@ -1116,6 +1116,19 @@ export function buildParamountEtaEmail(load, tracking = {}, eta, { greetingName 
     + `${link}\n\nWe'll keep you posted. Thank you!\n\n${paramountSignature(phone)}`;
 }
 
+// 🧾 RXO (Daniel 2026-12-14, "Yes, RXO first"): once the truck is on the load, its freight bill gets the
+// Customer Reference Number = the RXO load number. Loads booked from RXO_REFERENCE_FROM on (older ones were
+// done by hand), his own RXO sections, once per mode ('practice' first: the bot fills the form, takes a
+// picture and cancels). -> { mode, key } or null. The switch: bot/automation-policy.json "rxoReference".
+export const RXO_REFERENCE_FROM = Date.parse('2026-12-15T00:00:00Z');
+export function getDueRxoReference(load, tracking = {}, { isRxo = false, mode = 'off', from = RXO_REFERENCE_FROM } = {}) {
+  if (!['practice', 'save'].includes(mode) || !isRxo) return null;
+  if (load?.status !== 'BOOKED' || !/^\d{5,}$/.test(String(load.id)) || !/^\d{5,}$/.test(String(tracking.freightBill || (load.landstarAssignment?.ok ? load.landstarAssignment.landstarLoadId : '') || ''))) return null;
+  if (!(Date.parse(load.bookedAt) >= from)) return null;
+  const key = mode === 'save' ? 'reference' : 'referencePractice';
+  return (load.mercurygate || {})[key] ? null : { mode, key };
+}
+
 // ---------- RXO update requests ----------
 // RXO tracking emails "Update Request - Order # <order#>" or "Order # <order#>" asking where
 // the truck is. For booked loads of R X O 2429200 - ATZ, - ATZ P and - ATZ V, the TMS drafts a

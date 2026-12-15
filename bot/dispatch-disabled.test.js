@@ -12,7 +12,12 @@ const { enqueueMercuryGate } = require('./status-server');
 test('disabled dispatch rejects new jobs and cannot run existing jobs or direct dispatch', async () => {
   const queue = JSON.stringify([{ loadId: '2283184', step: 'booked', mode: 'save' }]);
   fs.writeFileSync(process.env.MG_QUEUE_FILE, queue);
-  assert.throws(() => enqueueMercuryGate([{ loadId: '2283184' }]), /dispatch is disabled/i);
+  // 12/14: the RXO reference-only job has its own switch; a dispatch job (stops, notes, PDF) is still
+  // refused: with every switch off it is an error, and with only the reference switch on it is not queued.
+  assert.throws(() => enqueueMercuryGate([{ loadId: '2283184', freightBill: '4431900' }], { dispatch: false, referenceMode: 'off' }), /dispatch is disabled/i);
+  enqueueMercuryGate([{ loadId: '2283185', freightBill: '4431900', step: 'booked', mode: 'save' }, { loadId: '2283186', freightBill: '4431901', step: 'pickedUp', mode: 'save' }], { dispatch: false, referenceMode: 'practice' });
+  assert.equal(fs.readFileSync(process.env.MG_QUEUE_FILE, 'utf8').includes('228318' + '5'), false, 'a dispatch job is never queued');
+  fs.writeFileSync(process.env.MG_QUEUE_FILE, queue);
   assert.equal(hasDueMercuryGateJob(), false);
   assert.equal(await runNextMercuryGateJob(null), undefined);
   await assert.rejects(runMercuryGateJob(null, { loadId: '2283184' }), /dispatch is disabled/i);

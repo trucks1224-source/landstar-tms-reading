@@ -29,7 +29,7 @@ import {
   splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, cleanPickupEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, isNtgAccount, isLaneTrackingAccount, laneTrackingName, trackingThreadParams, mustAskBeforeSending, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
   trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail,
   sendsCustomerEmail, countsAsDeliveredWithoutCustomerEmail,
-  matchCarrierBills, getsDriverEtaEmail, driverEtaPatch
+  matchCarrierBills, getsDriverEtaEmail, driverEtaPatch, isRxoOwnSection, getDueRxoReference
 } from './lib/trackingEmails.js';
 import Prospects from './Prospects.jsx';
 import ChOffers from './ChOffers.jsx';
@@ -2688,7 +2688,8 @@ export function BotStatusLight() {
         // MercuryGate results (helper bot) -> load notes.
         let mgSeen = 0;
         try { mgSeen = Number(localStorage.getItem(mercurygateSeenKey)) || 0; } catch { /* first time */ }
-        const mgFresh = (Array.isArray(next.mercurygateResults) ? next.mercurygateResults : []).filter(result => Number(result.at) > mgSeen && result.mode === 'save');
+        const mgFresh = (Array.isArray(next.mercurygateResults) ? next.mercurygateResults : [])// (a practice run of the RXO reference shows too: it is how Daniel sees what the bot would type)
+          .filter(result => Number(result.at) > mgSeen && (result.mode === 'save' || result.step === 'reference'));
         if (mgFresh.length) {
           try { localStorage.setItem(mercurygateSeenKey, String(Math.max(...mgFresh.map(result => Number(result.at))))); } catch { /* shown again */ }
           mgFresh.forEach(result => window.dispatchEvent(new CustomEvent('landstar-mercurygate-result', { detail: result })));
@@ -7518,8 +7519,23 @@ export default function App({ sharing = null, userId = null } = {}) {
     // MercuryGate jobs for booked Paramount loads: as soon as the truck is assigned on Landstar
     // (or the freight bill is known), and the PDF upload after pickup. Checked every minute.
     const queueMercuryGateJobs = () => {
-      if (!automationPolicy.automaticDispatchEnabled) return;
       if (!canStartBotHere()) return;
+      // 🧾 RXO: the Customer Reference Number on the freight bill (src/app/mercuryGate.js getDueRxoReference).
+      for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
+        const due = getDueRxoReference(load, load.paramountTracking || {}, { isRxo: isRxoOwnSection(customer), mode: automationPolicy.rxoReference });
+        if (!due) continue;
+        const id = `mg|${customer}|${load.id}|${due.key}`;
+        if (paramountBusy.has(id)) continue;
+        paramountBusy.add(id);
+        fetch(BOT_MERCURYGATE_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobs: [{ customer, loadId: String(load.id), freightBill: getMercuryGateSearchNumber(load, load.paramountTracking || {}), step: 'reference', mode: due.mode }] })
+        }).then(response => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          patchParamountLoad(customer, load.id, current => ({ ...current, mercurygate: { ...(current.mercurygate || {}), [due.key]: new Date().toISOString() } }));
+        }).catch(() => paramountBusy.delete(id));
+      }
+      if (!automationPolicy.automaticDispatchEnabled) return;
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
         if (!isParamountTrackingCustomer(customer)) continue;
         const tracking = load.paramountTracking || {};
@@ -8168,6 +8184,12 @@ export default function App({ sharing = null, userId = null } = {}) {
     const onMercuryGateResult = event => {
       const result = event.detail || {};
       patchParamountLoad(result.customer, result.loadId, current => applyMercuryGateResult(current, result));
+      // 🧾 A practice run of the RXO reference: what the bot would have typed, and its picture.
+      if (result.step === 'reference' && result.mode !== 'save') {
+        const shot = (result.results || []).map(item => item.shot).find(Boolean);
+        pushNotice(`🧾 Practice on freight bill ${result.freightBill} (RXO ${result.loadId}): ${result.ok ? (result.results || []).map(item => item.message).join('; ') : `did not work - ${String(result.message || '').split('\n')[0]}`}. Nothing was saved.${shot ? ` Picture: http://127.0.0.1:47615/shots/${shot}` : ''}`, result.ok ? 'info' : 'warn');
+        return;
+      }
       // Only when the bot has given up (no pop-up for each retry while MercuryGate is down).
       if (!result.ok && !result.retrying) pushNotice(`MercuryGate: order #${result.loadId} was NOT fully filled in. ${String(result.message || '').split('\n')[0]} Please finish it by hand in MercuryGate.`);
     };

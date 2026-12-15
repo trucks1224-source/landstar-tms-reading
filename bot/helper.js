@@ -208,7 +208,7 @@ const off = () => {
         lastActivity = Date.now();
       } else if (hasDueMercuryGateJob()) {
         setStatus('working', 'Filling in MercuryGate');
-        console.log(`\n[${timeNow()}] MercuryGate: filling in a booked Paramount load...`);
+        console.log(`\n[${timeNow()}] MercuryGate: filling in a booked load's freight bill...`);
         await runNextMercuryGateJob(context, line => console.log(line));
         lastActivity = Date.now();
       } else if (Date.now() >= trackingDueAt && readTrackingWatch().length) {

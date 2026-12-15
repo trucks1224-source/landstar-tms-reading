@@ -1,4 +1,5 @@
 {
   "automaticDispatchEnabled": false,
-  "automaticPostingEnabled": true
+  "automaticPostingEnabled": true,
+  "rxoReference": "practice"
 }

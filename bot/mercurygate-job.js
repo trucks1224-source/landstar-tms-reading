@@ -6,7 +6,11 @@
 //
 //   node mercurygate-job.js <order#> <freightBill> [booked|pickedUp] [--save]   (stop the bot first)
 
-const { automaticDispatchEnabled: AUTOMATIC_DISPATCH_ENABLED } = require('./automation-policy.json');
+const { automaticDispatchEnabled: AUTOMATIC_DISPATCH_ENABLED, rxoReference: RXO_REFERENCE } = require('./automation-policy.json');
+// 🧾 step "reference" (RXO, 12/14): only the Customer Reference Number = the RXO load number. Its own
+// switch (automation-policy.json "rxoReference": off | practice | save), apart from automatic dispatch.
+const REFERENCE_MODE = ['practice', 'save'].includes(RXO_REFERENCE) ? RXO_REFERENCE : 'off';
+const jobAllowed = (job, { dispatch = AUTOMATIC_DISPATCH_ENABLED, referenceMode = REFERENCE_MODE } = {}) => (job?.step === 'reference' ? referenceMode !== 'off' : Boolean(dispatch));
 const { openMercuryGate, openLoadWindow, closeLeftoverWindow, addCustomerReference, fillStop, addSpecialInstructions, uploadConfirmation } = require('./mercurygate');
 const { readRateConfirmation, downloadRateCon } = require('./ratecon');
 
@@ -18,8 +22,26 @@ const PARAMOUNT_NOTES = '***Please use the trucker tools link they will send you
   + 'hours of delivery. Thank you!';
 
 // onStepDone(name): a step that saved for real (so a retry doesn't save it twice).
-async function runMercuryGateJob(context, job, { dryRun = true, log = console.log, onStepDone = () => {} } = {}) {
-  if (!AUTOMATIC_DISPATCH_ENABLED) throw new Error('Automatic dispatch is disabled. Assign capacity on Landstar only; finish dispatch manually.');
+async function runMercuryGateJob(context, job, { dryRun = true, log = console.log, onStepDone = () => {}, policy = {}, screens = { openMercuryGate, openLoadWindow, addCustomerReference } } = {}) {
+  if (!jobAllowed(job, policy)) throw new Error('Automatic dispatch is disabled. Assign capacity on Landstar only; finish dispatch manually.');
+  if (job.step === 'reference') {
+    // Nothing but the reference: no rate confirmation is read, no stop or note is touched.
+    const order = String(job.loadId);
+    const page = await context.newPage();
+    try {
+      await screens.openMercuryGate(page, log);
+      const loadPage = await screens.openLoadWindow(context, page, job.freightBill);
+      try {
+        const result = await screens.addCustomerReference(loadPage, order, { dryRun, shotName: `${order}-reference` });
+        if (!dryRun && !result.skipped) onStepDone('reference');
+        return { ok: true, results: [result] };
+      } finally {
+        await loadPage.close().catch(() => {});
+      }
+    } finally {
+      await page.close().catch(() => {});
+    }
+  }
   const done = new Set(job.done || []);
   const step = async (name, run) => {
     if (done.has(name)) return { skipped: true, message: `${name}: already saved on an earlier try` };
@@ -78,10 +100,10 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
 
 // Runs the first queued job (status-server's mercurygate-queue.json) and reports the result.
 async function runNextMercuryGateJob(context, log = console.log) {
-  if (!AUTOMATIC_DISPATCH_ENABLED) return;
+  if (!AUTOMATIC_DISPATCH_ENABLED && REFERENCE_MODE === 'off') return;
   const { readMercuryGateQueue, writeMercuryGateQueue, reportMercuryGateResult } = require('./status-server');
   // Jobs waiting for a retry (MercuryGate down) are skipped until their time comes.
-  const job = readMercuryGateQueue().find(item => !item.nextAt || item.nextAt <= Date.now());
+  const job = readMercuryGateQueue().find(item => jobAllowed(item) && (!item.nextAt || item.nextAt <= Date.now()));
   if (!job) return;
   const key = `${job.loadId}|${job.step}`;
   let outcome;
@@ -94,7 +116,9 @@ async function runNextMercuryGateJob(context, log = console.log) {
       job.done = [...new Set([...(job.done || []), name])];
       writeMercuryGateQueue(queue);
     };
-    outcome = await runMercuryGateJob(context, job, { dryRun: job.mode !== 'save', log, onStepDone });
+    // The reference job saves only when its switch says "save" (a queued "save" from before a switch back to practice does not).
+    const dryRun = job.step === 'reference' ? !(job.mode === 'save' && REFERENCE_MODE === 'save') : job.mode !== 'save';
+    outcome = await runMercuryGateJob(context, job, { dryRun, log, onStepDone });
   } catch (error) {
     outcome = { ok: false, message: error.message, results: [] };
   }
@@ -118,12 +142,12 @@ async function runNextMercuryGateJob(context, log = console.log) {
 
 // A queued job that is due now (not waiting for a retry).
 function hasDueMercuryGateJob() {
-  if (!AUTOMATIC_DISPATCH_ENABLED) return false;
+  if (!AUTOMATIC_DISPATCH_ENABLED && REFERENCE_MODE === 'off') return false;
   const { readMercuryGateQueue } = require('./status-server');
-  return readMercuryGateQueue().some(item => !item.nextAt || item.nextAt <= Date.now());
+  return readMercuryGateQueue().some(item => jobAllowed(item) && (!item.nextAt || item.nextAt <= Date.now()));
 }
 
-module.exports = { runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, PARAMOUNT_NOTES };
+module.exports = { runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, jobAllowed, REFERENCE_MODE, PARAMOUNT_NOTES };
 
 if (require.main === module) {
   (async () => {

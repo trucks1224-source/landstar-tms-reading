@@ -13,7 +13,12 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { automaticDispatchEnabled } = require('./automation-policy.json');
+const { automaticDispatchEnabled, rxoReference } = require('./automation-policy.json');
+// 🧾 RXO freight bills get their Customer Reference Number (the RXO load number) by themselves (Daniel
+// 2026-12-14: "add more stuff to my freight bills once you add the driver ... the customer reference
+// number" -> "Yes, RXO first"). Its own switch in automation-policy.json, apart from automatic dispatch
+// (which stays off): "rxoReference": "off" | "practice" (fills the form, takes a picture, cancels) | "save".
+const rxoReferenceMode = ['practice', 'save'].includes(rxoReference) ? rxoReference : 'off';
 
 const PORT = 47615;
 // Tests point this at a temporary file.
@@ -338,15 +343,19 @@ function writeMercuryGateQueue(queue) {
 }
 
 // One entry per load + step; a newer request (e.g. practice -> save) replaces it.
-function enqueueMercuryGate(jobs) {
-  if (!automaticDispatchEnabled) throw new Error('Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.');
+function enqueueMercuryGate(jobs, { dispatch = automaticDispatchEnabled, referenceMode = rxoReferenceMode } = {}) {
+  if (!dispatch && referenceMode === 'off') throw new Error('Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.');
   const queue = readMercuryGateQueue();
   (jobs || []).forEach(job => {
     const loadId = String(job?.loadId || '').trim();
     const freightBill = String(job?.freightBill || '').trim();
     if (!/^\d{5,}$/.test(loadId) || !/^\d{5,}$/.test(freightBill)) return;
-    const step = job.step === 'pickedUp' ? 'pickedUp' : 'booked';
-    const entry = { customer: String(job.customer || ''), loadId, freightBill, step, mode: job.mode === 'save' ? 'save' : 'practice', attempts: 0 };
+    const reference = job.step === 'reference';
+    // The reference-only job runs in the mode its switch says, whatever was asked; the dispatch jobs
+    // (stops, notes, PDF) only with automatic dispatch on.
+    if (reference ? referenceMode === 'off' : !dispatch) return;
+    const step = reference ? 'reference' : job.step === 'pickedUp' ? 'pickedUp' : 'booked';
+    const entry = { customer: String(job.customer || ''), loadId, freightBill, step, mode: reference ? referenceMode : job.mode === 'save' ? 'save' : 'practice', attempts: 0 };
     const index = queue.findIndex(item => item.loadId === loadId && item.step === step);
     if (index >= 0) queue[index] = entry; else queue.push(entry);
   });
@@ -620,7 +629,7 @@ function start() {
       return;
     }
     if (req.method === 'POST' && route === '/mercurygate') {
-      if (!automaticDispatchEnabled) {
+      if (!automaticDispatchEnabled && rxoReferenceMode === 'off') {
         res.writeHead(409, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.' }));
         return;

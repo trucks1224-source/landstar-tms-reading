@@ -562,3 +562,18 @@ test('carrier offers and the "still available?" email on an AMERI load are not t
   assert.equal(sendsCustomerEmail({ kind: 'dailyCustomer', customer: 'AMERI 18347- ATZ' }), false, 'tracking emails to AMERI still never go');
   assert.equal(sendsCustomerEmail({ kind: 'driverStatus', customer: 'AMERI 18347- ATZ' }), false);
 });
+
+test('RXO reference: due once per mode for his RXO loads booked from 12/15 on, with a freight bill (12/14)', async () => {
+  const { getDueRxoReference, RXO_REFERENCE_FROM } = await import('./trackingEmails.js');
+  const load = { id: '24996487', status: 'BOOKED', bookedAt: new Date(RXO_REFERENCE_FROM + 60000).toISOString() };
+  const tracking = { freightBill: '7457212' };
+  assert.deepEqual(getDueRxoReference(load, tracking, { isRxo: true, mode: 'practice' }), { mode: 'practice', key: 'referencePractice' });
+  assert.deepEqual(getDueRxoReference({ ...load, mercurygate: { referencePractice: 'x' } }, tracking, { isRxo: true, mode: 'save' }), { mode: 'save', key: 'reference' }, 'a practice run does not count as saved');
+  assert.equal(getDueRxoReference({ ...load, mercurygate: { referencePractice: 'x' } }, tracking, { isRxo: true, mode: 'practice' }), null, 'once');
+  assert.equal(getDueRxoReference(load, tracking, { isRxo: false, mode: 'practice' }), null, 'RXO only');
+  assert.equal(getDueRxoReference(load, tracking, { isRxo: true }), null, 'no switch given: off');
+  assert.equal(getDueRxoReference(load, {}, { isRxo: true, mode: 'practice' }), null, 'no freight bill yet');
+  assert.equal(getDueRxoReference({ ...load, bookedAt: '2026-12-14T12:00:00Z' }, tracking, { isRxo: true, mode: 'practice' }), null, 'booked before: done by hand');
+  assert.equal(getDueRxoReference({ ...load, status: 'OPEN' }, tracking, { isRxo: true, mode: 'practice' }), null);
+  assert.equal(getDueRxoReference({ ...load, id: 'DAT-101DTAA' }, tracking, { isRxo: true, mode: 'practice' }), null, 'a load without a number has no reference');
+});

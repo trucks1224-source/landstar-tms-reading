@@ -771,12 +771,36 @@ async function typeInChat(page, text, { send }) {
 // one in the same thread as an offer, after it, or one anywhere that names the offered load number, is that
 // offer's reply. Offers themselves ("Offer on load #", a teammate's "SNB (Ivan Lopez): Offer on load #") and
 // load posts ("Load Number:") are not replies. -> { messages, replies: [{ loadId, key, text, from }], threads }
+// A quote-reply (Daniel 2026-12-15: Tyler answered "cov" by quoting the offer on 32332720, and the TMS kept
+// saying "No reply yet"): the message holds the quoted offer line(s) and the answer. -> { offerText, rest }
+// or null (no offer in it). rest '' = the offer itself. Reaction counts ("🙁 1"), "You" (whose message is
+// quoted) and "Edited" are not words of a reply. The same rules run in the page (readChatMessages).
+const OFFER_LINE_SOURCE = String.raw`^(?:[A-Z]{2,4}(?:\s*\([^)]{1,40}\))?:\s*)?Offer on load #\d+.*$`;
+const NOT_REPLY_LINE_SOURCE = String.raw`^(?:you|edited|quoted message|[^\p{L}\p{N}$]*\d{0,3})$`;
+function splitQuotedOffer(text) {
+  const offerLine = new RegExp(OFFER_LINE_SOURCE, 'i');
+  const notReply = new RegExp(NOT_REPLY_LINE_SOURCE, 'iu');
+  const lines = String(text || '').split('\n').map(line => line.trim()).filter(Boolean);
+  const offers = lines.filter(line => offerLine.test(line));
+  if (!offers.length) return null;
+  return { offerText: offers.join('\n'), rest: lines.filter(line => !offerLine.test(line) && !notReply.test(line)).join('\n') };
+}
+
 async function readChatMessages(page, loadIds) {
   const all = { messages: [], replies: [], threads: [] };
   for (const frame of page.frames()) {
-    const found = await frame.evaluate(({ ids, replyPattern }) => {
+    const found = await frame.evaluate(({ ids, replyPattern, offerLineSource, notReplySource }) => {
       const clean = value => String(value || '').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
-      const isOffer = text => /(^|\n|:\s)Offer on load #\d+/i.test(text);
+      // Same as splitQuotedOffer above (the page cannot call it).
+      const offerLine = new RegExp(offerLineSource, 'i');
+      const notReply = new RegExp(notReplySource, 'iu');
+      const split = text => {
+        const lines = String(text || '').split('\n').map(line => line.trim()).filter(Boolean);
+        const offers = lines.filter(line => offerLine.test(line));
+        if (!offers.length) return null;
+        return { offerText: offers.join('\n'), rest: lines.filter(line => !offerLine.test(line) && !notReply.test(line)).join('\n') };
+      };
+      const isOffer = text => { const parts = split(text); return Boolean(parts) && !parts.rest; };
       const isLoadPost = text => /Load Number\s*:\s*\d{5,12}/i.test(text);
       const named = text => ids.filter(id => new RegExp(`(^|\\D)${id}(\\D|$)`).test(text));
       const elements = Array.from(document.querySelectorAll('[data-message-id]'));
@@ -806,12 +830,19 @@ async function readChatMessages(page, loadIds) {
           return;
         }
         if (!text || isLoadPost(text)) return;
+        // A quote-reply: the quoted offer names the load, the rest is the answer.
+        const quoted = split(text);
+        if (quoted) {
+          const quotedIds = new Set([...named(quoted.offerText), ...named(quoted.rest)]);
+          for (const loadId of quotedIds) out.replies.push({ loadId, key, text: quoted.rest, from });
+          return;
+        }
         const loadIds = new Set(named(text));
         if (topic && offerInTopic.has(topic)) loadIds.add(offerInTopic.get(topic));
         for (const loadId of loadIds) out.replies.push({ loadId, key, text, from });
       });
       return out;
-    }, { ids: loadIds, replyPattern: REPLY_COUNT.source }).catch(() => null);
+    }, { ids: loadIds, replyPattern: REPLY_COUNT.source, offerLineSource: OFFER_LINE_SOURCE, notReplySource: NOT_REPLY_LINE_SOURCE }).catch(() => null);
     if (!found) continue;
     all.messages.push(...found.messages);
     all.replies.push(...found.replies);
@@ -872,8 +903,10 @@ async function checkOfferReplies(tab, now = Date.now()) {
       return element ? { key, text, from } : null;
     }).filter(Boolean), inThread).catch(() => [])))).flat();
     for (const message of unnamed) {
-      if (!message.text || /(^|\n|:\s)Offer on load #\d+/i.test(message.text) || replies.some(reply => reply.key === message.key)) continue;
-      replies.push({ loadId: thread.loadId, ...message });
+      if (!message.text || replies.some(reply => reply.key === message.key)) continue;
+      const quoted = splitQuotedOffer(message.text);
+      if (quoted && !quoted.rest) continue; // the offer itself
+      replies.push({ loadId: thread.loadId, ...message, ...(quoted ? { text: quoted.rest } : {}) });
     }
     save(replies.map(reply => ({ ...reply, loadId: thread.loadId })));
     offerThreadCounts.set(threadKey, count);
@@ -1322,4 +1355,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { step, stuckAt, STUCK_MS, replyCountOf, isRecentExportName, sameAsEarlierSheet, rememberSheetBytes, pickListImages, imageKey, fullSizeUrl, pickSpreadsheets, attachmentId, spreadsheetDownloadUrl, pickListLabel, isSignedInUrl, newAfterLastSeen, groupSheetParts, mergeSheetParts };
+module.exports = { splitQuotedOffer, step, stuckAt, STUCK_MS, replyCountOf, isRecentExportName, sameAsEarlierSheet, rememberSheetBytes, pickListImages, imageKey, fullSizeUrl, pickSpreadsheets, attachmentId, spreadsheetDownloadUrl, pickListLabel, isSignedInUrl, newAfterLastSeen, groupSheetParts, mergeSheetParts };

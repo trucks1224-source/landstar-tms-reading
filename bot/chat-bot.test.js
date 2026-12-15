@@ -156,3 +156,17 @@ test('the stuck guard names the step the bot froze in, only after five minutes w
   assert.equal(stuckAt(1000 + STUCK_MS + 1, { at: 1000, stage: '' }), 'an unknown step');
   assert.equal(stuckAt(2000, { at: 1000, stage: 'x' }, 500), 'x');
 });
+
+test("a quote-reply to an offer is a reply, the offer itself is not (12/15: Tyler's \"cov\" on 32332720 never showed)", () => {
+  const { splitQuotedOffer } = require('./chat-bot');
+  assert.deepEqual(splitQuotedOffer('You\nOffer on load #32332720 SARALAND, AL → KERMIT, TX: $4,487.\ncov'),
+    { offerText: 'Offer on load #32332720 SARALAND, AL → KERMIT, TX: $4,487.', rest: 'cov' });
+  // The offer itself, with a reaction under it: not a reply.
+  assert.equal(splitQuotedOffer('Offer on load #32332720 SARALAND, AL → KERMIT, TX: $4,487.\n🙁\n1').rest, '');
+  assert.equal(splitQuotedOffer('SNB (Ivan Lopez): Offer on load #32324375 ANDERSON, SC → FORT MYERS, FL: $3,131.').rest, '');
+  assert.equal(splitQuotedOffer('Offer on load #1234567 A → B: $1,000.\nEdited').rest, '');
+  // A counter with only a number is still a reply; a message with no offer in it is not a quote.
+  assert.equal(splitQuotedOffer('You\nOffer on load #32332720 SARALAND, AL → KERMIT, TX: $4,487.\n4200').rest, '4200');
+  assert.equal(splitQuotedOffer('You\nSNB (Ivan Lopez): Offer on load #24738816 LITTLE ROCK, AR → FOREST PARK, GA: $3,000.\nneed 2800\nthanks').rest, 'need 2800\nthanks');
+  assert.equal(splitQuotedOffer('covered, thanks'), null);
+});

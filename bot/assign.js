@@ -219,10 +219,17 @@ async function readPostingRecord(page, landstarLoadId) {
 const UNCONFIRMED_CHECK_WAITS = [20000, 60000, 60000, 90000, 90000];
 async function checkUnconfirmedAssign(page, landstarLoadId, truck, choice, log, fallbackMessage, waits = UNCONFIRMED_CHECK_WAITS) {
   let verdict = { state: 'unknown', detail: 'not checked' };
-  for (const wait of [].concat(waits)) {
-    await page.waitForTimeout(wait).catch(() => {});
+  const list = [].concat(waits);
+  for (let index = 0; index < list.length; index += 1) {
+    await page.waitForTimeout(list[index]).catch(() => {});
     verdict = judgeAssignCheck(await readPostingRecord(page, landstarLoadId), truck);
     log('  Assign not confirmed by Landstar; checked load #' + landstarLoadId + ': ' + verdict.detail);
+    // "Still Active" right after the click is not proof that nothing happened (Daniel 2026-12-14, "it should
+    // not have created two freight bills": at 6:52 PM Landstar still listed #194473980 as Active 90 seconds
+    // after the click, the truck was assigned again, and both assignments made a freight bill). The board can
+    // be a few minutes behind, so it is looked at again until the last check; only then does "still Active"
+    // count and allow the one extra try.
+    if (verdict.state === 'available' && index < list.length - 1) continue;
     if (verdict.state !== 'unknown') break;
   }
   if (verdict.state === 'assigned') {

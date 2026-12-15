@@ -161,9 +161,17 @@ test('an unconfirmed Assign keeps checking while Landstar cannot answer, then as
   let reads = 0;
   const page = { waitForTimeout: async () => {}, evaluate: async () => answers[Math.min(reads++, answers.length - 1)] };
   const result = await checkUnconfirmedAssign(page, '193253442', '570736', '', () => {}, 'fallback', [0, 0, 0, 0, 0]);
-  assert.equal(reads, 3, 'stops checking once Landstar answers');
+  // 12/14: "still Available" is believed only at the last check (the board can be minutes behind).
+  assert.equal(reads, 5, 'keeps looking until the last check');
   assert.equal(result.tryAgainOnce, true);
   assert.equal(result.ok, false);
+  // 12/14 6:52 PM, #194473980: Active 90 seconds after the click, Promoted a minute later. No second click.
+  const late = [{ httpStatus: 200, body: JSON.stringify({ status: 'Active' }) }, { httpStatus: 200, body: JSON.stringify({ status: 'Active' }) }, { httpStatus: 200, body: JSON.stringify({ status: 'Promoted', carrierLoadAlerts: false }) }];
+  let lateReads = 0;
+  const latePage = { waitForTimeout: async () => {}, evaluate: async () => late[Math.min(lateReads++, late.length - 1)] };
+  const caughtUp = await checkUnconfirmedAssign(latePage, '193253442', '433754', '', () => {}, 'fallback', [0, 0, 0, 0, 0]);
+  assert.equal(lateReads, 3, 'stops as soon as Landstar shows the truck took it');
+  assert.equal(caughtUp.tryAgainOnce, undefined, 'never assigned a second time');
   const stillDown = await checkUnconfirmedAssign({ waitForTimeout: async () => {}, evaluate: async () => ({ httpStatus: 504, body: '' }) },
     '193253442', '570736', '', () => {}, 'fallback', [0, 0]);
   assert.equal(stillDown.tryAgainOnce, undefined, 'no answer at all: never a second click');

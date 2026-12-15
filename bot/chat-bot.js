@@ -1098,8 +1098,58 @@ async function sendQueuedMessages(tabs) {
 
 // One look at one chat: remembers its pictures and spreadsheets the first time, saves new
 // ones after that.
+// 📄 RXO's rate confirmations from the chat (Daniel 2026-12-15: "the delivery address rate confirmation comes in
+// the chats"). In LANDJA18 COVERED FREIGHT, RXO posts "Order # 24995117 Roanoke, TX → Ponca City, OK" with the
+// load's "RateConPreview - <time>.pdf": the full rate confirmation, receiver's street address included. Each is
+// saved as bot/ratecons/rxo/<order>.pdf, where the MercuryGate delivery step reads it (bot/rxo-ratecon.js).
+const RXO_RATECON_DIR = path.join(__dirname, 'ratecons', 'rxo');
+// The load number a message is about: "Order # 24995117", "load#24995117", "Load Number: 24995117".
+function rateConOrder(text) {
+  return String(text || '').match(/(?:order\s*#|load\s*#|load number\s*:?)\s*(\d{7,9})\b/i)?.[1] || '';
+}
+// Every message on the page with a PDF and a load number. -> [{ key, order, fileName, chipIndex, frame }]
+async function readRateConFiles(page) {
+  const found = [];
+  for (const frame of page.frames()) {
+    const items = await frame.evaluate(() => Array.from(document.querySelectorAll('[role="group"][data-id]')).map((row, index) => {
+      const chip = Array.from(row.querySelectorAll('[role="button"][title]')).find(node => /\.pdf$/i.test(node.getAttribute('title') || ''));
+      if (!chip) return null;
+      chip.dataset.chatBotFile = `rc${index}`;
+      return { key: row.getAttribute('data-id') || '', text: String(row.innerText || '').slice(0, 2000), fileName: chip.getAttribute('title').trim(), chipIndex: `rc${index}` };
+    }).filter(Boolean)).catch(() => []);
+    for (const item of items) found.push({ ...item, frame });
+  }
+  return found.map(item => ({ ...item, order: rateConOrder(item.text) })).filter(item => item.key && item.order);
+}
+async function saveRateCons(tab, seen) {
+  const fs = require('fs');
+  const { chat, page } = tab;
+  await scrollChat(page, 'bottom');
+  const files = await readRateConFiles(page);
+  for (const file of files) {
+    const key = `ratecon|${file.key}`;
+    if (seen.keys.has(key)) continue;
+    try {
+      const bytes = await downloadByClick(page, file);
+      if (!bytes.subarray(0, 5).toString('latin1').startsWith('%PDF')) throw new Error('the download is not a PDF');
+      fs.mkdirSync(RXO_RATECON_DIR, { recursive: true });
+      fs.writeFileSync(path.join(RXO_RATECON_DIR, `${file.order}.pdf`), bytes);
+      log(`${chat.name}: rate confirmation for load ${file.order} saved (${file.fileName}).`);
+    } catch (error) {
+      const tries = (pictureTries.get(key) || 0) + 1;
+      pictureTries.set(key, tries);
+      if (tries < PICTURE_TRIES) { log(`${chat.name}: could not save the rate confirmation for load ${file.order} (try ${tries}): ${error.message}.`); continue; }
+      log(`${chat.name}: could not save the rate confirmation for load ${file.order}: ${error.message}. It is skipped.`);
+    }
+    seen.keys.add(key);
+    writeSeen(seen);
+  }
+}
+
 async function checkChat(context, tab, seen) {
   const { chat, page } = tab;
+  // LANDJA18 COVERED FREIGHT: only RXO's rate confirmation PDFs are taken from it.
+  if (chat.kind === 'ratecon') return saveRateCons(tab, seen);
   // Josh's Hangout (kind "ch") only gets offers sent to it; its pictures and files are not lists.
   if (SEND_ONLY_KINDS.has(chat.kind)) return;
   // RXO's chat sends spreadsheets: its pictures are only the files' previews, never lists.
@@ -1428,4 +1478,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { splitQuotedOffer, extractChatMessages, judgeChatMessages, repliesAfterOffer, step, stuckAt, STUCK_MS, replyCountOf, isRecentExportName, sameAsEarlierSheet, rememberSheetBytes, pickListImages, imageKey, fullSizeUrl, pickSpreadsheets, attachmentId, spreadsheetDownloadUrl, pickListLabel, isSignedInUrl, newAfterLastSeen, groupSheetParts, mergeSheetParts };
+module.exports = { rateConOrder, splitQuotedOffer, extractChatMessages, judgeChatMessages, repliesAfterOffer, step, stuckAt, STUCK_MS, replyCountOf, isRecentExportName, sameAsEarlierSheet, rememberSheetBytes, pickListImages, imageKey, fullSizeUrl, pickSpreadsheets, attachmentId, spreadsheetDownloadUrl, pickListLabel, isSignedInUrl, newAfterLastSeen, groupSheetParts, mergeSheetParts };

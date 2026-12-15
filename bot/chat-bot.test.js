@@ -236,3 +236,12 @@ test('offer replies: a row read whole (Chat moved the words), an offer with a th
   assert.deepEqual(repliesAfterOffer(replies, { loadId: '32332720', at: 800000, state: 'sent' }).map(reply => reply.key), ['new', 'unknown']);
   assert.deepEqual(repliesAfterOffer(replies, { loadId: '32332720', at: 800000, state: 'manual' }).map(reply => reply.key), ['old', 'new', 'unknown']);
 });
+
+// Daniel 2026-12-15: "the delivery address rate confirmation comes in the chats".
+test('the load number of a rate confirmation message in the chat', () => {
+  const { rateConOrder } = require('./chat-bot');
+  assert.equal(rateConOrder('Tyler Cook\nOrder # 24995117 Roanoke, TX → Ponca City, OK\nRateConPreview - 2026-12-15T153049.554.pdf'), '24995117');
+  assert.equal(rateConOrder('Driver 1 james Tractor 1 424817 Trailer 1 698878 load#24983530'), '24983530');
+  assert.equal(rateConOrder('Load Number: 24996487\nLoad Date: 12/15/2026'), '24996487');
+  assert.equal(rateConOrder('good for 2500?'), '');
+});

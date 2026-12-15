@@ -52,7 +52,9 @@ function writeJson(file, value) {
 // "team": a teammate's own chats (bot/team-chat.js): pictures and spreadsheets, account asked once.
 // "ch": Josh's Hangout (C.H. Robinson 593772, Daniel 2026-12-01): only driver offers are sent
 // there; nothing in it is read as a list.
-const CHAT_KINDS = new Set(['para', 'rxo', 'team', 'ch']);
+// ratecon (Daniel 2026-12-15, "the delivery address rate confirmation comes in the chats"): RXO posts its rate
+// confirmation PDFs in LANDJA18 COVERED FREIGHT; the bot only saves them (bot/chat-bot.js saveRateCons).
+const CHAT_KINDS = new Set(['para', 'rxo', 'team', 'ch', 'ratecon']);
 const SEND_ONLY_KINDS = new Set(['ch']);
 const isChatUrl = url => /^https:\/\/(chat|mail)\.google\.com\//.test(url);
 

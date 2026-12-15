@@ -11,6 +11,8 @@
 // Commodity | Weight | Reference #) centers the name and address lines in their column, and both wrap
 // ("CAMERON ASHLEY / BUILDING / PRODUCTS", "50 IVES PLACE UNIT / B", "Grand Prairie, TX / 75050"), so the
 // column is found by position, not by reading the page top to bottom.
+const fs = require('fs');
+const path = require('path');
 
 const TMS_EMAIL_URL = 'http://127.0.0.1:5173/api/paramount-email';
 const RATECON_HOST = /^https:\/\/carrier\.rxoconnect\.rxo\.com\/rate-confirmation\?id=[\w-]+$/;
@@ -146,7 +148,41 @@ async function readPdfItems(context, link) {
 const TEMPORARY_LOOKUP_ERROR = /quota|rate limit|paused briefly|HTTP (?:404|429|5\d\d)|No "RXO - Rate Confirmation|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|timed out|socket hang up/i;
 
 // Everything in one go: { order, pickup, drop } | { waiting, message } | { error }.
-async function readRxoRateConfirmation(context, orderNumber, { findLink = findRateConLink, readItems = readPdfItems } = {}) {
+// The copy RXO posted in the LANDJA18 COVERED FREIGHT chat (Daniel 2026-12-15: "the delivery address rate
+// confirmation comes in the chats"), saved by the chat bot as bot/ratecons/rxo/<order>.pdf. Read first: it has the
+// receiver's street address, which the first email does not.
+const CHAT_RATECON_DIR = path.join(__dirname, 'ratecons', 'rxo');
+const chatRateConFile = order => path.join(CHAT_RATECON_DIR, `${String(order).replace(/\D/g, '')}.pdf`);
+// The PDF's words with their positions (the same as readPdfItems), from a file, with pdf.js in the bot's browser.
+async function readPdfFileItems(context, file) {
+  const page = await context.newPage();
+  const pdfjsDir = path.join(__dirname, 'node_modules', 'pdfjs-dist', 'legacy', 'build');
+  try {
+    await page.route('https://pdfjs.local/**', route => route.fulfill({ path: path.join(pdfjsDir, route.request().url().split('/').pop()), contentType: 'text/javascript' }));
+    await page.route('https://pdfjs.local/', route => route.fulfill({ contentType: 'text/html', body: '<p></p>' }));
+    await page.goto('https://pdfjs.local/');
+    return await page.evaluate(async b64 => {
+      const pdfjs = await import('https://pdfjs.local/pdf.mjs');
+      pdfjs.GlobalWorkerOptions.workerSrc = 'https://pdfjs.local/pdf.worker.mjs';
+      const doc = await pdfjs.getDocument({ data: Uint8Array.from(atob(b64), c => c.charCodeAt(0)) }).promise;
+      const pages = [];
+      for (let number = 1; number <= doc.numPages; number += 1) {
+        const content = await (await doc.getPage(number)).getTextContent();
+        pages.push(content.items.filter(item => item.str.trim()).map(item => ({ x: item.transform[4], y: item.transform[5], w: item.width, str: item.str })));
+      }
+      return pages;
+    }, fs.readFileSync(file).toString('base64'));
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+async function readRxoRateConfirmation(context, orderNumber, { findLink = findRateConLink, readItems = readPdfItems, readFileItems = readPdfFileItems, chatFile = chatRateConFile } = {}) {
+  const posted = chatFile(orderNumber);
+  if (fs.existsSync(posted)) {
+    const fromChat = parseRxoRateCon(await readFileItems(context, posted));
+    if (!fromChat.error && !fromChat.waiting && fromChat.order === String(orderNumber)) return { ...fromChat, source: 'chat' };
+  }
   let found;
   try {
     found = await findLink(orderNumber);

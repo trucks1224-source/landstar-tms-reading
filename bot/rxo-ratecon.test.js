@@ -102,3 +102,25 @@ test("RXO rate confirmation: Gmail's limit, a restarting TMS server or no email 
   // Anything else is still a real failure.
   await assert.rejects(lookup('An RXO load number is needed.'), /load number is needed/);
 });
+
+// Daniel 2026-12-15: "the delivery address rate confirmation comes in the chats". The copy the chat bot saved is
+// read first; the email is only looked up without it.
+test('RXO rate confirmation: the copy from the chat comes first; another load\'s copy or none falls back to the email', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ratecon-'));
+  const chatFile = order => path.join(dir, `${order}.pdf`);
+  fs.writeFileSync(chatFile('24951476'), '%PDF-1.4');
+  const noEmail = async () => { throw new Error('the email must not be looked up'); };
+  const fromChat = await readRxoRateConfirmation({}, '24951476', { chatFile, readFileItems: async () => NEW_HAVEN, findLink: noEmail });
+  assert.equal(fromChat.source, 'chat');
+  assert.equal(fromChat.drop.address, '50 IVES PLACE UNIT B');
+  // Saved under the wrong number (another load's PDF): not used, the email is asked.
+  fs.writeFileSync(chatFile('24999999'), '%PDF-1.4');
+  const wrong = await readRxoRateConfirmation({}, '24999999', { chatFile, readFileItems: async () => NEW_HAVEN, findLink: async () => ({ waiting: true, message: 'no full email' }) });
+  assert.equal(wrong.waiting, true);
+  // No copy from the chat: the email, as before.
+  const none = await readRxoRateConfirmation({}, '24951477', { chatFile, readFileItems: async () => { throw new Error('no file to read'); }, findLink: async () => ({ waiting: true, message: 'no full email' }) });
+  assert.equal(none.waiting, true);
+});

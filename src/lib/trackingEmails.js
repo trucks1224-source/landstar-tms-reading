@@ -429,6 +429,8 @@ export function isTrackingDraftStale(load, kind, due = [], info = load?.paramoun
   if (position < 0) return false;
   const sent = load?.paramountTracking?.emails || {};
   if (sent[kind]) return true;
+  // The POD already went to the customer: no status email after it (12/15, COOLM 66053726).
+  if (load?.paperworkSentAt) return true;
   const replacing = due.filter(later => later !== 'delivered' || isDeliveryConfirmed(load, info));
   return trackingEmailOrder.slice(position + 1).some(later => replacing.includes(later) || (sent[later] && !sent[later].skipped));
 }
@@ -693,6 +695,10 @@ export function buildManualUpdateEmail(kind, load, { time = '', phone = '' } = {
 // not-yet-sent "arrived" email is skipped (the "left" one covers it).
 export function getDueParamountEmails(load, rawInfo, now = Date.now()) {
   if (!rawInfo?.ok || !isTrackingForLoad(load, rawInfo)) return [];
+  // Once the signed POD went to the customer, the load is done for them: no "delivered, we'll send the POD"
+  // after it (Daniel 2026-12-15, COOLM 66053726: POD at 11:56 AM, then that email at 11:58 AM because the
+  // driver's POD arrived before Clarity confirmed the delivery).
+  if (load?.paperworkSentAt) return [];
   const info = cleanTrackingInfo(rawInfo);
   const sent = load.paramountTracking?.emails || {};
   const due = [];

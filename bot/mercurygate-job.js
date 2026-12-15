@@ -22,8 +22,13 @@ const { readRxoRateConfirmation } = require('./rxo-ratecon');
 
 // Whether MercuryGate's delivery stop may be filled from the rate confirmation's delivery:
 // texts = what each stop shows on the load window. -> { fill: true } | { skip: message } | { error }.
-function checkDeliveryStop(texts, drop) {
-  if (texts.length !== 2) return { error: `MercuryGate shows ${texts.length} stops for this freight bill; the delivery is filled only on a load with one pickup and one delivery.` };
+// 12/15: an RXO freight bill shows its route twice in the Plan view (the execution load EL- and the customer load
+// CL-: Roanoke -> Ponca City on both), 4 panels. When the second pair is the same two stops, the first pair is the
+// load: its delivery is filled (the practice picture shows which one before anything is saved).
+const sameStop = (a, b) => String(a || '').replace(/\s+/g, ' ').trim().toUpperCase() === String(b || '').replace(/\s+/g, ' ').trim().toUpperCase();
+function checkDeliveryStop(allTexts, drop) {
+  const texts = allTexts.length === 4 && sameStop(allTexts[0], allTexts[2]) && sameStop(allTexts[1], allTexts[3]) ? allTexts.slice(0, 2) : allTexts;
+  if (texts.length !== 2) return { error: `MercuryGate shows ${texts.length} stops for this freight bill (${texts.map(text => `"${String(text).replace(/\s+/g, ' ').trim().slice(0, 40)}"`).join(', ')}); the delivery is filled only on a load with one pickup and one delivery.` };
   const shown = String(texts[1] || '').replace(/\s+/g, ' ').trim();
   const zips = shown.match(/\b\d{5}\b/g) || [];
   if (zips.length && !zips.includes(drop.zip)) return { error: `MercuryGate's delivery stop is "${shown.slice(0, 80)}", but the rate confirmation delivers to ${drop.city}, ${drop.state} ${drop.zip}. Nothing was typed.` };

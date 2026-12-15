@@ -34,6 +34,9 @@ test('RXO delivery job: its own switch, waits for the full rate confirmation, ty
   const drop = { kind: 'drop', name: 'P & G LIMA', address: '3875 RESERVOIR ROAD', city: 'Lima', state: 'OH', zip: '45801', early: { date: '12/19/2026', time: '08:00' }, late: { date: '12/19/2026', time: '08:00' }, references: ['PO 3547211'] };
   assert.deepEqual(checkDeliveryStop(['TBD\nTBD\nNewark, NJ 07114 US', 'TBD\nTBD\nLima, OH 45801 US'], drop), { fill: true });
   assert.match(checkDeliveryStop(['TBD Newark, NJ 07114', 'P & G LIMA 3875 RESERVOIR ROAD Lima, OH 45801 US'], drop).skip, /already filled/);
+  // 12/15: the route shown twice (EL- and CL-) is one load; two different routes are not.
+  assert.deepEqual(checkDeliveryStop(['Roanoke TX, US', 'TBD Ponca City OK, US', 'Roanoke TX, US', 'TBD Ponca City OK, US'], { ...drop, zip: '74601' }), { fill: true });
+  assert.match(checkDeliveryStop(['Roanoke TX, US', 'TBD Ponca City OK, US', 'Dallas TX, US', 'TBD Tulsa OK, US'], drop).error, /shows 4 stops .*"Dallas TX, US"/);
   assert.match(checkDeliveryStop(['TBD Newark, NJ 07114', 'TBD TBD Tampa, FL 33619 US'], drop).error, /delivers to Lima, OH 45801/);
   assert.match(checkDeliveryStop(['a', 'b', 'c'], drop).error, /shows 3 stops/);
   assert.match(checkDeliveryStop([], drop).error, /shows 0 stops/);

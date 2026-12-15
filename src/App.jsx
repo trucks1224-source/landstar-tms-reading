@@ -989,7 +989,11 @@ const importLookupConcurrency = 5;
 // Google Routes takes more at once than DAT does (Daniel 2026-12-05: faster imports).
 const roadMilesConcurrency = 8;
 
-async function applyGoogleRoadMiles(loads, onProgress, sourceLabel) {
+async function applyGoogleRoadMiles(...args) {
+  const done = speedTimer('import: miles');
+  try { return await applyGoogleRoadMilesUntimed(...args); } finally { done(); }
+}
+async function applyGoogleRoadMilesUntimed(loads, onProgress, sourceLabel) {
   const eligible = loads.filter(load => load.origCity && load.origSt && load.destCity && load.destSt);
   let mileageError = '';
   let done = 0;
@@ -1072,7 +1076,12 @@ async function fetchDatRateForImport(order, selectedBroker, laneRates) {
 // Fetches DAT rates for every load missing one, a few at a time so big imports do
 // not wait on one request after another. Fills rateInput/rateSource in place and
 // remembers each rate in the lane list. Returns the first error, if any.
-async function applyDatRatesForImport(loads, selectedBroker, laneRates, setLaneRates, shouldFetch = () => true) {
+// ⏱ Import steps are timed in the speed log (Daniel 2026-12-15, "same thing with imports"): DAT rates, miles, reading the file.
+async function applyDatRatesForImport(...args) {
+  const done = speedTimer('import: DAT rates');
+  try { return await applyDatRatesForImportUntimed(...args); } finally { done(); }
+}
+async function applyDatRatesForImportUntimed(loads, selectedBroker, laneRates, setLaneRates, shouldFetch = () => true) {
   let rateError = '';
   const targets = loads.filter(load => !(isCh593772Customer(selectedBroker) && load.rateSource === 'customer-bin')
     && load.rateSource !== 'customer-list'
@@ -4678,7 +4687,9 @@ export default function App({ sharing = null, userId = null } = {}) {
         // Rows -> loads: src/app/excelLoads.js (shared with the bot PC's big list split).
         const workbooks = [];
         for (const file of files) workbooks.push(XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellDates: false }));
+        const readTimed = speedTimer('import: read file');
         const read = readExcelLoadRows(workbooks, XLSX, { customer: selectedBroker, importRules, laneRates });
+        readTimed();
         const { sheetCount, skippedEquipmentCount, anyRxoDateTimeFormat } = read;
         // 📥 The file's rows, for the import record (src/app/importRecords.js).
         const rowsInFile = read.importedRows.length + (Number(skippedEquipmentCount) || 0);
@@ -4927,7 +4938,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       return false;
     };
-    return runImport();
+    const wholeImport = speedTimer('import: whole Excel import');
+    return runImport().finally(wholeImport);
   };
 
   // ✨ Customer Screenshot takes several pictures at once (Daniel, 2026-11-25): they are read

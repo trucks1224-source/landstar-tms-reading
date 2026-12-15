@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 
 test('RXO reference job: its own switch, practice by default, only the Customer Reference Number (12/14)', async () => {
   const { runMercuryGateJob, jobAllowed, REFERENCE_MODE } = require('./mercurygate-job');
-  assert.equal(REFERENCE_MODE, 'practice', 'the switch starts in practice: nothing is saved');
+  // Switched to save on 12/15 5 PM by Daniel ("switch the reference number to save").
+  assert.equal(REFERENCE_MODE, 'save', 'the reference number saves for real since 12/15');
   assert.equal(jobAllowed({ step: 'reference' }, { dispatch: false, referenceMode: 'practice' }), true);
   assert.equal(jobAllowed({ step: 'reference' }, { dispatch: true, referenceMode: 'off' }), false);
   assert.equal(jobAllowed({ step: 'booked' }, { dispatch: false, referenceMode: 'save' }), false, 'dispatch jobs stay off with automatic dispatch off');

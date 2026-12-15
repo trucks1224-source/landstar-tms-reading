@@ -26,7 +26,9 @@ const FILE_PATTERN = /^Landstar_Bulk_.*\.(xlsx|xls)$/i;
 // before it starts them (rate-work.js withExportOwnership) and skips files a helper holds, so a file
 // is never sent by two bots. The rate worker posts this way too once it has nothing to check (rates.js).
 const MAIN_BATCH_FILES = 1; // the posting bot's next file is always left to it
-const HELPER_UPLOAD_MIN_READY = 4; // only a list this long is worth more than one uploader
+// 2 since 12/15 (Daniel: "what else can I do to make them faster"): Landstar takes 1-3 minutes to post a file 1 time in
+// 10, so a second file waiting behind one is posted by another bot at the same time (was 4).
+const HELPER_UPLOAD_MIN_READY = 2;
 const FILE_SETTLE_MS = 5000;
 
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();

@@ -269,7 +269,7 @@ import { applyAssistantAction, planLoadCopies, nextCopyId, planNewLoads, account
 import ToolbarMenu from './app/ToolbarMenu.jsx';
 import CallsPanel, { dismissCallsFromPhone, countNewCalls, readDismissed as readDismissedCalls, DISMISSED_KEY as CALLS_DISMISSED_KEY } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
-import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails, offerSendState, postedRate } from './lib/offers.js';
+import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails, offerSendState, postedRate, offerEmailTarget, buildOfferEmail } from './lib/offers.js';
 import { applyCounters } from './lib/rxoCounters.js';
 import { pruneExportedRegistry } from './lib/exportHistory.js';
 import { mergeStaleOrders, mergeStaleBrokers } from './lib/staleMerge.js';
@@ -293,7 +293,7 @@ import {
   CarrierOffersPanel,
   readApprovedCount
 } from './app/LoadEmailBox.jsx';
-import { findAmeriLoadForInquiry, isAmeriLoadNumber, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck, carrierEmailsForTeammate, buildAgentSignature, repeatedInquiryThreads } from './lib/carrierOffers.js';
+import { findAmeriLoadForInquiry, isAmeriLoadNumber, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck, carrierEmailsForTeammate, buildAgentSignature, repeatedInquiryThreads, CARRIER_OFFER_SIGNATURE } from './lib/carrierOffers.js';
 import {
   readCanvasStrip,
   voteNtgLoadNumber,
@@ -6754,7 +6754,10 @@ export default function App({ sharing = null, userId = null } = {}) {
     // chat"): the chat bot runs on Daniel's computer, so the offer waits on the shared load as
     // 'relay' and Daniel's TMS hands it to his chat bot (relayOffers below).
     const teammate = Boolean(userId) && !isTmsOwner(userId);
-    const sendState = !offer.kind ? 'saved' : teammate ? 'relay' : (local || viaPhone) ? 'queued' : 'saved';
+    // 📧 A customer that takes offers by email (Coolmore -> Kevin, src/lib/offers.js), sent from Daniel's
+    // Gmail on his own TMS computer. A teammate's offer on it is only saved (it would go out under Daniel's name).
+    const emailTarget = !offer.kind && !teammate && local ? offerEmailTarget(customer) : null;
+    const sendState = emailTarget ? 'queued' : !offer.kind ? 'saved' : teammate ? 'relay' : (local || viaPhone) ? 'queued' : 'saved';
     // A teammate's offer goes out from Daniel's chat account, so it says who sent it (Daniel
     // 2026-11-30: "it is sent to the chat like it was me, not him"): "SNB (Ivan Lopez): Offer on ...".
     let teammateText = offer.text;
@@ -6773,6 +6776,18 @@ export default function App({ sharing = null, userId = null } = {}) {
       ...current, status: 'OFFER', tag: 'OFFER',
       offer: { driverRate: offer.driverRate, margin: offer.margin, rate: offer.rate, eta: offer.eta, notes: offer.notes, at, key, sendState, ...(by ? { by } : {}), ...(teammate ? { kind: offer.kind, text: teammateText } : {}) }
     }));
+    if (emailTarget) {
+      const email = buildOfferEmail(load, { rate: offer.rate, eta: offer.eta, empty: offerDetails(load).empty, name: emailTarget.name, signature: CARRIER_OFFER_SIGNATURE });
+      try {
+        await callParamountEmail({ action: 'offerEmailSend', to: emailTarget.to, subject: email.subject, text: email.text });
+        patchParamountLoad(customer, load.id, current => (current.offer?.key === key ? { ...current, offer: { ...current.offer, sendState: 'sent', emailedTo: emailTarget.to } } : current));
+        pushNotice(`📧 Offer on load ${load.id} ($${offer.rate}) emailed to ${emailTarget.name} (${emailTarget.to}).`, 'auto');
+      } catch (error) {
+        patchParamountLoad(customer, load.id, current => (current.offer?.key === key ? { ...current, offer: { ...current.offer, sendState: 'failed' } } : current));
+        pushNotice(`📧 Offer on load ${load.id} was saved but the email to ${emailTarget.name} was not sent: ${error.message}`, 'warn');
+      }
+      return;
+    }
     if (!offer.kind) { pushNotice(`💬 Offer saved on load ${load.id} ($${offer.rate}); ${customer} has no watched chat.`, 'info'); return; }
     if (teammate) {
       // A load Daniel's TMS cannot see (the teammate's own account, not shared with them by Daniel):

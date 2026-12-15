@@ -20,6 +20,37 @@ export function offerChatKind(customer) {
   return '';
 }
 
+// Customers whose offers go by email instead of a chat (Daniel 2026-12-15: "When I put an offer into this
+// customer I have to send Kevin an email ... automatically send an email from my TMS"). Coolmore: Kevin
+// Presley, carrier sales. Only these addresses can ever get an offer email (the server checks too).
+export const OFFER_EMAIL_CONTACTS = {
+  coolm: { to: 'kevin@coolmorelogistics.com', name: 'Kevin' }
+};
+export function offerEmailTarget(customer) {
+  const name = clean(customer).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return /^COOLM/.test(name) ? OFFER_EMAIL_CONTACTS.coolm : null;
+}
+
+// The offer email, the way Daniel writes them to Kevin by hand: the subject is the lane with the
+// pickup and delivery windows ("THOMASTON, GA → DEER CREEK, IL | PU: 12/15/2026 0800 - 1600 | DEL:
+// 12/17/2026 0800 - 1600"), the body "I have a driver asking for $X" and his signature.
+export function buildOfferEmail(load, { rate, eta = '', empty = '', name = '', signature = '' } = {}) {
+  const place = (city, state) => [clean(city).toUpperCase(), clean(state).toUpperCase()].filter(Boolean).join(', ');
+  const lane = [place(load?.origCity, load?.origSt), place(load?.destCity, load?.destSt)].filter(Boolean).join(' → ');
+  const subject = [lane, clean(load?.pickupTime) && `PU: ${clean(load.pickupTime)}`, clean(load?.deliveryTime) && `DEL: ${clean(load.deliveryTime)}`]
+    .filter(Boolean).join(' | ');
+  const lines = [
+    name ? `Hi ${name},` : 'Hi,',
+    '',
+    `I have a driver asking for ${money(rate)} on this load.`,
+    clean(empty) ? `The driver is empty in ${clean(empty)}.` : '',
+    clean(eta) ? `Can pick up ${clean(eta)}.` : '',
+    '',
+    signature
+  ];
+  return { subject, text: lines.filter((line, i) => line !== '' || (i > 0 && lines[i - 1] !== '')).join('\n').trim() };
+}
+
 // The rate posted on Landstar for this load (the rate box on the load; a bot raise updates it).
 // Daniel 2026-11-30: the driver's rate starts at this unless he types another one.
 export function postedRate(load) {

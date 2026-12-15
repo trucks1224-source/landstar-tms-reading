@@ -821,6 +821,50 @@ async function handleRxoRateConLink(request = {}, { connectGmail = connect } = {
   return { status: 200, body: found };
 }
 
+// 💬 A driver offer by email (Daniel 2026-12-15: Coolmore's Kevin gets offers by email, not chat;
+// src/lib/offers.js buildOfferEmail). Only to the addresses in OFFER_EMAIL_ALLOWED. When Daniel already
+// emailed that person about this lane and day (same subject), it goes as a reply there; otherwise a new
+// email, like the ones he writes by hand.
+const OFFER_EMAIL_ALLOWED = new Set(['kevin@coolmorelogistics.com']);
+export function pickOfferThread(threads, subject, to, myEmail) {
+  const want = oneLine(subject).toLowerCase();
+  const me = String(myEmail || '').toLowerCase();
+  return (threads || []).find(thread => {
+    const messages = thread.messages || [];
+    const first = messages[0];
+    const same = oneLine(header(first, 'Subject')).replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '').toLowerCase() === want;
+    const people = messages.flatMap(message => [header(message, 'From'), header(message, 'To'), header(message, 'Cc')].flatMap(splitAddresses)).map(emailOf);
+    return same && people.includes(to) && people.includes(me);
+  }) || null;
+}
+async function sendOfferEmail({ to, subject, text } = {}, { connectGmail = connect } = {}) {
+  const address = String(to || '').trim().toLowerCase();
+  if (!OFFER_EMAIL_ALLOWED.has(address)) return { status: 400, body: { error: 'Offer emails go only to the customer contacts set in the TMS.' } };
+  const body = String(text || '').trim();
+  const title = oneLine(subject).slice(0, 250);
+  if (!title || !body || body.length > 5000) return { status: 400, body: { error: 'The offer email is empty or too long.' } };
+  const { accessToken, myEmail } = await connectGmail();
+  const query = `to:${address} subject:"${title.replace(/"/g, '')}" newer_than:14d`;
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(query)}&maxResults=5`);
+  const threads = [];
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=metadata${THREAD_HEADERS}`);
+    threads.push({ ...thread, messages: (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate)) });
+  }
+  const thread = pickOfferThread(threads, title, address, myEmail);
+  let raw;
+  if (thread) {
+    const latest = thread.messages[thread.messages.length - 1];
+    raw = buildReplyMessage({ to: [address], cc: [], subject: header(thread.messages[0], 'Subject'), inReplyTo: header(latest, 'Message-ID'), references: header(latest, 'References'), text: body });
+  } else {
+    raw = buildSettlementMime({ to: address, subject: title, text: body });
+  }
+  const sent = await gmailJson(accessToken, `${GMAIL}/messages/send`, {
+    method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url'), ...(thread ? { threadId: thread.id } : {}) })
+  });
+  return { status: 200, body: { ok: true, id: sent.id, threadId: sent.threadId || thread?.id || '', to: address, reply: Boolean(thread) } };
+}
+
 // ---------- Customers tracked on the load's own email conversation (Coolmore) ----------
 // Daniel 2026-12-10: "COOLM tracked just like Paramount and RXO". Coolmore (coolmorelogistics.com)
 // sends no rate confirmation with a load number, and its loads have short numbers ("45") or DAT
@@ -1594,6 +1638,7 @@ export async function handleParamountEmail(request = {}) {
   const { action, orderNumber, since, text } = request;
   if (action === 'alertSelf') return sendAlertToSelf(request);
   if (action === 'rxoRateConLink') return handleRxoRateConLink(request);
+  if (action === 'offerEmailSend') return sendOfferEmail(request);
   if (action === 'rxoCounters' || action === 'rxoCounterForward') return handleRxoCounters(request);
   if (action === 'checkCallSend') {
     if (!request.checkCallAt) return { status: 400, body: { error: 'The logged check call timestamp is required.' } };

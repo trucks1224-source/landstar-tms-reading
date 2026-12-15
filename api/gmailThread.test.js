@@ -1028,3 +1028,15 @@ test('Nolan (12/11): reply-all on NTG\'s rate confirmation leaves out no-reply@n
   assert.match(all, /keegan\.williston@ntgfreight\.com/);
   assert.ok(nolan.to.length >= 1);
 });
+
+test('offer email: a reply on the same lane email to the same person, else a new email; only allowed addresses (12/15)', async () => {
+  const { pickOfferThread, handleParamountEmail } = await import('./_lib/gmailThread.js');
+  const msg = (from, to, subject) => ({ payload: { headers: [{ name: 'From', value: from }, { name: 'To', value: to }, { name: 'Subject', value: subject }] } });
+  const subject = 'THOMASTON, GA → DEER CREEK, IL | PU: 12/15/2026 0800 - 1600 | DEL: 12/17/2026 0800 - 1600';
+  const mine = { id: 't1', messages: [msg('Daniel <me@example.com>', 'kevin@coolmorelogistics.com', subject), msg('Kevin <Kevin@coolmorelogistics.com>', 'me@example.com', `RE: ${subject}`)] };
+  const other = { id: 't2', messages: [msg('Daniel <me@example.com>', 'kevin@coolmorelogistics.com', subject.replace('DEER CREEK', 'PEORIA'))] };
+  assert.equal(pickOfferThread([other, mine], subject, 'kevin@coolmorelogistics.com', 'me@example.com').id, 't1');
+  assert.equal(pickOfferThread([other], subject, 'kevin@coolmorelogistics.com', 'me@example.com'), null);
+  const refused = await handleParamountEmail({ action: 'offerEmailSend', to: 'someone@else.com', subject, text: 'hi' });
+  assert.equal(refused.status, 400);
+});

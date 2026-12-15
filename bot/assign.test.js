@@ -212,3 +212,14 @@ test('"Active" on Landstar is a posting still on the board, not an assigned load
   assert.equal(verdict.state, 'available');
   assert.equal(judgeAssignCheck({ httpStatus: 200, body: JSON.stringify({ loadStatus: 'Promoted' }) }, '581311').state, 'assigned');
 });
+
+test('a refused second assignment says when the bot tried before, that nothing was clicked, and what to do (12/14)', () => {
+  const { alreadyAttemptedMessage, reserveAssignment } = require('./assign');
+  const order = `TEST-${Date.now()}`;
+  assert.equal(reserveAssignment('990000001', '433754', order), true);
+  assert.equal(reserveAssignment('990000002', '433754', order), false, 'the same order on another posting is still refused');
+  const message = alreadyAttemptedMessage('990000002', '433754', order);
+  assert.match(message, /The bot already tried this order on \d+\/\d+, .* on Landstar load #990000001, so it did NOT click Assign on #990000002 now\./);
+  assert.match(message, /If you deleted it, assign truck 433754 by hand on #990000002, once\./);
+  assert.match(alreadyAttemptedMessage('990000009', 'MC 215020', 'never-seen'), /nothing was clicked now.*assign MC 215020 by hand/);
+});

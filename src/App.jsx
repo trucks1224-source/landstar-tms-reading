@@ -6070,7 +6070,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       setSelectedOrder(current => (current && String(current.id) === String(result.loadId)
         ? applyAssignResult(current, result) : current));
       const capacity = result.carrierMc ? `carrier MC ${result.carrierMc}` : `truck ${result.truck}`;
-      if (!result.ok && result.unconfirmed) {
+      if (!result.ok && result.refused) {
+        // The bot would not try an order a second time; nothing was clicked (the message says what to do).
+        pushNotice(`Landstar Assign Capacity: load #${result.loadId} (${capacity}) was not assigned by the bot. ${result.message}`);
+      } else if (!result.ok && result.unconfirmed) {
         pushNotice(`Landstar Assign Capacity: load #${result.loadId} (${capacity}) - Landstar did not confirm. ${result.message} It may already be assigned: check the load on Landstar before assigning it again.`);
       } else if (!result.ok) {
         pushNotice(`Landstar Assign Capacity: load #${result.loadId} (${capacity}) was NOT assigned. ${result.message} Assign it by hand on Landstar.`);

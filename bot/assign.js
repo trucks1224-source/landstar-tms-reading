@@ -101,6 +101,21 @@ function reserveAssignment(landstarLoadId, truck, loadId) {
   }
 }
 
+// Why an assignment was refused as already attempted, in words Daniel can act on (12/14: he deleted two
+// freight bills and booked 24996487 again; the bot refused with "already attempted ... #194515199", the new
+// posting it had never touched, and he could not tell whether anything had been assigned). The earlier
+// attempt is named with its time and posting; this time nothing was clicked. The rule itself stays: an order
+// the bot tried once is never tried again by itself, because that try may have made a freight bill.
+function alreadyAttemptedMessage(landstarLoadId, truck, loadId) {
+  const directory = `${ASSIGN_QUEUE_FILE}.attempts`;
+  const read = name => { try { return JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8')); } catch { return null; } };
+  const earlier = (loadId ? read(`order-${createHash('sha256').update(String(loadId).trim()).digest('hex')}.json`) : null) || read(`${landstarLoadId}.json`);
+  const when = earlier?.at ? new Date(earlier.at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  const other = earlier && String(earlier.landstarLoadId) !== String(landstarLoadId);
+  const tried = earlier ? `The bot already tried this order${when ? ` on ${when}` : ''}${other ? ` on Landstar load #${earlier.landstarLoadId}` : ''}, so it did NOT click Assign on #${landstarLoadId} now.` : `An assignment was already attempted for Landstar load #${landstarLoadId}; nothing was clicked now.`;
+  return `${tried} If that earlier freight bill still exists, leave it. If you deleted it, assign ${/^MC /.test(String(truck)) ? truck : `truck ${truck}`} by hand on #${landstarLoadId}, once.`;
+}
+
 // Landstar's notice "The load board cannot be filtered by duplicate loads or locked-in rates at this time.
 // OKAY" (Daniel 2026-12-11: it sits on the portal while the bot works there). Closed so it never covers
 // a button the bot clicks.
@@ -305,7 +320,7 @@ async function assignOnLandstarOnce(context, landstarLoadId, truck, log, loadId,
 
     // The extra try was reserved by assignOnLandstar (reserveSecondTry); the first try reserves here.
     if (!secondTry && !reserveAssignment(landstarLoadId, truck, loadId)) {
-      return { ok: false, retry: false, unconfirmed: true, message: `An assignment was already attempted for Landstar load #${landstarLoadId}. Check its freight bill before any manual retry.` };
+      return { ok: false, retry: false, unconfirmed: true, refused: true, message: alreadyAttemptedMessage(landstarLoadId, truck, loadId) };
     }
     const assigned = page.waitForResponse(r => /assign-capacity(\?|$)/.test(r.url()) && r.request().method() === 'POST', { timeout: 45000 })
       .then(r => ({ kind: 'response', status: r.status(), body: r.text().catch(() => '') }));
@@ -422,7 +437,7 @@ async function assignCarrierOnLandstar(context, landstarLoadId, mc, log, loadId,
     }, null, { timeout: 15000 });
 
     if (!reserveAssignment(landstarLoadId, `MC ${mc}`, loadId)) {
-      return { ok: false, retry: false, unconfirmed: true, message: `An assignment was already attempted for Landstar load #${landstarLoadId}. Check its freight bill before any manual retry.` };
+      return { ok: false, retry: false, unconfirmed: true, refused: true, message: alreadyAttemptedMessage(landstarLoadId, `MC ${mc}`, loadId) };
     }
     const assigned = page.waitForResponse(r => /assign-capacity(\?|$)/.test(r.url()) && r.request().method() === 'POST', { timeout: 45000 })
       .then(r => ({ kind: 'response', status: r.status(), body: r.text().catch(() => '') }));
@@ -516,7 +531,7 @@ async function processClaimedAssignQueue(context, { log }) {
         ...(result.ok ? { posting: item.posting } : {}),
         // Not on Landstar at all: the TMS posts the load and books it again (judgeMissingPosting).
         ...(result.notPosted ? { notPosted: true } : {}),
-        landstarLoadId: posting?.LoadId ? String(posting.LoadId) : '', message: result.message, unconfirmed: Boolean(result.unconfirmed)
+        landstarLoadId: posting?.LoadId ? String(posting.LoadId) : '', message: result.message, unconfirmed: Boolean(result.unconfirmed), ...(result.refused ? { refused: true } : {})
       });
     }
   }
@@ -548,7 +563,7 @@ function reconcileAssignQueue(queue, done) {
   });
 }
 
-module.exports = { processAssignQueue, assignOnLandstar, assignOnLandstarOnce, reserveSecondTry, assignCarrierOnLandstar, pickCarrierOption, isTractorOption, findTractorOption, pickPosting, claimAssignQueue, reserveAssignment, reconcileAssignQueue, judgeAssignCheck, checkUnconfirmedAssign, judgeMissingPosting, POSTING_WAIT_MS };
+module.exports = { alreadyAttemptedMessage, processAssignQueue, assignOnLandstar, assignOnLandstarOnce, reserveSecondTry, assignCarrierOnLandstar, pickCarrierOption, isTractorOption, findTractorOption, pickPosting, claimAssignQueue, reserveAssignment, reconcileAssignQueue, judgeAssignCheck, checkUnconfirmedAssign, judgeMissingPosting, POSTING_WAIT_MS };
 
 if (require.main === module) {
   const { chromium } = require('playwright');

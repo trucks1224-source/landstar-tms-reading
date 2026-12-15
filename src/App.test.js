@@ -3286,7 +3286,7 @@ test('an Excel import clears a leftover search and leaves Booked Loads so the ne
   const app = createAppHarness(customers[0], [
     { ...load, id: '2', status: 'BOOKED', tag: 'BOOKED', driver: 'Alex Driver' }
   ]);
-  const search = () => app.find(node => node.type === 'input' && node.props['aria-label'] === 'Search loads across all customers');
+  const search = () => app.find(node => node.props?.['aria-label'] === 'Search loads across all customers');
   search().props.onChange({ target: { value: 'Shepardsville' } });
   app.render();
   app.find(node => node.type === 'button' && textOf(node) === 'BOOKED (1)').props.onClick();

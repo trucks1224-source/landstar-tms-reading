@@ -248,6 +248,8 @@ import TeamStatusPanel from './app/TeamStatusPanel.jsx';
 import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
+import DraftInput from './app/DraftInput.jsx';
+import { sortLoadEntries } from './app/listSort.js';
 import ChatOffersPanel from './app/ChatOffersPanel.jsx';
 import PickupCalendar from './app/PickupCalendar.jsx';
 import { dayLabel as pickupDayLabel } from './lib/pickupCalendar.js';
@@ -6016,7 +6018,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   }, [isImportingScreenshot, importScreenshotFile, selectedBroker, profile.customerRules]);
 
   // 🔒 Locked rates -> the bots (bot/rate-locks.js): on any change and every minute, this computer only.
-  const rateLockKeys = JSON.stringify(rateLockKeysOf(customerOrdersMap));
+  const rateLockKeys = useMemo(() => JSON.stringify(rateLockKeysOf(customerOrdersMap)), [customerOrdersMap]);
   useEffect(() => {
     if (!canStartBotHere()) return undefined;
     const send = () => fetch('http://127.0.0.1:47615/rate-locks', {
@@ -9721,6 +9723,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   // Ivan's search box took up to 2 seconds per key with 2,700 SNB loads).
   const listSearchQuery = useDeferredValue(searchQuery);
   const { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts, pickupDayCounts } = useMemo(() => {
+  // ⏱ "build list" in the speed log: how long finding, filtering and sorting the list takes (12/15).
+  const listBuilt = speedTimer('build list');
   const statusOrderEntries = getLoadSearchEntries(customerOrdersMap, selectedBroker, listSearchQuery, filter === 'OFFER')
     .filter(({ order: ord }) => isGlobalSearch || filter === 'ALL' || ord.status === filter)
     // The Offer tab: only this agent's own offers (Daniel 2026-12-14: "I only want to see my offers").
@@ -9735,7 +9739,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // 📅 How many loads pick up on each day with every other filter on (src/app/PickupCalendar.jsx shows it on
   // the days), counted in the same pass as the list.
   const pickupDayCounts = {};
-  const visibleOrderEntries = statusOrderEntries.filter(({ order: ord }) => {
+  const filteredOrderEntries = statusOrderEntries.filter(({ order: ord }) => {
     // A truck, trailer, load # or freight bill typed in full always shows (src/app/search.js).
     if (isGlobalSearch && isExactNumberMatch(ord, listSearchQuery)) return true;
     if (loadFilters.posting && getPostingState(ord) !== loadFilters.posting) return false;
@@ -9755,43 +9759,13 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (pickupDay) pickupDayCounts[pickupDay] = (pickupDayCounts[pickupDay] || 0) + 1;
     if (loadFilters.pickupDate && pickupDay !== loadFilters.pickupDate) return false;
     return true;
-  }).sort(({ order: left, customer: leftCustomer }, { order: right, customer: rightCustomer }) => {
-    const priority = Number(Boolean(String(right.needsCapacity || '').trim()))
-      - Number(Boolean(String(left.needsCapacity || '').trim()));
-    if (priority) return priority;
-    // 🔥 Hot lanes (other agents booking them) come next, so we stay on top of them.
-    const hot = Number(Boolean(getHotLane(right, hotLanes))) - Number(Boolean(getHotLane(left, hotLanes)));
-    if (hot) return hot;
-    // RXO VAN (the big list): into Texas, into Florida and out of Texas first (Daniel 2026-11-27).
-    const laneFirst = (customer, load) => Number(accountKey(customer) === 'RXO2429200ATZV' && isPriorityBigListLane(load));
-    const lane = laneFirst(rightCustomer, right) - laneFirst(leftCustomer, left);
-    if (lane) return lane;
-    if (!laneSort || laneSort === 'pickup-asc' || laneSort === 'pickup-desc') {
-      const difference = getPickupSortValue(left) - getPickupSortValue(right);
-      return (laneSort === 'pickup-desc' ? -difference : difference)
-        || String(left.id).localeCompare(String(right.id), undefined, { numeric: true });
-    }
-    const descending = laneSort.endsWith('-desc');
-    const sortKey = laneSort.replace(/-asc$|-desc$/, '');
-    const isOrigin = sortKey.startsWith('origin');
-    const [leftCity, leftState] = isOrigin
-      ? [left.origCity, left.origSt]
-      : [left.destCity, left.destSt];
-    const [rightCity, rightState] = isOrigin
-      ? [right.origCity, right.origSt]
-      : [right.destCity, right.destSt];
-    const stateFirst = sortKey.endsWith('-state');
-    const leftLocation = stateFirst ? [leftState, leftCity] : [leftCity, leftState];
-    const rightLocation = stateFirst ? [rightState, rightCity] : [rightCity, rightState];
-    const comparison = leftLocation.map(value => String(value || '').trim()).join(', ').localeCompare(
-      rightLocation.map(value => String(value || '').trim()).join(', '),
-      undefined,
-      { sensitivity: 'base', numeric: true }
-    );
-    return (descending ? -comparison : comparison) || String(left.id).localeCompare(String(right.id));
   });
+  // Needs capacity, 🔥 hot lanes and the big list's priority lanes first, then the chosen sort: worked out
+  // once per load instead of inside every comparison (src/app/listSort.js, 12/15: same order, ~20x faster).
+  const visibleOrderEntries = sortLoadEntries(filteredOrderEntries, { laneSort, hotLanes });
   const postingCounts = { posted: 0, sent: 0, unposted: 0, error: 0 };
   rateCountOrders.forEach(order => { const state = getPostingState(order); if (state) postingCounts[state] += 1; });
+  listBuilt();
   return { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts, pickupDayCounts };
   }, [customerOrdersMap, selectedBroker, listSearchQuery, filter, loadFilters, laneSort, isGlobalSearch, hotLanes]);
   // Load cards are drawn a page at a time; more appear as you scroll to the bottom.
@@ -10080,7 +10054,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     const timer = setInterval(() => setPastPickupTick(tick => tick + 1), 30 * 60 * 1000);
     return () => clearInterval(timer);
   }, []);
-  const pastPickupCount = Object.values(customerOrdersMap || {}).reduce((sum, loads) => sum + (loads || []).filter(load => isPastPickupLoad(load)).length, 0);
+  // Counted when the loads change and at each 30-minute tick (a day ending), not on every redraw (12/15).
+  const pastPickupCount = useMemo(() => Object.values(customerOrdersMap || {}).reduce((sum, loads) => sum + (loads || []).filter(load => isPastPickupLoad(load)).length, 0), [customerOrdersMap, pastPickupTick]);
   useEffect(() => {
     if (!pastPickupCount) return;
     const { removed } = removePastPickupLoads(customerOrdersMap);
@@ -10164,7 +10139,7 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   // 💬 Driver offers waiting for the chat bot: every 20 seconds the load shows whether the message
   // went out (sent / check the chat / not sent). This computer's TMS only.
-  const offersWaiting = Object.values(customerOrdersMap || {}).some(loads => (loads || []).some(load => load?.offer?.sendState === 'queued'));
+  const offersWaiting = useMemo(() => Object.values(customerOrdersMap || {}).some(loads => (loads || []).some(load => load?.offer?.sendState === 'queued')), [customerOrdersMap]);
   useEffect(() => {
     const local = canStartBotHere();
     // A teammate: their offers' states come back through table chat_offers (bot/phone-control.js).
@@ -10772,11 +10747,13 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   const entCount = orders.filter(o => o.status === 'ENT').length;
   const bookedCount = orders.filter(o => o.status === 'BOOKED').length;
-  const offerCount = Object.entries(customerOrdersMap || {}).reduce((sum, [account, loads]) => sum + (loads || []).filter(o => o?.status === 'OFFER' && isOwnOffer(account, o)).length, 0);
+  // Counts and the driver list over every load: worked out when the loads change, not on every redraw
+  // (Daniel 2026-12-15, "1 through 5": each redraw scanned all 14,600 loads five times).
+  const offerCount = useMemo(() => Object.entries(customerOrdersMap || {}).reduce((sum, [account, loads]) => sum + (loads || []).filter(o => o?.status === 'OFFER' && isOwnOffer(account, o)).length, 0), [customerOrdersMap, userId]);
   // Daniel sees only his own booked loads on Booked Loads (12/11: Ivan's SNB loads hidden); Ivan still sees his.
-  const ownBookedMap = isTmsOwner(userId) ? Object.fromEntries(Object.entries(customerOrdersMap || {}).filter(([account]) => !isTeammateAccount(account))) : customerOrdersMap;
-  const allBookedCount = Object.values(ownBookedMap || {}).flat().filter(o => o?.status === 'BOOKED').length;
-  const driverDirectory = buildDriverDirectory(customerOrdersMap);
+  const ownBookedMap = useMemo(() => (isTmsOwner(userId) ? Object.fromEntries(Object.entries(customerOrdersMap || {}).filter(([account]) => !isTeammateAccount(account))) : customerOrdersMap), [customerOrdersMap, userId]);
+  const allBookedCount = useMemo(() => Object.values(ownBookedMap || {}).reduce((sum, loads) => sum + (loads || []).filter(o => o?.status === 'BOOKED').length, 0), [ownBookedMap]);
+  const driverDirectory = useMemo(() => buildDriverDirectory(customerOrdersMap), [customerOrdersMap]);
 
   const handleBackupExport = () => {
     flushPendingSave(); // the backup includes what was typed a moment ago
@@ -11283,11 +11260,12 @@ export default function App({ sharing = null, userId = null } = {}) {
           </ToolsDrawer>
 
           <div className="relative mb-2">
-            <input
+            <DraftInput
               type="text"
               placeholder="🔍 Search all customers: load #, truck #, city, state..."
               aria-label="Search loads across all customers"
               value={searchQuery}
+              delay={200}
               onChange={(e) => handleGlobalSearch(e.target.value)}
               className="w-full bg-[#0b132b] border-2 border-blue-500/60 rounded-lg px-3 py-2.5 text-sm text-white placeholder-gray-400 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/40"
             />
@@ -13215,34 +13193,34 @@ export default function App({ sharing = null, userId = null } = {}) {
                 <div className="tms-field-grid">
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.truck || '', 'Truck #')} title="Click to copy the truck #" className="tms-copy-label">Truck #<span aria-hidden="true">⧉</span></button>
-                    <input id="assignment-truck" type="text" list="known-trucks" autoComplete="off" value={selectedOrder.truck || ''} onChange={(e) => handleTruckChange(e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Truck # brings back its driver" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-truck" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" list="known-trucks" autoComplete="off" value={selectedOrder.truck || ''} onChange={(e) => handleTruckChange(e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Truck # brings back its driver" className="tms-slim-input w-full" />
                     {savedTruck && <p className="tms-field-note">Saved: {savedTruck.driver}{savedTruck.driverPhone ? ` · ${savedTruck.driverPhone}` : ''}</p>}
                   </div>
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.driver || '', 'Driver name')} title="Click to copy the driver name" className="tms-copy-label">Driver name<span aria-hidden="true">⧉</span></button>
-                    <input id="assignment-driver" type="text" list="known-drivers" autoComplete="off" value={selectedOrder.driver || ''} onChange={(e) => handleDriverChange(e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Type or pick a driver" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-driver" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" list="known-drivers" autoComplete="off" value={selectedOrder.driver || ''} onChange={(e) => handleDriverChange(e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Type or pick a driver" className="tms-slim-input w-full" />
                   </div>
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.driverPhone || '', 'Driver cell')} title="Click to copy the driver cell" className="tms-copy-label">Driver cell<span aria-hidden="true">⧉</span></button>
-                    <input id="assignment-driver-phone" type="tel" list="known-driver-phones" autoComplete="off" value={selectedOrder.driverPhone || ''} onChange={(e) => handleFieldChange('driverPhone', e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Cell phone" title="Entering a phone number moves an unbooked load to OFFER. Book Load separately when accepted." className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-driver-phone" scope={`${selectedBroker}|${selectedOrder.id}`} type="tel" list="known-driver-phones" autoComplete="off" value={selectedOrder.driverPhone || ''} onChange={(e) => handleFieldChange('driverPhone', e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Cell phone" title="Entering a phone number moves an unbooked load to OFFER. Book Load separately when accepted." className="tms-slim-input w-full" />
                   </div>
                 </div>
                 <div className="tms-field-grid">
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.trailer || '', 'Trailer #')} title="Click to copy the trailer #" className="tms-copy-label">Trailer #<span aria-hidden="true">⧉</span></button>
-                    <input id="assignment-trailer" type="text" list="known-trailers" autoComplete="off" value={selectedOrder.trailer || ''} onChange={(e) => handleFieldChange('trailer', e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Trailer number" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-trailer" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" list="known-trailers" autoComplete="off" value={selectedOrder.trailer || ''} onChange={(e) => handleFieldChange('trailer', e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Trailer number" className="tms-slim-input w-full" />
                   </div>
                   <div>
                     <label htmlFor="assignment-pickup-eta" className="tms-detail-label">Pickup ETA</label>
-                    <input id="assignment-pickup-eta" type="text" value={selectedOrder.pickupEta || ''} onChange={(e) => handleFieldChange('pickupEta', e.target.value)} onBlur={(e) => { const time = cleanPickupEta(e.target.value); if (time && time !== e.target.value) handleFieldChange('pickupEta', time); }} placeholder="MM/DD/YYYY HH:mm (local)" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-pickup-eta" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" value={selectedOrder.pickupEta || ''} onChange={(e) => handleFieldChange('pickupEta', e.target.value)} onBlur={(e) => { const time = cleanPickupEta(e.target.value); if (time && time !== e.target.value) handleFieldChange('pickupEta', time); }} placeholder="MM/DD/YYYY HH:mm (local)" className="tms-slim-input w-full" />
                   </div>
                   <div>
                     <label htmlFor="assignment-delivery-eta" className="tms-detail-label" title="The driver's own ETA to the receiver. Customer emails only give a delivery ETA that is here, and only for 18 hours after it was given.">Delivery ETA (from the driver)</label>
-                    <input id="assignment-delivery-eta" type="text" value={selectedOrder.deliveryEta || ''} onChange={(e) => handleFieldChange('deliveryEta', e.target.value)} onBlur={(e) => { const time = cleanPickupEta(e.target.value); if (time && time !== e.target.value) handleFieldChange('deliveryEta', time); }} placeholder="What the driver said, e.g. 2:30 PM" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-delivery-eta" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" value={selectedOrder.deliveryEta || ''} onChange={(e) => handleFieldChange('deliveryEta', e.target.value)} onBlur={(e) => { const time = cleanPickupEta(e.target.value); if (time && time !== e.target.value) handleFieldChange('deliveryEta', time); }} placeholder="What the driver said, e.g. 2:30 PM" className="tms-slim-input w-full" />
                   </div>
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.emptyLocation || '', 'Previous empty')} title="Click to copy the previous empty" className="tms-copy-label">Previous empty<span aria-hidden="true">⧉</span></button>
-                    <input id="assignment-empty-location" type="text" autoComplete="off" value={selectedOrder.emptyLocation || ''} onChange={(e) => handleFieldChange('emptyLocation', e.target.value)} placeholder="City, ST it empties before this load" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-empty-location" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" autoComplete="off" value={selectedOrder.emptyLocation || ''} onChange={(e) => handleFieldChange('emptyLocation', e.target.value)} placeholder="City, ST it empties before this load" className="tms-slim-input w-full" />
                   </div>
                 </div>
                 {/* 💬 Driver offer from a call or text -> the customer's chat (src/app/OfferBox.jsx),

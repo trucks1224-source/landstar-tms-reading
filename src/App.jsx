@@ -6833,7 +6833,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: offer.kind, text: offer.text, key, by: userId }) });
       const reply = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
-      pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) goes to the chat in a few seconds.`, 'auto');
+      pushNotice(reply.duplicate
+        ? `💬 The same offer on load ${load.id} ($${offer.rate}) already went to the chat a moment ago; not posted again.`
+        : `💬 Offer on load ${load.id} ($${offer.rate}) goes to the chat in a few seconds.`, reply.duplicate ? 'info' : 'auto');
     } catch (error) {
       patchParamountLoad(customer, load.id, current => ({ ...current, offer: { ...current.offer, sendState: 'failed' } }));
       pushNotice(`💬 Offer on load ${load.id} was saved but not sent: ${error.message}`, 'warn');
@@ -10121,9 +10123,12 @@ export default function App({ sharing = null, userId = null } = {}) {
         try {
           const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: item.kind, text: item.text, key: item.key, ...(item.by ? { by: item.by } : {}) }) });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const reply = await response.json().catch(() => ({}));
           if (cancelled) return;
           patchParamountLoad(item.customer, item.id, current => (current.offer?.key === item.key ? { ...current, offer: { ...current.offer, sendState: 'queued' } } : current));
-          pushNotice(`💬 A teammate's offer on load ${item.id} goes to the chat: ${item.text}`, 'auto');
+          // A teammate's second click on the same offer (12/15: Ivan's 32324375 went in twice) is not posted again.
+          pushNotice(reply.duplicate ? `💬 A teammate sent the same offer on load ${item.id} again; it already went to the chat, so it was not posted twice.`
+            : `💬 A teammate's offer on load ${item.id} goes to the chat: ${item.text}`, 'auto');
         } catch (error) {
           console.error(`Teammate offer on ${item.id} not handed to the chat bot yet:`, error);
         }

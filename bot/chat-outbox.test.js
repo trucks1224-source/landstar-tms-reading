@@ -58,3 +58,26 @@ test("each offer knows its agent; teammates' offers become their own cloud rows 
   assert.equal('by' in rows[0].item || 'name' in rows[0].item, false);
   assert.deepEqual(teammateOfferRows([{ kind: 'team', text: 'x', key: 't', by: olga }]), [], 'team messages are not offers');
 });
+
+test('the same words to the same chat within 10 minutes go once, whatever the key (12/15: 32324375 posted twice)', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'outbox-'));
+  const text = 'SNB (Ivan Lopez): Offer on load #32324375 ANDERSON, SC → FORT MYERS, FL: $3,131.';
+  const first = addToOutbox({ kind: 'rxo', text, key: 'offer|SNB|32324375|1' }, T + 1000, folder);
+  assert.equal(first.queued, true);
+  markOutbox(first.item.name, 'sent', '', T + 20000, folder);
+  const second = addToOutbox({ kind: 'rxo', text, key: 'offer|SNB|32324375|2' }, T + 25000, folder);
+  assert.deepEqual([second.queued, second.duplicate, second.item.state, second.item.duplicateOf], [false, true, 'sent', 'offer|SNB|32324375|1']);
+  assert.match(second.item.detail, /already went to the chat/);
+  assert.equal(listOutbox(T + 26000, folder).filter(item => item.state === 'queued').length, 0, 'nothing waits to be posted again');
+  // Its own key is known now: asking again changes nothing.
+  assert.equal(addToOutbox({ kind: 'rxo', text, key: 'offer|SNB|32324375|2' }, T + 27000, folder).queued, false);
+  // Another chat, another rate, or 10 minutes later: a new message.
+  assert.equal(addToOutbox({ kind: 'para', text, key: 'k3' }, T + 28000, folder).queued, true);
+  assert.equal(addToOutbox({ kind: 'rxo', text: text.replace('3,131', '3,231'), key: 'k4' }, T + 29000, folder).queued, true);
+  assert.equal(addToOutbox({ kind: 'rxo', text, key: 'k5' }, T + 1000 + 10 * 60 * 1000 + 1, folder).queued, true);
+  // A message that failed to post may be sent again right away.
+  const folder2 = fs.mkdtempSync(path.join(os.tmpdir(), 'outbox-'));
+  const failed = addToOutbox({ kind: 'rxo', text, key: 'f1' }, T, folder2);
+  markOutbox(failed.item.name, 'failed', 'not posted', T + 1000, folder2);
+  assert.equal(addToOutbox({ kind: 'rxo', text, key: 'f2' }, T + 2000, folder2).queued, true);
+});

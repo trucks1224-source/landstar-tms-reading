@@ -12,6 +12,8 @@ const OUTBOX_DIR = process.env.CHAT_OUTBOX_DIR || path.join(__dirname, 'chat-out
 const KINDS = new Set(['rxo', 'para', 'team', 'ch']);
 const NAME = /^out-\d{13}-[a-f0-9]{8}\.json$/;
 const KEEP_MS = 3 * 24 * 60 * 60 * 1000;
+// The same text to the same chat within this time is one message (a second click, a retry).
+const SAME_TEXT_WINDOW_MS = 10 * 60 * 1000;
 
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 const writeJson = (file, value) => {
@@ -71,12 +73,25 @@ function addToOutbox({ kind, text, key, manual = false, loadId = '', by = '' }, 
   if (!KINDS.has(cleanKind)) throw new Error('Unknown chat');
   if (!cleanText) throw new Error('Empty message');
   if (!cleanKey) throw new Error('Missing message key');
-  const existing = listOutbox(now, folder).find(item => item.key === cleanKey);
+  const items = listOutbox(now, folder);
+  const existing = items.find(item => item.key === cleanKey);
   if (existing) return { queued: false, item: existing };
   fs.mkdirSync(folder, { recursive: true });
   const name = `out-${now}-${crypto.createHash('sha1').update(cleanKey).digest('hex').slice(0, 8)}.json`;
   const id = String(loadId || '').replace(/\D/g, '').slice(0, 12) || offerLoadId(cleanText);
   const sender = cleanUserId(by);
+  // The same words to the same chat a moment ago, under another key (Daniel 2026-12-15: Ivan's offer on
+  // load 32324375 went into LANDJA18 twice, at 8:02:59 and 8:03:23, from two clicks): not posted again.
+  // It is written down as sent, so the offer on the load shows "sent" instead of waiting forever.
+  const twin = !manual && items.find(item => !item.duplicateOf && item.kind === cleanKind && item.text === cleanText && item.state !== 'manual'
+    && item.state !== 'failed' && now - Number(item.at) < SAME_TEXT_WINDOW_MS);
+  if (twin) {
+    const item = { kind: cleanKind, text: cleanText, key: cleanKey, state: 'sent', at: now, doneAt: now, duplicateOf: twin.key,
+      detail: `Same message already ${twin.state === 'sent' ? 'went' : 'going'} to the chat at ${new Date(Number(twin.at)).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}; not posted again.`,
+      ...(id ? { loadId: id } : {}), ...(sender ? { by: sender } : {}) };
+    writeJson(path.join(folder, name), item);
+    return { queued: false, duplicate: true, item: { name, ...item } };
+  }
   const item = { kind: cleanKind, text: cleanText, key: cleanKey, state: manual ? 'manual' : 'queued', at: now, ...(id ? { loadId: id } : {}), ...(manual ? { doneAt: now } : {}), ...(sender ? { by: sender } : {}) };
   writeJson(path.join(folder, name), item);
   return { queued: true, item: { name, ...item } };

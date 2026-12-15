@@ -160,3 +160,49 @@ export function podReminderDue({ deliveryDay, sent = 0, now = Date.now() }) {
   const hour = new Date(now).getHours();
   return now >= deliveryDay + DAY && hour >= 8 && hour < 17;
 }
+
+// ---------- The carrier's POD goes on to the customer (Daniel 2026-12-15) ----------
+// "Why didn't the email get sent to the customer": Southwest Freight Lines emailed the paperwork for order
+// 2555805 on Landstar's rate confirmation email and nothing went to AMERICO, because only a Landstar
+// driver's paperwork was ever forwarded. Now the carrier's files (from the delivery day on) are sent as a
+// reply on AMERICO's own "Rate Confirmation for order: <order#>" email. The first POD_FORWARD_DRAFTS_FIRST
+// wait as Gmail drafts for Daniel to send (he gets an alert email); after that they send.
+// The Gmail side is forwardCarrierPod in gmailThread.js.
+export const POD_FORWARD_DRAFTS_FIRST = 3;
+const titleCase = value => String(value || '').toLowerCase().replace(/\b[a-z]/g, letter => letter.toUpperCase());
+
+export function buildPodForward(load) {
+  const place = (city, state) => [titleCase(city), String(state || '').toUpperCase()].filter(Boolean).join(', ');
+  const from = place(load?.origCity, load?.origSt);
+  const to = place(load?.destCity, load?.destSt);
+  return [
+    'Hello,',
+    '',
+    `Attached is the signed proof of delivery for order ${load?.id}${from && to ? ` (${from} to ${to})` : ''}.`,
+    '',
+    'Thank you!',
+    'Daniel Urdaneta',
+    'Landstar',
+    'trucks1224@gmail.com 484-650-8300'
+  ].join('\n');
+}
+
+// The carrier's paperwork among an email's files: PDFs and photos, not the logo in a signature (a small
+// picture shown inside the email) and not the same file twice (quoted again in a later reply).
+// parts: findPaperworkParts(payload) of each carrier message -> [{ messageId, attachmentId, filename, mimeType, size }].
+export function pickCarrierPodFiles(found) {
+  const seen = new Set();
+  return (found || []).filter(({ part }) => {
+    const headers = Object.fromEntries((part.headers || []).map(item => [String(item.name).toLowerCase(), String(item.value || '')]));
+    const inline = /^\s*inline/i.test(headers['content-disposition'] || '') || Boolean(headers['content-id']);
+    const size = Number(part.body?.size || 0);
+    if (!/\.pdf$/i.test(part.filename || '') && inline && size < 100000) return false;
+    const key = `${part.filename}|${size}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).map(({ messageId, part }) => ({
+    messageId, attachmentId: part.body.attachmentId, filename: part.filename,
+    mimeType: part.mimeType || 'application/octet-stream', size: Number(part.body?.size || 0)
+  }));
+}

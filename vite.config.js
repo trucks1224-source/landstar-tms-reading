@@ -904,7 +904,12 @@ export default defineConfig(({ mode }) => {
                 }
                 // AMERI carrier loads: daily POD reminder after delivery (first 3 as Gmail drafts), 12/11.
                 for (const item of await runAmeriPodReminders({ store: ameriDispatchStore, readPdfText, loadAmeriLoads })) {
-                  if (item.podReceived) console.log(`AMERI POD in from the carrier: ${item.freightBill}`)
+                  if (item.forwarded) console.log(`AMERI carrier POD for order ${item.order} (freight bill ${item.freightBill}) ${item.drafted ? 'saved as a Gmail draft' : 'sent'} to the customer: ${item.to.join(', ')} (${item.files.join(', ')})`)
+                  else if (item.forwardAlready) console.log(`AMERI carrier POD for order ${item.order}: already sent to the customer by hand`)
+                  else if (item.forwardNoThread) console.log(`AMERI carrier POD for order ${item.order} (freight bill ${item.freightBill}): no AMERICO "Rate Confirmation for order" email to reply on; forward it by hand`)
+                  else if (item.forwardTooBig) console.log(`AMERI carrier POD for order ${item.order}: the files are over 20 MB; forward them by hand`)
+                  else if (item.forwardError) console.error(`AMERI carrier POD ${item.freightBill}: ${item.forwardError}`)
+                  else if (item.podReceived) console.log(`AMERI POD in from the carrier: ${item.freightBill}`)
                   else console.log(`AMERI POD reminder ${item.reminder} ${item.drafted ? 'saved as a Gmail draft' : 'sent'}: ${item.freightBill} to ${item.to.join(', ')}`)
                 }
               } catch (error) {

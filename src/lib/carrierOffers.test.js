@@ -273,3 +273,21 @@ test('a subject that is only a 7-digit AMERI order number, the lane in the email
   const map = { 'AMERI 18347- ATZ': [{ id: '2555983', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BENTONVILLE', destSt: 'AR', pickupTime: '12/15/2026 0800' }] };
   assert.equal(findAmeriLoadForInquiry(map, inquiry, new Date(2026, 11, 11)).load.id, '2555983');
 });
+
+test("DAT's subject with the reference in front: 'Ref # 2555145 - Aladdin, WY to Plainview, TX for 12/16' (12/15, bluemoon carrier got no answer)", async () => {
+  const { parseCarrierInquiry, parseDatInquirySubject, isCarrierInquiry, findAmeriLoadForInquiry, findLoadIdInSubject } = await import('./carrierOffers.js');
+  const subject = 'Ref # 2555145 - Aladdin, WY to Plainview, TX for 12/16';
+  const body = 'Pick Up: Aladdin, WY\nDrop Off: Plainview, TX\nTrip Miles: 911 mi\nRef #: 2555145\nFrom load posted on DAT\n\nDetails please\n\nMc1115641';
+  assert.deepEqual(parseDatInquirySubject(subject), { origCity: 'Aladdin', origSt: 'WY', destCity: 'Plainview', destSt: 'TX', month: 12, day: 16 });
+  assert.deepEqual(parseDatInquirySubject(`Re: ${subject}`).origCity, 'Aladdin');
+  assert.equal(parseDatInquirySubject('Ref ID: 1214HER1 - Colony, WY to Hereford, TX for 12/14').origCity, 'Colony');
+  assert.equal(findLoadIdInSubject(subject), '2555145');
+  assert.equal(isCarrierInquiry(subject, body, 'bluemoon carrier llc <carrier@example.com>'), true);
+  const inquiry = parseCarrierInquiry(subject, body, new Date(2026, 11, 15));
+  assert.deepEqual(inquiry, { origCity: 'Aladdin', origSt: 'WY', destCity: 'Plainview', destSt: 'TX', month: 12, day: 16, loadId: '2555145' });
+  const load = { id: '2555145', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'PLAINVIEW', destSt: 'TX', pickupTime: '12/16/2026 0800 - 1600' };
+  const other = { ...load, id: '2555146' };
+  assert.equal(findAmeriLoadForInquiry({ 'AMERI 18347- ATZ': [other, load] }, inquiry, new Date(2026, 11, 15)).load.id, '2555145', 'the reference names the exact load');
+  // Without the load in the TMS under that number, the lane and day still find it.
+  assert.equal(findAmeriLoadForInquiry({ 'AMERI 18347- ATZ': [{ ...load, id: '1216PLA1' }] }, inquiry, new Date(2026, 11, 15)).load.id, '1216PLA1');
+});

@@ -38,8 +38,12 @@ const cityKey = value => String(value || '').toUpperCase()
   .replace(/[^A-Z0-9]/g, '');
 
 // "Belle Fourche, SD to Bentonville, AR for 12/12" (DAT's subject; "Re:" allowed).
+// DAT also puts the posting's reference in front (Daniel 2026-12-15, "This email was not replied as well":
+// "Ref # 2555145 - Aladdin, WY to Plainview, TX for 12/16" was read as the city "Ref # 2555145 - Aladdin",
+// so no load matched and bluemoon carrier got no answer): the reference is not part of the city.
 export function parseDatInquirySubject(subject) {
   const match = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '')
+    .replace(/^\s*ref(?:erence)?\b\s*(?:id\b|#)?\s*:?\s*[A-Za-z0-9]+\s*[-–:]\s*/i, '')
     .match(/^\s*(.+?),\s*([A-Za-z]{2})\s+to\s+(.+?),\s*([A-Za-z]{2})\s+for\s+(\d{1,2})\/(\d{1,2})\b/i);
   if (!match) return null;
   return {
@@ -84,6 +88,9 @@ export function findLoadIdInSubject(subject) {
   const text = String(subject || '').toUpperCase();
   const lettered = text.match(/\b(\d{4}[A-Z]{3}\d{1,2})\b/)?.[1];
   if (lettered) return lettered;
+  // "Ref # 2555145 - Aladdin, WY to Plainview, TX for 12/16": the 7-digit order number right after "Ref #".
+  const referenced = text.match(/\bREF(?:ERENCE)?\b\s*(?:ID\b|#)?\s*:?\s*(\d{7})\b/)?.[1];
+  if (referenced) return referenced;
   // A subject that is only a 7-digit AMERI order number (Daniel 2026-12-11: Larry Williams Trucking's
   // "2555983", the lane in the email: "Aladdin, WY to Bentonville, AR for Tuesday").
   return text.match(/^\s*(?:(?:RE|FW|FWD)\s*:\s*)*(?:REF(?:ERENCE)?\s*(?:ID|#)?\s*:?\s*|LOAD\s*#?\s*)?(\d{7})\s*$/)?.[1] || '';

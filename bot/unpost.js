@@ -17,6 +17,8 @@ const { listPostings, cancelPostings, STATES } = require('./dedupe');
 const { readQueue, writeQueue, setStatus, QUEUE_FILE, reportRemovalResults } = require('./status-server');
 
 const MAX_ATTEMPTS = 3;
+// Up to this many queued loads get a log line each; a longer list is summed up in one line.
+const LIST_EACH_UP_TO = 25;
 
 // Both workers can reach this queue during a handover. Only one may cancel postings.
 function claimUnpostQueue() {
@@ -85,8 +87,21 @@ async function processClaimedQueue(context, { log }) {
   setStatus('logged-in', `Removing ${queue.length} dropped load(s) from Landstar`);
   log(`Removing ${queue.length} load(s) that are no longer on the customer list from Landstar...`);
 
-  const boardPage = await openBoard(context, log);
-  const boardPostings = await listPostings(boardPage, OWN_POSTING_CODES, log, statesFor(queue));
+  // The board, read with the window on the board. One more try when the page reloads under the read
+  // (12/15: "Execution context was destroyed" ended 23 passes in a day, each started over from nothing).
+  let boardPage = null;
+  const readBoard = async () => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        boardPage = await openBoard(context, log);
+        return await listPostings(boardPage, OWN_POSTING_CODES, log, statesFor(queue));
+      } catch (error) {
+        if (attempt >= 2 || !/context was destroyed|navigation|could not be read/i.test(String(error?.message))) throw error;
+        log('  The Landstar page reloaded while the board was being read; reading it once more...');
+      }
+    }
+  };
+  const boardPostings = await readBoard();
 
   const loadIds = new Set();
   // Postings the TMS confirmed as its own export of the load: same Landstar # AND the same details.
@@ -100,14 +115,31 @@ async function processClaimedQueue(context, { log }) {
     const trusted = item.landstarLoadId && matches.find(load => String(load.LoadId) === String(item.landstarLoadId));
     if (trusted) trustedIds.add(String(trusted.LoadId));
     outcome.set(`${item.customer}|${item.loadId}`, matches.length ? 'matched' : 'missing');
-    log(`  ${item.customer} #${item.loadId}: ${matches.length ? `${matches.length} posting(s) found` : 'no posting found'}`);
+    // A long list (a new big list drops hundreds of loads) is said in one line below, not 800.
+    if (queue.length <= LIST_EACH_UP_TO) log(`  ${item.customer} #${item.loadId}: ${matches.length ? `${matches.length} posting(s) found` : 'no posting found'}`);
+  }
+  if (queue.length > LIST_EACH_UP_TO) {
+    const missing = [...outcome.values()].filter(state => state === 'missing').length;
+    log(`  ${loadIds.size} posting(s) found for ${queue.length - missing} load(s); ${missing} load(s) have no posting on the board.`);
   }
 
-  // Landstar can accept a batch without actually removing its postings.
-  for (const id of loadIds) await cancelPostings(boardPage, [id], log, { trustedIds });
-  const stillPosted = loadIds.size
-    ? await listPostings(boardPage, OWN_POSTING_CODES, log, statesFor(queue))
-    : [];
+  // One posting per request (Landstar can accept a batch without actually removing its postings), but the
+  // portal is opened ONCE for all of them. Until 12/15 it was opened again for every posting, about 6
+  // seconds each: the 849 postings a new big list dropped took over an hour, and meanwhile nothing else
+  // the removal bot does ran (covered loads, stuck drafts, the board reading for the TMS).
+  // A removal that stops early (Landstar down) still gets the check below, so what did go is taken off the
+  // list instead of being looked for again on the next passes.
+  let cancelError = null;
+  if (loadIds.size) {
+    try {
+      await cancelPostings(boardPage, [...loadIds], log, { trustedIds, batchSize: 1 });
+    } catch (error) {
+      cancelError = error;
+      log(`  ! The removal stopped early: ${error.message}`);
+    }
+  }
+  // The cancel step leaves the window on the portal: readBoard goes back to the board for the check.
+  const stillPosted = loadIds.size ? await readBoard() : [];
   const remainingIds = new Set(stillPosted.map(load => String(load.LoadId)));
   const removed = [...loadIds].filter(id => !remainingIds.has(String(id))).length;
   for (const item of queue) {
@@ -146,6 +178,7 @@ async function processClaimedQueue(context, { log }) {
   writeQueue(remaining);
   reportRemovalResults(report);
   log(`  Removed ${removed} Landstar posting(s).${remaining.length ? ` ${remaining.length} will be retried.` : ''}`);
+  if (cancelError) throw cancelError;
   if ([...outcome.values()].includes('retry')) {
     throw new Error('Some queued postings are still on Landstar after cancellation; retained for retry. Check agency permissions and protected loads.');
   }

@@ -139,9 +139,21 @@ async function readPdfItems(context, link) {
   }
 }
 
+// A lookup that failed for now, not for good (12/15, the first morning: twice the practice run for a load
+// "failed - Gmail quota limit reached" and was never tried again): Gmail's limit, the TMS server
+// restarting, or RXO's email not in yet. The load waits and is asked about again later, like one whose
+// full rate confirmation is not out.
+const TEMPORARY_LOOKUP_ERROR = /quota|rate limit|paused briefly|HTTP (?:404|429|5\d\d)|No "RXO - Rate Confirmation|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|timed out|socket hang up/i;
+
 // Everything in one go: { order, pickup, drop } | { waiting, message } | { error }.
 async function readRxoRateConfirmation(context, orderNumber, { findLink = findRateConLink, readItems = readPdfItems } = {}) {
-  const found = await findLink(orderNumber);
+  let found;
+  try {
+    found = await findLink(orderNumber);
+  } catch (error) {
+    if (!TEMPORARY_LOOKUP_ERROR.test(String(error?.message || ''))) throw error;
+    return { waiting: true, message: `RXO's rate confirmation email could not be looked up yet (${String(error.message).split('\n')[0]}).` };
+  }
   if (found.waiting || !found.link) return { waiting: true, message: found.message || 'RXO has not sent the full rate confirmation yet.' };
   const parsed = parseRxoRateCon(await readItems(context, found.link));
   if (!parsed.error && !parsed.waiting && parsed.order !== String(orderNumber)) {

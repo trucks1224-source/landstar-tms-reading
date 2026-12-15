@@ -86,3 +86,19 @@ test('RXO rate confirmation: another load\'s PDF is refused; no full email yet m
   const right = await readRxoRateConfirmation({}, '24951476', { findLink: async () => ({ link: 'https://carrier.rxoconnect.rxo.com/rate-confirmation?id=abc' }), readItems: async () => NEW_HAVEN });
   assert.equal(right.drop.name, 'CAMERON ASHLEY BUILDING PRODUCTS');
 });
+
+test("RXO rate confirmation: Gmail's limit, a restarting TMS server or no email yet means wait, not failed (12/15)", async () => {
+  const lookup = message => readRxoRateConfirmation({}, '32326580', { findLink: async () => { throw new Error(message); }, readItems: async () => { throw new Error('not opened'); } });
+  for (const message of [
+    'Gmail quota limit reached. Email checks are paused briefly and will retry on the next poll.',
+    'fetch failed',
+    'Could not get the RXO rate confirmation email (HTTP 502).',
+    'No "RXO - Rate Confirmation - Load 32326580" email found in Gmail.'
+  ]) {
+    const result = await lookup(message);
+    assert.equal(result.waiting, true, message);
+    assert.match(result.message, /could not be looked up yet/);
+  }
+  // Anything else is still a real failure.
+  await assert.rejects(lookup('An RXO load number is needed.'), /load number is needed/);
+});

@@ -206,9 +206,35 @@ test('waiting exports are prepared before the board-rate sweep, which waits its 
   assert.equal(nextRateTask({ ...base, files: 4, now: 2000 }), 'export', 'exports go first even when the sweep is due');
   assert.equal(nextRateTask({ ...base, files: 0, now: 2000 }), 'sweep');
   assert.equal(nextRateTask({ ...base, files: 0, now: 500 }), 'idle');
-  assert.equal(nextRateTask({ ...base, files: 1, now: 1000 + 30 * 60 * 1000 }), 'sweep-overdue', 'a stuck export cannot hold the sweep off forever');
-  assert.equal(nextRateTask({ ...base, files: 1, now: 1000 + 30 * 60 * 1000, lastTask: 'sweep-overdue' }), 'export', 'an overdue sweep takes turns with the exports');
+  const late = 1000 + 30 * 60 * 1000;
+  assert.equal(nextRateTask({ ...base, files: 1, now: late, exportStuck: true }), 'sweep-overdue', 'a stuck export cannot hold the sweep off forever');
+  assert.equal(nextRateTask({ ...base, files: 1, now: late, exportStuck: true, lastTask: 'sweep-overdue' }), 'export', 'then the stuck export is tried again');
   assert.equal(nextRateTask({ ...base, hazmatEnabled: false, files: 0, now: 2000 }), 'idle');
+});
+
+test('an overdue sweep no longer takes a turn after every file (12/15: 35 files took 37 minutes to prepare)', () => {
+  const { nextRateTask, EXPORT_RUN_MAX_MS, SWEEP_TURN_MIN_MS } = require('./rate-work');
+  const base = { hazmatEnabled: true, hazmatDueAt: 1000, intervalMs: 15 * 60 * 1000 };
+  const late = 1000 + 40 * 60 * 1000; // the sweep is long overdue
+  // Exports that are moving are prepared back to back, whatever ran last.
+  for (const lastTask of ['', 'export', 'sweep-overdue', 'sweep']) {
+    assert.equal(nextRateTask({ ...base, files: 30, now: late, lastTask, exportRunSince: late - 60000 }), 'export');
+  }
+  // The 10:11 AM batch: 35 files in a row never give the overdue sweep a turn in their first 15 minutes.
+  let turns = 0;
+  let lastTask = '';
+  for (let file = 0, now = late; file < 35; file += 1, now += 12000) {
+    lastTask = nextRateTask({ ...base, files: 35 - file, now, lastTask, exportRunSince: late });
+    if (lastTask !== 'export') turns += 1;
+  }
+  assert.equal(turns, 0);
+  // A list that never ends: after 15 minutes of exports in a row the sweep gets one turn, then exports again.
+  assert.equal(nextRateTask({ ...base, files: 9, now: late, exportRunSince: late - EXPORT_RUN_MAX_MS + 1000 }), 'export');
+  assert.equal(nextRateTask({ ...base, files: 9, now: late, exportRunSince: late - EXPORT_RUN_MAX_MS }), 'sweep-overdue');
+  assert.equal(nextRateTask({ ...base, files: 9, now: late, exportRunSince: 0, lastTask: 'sweep-overdue' }), 'export');
+  // A sweep that is due but not a whole interval late never interrupts exports.
+  assert.equal(nextRateTask({ ...base, files: 1, now: 1000 + 60000, exportStuck: true }), 'export');
+  assert.ok(SWEEP_TURN_MIN_MS >= 2 * 60 * 1000, 'an overdue turn works long enough to be worth opening the board');
 });
 
 test("teammates' rate worker checks from the back, leaving the posting bot's first 5 files (2026-12-07)", t => {

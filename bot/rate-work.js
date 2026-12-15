@@ -105,11 +105,26 @@ async function prepareRateFile(file, { check, skippedFolder }) {
 // lastTask: an overdue sweep takes turns with the exports (Daniel 2026-12-02: the sweep stopped
 // for the waiting exports, but being overdue it was picked again every time, so 7 exports waited
 // over an hour while it checked one posting a minute). The sweep resumes where it stopped.
-function nextRateTask({ files, hazmatEnabled, hazmatDueAt, intervalMs, now = Date.now(), lastTask = '' }) {
+//
+// 12/15 (Daniel: "Why are my exports stuck" / "How can I make my exports go faster"): taking turns one
+// for one was the slow part. Every sweep turn costs about a minute (open the board, list ~1,200
+// postings) and then checked ONE posting before making way again, so a file that takes 10 seconds to
+// rate-check went out every 70 seconds: 13 Reefer files took 14.5 minutes, and the 35-file export of
+// 10:11 AM took 37 minutes to prepare. (The 16 Van files after a restart, sweep not overdue: under 4
+// minutes.) Now an overdue sweep takes a turn only when
+//   - the exports are not moving (exportStuck: the last file could not be prepared), so a stuck
+//     export still cannot hold the sweep off forever, or
+//   - exports have been prepared back to back for EXPORT_RUN_MAX_MS (a list that never ends),
+// and rates.js lets that turn work SWEEP_TURN_MIN_MS before it makes way, so it is worth its setup.
+const EXPORT_RUN_MAX_MS = 15 * 60 * 1000;
+const SWEEP_TURN_MIN_MS = 3 * 60 * 1000;
+function nextRateTask({ files, hazmatEnabled, hazmatDueAt, intervalMs, now = Date.now(), lastTask = '', exportStuck = false, exportRunSince = 0 }) {
   const due = hazmatEnabled && now >= hazmatDueAt;
-  if (due && files && now >= hazmatDueAt + intervalMs && lastTask !== 'sweep-overdue') return 'sweep-overdue';
+  const overdue = due && files && now >= hazmatDueAt + intervalMs && lastTask !== 'sweep-overdue';
+  const longRun = exportRunSince > 0 && now - exportRunSince >= EXPORT_RUN_MAX_MS;
+  if (overdue && (exportStuck || longRun)) return 'sweep-overdue';
   if (files) return 'export';
   return due ? 'sweep' : 'idle';
 }
 
-module.exports = { pendingRateFiles, assistRateFiles, ASSIST_SKIP, prepareRateFile, withExportOwnership, dedicatedRatesReady, nextRateTask, rateWorkerFallback, RATES_FALLBACK_MS };
+module.exports = { pendingRateFiles, assistRateFiles, ASSIST_SKIP, prepareRateFile, withExportOwnership, dedicatedRatesReady, nextRateTask, EXPORT_RUN_MAX_MS, SWEEP_TURN_MIN_MS, rateWorkerFallback, RATES_FALLBACK_MS };

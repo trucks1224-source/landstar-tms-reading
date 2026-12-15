@@ -8,6 +8,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { transform } from 'esbuild';
 import * as ordersJson from './ordersJson.js';
+import * as sharedLoadsCache from './sharedLoadsCache.js';
 import { slimLoad } from '../app/slimLoads.js';
 
 const source = await readFile(new URL('./cloudSync.js', import.meta.url), 'utf8');
@@ -108,6 +109,7 @@ function setup(tables, { maxValueLength = Infinity, fast = true } = {}) {
     require(name) {
       if (name === './supabase.js') return { supabase };
       if (name === './ordersJson.js') return ordersJson;
+      if (name === './sharedLoadsCache.js') return sharedLoadsCache;
       throw new Error(`Unexpected dependency: ${name}`);
     }
   };

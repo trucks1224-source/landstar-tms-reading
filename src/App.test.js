@@ -1080,6 +1080,12 @@ test('Landstar city names are capped at 18 characters with known abbreviations',
   // Landstar rejected "EDMONTON INTERNATI" (2026-11-17 to 11-25): the city alone is found.
   assert.equal(policy.toLandstarCity('Edmonton International Airport'), 'Edmonton');
   assert.equal(policy.toLandstarCity('EDMONTON INTERNATIONAL'), 'EDMONTON');
+  // 12/14-12/15: cut at 18 characters and refused as Invalid Destination; the Post Office's short names instead.
+  assert.equal(policy.toLandstarCity('LUTHERVILLE TIMONIUM'), 'Luthvle Timon');
+  assert.equal(policy.toLandstarCity('Saint Stephens Church'), 'St Stephens Ch');
+  assert.equal(policy.toLandstarCity('Port Jefferson Station'), 'Port Jefferson Sta');
+  assert.equal(policy.toLandstarCity('Saint-Jean-sur-Richelieu').length <= 18, true);
+  assert.equal(policy.toLandstarCity('Saint Louis'), 'Saint Louis', 'a name that fits is left alone');
   // Westborough, MA 01580 is a business-only ZIP Landstar does not know; 01581 is the town's.
   assert.equal(policy.toLandstarZip('01580'), '01581');
   assert.equal(policy.toLandstarZip('77001'), '77001');

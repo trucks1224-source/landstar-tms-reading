@@ -761,8 +761,21 @@ const landstarCityAbbreviations = {
   'WASHINGTON COURT HOUSE': 'Washington CH',
   'HOT SPRINGS NATIONAL PARK': 'Hot Sprs', // ZIP 71901/71913
   'FEASTERVILLE TREVOSE': 'Fstrvl Trvose', // ZIP 19053
-  'MC CORDSVILLE': 'McCordsville' // ZIP 46055
+  'MC CORDSVILLE': 'McCordsville', // ZIP 46055
+  // 12/14-12/15 refused as "Invalid Destination" after being cut at 18 characters ("LUTHERVILLE TIMONI",
+  // "SAINT STEPHENS CHU"): the Post Office's own short names.
+  'LUTHERVILLE TIMONIUM': 'Luthvle Timon', // ZIP 21093/21094
+  'SAINT STEPHENS CHURCH': 'St Stephens Ch' // ZIP 23148
 };
+// Too long for Landstar's 18 characters and not in the list above (Daniel 2026-12-15, "you can do one through
+// 4": cut names like "SAINT STEPHENS CHU" were refused): the Post Office's word abbreviations first, so a
+// name is cut only when that is still not short enough.
+const landstarCityWords = [
+  [/\bSaint\b/gi, 'St'], [/\bSainte\b/gi, 'Ste'], [/\bFort\b/gi, 'Ft'], [/\bMount\b/gi, 'Mt'], [/\bHeights\b/gi, 'Hts'],
+  [/\bSprings\b/gi, 'Spgs'], [/\bStation\b/gi, 'Sta'], [/\bJunction\b/gi, 'Jct'], [/\bCenter\b/gi, 'Ctr'],
+  [/\bVillage\b/gi, 'Vlg'], [/\bTownship\b/gi, 'Twp'], [/\bChurch\b/gi, 'Ch'], [/\bNorth\b/gi, 'N'], [/\bSouth\b/gi, 'S'],
+  [/\bEast\b/gi, 'E'], [/\bWest\b/gi, 'W']
+];
 // Landstar shortens military-base names (e.g. its city list has "MARCH ARB, CA" for
 // ZIP 92518 "March Air Reserve Base"); cutting them at 18 characters instead gives a
 // name Landstar rejects as "Invalid Origin".
@@ -794,6 +807,11 @@ function toLandstarCity(value) {
   let abbreviated = landstarCityAbbreviations[city.toUpperCase()] || city;
   if (abbreviated.length > 18) {
     landstarCityPhrases.forEach(([phrase, short]) => { abbreviated = abbreviated.replace(phrase, short); });
+  }
+  // Word by word, only as far as needed.
+  for (const [word, short] of landstarCityWords) {
+    if (abbreviated.length <= 18) break;
+    abbreviated = abbreviated.replace(word, short);
   }
   return abbreviated.length > 18 ? abbreviated.slice(0, 18).trim() : abbreviated;
 }

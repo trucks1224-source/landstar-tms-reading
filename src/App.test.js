@@ -13,6 +13,7 @@ import * as textLoads from './lib/textLoads.js';
 import * as emailWorker from './lib/emailWorker.js';
 import * as gmailRetry from './lib/gmailRetry.js';
 import * as hotLanes from './lib/hotLanes.js';
+import * as coolmRateCut from './lib/coolmRateCut.js';
 import * as backgroundBrightness from './lib/backgroundBrightness.js';
 import * as teamLogos from './lib/teamLogos.js';
 import * as teamData from './lib/teamData.js';
@@ -164,6 +165,7 @@ const context = {
     if (name === './lib/trackingEmails.js') return trackingEmails;
     if (name === './lib/gmailRetry.js') return gmailRetry;
     if (name === './lib/hotLanes.js') return hotLanes;
+    if (name === './lib/coolmRateCut.js') return coolmRateCut;
     if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
     if (name === './lib/teamLogos.js') return teamLogos;
     if (name === './lib/teamData.js') return teamData;
@@ -1737,6 +1739,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/trackingEmails.js') return trackingEmails;
       if (name === './lib/gmailRetry.js') return gmailRetry;
       if (name === './lib/hotLanes.js') return hotLanes;
+      if (name === './lib/coolmRateCut.js') return coolmRateCut;
       if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
       if (name === './lib/teamLogos.js') return teamLogos;
       if (name === './lib/teamData.js') return teamData;
@@ -1993,6 +1996,7 @@ function createSyncContext(storage) {
       if (name === './lib/trackingEmails.js') return trackingEmails;
       if (name === './lib/gmailRetry.js') return gmailRetry;
       if (name === './lib/hotLanes.js') return hotLanes;
+      if (name === './lib/coolmRateCut.js') return coolmRateCut;
       if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
       if (name === './lib/teamLogos.js') return teamLogos;
       if (name === './lib/teamData.js') return teamData;

@@ -767,16 +767,26 @@ async function typeInChat(page, text, { send }) {
 }
 
 // 💬 Replies to offers (Daniel 2026-12-14: "read the replies that we get back from the chat with the offers and
-// put it somewhere in my TMS"). Every message on the page (Google Chat marks each with data-message-id):
-// one in the same thread as an offer, after it, or one anywhere that names the offered load number, is that
-// offer's reply. Offers themselves ("Offer on load #", a teammate's "SNB (Ivan Lopez): Offer on load #") and
-// load posts ("Load Number:") are not replies. -> { messages, replies: [{ loadId, key, text, from }], threads }
-// A quote-reply (Daniel 2026-12-15: Tyler answered "cov" by quoting the offer on 32332720, and the TMS kept
-// saying "No reply yet"): the message holds the quoted offer line(s) and the answer. -> { offerText, rest }
-// or null (no offer in it). rest '' = the offer itself. Reaction counts ("🙁 1"), "You" (whose message is
-// quoted) and "Edited" are not words of a reply. The same rules run in the page (readChatMessages).
+// put it somewhere in my TMS"). A message is an offer's reply when it QUOTES the offer (how RXO answers:
+// "covered", "no go"), names the offered load number anywhere, or sits in the offer's thread. Offers themselves
+// ("Offer on load #", a teammate's "SNB (Ivan Lopez): Offer on load #") and load posts ("Load Number:") are
+// not replies.
+//
+// Google Chat's page as it really is (looked at on 12/15, after Daniel: "I got this response on the chat but I
+// never see the response on my TMS" - until then not one reply had ever been found):
+//   - a message is a [role="group"][data-id] row inside its [data-topic-id] container;
+//   - [data-message-id] is NOT the message: it is the span holding the sender's NAME. The reader used to take
+//     that span's text ("You", a person's name) for the message, so nothing in it ever named a load;
+//   - the words are in [jsname="bgckF"]. A quote-reply keeps the quoted message in a [data-message-part] block
+//     at the top of it ("Quoted / Sent by / You / <the offer> / End Quote press L to link back to original
+//     quote"); the answer is what follows that block;
+//   - the sender: [data-name] of that name span; when it was sent: [data-absolute-timestamp] (milliseconds).
+// extractChatMessages runs in the page and only collects; judgeChatMessages (plain data, tested) decides.
 const OFFER_LINE_SOURCE = String.raw`^(?:[A-Z]{2,4}(?:\s*\([^)]{1,40}\))?:\s*)?Offer on load #\d+.*$`;
-const NOT_REPLY_LINE_SOURCE = String.raw`^(?:you|edited|quoted message|[^\p{L}\p{N}$]*\d{0,3})$`;
+// Never words of an answer: reaction counts ("🙁 1") and Chat's own labels on and around a quoted message.
+const NOT_REPLY_LINE_SOURCE = String.raw`^(?:you|edited|quoted(?: message)?|sent by|end quote.*|press l to link back.*|add reaction|[^\p{L}\p{N}$]*\d{0,3})$`;
+// A message's text that holds an offer -> { offerText, rest }, or null (no offer in it). rest '' = the offer
+// itself. (12/15: Tyler answered "cov" by quoting the offer on 32332720.)
 function splitQuotedOffer(text) {
   const offerLine = new RegExp(OFFER_LINE_SOURCE, 'i');
   const notReply = new RegExp(NOT_REPLY_LINE_SOURCE, 'iu');
@@ -786,66 +796,123 @@ function splitQuotedOffer(text) {
   return { offerText: offers.join('\n'), rest: lines.filter(line => !offerLine.test(line) && !notReply.test(line)).join('\n') };
 }
 
+// Runs in the page (it uses nothing from outside itself): every chat message on it, as plain data.
+// -> [{ key, topic, index, from, sentAt, text, quoted, raw, threadLabel }]
+//   text: the message's own words; quoted: the message it quotes, with Chat's labels around it;
+//   raw: the words' holder was not found, so text is everything the row shows (name, time, quote and all);
+//   threadLabel: its "N replies" button, which is marked so checkOfferReplies can open it.
+function extractChatMessages(replyPattern) {
+  const clean = value => String(value || '').replace(/[ \t ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim();
+  const shown = node => { const style = getComputedStyle(node); return style.display !== 'none' && style.visibility !== 'hidden'; };
+  // What root shows, without the skip element (the quoted message). Block elements start a new line;
+  // an emoji is a picture with its character as the description.
+  const wordsOf = (root, skip) => {
+    let out = '';
+    const walk = node => {
+      if (node === skip) return;
+      if (node.nodeType === 3) { out += node.textContent; return; }
+      if (node.nodeType !== 1 || !shown(node)) return;
+      if (node.tagName === 'IMG') { out += node.getAttribute('alt') || ''; return; }
+      const block = node.tagName === 'BR' || !/^(inline|contents)/.test(getComputedStyle(node).display);
+      if (block) out += '\n';
+      node.childNodes.forEach(walk);
+      if (block) out += '\n';
+    };
+    root.childNodes.forEach(walk);
+    return clean(out);
+  };
+  const replyRe = new RegExp(replyPattern, 'i');
+  let rows = Array.from(document.querySelectorAll('[role="group"][data-id]'))
+    .filter(row => row.closest('[data-topic-id]') || row.querySelector('[data-message-id]'));
+  if (!rows.length) {
+    // A layout without those rows: one per topic (its outermost element).
+    const topics = Array.from(document.querySelectorAll('[data-topic-id]'));
+    rows = topics.filter(element => !topics.some(other => other !== element && other.contains(element)));
+  }
+  return rows.map((row, index) => {
+    const holder = row.closest('[data-topic-id]');
+    const topic = holder ? holder.getAttribute('data-topic-id') || '' : '';
+    const nameEl = row.querySelector('[data-message-id][data-name]') || row.querySelector('[role="heading"] [data-name]');
+    const key = row.getAttribute('data-id') || (nameEl ? nameEl.getAttribute('data-message-id') : '') || topic;
+    const body = row.querySelector('[jsname="bgckF"]');
+    const quote = body ? body.querySelector('[data-can-navigate-to-original-message], [data-is-same-group-quote], [data-inside-message-stream]') : null;
+    const part = quote ? quote.closest('[data-message-part]') : null;
+    const quotePart = part && part !== body && body.contains(part) ? part : quote;
+    const stamp = row.querySelector('[data-absolute-timestamp]');
+    const sentAt = Number(stamp ? stamp.getAttribute('data-absolute-timestamp') : 0)
+      || Number(holder ? holder.getAttribute('data-local-sort-time-msec') : 0) || 0;
+    const button = holder ? Array.from(holder.querySelectorAll('[role="button"], button'))
+      .find(item => replyRe.test(`${item.getAttribute('aria-label') || ''} ${item.innerText || ''}`) && String(item.innerText || '').length < 80) : null;
+    if (button) button.dataset.chatBotOfferThread = `${index}`;
+    return {
+      key: key || '', topic, index,
+      from: nameEl ? nameEl.getAttribute('data-name') || '' : '',
+      sentAt,
+      text: (body ? wordsOf(body, quotePart) : clean(row.innerText)).slice(0, 1200),
+      quoted: quotePart ? clean(quotePart.innerText).slice(0, 800) : '',
+      raw: !body,
+      threadLabel: button ? `${button.getAttribute('aria-label') || ''} ${button.innerText || ''}`.trim().slice(0, 80) : ''
+    };
+  }).filter(record => record.key);
+}
+
+// In a row read whole (raw): a lone time or comma between its parts.
+const RAW_NOISE_LINE = /^(?:,|now|\d{1,2}\s*(?:min|mins|hr|hrs|hours?)|\d{1,2}:\d{2}\s*(?:[ap]m)?|yesterday.*)$/i;
+
+// What the messages mean. records: extractChatMessages() of one page; loadIds: the offered loads.
+// -> { messages: [key], replies: [{ loadId, key, text, from, sentAt }],
+//      threads: [{ loadId, topic, index, label }]   an offer's "N replies" button,
+//      texts: [{ key, text, from, sentAt }]         every message that is not an offer or a load post }
+function judgeChatMessages(records, loadIds) {
+  const ids = [...new Set((loadIds || []).map(String).filter(Boolean))];
+  const named = text => ids.filter(id => new RegExp(`(^|\\D)${id}(\\D|$)`).test(String(text || '')));
+  const isLoadPost = text => /Load Number\s*:\s*\d{5,12}/i.test(text);
+  const notReply = new RegExp(NOT_REPLY_LINE_SOURCE, 'iu');
+  const out = { messages: [], replies: [], threads: [], texts: [] };
+  const offerInTopic = new Map();
+  for (const record of records || []) {
+    if (!record || !record.key) continue;
+    const key = String(record.key);
+    out.messages.push(key);
+    let text = String(record.text || '').trim();
+    let quoted = String(record.quoted || '').trim();
+    if (record.raw) {
+      // Read whole: its sender's name, the times and Chat's labels are not words of the message.
+      text = text.split('\n').map(line => line.trim())
+        .filter(line => line && line !== record.from && !RAW_NOISE_LINE.test(line) && !notReply.test(line)).join('\n');
+    }
+    // An offer in the message's own words: the offer itself, or one pasted in (or quoted, in a row read whole).
+    const own = splitQuotedOffer(text);
+    if (own && !own.rest) {
+      for (const id of named(text)) {
+        if (record.topic) offerInTopic.set(record.topic, id);
+        if (record.threadLabel) out.threads.push({ loadId: id, topic: record.topic || '', index: record.index, label: record.threadLabel });
+      }
+      continue;
+    }
+    if (own) { quoted = `${quoted}\n${own.offerText}`.trim(); text = own.rest; }
+    if (!text || isLoadPost(text)) continue;
+    const message = { key, text: text.slice(0, 800), from: String(record.from || ''), sentAt: Number(record.sentAt) || 0 };
+    out.texts.push(message);
+    const about = new Set([...named(quoted), ...named(text)]);
+    if (record.topic && offerInTopic.has(record.topic)) about.add(offerInTopic.get(record.topic));
+    for (const loadId of about) out.replies.push({ loadId, ...message });
+  }
+  return out;
+}
+
+// Every frame of the tab. rows: messages found; unread: those whose words' holder was not found.
 async function readChatMessages(page, loadIds) {
-  const all = { messages: [], replies: [], threads: [] };
+  const all = { messages: [], replies: [], threads: [], texts: [], rows: 0, unread: 0 };
   for (const frame of page.frames()) {
-    const found = await frame.evaluate(({ ids, replyPattern, offerLineSource, notReplySource }) => {
-      const clean = value => String(value || '').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
-      // Same as splitQuotedOffer above (the page cannot call it).
-      const offerLine = new RegExp(offerLineSource, 'i');
-      const notReply = new RegExp(notReplySource, 'iu');
-      const split = text => {
-        const lines = String(text || '').split('\n').map(line => line.trim()).filter(Boolean);
-        const offers = lines.filter(line => offerLine.test(line));
-        if (!offers.length) return null;
-        return { offerText: offers.join('\n'), rest: lines.filter(line => !offerLine.test(line) && !notReply.test(line)).join('\n') };
-      };
-      const isOffer = text => { const parts = split(text); return Boolean(parts) && !parts.rest; };
-      const isLoadPost = text => /Load Number\s*:\s*\d{5,12}/i.test(text);
-      const named = text => ids.filter(id => new RegExp(`(^|\\D)${id}(\\D|$)`).test(text));
-      const elements = Array.from(document.querySelectorAll('[data-message-id]'));
-      const messages = elements.filter(element => !elements.some(other => other !== element && element.contains(other)));
-      const replyRe = new RegExp(replyPattern, 'i');
-      const out = { messages: [], replies: [], threads: [] };
-      const offerInTopic = new Map();
-      messages.forEach((element, index) => {
-        const text = clean(element.innerText).slice(0, 800);
-        const key = element.getAttribute('data-message-id');
-        const topic = element.closest('[data-topic-id]')?.getAttribute('data-topic-id') || '';
-        const from = element.querySelector('[data-name]')?.getAttribute('data-name')
-          || element.querySelector('[data-member-id] [aria-label], [data-member-id]')?.getAttribute('aria-label') || '';
-        out.messages.push(key);
-        if (isOffer(text)) {
-          for (const id of named(text)) {
-            if (topic) offerInTopic.set(topic, id);
-            // A thread under the offer: its "N replies" button, to open it when the count grows.
-            const holder = topic ? element.closest('[data-topic-id]') : null;
-            const button = holder && Array.from(holder.querySelectorAll('[role="button"], button'))
-              .find(item => replyRe.test(`${item.getAttribute('aria-label') || ''} ${item.innerText || ''}`) && String(item.innerText || '').length < 80);
-            if (button) {
-              button.dataset.chatBotOfferThread = `${index}`;
-              out.threads.push({ loadId: id, topic, index, label: `${button.getAttribute('aria-label') || ''} ${button.innerText || ''}`.trim().slice(0, 80) });
-            }
-          }
-          return;
-        }
-        if (!text || isLoadPost(text)) return;
-        // A quote-reply: the quoted offer names the load, the rest is the answer.
-        const quoted = split(text);
-        if (quoted) {
-          const quotedIds = new Set([...named(quoted.offerText), ...named(quoted.rest)]);
-          for (const loadId of quotedIds) out.replies.push({ loadId, key, text: quoted.rest, from });
-          return;
-        }
-        const loadIds = new Set(named(text));
-        if (topic && offerInTopic.has(topic)) loadIds.add(offerInTopic.get(topic));
-        for (const loadId of loadIds) out.replies.push({ loadId, key, text, from });
-      });
-      return out;
-    }, { ids: loadIds, replyPattern: REPLY_COUNT.source, offerLineSource: OFFER_LINE_SOURCE, notReplySource: NOT_REPLY_LINE_SOURCE }).catch(() => null);
-    if (!found) continue;
+    const records = await frame.evaluate(extractChatMessages, REPLY_COUNT.source).catch(() => null);
+    if (!records || !records.length) continue;
+    const found = judgeChatMessages(records, loadIds);
+    all.rows += records.length;
+    all.unread += records.filter(record => record.raw).length;
     all.messages.push(...found.messages);
     all.replies.push(...found.replies);
+    all.texts.push(...found.texts);
     all.threads.push(...found.threads.map(thread => ({ ...thread, frame })));
   }
   return all;
@@ -855,8 +922,15 @@ async function readChatMessages(page, loadIds) {
 // A thread under an offer whose reply count grew is opened; the messages that show up then are its replies.
 // The tab goes back to the main conversation afterwards, so the next offer is not typed into a thread.
 const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+// Only what was said after the offer went out is its reply (the load number is also in RXO's own earlier
+// talk about the load); the chat's clock and this computer's may differ a little.
+const REPLY_CLOCK_SLACK_MS = 5 * 60 * 1000;
+const repliesAfterOffer = (replies, offer) => replies.filter(reply => reply.loadId === offer.loadId && reply.key
+  && (offer.state === 'manual' || !reply.sentAt || reply.sentAt >= Number(offer.at) - REPLY_CLOCK_SLACK_MS));
 const offerThreadCounts = new Map();
 let noMessagesLogged = false;
+let readingLogged = false;
+let layoutWarned = false;
 async function checkOfferReplies(tab, now = Date.now()) {
   const { listOutbox, addReplies } = require('./chat-outbox');
   const offers = listOutbox().filter(item => item.kind === tab.chat.kind && item.loadId
@@ -865,7 +939,7 @@ async function checkOfferReplies(tab, now = Date.now()) {
   const ids = [...new Set(offers.map(item => item.loadId))];
   const save = replies => {
     for (const offer of offers) {
-      const mine = replies.filter(reply => reply.loadId === offer.loadId && reply.key);
+      const mine = repliesAfterOffer(replies, offer);
       const added = mine.length ? addReplies(offer.name, mine) : 0;
       if (added) log(`${tab.chat.name}: ${added} repl${added === 1 ? 'y' : 'ies'} to the offer on load #${offer.loadId}.`);
     }
@@ -875,6 +949,18 @@ async function checkOfferReplies(tab, now = Date.now()) {
     if (!noMessagesLogged) log(`${tab.chat.name}: no chat messages found on the page (Google Chat layout?); offer replies are not read.`);
     noMessagesLogged = true;
     return;
+  }
+  // Said once per run, so the log shows the reader really sees the messages (12/15: for a day it read only
+  // the senders' names and nothing said so).
+  if (!readingLogged) {
+    readingLogged = true;
+    log(`${tab.chat.name}: reading offer replies from ${first.rows} chat message(s) on the page (${first.texts.length} with words, ${first.replies.length} about an offered load).`);
+  }
+  // A picture or sticker has no words to find (seen live 12/15: 1 of 29); most of the page without them
+  // means Chat moved them.
+  if (first.rows >= 4 && first.unread > first.rows / 2 && !layoutWarned) {
+    layoutWarned = true;
+    log(`${tab.chat.name}: the words of ${first.unread} of ${first.rows} chat message(s) are not where they used to be (Google Chat layout changed?); they are read from the whole row.`);
   }
   save(first.replies);
   let opened = false;
@@ -893,22 +979,9 @@ async function checkOfferReplies(tab, now = Date.now()) {
     await tab.page.waitForTimeout(2500);
     const before = new Set(first.messages);
     const after = await readChatMessages(tab.page, ids);
-    // In the open thread: every message that was not on the page before, except offers, answers this offer.
-    const inThread = after.messages.filter(key => !before.has(key));
-    const replies = after.replies.filter(reply => inThread.includes(reply.key));
-    const unnamed = (await Promise.all(tab.page.frames().map(frame => frame.evaluate(keys => keys.map(key => {
-      const element = document.querySelector(`[data-message-id="${CSS.escape(key)}"]`);
-      const text = String(element?.innerText || '').replace(/[ \t]+/g, ' ').trim().slice(0, 800);
-      const from = element?.querySelector('[data-name]')?.getAttribute('data-name') || '';
-      return element ? { key, text, from } : null;
-    }).filter(Boolean), inThread).catch(() => [])))).flat();
-    for (const message of unnamed) {
-      if (!message.text || replies.some(reply => reply.key === message.key)) continue;
-      const quoted = splitQuotedOffer(message.text);
-      if (quoted && !quoted.rest) continue; // the offer itself
-      replies.push({ loadId: thread.loadId, ...message, ...(quoted ? { text: quoted.rest } : {}) });
-    }
-    save(replies.map(reply => ({ ...reply, loadId: thread.loadId })));
+    // In the open thread: every message that was not on the page before, except offers and load posts,
+    // answers this offer.
+    save(after.texts.filter(message => !before.has(message.key)).map(message => ({ ...message, loadId: thread.loadId })));
     offerThreadCounts.set(threadKey, count);
     await tab.page.keyboard.press('Escape').catch(() => {});
   }
@@ -1355,4 +1428,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { splitQuotedOffer, step, stuckAt, STUCK_MS, replyCountOf, isRecentExportName, sameAsEarlierSheet, rememberSheetBytes, pickListImages, imageKey, fullSizeUrl, pickSpreadsheets, attachmentId, spreadsheetDownloadUrl, pickListLabel, isSignedInUrl, newAfterLastSeen, groupSheetParts, mergeSheetParts };
+module.exports = { splitQuotedOffer, extractChatMessages, judgeChatMessages, repliesAfterOffer, step, stuckAt, STUCK_MS, replyCountOf, isRecentExportName, sameAsEarlierSheet, rememberSheetBytes, pickListImages, imageKey, fullSizeUrl, pickSpreadsheets, attachmentId, spreadsheetDownloadUrl, pickListLabel, isSignedInUrl, newAfterLastSeen, groupSheetParts, mergeSheetParts };

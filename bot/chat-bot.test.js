@@ -170,3 +170,69 @@ test("a quote-reply to an offer is a reply, the offer itself is not (12/15: Tyle
   assert.equal(splitQuotedOffer('You\nSNB (Ivan Lopez): Offer on load #24738816 LITTLE ROCK, AR → FOREST PARK, GA: $3,000.\nneed 2800\nthanks').rest, 'need 2800\nthanks');
   assert.equal(splitQuotedOffer('covered, thanks'), null);
 });
+
+// 12/15, read from the real page (Daniel: "I got this response on the chat but I never see the response on my
+// TMS"): [data-message-id] is the sender's NAME, the words are in their own holder, and a quote-reply keeps
+// the quoted message in a block of its own. These records are what extractChatMessages returns for such a page.
+test('offer replies from the real Chat page: a quote-reply, a counter that names the load, and what is not a reply', () => {
+  const { judgeChatMessages } = require('./chat-bot');
+  const quotedOffer = offer => `Quoted\nQuoted\nSent by\nYou\n${offer}\nEnd Quote press L to link back to original quote\nEnd Quote\npress L to link back to original quote`;
+  const offerA = 'AHP (Rayiabreu Ra): Offer on load #25010051 WINCHESTER, VA → LATHAM, NY: $2,150.';
+  const offerB = 'SNB (Ivan Lopez): Offer on load #24999628 LAREDO, TX → LITCHFIELD PARK, AZ: $3,300.';
+  const offerC = 'Offer on load #25011924 MONTGOMERY, AL → ATLANTA, GA: $1,400.';
+  const row = (key, from, text, extra = {}) => ({ key, topic: key, index: 0, from, sentAt: 1000, text, quoted: '', raw: false, threadLabel: '', ...extra });
+  const records = [
+    row('m1', 'Pat Rep', 'Load Number: 24996487\nLoad Date: 12/15/2026\nPickup: Frankfort KY, 40601 USA'),
+    row('m2', 'Sam Agent', '24996487 rate 1800'),
+    row('m3', 'Pat Rep', 'countered at 1500', { quoted: 'Quoted\nQuoted\nSent by\nSam Agent\n24996487 rate 1800\nEnd Quote press L to link back to original quote' }),
+    row('m4', 'Dana Owner', offerA),
+    row('m5', 'Pat Rep', 'covered', { quoted: quotedOffer(offerA), sentAt: 2000 }),
+    row('m6', 'Dana Owner', offerB),
+    row('m7', 'Ray Mate', 'ok thank you'),
+    row('m8', 'Pat Rep', 'covered', { quoted: quotedOffer(offerB) }),
+    row('m9', 'Pat Rep', 'Order # 24996487 Frankfort, KY → Lakeland, FL - countered at 1500'),
+    row('m10', 'Dana Owner', offerC),
+    row('m11', 'Pat Rep', '950', { quoted: quotedOffer(offerC) }),
+    row('m12', 'Pat Rep', 'offer in', { quoted: 'Quoted\nSent by\nRay Mate\nhe said if you can do 1900\nEnd Quote press L to link back to original quote' }),
+    // A sticker: no words' holder, so the row was read whole (name, times, reaction count).
+    row('m13', 'Sam Agent', 'Sam Agent\n,\n18 min\n,\n1\nAdd reaction\n,\n18 min\n,', { raw: true })
+  ];
+  const result = judgeChatMessages(records, ['25010051', '24999628', '25011924', '24996487']);
+  assert.equal(result.messages.length, 13);
+  assert.deepEqual(result.replies.map(reply => `${reply.loadId} ${reply.from}: ${reply.text}`), [
+    '24996487 Sam Agent: 24996487 rate 1800',
+    '24996487 Pat Rep: countered at 1500',
+    '25010051 Pat Rep: covered',
+    '24999628 Pat Rep: covered',
+    '24996487 Pat Rep: Order # 24996487 Frankfort, KY → Lakeland, FL - countered at 1500',
+    '25011924 Pat Rep: 950'
+  ]);
+  assert.equal(result.replies.find(reply => reply.key === 'm5').sentAt, 2000);
+  assert.ok(!result.texts.some(item => /Offer on load|Load Number/.test(item.text)), 'offers and load posts are not anybody\'s answer');
+  assert.ok(result.texts.some(item => item.key === 'm7'), 'a message about no load is kept for an open thread, but is no reply here');
+  assert.ok(!result.messages.includes(undefined));
+  // Loads nobody offered on: nothing.
+  assert.deepEqual(judgeChatMessages(records, ['11111111']).replies, []);
+  // A load number inside a longer number is not that load.
+  assert.deepEqual(judgeChatMessages([row('x', 'Pat Rep', 'ref 925010051777')], ['25010051']).replies, []);
+});
+
+test('offer replies: a row read whole (Chat moved the words), an offer with a thread, and only what came after the offer', () => {
+  const { judgeChatMessages, repliesAfterOffer } = require('./chat-bot');
+  const offer = 'Offer on load #32332720 SARALAND, AL → KERMIT, TX: $4,487.';
+  // The whole row: sender, time, Chat's quote labels, the quoted offer and the answer.
+  const whole = `Pat Rep\n,\n7 min\n,\nQuoted\nQuoted\nSent by\nYou\n${offer}\nEnd Quote press L to link back to original quote\nEnd Quote\npress L to link back to original quote\ncov\nAdd reaction\n,\n7 min\n,`;
+  const records = [
+    { key: 'o1', topic: 't1', index: 0, from: 'Dana Owner', sentAt: 5000, text: `You\n,\n9 min\n,\n${offer}\nAdd reaction\n,\n9 min\n,`, quoted: '', raw: true, threadLabel: '2 replies Last reply 3 min' },
+    { key: 'r1', topic: 'r1', index: 1, from: 'Pat Rep', sentAt: 6000, text: whole, quoted: '', raw: true, threadLabel: '' },
+    // In the offer's own thread: an answer that names nothing.
+    { key: 'r2', topic: 't1', index: 2, from: 'Pat Rep', sentAt: 7000, text: 'need it at 4200', quoted: '', raw: false, threadLabel: '' }
+  ];
+  const result = judgeChatMessages(records, ['32332720']);
+  assert.deepEqual(result.threads, [{ loadId: '32332720', topic: 't1', index: 0, label: '2 replies Last reply 3 min' }]);
+  assert.deepEqual(result.replies.map(reply => `${reply.key}: ${reply.text}`), ['r1: cov', 'r2: need it at 4200']);
+  // Only what was said after the offer went out; an offer he wrote down by hand has no send time to go by.
+  const replies = [{ loadId: '32332720', key: 'old', text: 'what do you need on 32332720', sentAt: 1000 }, { loadId: '32332720', key: 'new', text: 'cov', sentAt: 900000 }, { loadId: '32332720', key: 'unknown', text: 'ok', sentAt: 0 }, { loadId: '999', key: 'other', text: 'x', sentAt: 900000 }];
+  assert.deepEqual(repliesAfterOffer(replies, { loadId: '32332720', at: 800000, state: 'sent' }).map(reply => reply.key), ['new', 'unknown']);
+  assert.deepEqual(repliesAfterOffer(replies, { loadId: '32332720', at: 800000, state: 'manual' }).map(reply => reply.key), ['old', 'new', 'unknown']);
+});

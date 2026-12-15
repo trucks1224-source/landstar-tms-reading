@@ -165,8 +165,22 @@ export async function sendSms({ to, from, body, fetchImpl = fetch }) {
     body: new URLSearchParams({ To: to, From: from, Body: body }).toString(),
     signal: AbortSignal.timeout(8000)
   });
-  if (!response.ok) return { sent: false, reason: `Twilio ${response.status}` };
-  return { sent: true };
+  // Refused: Twilio says why in its answer ({ code, message }; 21610 = the driver replied STOP, 21614 = not
+  // a mobile number). Kept so the TMS can say it (Daniel 2026-12-15: a refused morning text left no trace).
+  if (!response.ok) {
+    let code = 0;
+    let message = '';
+    try {
+      const answer = await response.json();
+      code = Number(answer?.code) || 0;
+      message = String(answer?.message || '').slice(0, 200);
+    } catch { /* no details in the answer */ }
+    return { sent: false, reason: `Twilio ${response.status}`, code, message };
+  }
+  // sent = Twilio took it. Whether it reached the phone comes later (api/voice.js ?mode=textstatus).
+  let messageSid = '';
+  try { messageSid = String((await response.json())?.sid || ''); } catch { /* sent all the same */ }
+  return { sent: true, sid: messageSid };
 }
 
 // The carrier rate posted on Landstar for a load, the same as the export (App.jsx): the load's rate,

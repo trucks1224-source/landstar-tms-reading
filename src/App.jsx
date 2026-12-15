@@ -23,6 +23,7 @@ import { createEmailWorker, describeEmailWorker } from './lib/emailWorker.js';
 import { createSendSpacer, withGmailQuotaRetry } from './lib/gmailRetry.js';
 import { buildHotLanes, describeHotLane, getHotLane, hotLaneRate, hotLanesKey } from './lib/hotLanes.js';
 import { applyCoolmFlatCut } from './lib/coolmRateCut.js';
+import { loadTextLines, morningTextReport } from './lib/textDelivery.js';
 import { applyBackgroundBrightness, readBackgroundBrightness } from './lib/backgroundBrightness.js';
 import { isUploadedLogo, nflTeams, normalizeTeamLogo, teamLogoName, teamLogoSrc } from './lib/teamLogos.js';
 import { getTeamRateRaise, newerHotLanes, teamHotLanesKey } from './lib/teamData.js';
@@ -1834,7 +1835,7 @@ async function readClipboardImage(clipboard) {
   throw new Error('No screenshot is on the clipboard. Take a snip with Win+Shift+S, then return here and paste it.');
 }
 
-function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, onRemoveCapacity, emails = null, searchQuery = '', onSearch = null }) {
+function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, onRemoveCapacity, emails = null, searchQuery = '', onSearch = null, textDelivery = null }) {
   const query = String(searchQuery || '').trim();
   const isMatch = load => Boolean(query) && loadMatchesSearch(load, query);
   const completed = allEntries.filter(({ load }) => isBookedLoadComplete(load));
@@ -2027,6 +2028,12 @@ function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, o
                     </button>
                   </p>
                 ) : <p className="text-[11px] text-amber-300 mt-1">No driver phone on file</p>}
+                {/* 📱 Did today's text reach the driver's phone (src/lib/textDelivery.js, 12/15)? */}
+                {loadTextLines(textDelivery, customer, load).map((item, index) => (
+                  <p key={index} data-text-delivery={item.state} className={`text-[11px] mt-1 font-semibold ${item.state === 'delivered' ? 'text-emerald-300' : item.state === 'failed' ? 'text-red-300' : 'text-amber-200'}`}>
+                    {item.state === 'delivered' ? '✅' : item.state === 'failed' ? '🔴' : '🕓'} {item.line}
+                  </p>
+                ))}
               </div>
               <div className="tms-booked-side flex flex-col items-start sm:items-end gap-1 w-full sm:w-auto">
                 <label className="text-[11px] text-gray-400" htmlFor={`stage-${customer}-${load.id}`}>Stage</label>
@@ -10642,6 +10649,52 @@ export default function App({ sharing = null, userId = null } = {}) {
     return () => { cancelled = true; clearTimeout(first); clearInterval(timer); };
   }, [canSeeCalls]);
 
+  // 📱 Did the driver texts reach the phones? (Daniel 2026-12-15: "add delivery tracking for the driver
+  // texts"; src/lib/textDelivery.js.) A text was only ever known as "the texting service took it". Every
+  // 10 minutes the website asks that service what became of today's texts (api/voice.js ?mode=textstatus;
+  // nothing is sent): each booked load on the Tracking page shows its driver's text, and once a morning a
+  // notice says how the 7 AM check-in texts did and which drivers did not get theirs.
+  const [textDelivery, setTextDelivery] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('landstar_textDelivery'));
+      // Yesterday's texts are not today's.
+      return saved && Number(saved.since) >= new Date().setHours(0, 0, 0, 0) ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    if (!canSeeCalls) return undefined;
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const token = (await supabase.auth.getSession())?.data?.session?.access_token;
+        if (!token || cancelled) return;
+        const since = new Date().setHours(0, 0, 0, 0);
+        const response = await fetch(`${publicSiteUrl}/api/voice?mode=textstatus`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ since }), signal: AbortSignal.timeout(20000)
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result || !Array.isArray(result.messages) || cancelled) return;
+        const delivery = { since, checkedAt: Date.now(), messages: result.messages, refused: Array.isArray(result.refused) ? result.refused : [] };
+        setTextDelivery(delivery);
+        try { localStorage.setItem('landstar_textDelivery', JSON.stringify(delivery)); } catch { /* shown all the same */ }
+        // The morning notice: once a day on this computer, when the texts have had time to arrive.
+        const report = morningTextReport(delivery, getBookedLoads(customerOrdersMapRef.current || {}));
+        if (report && localStorage.getItem('landstar_textDeliveryTold') !== report.day) {
+          try { localStorage.setItem('landstar_textDeliveryTold', report.day); } catch { /* told again next time */ }
+          pushNotice(report.text, report.tone);
+        }
+      } catch (error) {
+        console.warn('The text deliveries were not read this time:', error);
+      }
+    };
+    const first = setTimeout(check, 45000);
+    const timer = setInterval(check, 10 * 60000);
+    return () => { cancelled = true; clearTimeout(first); clearInterval(timer); };
+  }, [canSeeCalls]);
+
   const handleFieldChange = (field, value) => {
     handleInputChange(field, value);
   };
@@ -12426,6 +12479,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             onUpdate={updateCustomerLoad}
             searchQuery={searchQuery}
             onSearch={handleGlobalSearch}
+            textDelivery={textDelivery}
             emails={{
               drafts: paramountDrafts,
               replies: paramountReplies,

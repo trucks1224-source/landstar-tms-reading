@@ -57,6 +57,32 @@ export function coveredAndSeen(items, seen) {
   return out;
 }
 
+// Loads to take off Landstar because the chat said "covered" (Daniel 2026-12-15, "you can do one through 4":
+// covered in the chat removes the load from Landstar by itself). The same as the load's 🚫 Covered button, for
+// an offer of the last day whose "covered" came after it, on a load that is still open, posted on Landstar
+// and not already sent to removal. findLoad(item) -> { customer, load } or null; skip(customer) leaves an
+// account out (a teammate's list). -> [{ customer, load, offer, reply }], one per load.
+export const COVERED_REMOVAL_WINDOW_MS = 24 * 60 * 60 * 1000;
+export function coveredRemovals(items, findLoad, { now = Date.now(), skip = () => false } = {}) {
+  const out = [];
+  const taken = new Set();
+  for (const item of items || []) {
+    const reply = coveredReply(item);
+    if (!reply || item.state === 'failed' || item.state === 'queued') continue;
+    if (!(now - Number(item.at) < COVERED_REMOVAL_WINDOW_MS)) continue;
+    if (Number(reply.at) && Number(item.at) && Number(reply.at) < Number(item.at)) continue;
+    const found = findLoad ? findLoad(item) : null;
+    if (!found?.load || skip(found.customer)) continue;
+    const { customer, load } = found;
+    const id = `${customer}|${load.id}`;
+    if (taken.has(id)) continue;
+    if (String(load.status || '').toUpperCase() === 'BOOKED' || !load.landstarPosting || load.landstarRemoval?.state) continue;
+    taken.add(id);
+    out.push({ customer, load, offer: item, reply });
+  }
+  return out;
+}
+
 // The customer and load an offer sent from a load is about, read from its own key
 // ("offer|<customer>|<load id>|<when>"); a DAT load has no number to look it up by. -> { customer, loadId } or null.
 export function offerTarget(item) {

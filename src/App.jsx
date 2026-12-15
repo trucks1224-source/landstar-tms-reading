@@ -252,7 +252,7 @@ import ChatOffersPanel from './app/ChatOffersPanel.jsx';
 import PickupCalendar from './app/PickupCalendar.jsx';
 import { dayLabel as pickupDayLabel } from './lib/pickupCalendar.js';
 import { mixedListKinds, splitSheetFile, rxoListFileName } from './lib/mixedLists.js';
-import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText, ownOffers, offerTarget } from './lib/chatReplies.js';
+import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText, ownOffers, offerTarget, coveredRemovals } from './lib/chatReplies.js';
 import DatRateCard from './app/DatRateCard.jsx';
 import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
@@ -10260,6 +10260,38 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     return item?.loadId ? findLoadById(item.loadId) : null;
   };
+  // 🚫 Covered in the chat takes the load off Landstar by itself (Daniel 2026-12-15, "you can do one through
+  // 4"): the same as the load's 🚫 Covered button, for an open load still posted whose offer the customer
+  // answered "covered" (src/lib/chatReplies.js coveredRemovals). Only on his own computer, never a
+  // teammate's list, each load once.
+  const coveredHandledRef = useRef(new Set());
+  useEffect(() => {
+    if (!canSeeCalls || !canStartBotHere() || !Array.isArray(chatOutbox.items)) return;
+    const due = coveredRemovals(chatOutbox.items, findOfferLoad, { skip: account => isTeammateAccount(account) })
+      .filter(({ customer, load }) => !coveredHandledRef.current.has(`${customer}|${load.id}`));
+    if (!due.length) return;
+    for (const { customer, load } of due) coveredHandledRef.current.add(`${customer}|${load.id}`);
+    addToUnpostQueue(due.map(({ customer, load }) => ({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
+    void sendUnpostQueueToBot();
+    for (const { customer, load, reply } of due) {
+      patchParamountLoad(customer, load.id, current => ({
+        ...markRemovalQueued(current, 'covered'),
+        notes: [current.notes, `Covered in the chat (${reply.from || 'customer'}: "${reply.text}"): sent to the removal bot`].filter(Boolean).join('\n')
+      }));
+    }
+  }, [chatOutbox.items]);
+  // ✕ Remove on an offer in the list: hidden on this computer (the newest 500 are kept).
+  const [hiddenOffers, setHiddenOffers] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('landstar_hiddenOffers') || '[]')); } catch { return new Set(); }
+  });
+  const hideOffer = id => {
+    if (!id) return;
+    setHiddenOffers(current => {
+      const next = new Set([...current, id]);
+      try { localStorage.setItem('landstar_hiddenOffers', JSON.stringify([...next].slice(-500))); } catch { /* this browser only */ }
+      return next;
+    });
+  };
   const postChatOutbox = async body => {
     const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const reply = await response.json().catch(() => ({}));
@@ -11763,6 +11795,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                 onClose={() => setShowChatOffers(false)}
                 findLoad={findLoadById}
                 findOfferLoad={findOfferLoad}
+                hidden={hiddenOffers}
+                onRemove={hideOffer}
                 onOpenLoad={(customer, load) => { setShowChatOffers(false); handleSelectSearchResult(customer, load); }}
                 onSend={sendManualOffer}
                 onSaveOnly={saveManualOffer}

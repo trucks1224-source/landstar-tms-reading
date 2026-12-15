@@ -68,3 +68,32 @@ test('an offer names its own load (a DAT load has no number) and its rate', asyn
   assert.equal(offerRate('Offer on load #1: $950.'), 950);
   assert.equal(offerRate('no rate here'), 0);
 });
+
+test('covered in the chat: which loads come off Landstar by themselves', async () => {
+  const { coveredRemovals } = await import('./chatReplies.js');
+  const now = Date.parse('2026-12-15T19:00:00Z');
+  const hour = 3600000;
+  const posting = { originZip: '1' };
+  const loads = {
+    a: { id: 'a', status: 'OPEN', landstarPosting: posting },
+    b: { id: 'b', status: 'BOOKED', landstarPosting: posting },
+    c: { id: 'c', status: 'OPEN' },
+    d: { id: 'd', status: 'OPEN', landstarPosting: posting, landstarRemoval: { state: 'queued' } },
+    e: { id: 'e', status: 'OFFER', landstarPosting: posting },
+    t: { id: 't', status: 'OPEN', landstarPosting: posting }
+  };
+  const offer = (name, loadId, extra = {}) => ({ name, loadId, state: 'sent', at: now - hour, replies: [{ key: `r-${name}`, text: 'covered', at: now - 30 * 60000 }], ...extra });
+  const items = [
+    offer('1', 'a'), offer('1b', 'a'),
+    offer('2', 'b'), offer('3', 'c'), offer('4', 'd'), offer('5', 'e', { replies: [{ key: 'x', text: 'checking', at: now }] }),
+    offer('6', 'e', { at: now - 30 * hour }),
+    offer('7', 'e', { replies: [{ key: 'old', text: 'cov', at: now - 2 * hour }] }),
+    offer('8', 'e', { state: 'failed' }),
+    offer('9', 't'),
+    offer('10', 'zzz')
+  ];
+  const findLoad = item => (loads[item.loadId] ? { customer: item.loadId === 't' ? 'R X O 2429200 - SNB' : 'R X O 2429200 - VAN', load: loads[item.loadId] } : null);
+  const out = coveredRemovals(items, findLoad, { now, skip: customer => /SNB/.test(customer) });
+  assert.deepEqual(out.map(entry => `${entry.load.id} by ${entry.offer.name}`), ['a by 1'],
+    'only the open, posted load once; never booked, unposted, already removing, no "covered", too old, a "covered" from before the offer, a failed offer or a teammate list');
+});

@@ -7,10 +7,10 @@
 //
 // 12/15 (Daniel: "let me send offers from my offer page and remove offers that are already covered"):
 //   - New offer on any offer in the list: only the new rate is typed, the load is already known;
-//   - an offer the customer answered "covered" leaves the list. A "covered" he has not looked at yet stays
-//     once, marked COVERED, so it is news before it is gone; Show covered brings the rest back.
+//   - an offer the customer answered "covered" leaves the list at once (its load comes off Landstar by itself,
+//     App.jsx coveredRemovals); Show covered brings them back. Remove takes any offer off the list.
 import React, { useState } from 'react';
-import { unreadReplyCount, coveredReply, coveredAndSeen, offerId, offerRate } from '../lib/chatReplies.js';
+import { unreadReplyCount, coveredReply, offerId, offerRate } from '../lib/chatReplies.js';
 
 const big = 'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-white font-semibold';
 const chatNames = { rxo: 'RXO (LANDJA18)', para: 'Para', ch: 'CH (Josh)' };
@@ -20,7 +20,7 @@ const field = 'tms-slim-input w-full';
 const dollars = text => Math.round(Number(String(text).replace(/[$,]/g, '')) || 0);
 const money = amount => `$${amount.toLocaleString('en-US')}`;
 
-export default function ChatOffersPanel({ items, error = '', seen, onClose, findLoad, findOfferLoad = null, onOpenLoad, onSend, onSaveOnly }) {
+export default function ChatOffersPanel({ items, error = '', seen, onClose, findLoad, findOfferLoad = null, hidden = null, onRemove = null, onOpenLoad, onSend, onSaveOnly }) {
   const [kind, setKind] = useState('rxo');
   const [loadId, setLoadId] = useState('');
   const [rate, setRate] = useState('');
@@ -31,16 +31,14 @@ export default function ChatOffersPanel({ items, error = '', seen, onClose, find
   const [again, setAgain] = useState(null);
   const [againBusy, setAgainBusy] = useState(false);
   const [againMessage, setAgainMessage] = useState('');
-  // Covered offers already looked at when the panel opened (it opens fresh each time) are left out.
-  const [goneAtOpen] = useState(() => coveredAndSeen(items, seen));
   const [showCovered, setShowCovered] = useState(false);
   const id = loadId.replace(/\D/g, '');
   const amount = dollars(rate);
   const found = id.length >= 5 ? findLoad(id) : null;
   const ready = id.length >= 5 && amount > 0;
-  const offers = [...(items || [])].filter(item => item.kind !== 'team').sort((a, b) => Number(b.at) - Number(a.at));
-  const hiddenCount = offers.filter(item => goneAtOpen.has(offerId(item))).length;
-  const shown = offers.filter(item => showCovered || !goneAtOpen.has(offerId(item)));
+  const offers = [...(items || [])].filter(item => item.kind !== 'team' && !hidden?.has(offerId(item))).sort((a, b) => Number(b.at) - Number(a.at));
+  const hiddenCount = offers.filter(item => coveredReply(item)).length;
+  const shown = offers.filter(item => showCovered || !coveredReply(item));
 
   const run = async action => {
     if (!ready || busy) return;
@@ -155,6 +153,10 @@ export default function ChatOffersPanel({ items, error = '', seen, onClose, find
                     {target && (
                       <button type="button" onClick={() => onOpenLoad(target.customer, target.load)}
                         className={`${big} bg-slate-700 hover:bg-slate-600 text-xs`} style={{ minHeight: 38 }}>Open load</button>
+                    )}
+                    {onRemove && (
+                      <button type="button" onClick={() => onRemove(rowId)} title="Take this offer off the list (nothing is sent to the chat)."
+                        className={`${big} bg-red-800 hover:bg-red-700 text-xs`} style={{ minHeight: 38 }}>✕ Remove</button>
                     )}
                   </span>
                 </div>

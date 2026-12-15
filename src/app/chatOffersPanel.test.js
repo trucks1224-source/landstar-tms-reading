@@ -8,9 +8,10 @@ import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('./ChatOffersPanel.jsx', import.meta.url), 'utf8');
 
 test('the offer list: a new offer from a row, covered offers left out, big buttons', () => {
-  assert.match(source, /coveredAndSeen\(items, seen\)/, 'covered offers already looked at are left out when the panel opens');
+  assert.match(source, /showCovered \|\| !coveredReply\(item\)/, 'covered offers leave the list at once (12/15)');
+  assert.match(source, /✕ Remove/, 'any offer can be taken off the list');
+  assert.match(source, /!hidden\?\.has\(offerId\(item\)\)/, 'and stays off');
   assert.match(source, /Show covered/, 'and can be brought back');
-  assert.match(source, />COVERED</, 'a fresh "covered" is marked, once, before it goes');
   assert.match(source, />New offer</, 'a new offer is sent from the row');
   assert.match(source, /onSend\(\{ kind: item\.kind, loadId: number, rate: newRate/, 'through the same Send as the box at the top');
   assert.match(source, /canOfferAgain = !covered && item\.state !== 'queued'/, 'never on a covered offer or one still going out');

@@ -1129,6 +1129,26 @@ export function getDueRxoReference(load, tracking = {}, { isRxo = false, mode = 
   return (load.mercurygate || {})[key] ? null : { mode, key };
 }
 
+// 🧾 RXO (Daniel 2026-12-15, his recording): the delivery stop in MercuryGate says "TBD" until the receiver's
+// name, street address and appointment are typed in. The bot takes them from RXO's full rate confirmation,
+// which RXO only sends once tracking is accepted: until then its answer is "waiting" and the load is asked
+// about again RXO_DELIVERY_RETRY_MS later (mercurygate.deliveryWaitUntil). Same loads as the reference
+// above, its own switch (bot/automation-policy.json "rxoDelivery"). -> { mode, key } or null.
+export const RXO_DELIVERY_RETRY_MS = 60 * 60 * 1000;
+export function getDueRxoDelivery(load, tracking = {}, { isRxo = false, mode = 'off', from = RXO_REFERENCE_FROM, now = Date.now() } = {}) {
+  if (!getDueRxoReference({ ...load, mercurygate: {} }, tracking, { isRxo, mode, from })) return null;
+  const done = load.mercurygate || {};
+  if (Number(done.deliveryWaitUntil) > now) return null;
+  const key = mode === 'save' ? 'delivery' : 'deliveryPractice';
+  return done[key] ? null : { mode, key };
+}
+
+// The load after the bot answered "RXO's full rate confirmation is not out yet": asked again later.
+export function rxoDeliveryWaiting(load, mode, now = Date.now()) {
+  const { [mode === 'save' ? 'delivery' : 'deliveryPractice']: asked, ...rest } = load.mercurygate || {};
+  return { ...load, mercurygate: { ...rest, deliveryWaitUntil: now + RXO_DELIVERY_RETRY_MS } };
+}
+
 // ---------- RXO update requests ----------
 // RXO tracking emails "Update Request - Order # <order#>" or "Order # <order#>" asking where
 // the truck is. For booked loads of R X O 2429200 - ATZ, - ATZ P and - ATZ V, the TMS drafts a

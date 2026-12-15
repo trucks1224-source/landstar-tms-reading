@@ -13,7 +13,10 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { automaticDispatchEnabled, rxoReference } = require('./automation-policy.json');
+const { automaticDispatchEnabled, rxoReference, rxoDelivery } = require('./automation-policy.json');
+// 🧾 12/15: the RXO delivery stop (name, street, appointment from RXO's full rate confirmation) has its own
+// switch the same way: "rxoDelivery": "off" | "practice" | "save".
+const rxoDeliveryMode = ['practice', 'save'].includes(rxoDelivery) ? rxoDelivery : 'off';
 // 🧾 RXO freight bills get their Customer Reference Number (the RXO load number) by themselves (Daniel
 // 2026-12-14: "add more stuff to my freight bills once you add the driver ... the customer reference
 // number" -> "Yes, RXO first"). Its own switch in automation-policy.json, apart from automatic dispatch
@@ -343,19 +346,19 @@ function writeMercuryGateQueue(queue) {
 }
 
 // One entry per load + step; a newer request (e.g. practice -> save) replaces it.
-function enqueueMercuryGate(jobs, { dispatch = automaticDispatchEnabled, referenceMode = rxoReferenceMode } = {}) {
-  if (!dispatch && referenceMode === 'off') throw new Error('Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.');
+function enqueueMercuryGate(jobs, { dispatch = automaticDispatchEnabled, referenceMode = rxoReferenceMode, deliveryMode = rxoDeliveryMode } = {}) {
+  if (!dispatch && referenceMode === 'off' && deliveryMode === 'off') throw new Error('Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.');
   const queue = readMercuryGateQueue();
   (jobs || []).forEach(job => {
     const loadId = String(job?.loadId || '').trim();
     const freightBill = String(job?.freightBill || '').trim();
     if (!/^\d{5,}$/.test(loadId) || !/^\d{5,}$/.test(freightBill)) return;
-    const reference = job.step === 'reference';
-    // The reference-only job runs in the mode its switch says, whatever was asked; the dispatch jobs
-    // (stops, notes, PDF) only with automatic dispatch on.
-    if (reference ? referenceMode === 'off' : !dispatch) return;
-    const step = reference ? 'reference' : job.step === 'pickedUp' ? 'pickedUp' : 'booked';
-    const entry = { customer: String(job.customer || ''), loadId, freightBill, step, mode: reference ? referenceMode : job.mode === 'save' ? 'save' : 'practice', attempts: 0 };
+    // The RXO jobs (reference, delivery stop) run in the mode their own switch says, whatever was asked;
+    // the dispatch jobs (stops, notes, PDF) only with automatic dispatch on.
+    const ownMode = job.step === 'reference' ? referenceMode : job.step === 'delivery' ? deliveryMode : '';
+    if (ownMode ? ownMode === 'off' : !dispatch) return;
+    const step = ownMode ? job.step : job.step === 'pickedUp' ? 'pickedUp' : 'booked';
+    const entry = { customer: String(job.customer || ''), loadId, freightBill, step, mode: ownMode || (job.mode === 'save' ? 'save' : 'practice'), attempts: 0 };
     const index = queue.findIndex(item => item.loadId === loadId && item.step === step);
     if (index >= 0) queue[index] = entry; else queue.push(entry);
   });
@@ -629,7 +632,7 @@ function start() {
       return;
     }
     if (req.method === 'POST' && route === '/mercurygate') {
-      if (!automaticDispatchEnabled && rxoReferenceMode === 'off') {
+      if (!automaticDispatchEnabled && rxoReferenceMode === 'off' && rxoDeliveryMode === 'off') {
         res.writeHead(409, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.' }));
         return;

@@ -577,3 +577,24 @@ test('RXO reference: due once per mode for his RXO loads booked from 12/15 on, w
   assert.equal(getDueRxoReference({ ...load, status: 'OPEN' }, tracking, { isRxo: true, mode: 'practice' }), null);
   assert.equal(getDueRxoReference({ ...load, id: 'DAT-101DTAA' }, tracking, { isRxo: true, mode: 'practice' }), null, 'a load without a number has no reference');
 });
+
+test('RXO delivery stop: due like the reference, its own marks, asked again an hour after "not out yet" (12/15)', async () => {
+  const { getDueRxoDelivery, rxoDeliveryWaiting, RXO_REFERENCE_FROM, RXO_DELIVERY_RETRY_MS } = await import('./trackingEmails.js');
+  const load = { id: '24996487', status: 'BOOKED', bookedAt: new Date(RXO_REFERENCE_FROM + 60000).toISOString() };
+  const tracking = { freightBill: '7459900' };
+  const now = Date.parse('2026-12-15T15:00:00Z');
+  const on = { isRxo: true, mode: 'practice', now };
+  assert.deepEqual(getDueRxoDelivery(load, tracking, on), { mode: 'practice', key: 'deliveryPractice' });
+  assert.deepEqual(getDueRxoDelivery({ ...load, mercurygate: { referencePractice: 'x', reference: 'y' } }, tracking, on), { mode: 'practice', key: 'deliveryPractice' }, 'the reference being done does not count for the delivery');
+  assert.equal(getDueRxoDelivery({ ...load, mercurygate: { deliveryPractice: 'x' } }, tracking, on), null, 'once');
+  assert.deepEqual(getDueRxoDelivery({ ...load, mercurygate: { deliveryPractice: 'x' } }, tracking, { ...on, mode: 'save' }), { mode: 'save', key: 'delivery' }, 'a practice run does not count as saved');
+  assert.equal(getDueRxoDelivery(load, tracking, { ...on, isRxo: false }), null, 'RXO only');
+  assert.equal(getDueRxoDelivery(load, tracking, { isRxo: true, now }), null, 'no switch given: off');
+  assert.equal(getDueRxoDelivery(load, {}, on), null, 'no freight bill yet');
+  assert.equal(getDueRxoDelivery({ ...load, status: 'DELIVERED' }, tracking, on), null);
+  // The bot answered "waiting": the mark is taken back and the load rests for an hour.
+  const waiting = rxoDeliveryWaiting({ ...load, mercurygate: { deliveryPractice: 'x', referencePractice: 'r' } }, 'practice', now);
+  assert.deepEqual(waiting.mercurygate, { referencePractice: 'r', deliveryWaitUntil: now + RXO_DELIVERY_RETRY_MS });
+  assert.equal(getDueRxoDelivery(waiting, tracking, on), null);
+  assert.deepEqual(getDueRxoDelivery(waiting, tracking, { ...on, now: now + RXO_DELIVERY_RETRY_MS + 1 }), { mode: 'practice', key: 'deliveryPractice' });
+});

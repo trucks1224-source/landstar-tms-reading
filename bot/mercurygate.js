@@ -270,6 +270,21 @@ async function fillStop(loadPage, index, stop, { dryRun = true, shotName = `stop
   return { shot, filled, message: `${dryRun ? 'Filled (practice)' : 'Saved'} ${index === 0 ? 'pickup' : 'drop'}: ${stop.name}, ${filled.city} ${filled.postal}` };
 }
 
+// What each stop shows in its location column on the load window's Plan (name, street, city/state/ZIP),
+// in stop order: the RXO delivery step checks it is the right stop and still "TBD" before typing.
+async function stopTexts(loadPage) {
+  await closeLeftoverWindow(loadPage);
+  const plan = loadPage.locator('.details-menu-item').filter({ hasText: /^\s*Plan\s*$/ }).first();
+  if (await visible(plan)) { await plan.click(); await loadPage.waitForTimeout(3000); }
+  const panels = loadPage.locator('.event-details-panel');
+  const texts = [];
+  for (let i = 0, count = await panels.count(); i < count; i += 1) {
+    const location = panels.nth(i).locator('.column-location').first();
+    texts.push(await ((await visible(location)) ? location : panels.nth(i)).innerText().catch(() => ''));
+  }
+  return texts;
+}
+
 async function waitForFrameWith(page, selector, timeout = 20000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -348,5 +363,5 @@ async function findRoutes(page, freightBill) {
 
 module.exports = {
   MG_HOME, SHOTS_DIR, openMercuryGate, findRouteOid, findRoutes, openLoadWindow, closeLeftoverWindow,
-  addCustomerReference, fillStop, addSpecialInstructions, uploadConfirmation
+  addCustomerReference, fillStop, stopTexts, addSpecialInstructions, uploadConfirmation
 };

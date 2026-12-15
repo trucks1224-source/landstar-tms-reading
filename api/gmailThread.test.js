@@ -758,6 +758,22 @@ test('RXO rate confirmation thread: exact load number only', () => {
   assert.equal(isRxoRateConSubject('Paramount Transportation Logistics Svcs Rate Confirmation for order: 2287775', '2287775'), false);
 });
 
+test("RXO full rate confirmation: the newest email without \"Tracking Required\" gives RXO's page; before it, wait (12/15)", async () => {
+  const { pickRxoRateConLink } = await import('./_lib/gmailThread.js');
+  const page = id => `<a href="https://u1.ct.sendgrid.net/ls/click?upn=x">https://carrier.rxoconnect.rxo.com/rate-confirmation?id=${id}</a>`;
+  const first = { subject: 'RXO - Rate Confirmation - Load 24951476 - Berlin, NJ 08009 to New Haven, CT 06511 - Tracking Required for Full Load Details', from: 'Pete <pete.bliek@rxo.com>', internalDate: '100', html: page('early_1') };
+  const full = { subject: 'RXO - Rate Confirmation - Load 24951476 - Berlin, NJ 08009 to New Haven, CT 06511', from: 'donotreply@rxo.com', internalDate: '200', html: page('Full-2') };
+  assert.match(pickRxoRateConLink([first], '24951476').message, /only sent the "Tracking Required/);
+  assert.equal(pickRxoRateConLink([first], '24951476').waiting, true);
+  assert.deepEqual(pickRxoRateConLink([first, full], '24951476'), { link: 'https://carrier.rxoconnect.rxo.com/rate-confirmation?id=Full-2' });
+  // Our own tracking reply on that thread, an RXO reply without the page, and another load's email don't count.
+  const ours = { ...full, subject: `RE: ${full.subject}`, from: 'trucks@example.com', internalDate: '300', html: page('ours') };
+  const reply = { ...full, subject: `Re: ${full.subject}`, from: 'pete.bliek@rxo.com', internalDate: '400', html: 'Thanks!' };
+  const other = { ...full, subject: full.subject.replace('24951476', '249514760'), internalDate: '500', html: page('other') };
+  assert.deepEqual(pickRxoRateConLink([ours, reply, other, first, full], '24951476'), { link: 'https://carrier.rxoconnect.rxo.com/rate-confirmation?id=Full-2' });
+  assert.equal(pickRxoRateConLink([ours, other], '24951476'), null);
+});
+
 test('any customer asking for an update on a booked load number gets found, with reply-all recipients', () => {
   const orders = { 2287775: 'ANQ', 24780780: 'ANQ' };
   const ask = { id: 'para', messages: [

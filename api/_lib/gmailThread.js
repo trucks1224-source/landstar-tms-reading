@@ -778,6 +778,48 @@ async function findRxoRateConThread(accessToken, orderNumber) {
   return null;
 }
 
+// 🧾 RXO's page with the load's full rate confirmation (Daniel 2026-12-15: the delivery stop in MercuryGate).
+// RXO's first email ("... - Tracking Required for Full Load Details") links to a PDF without street
+// addresses; once tracking is accepted a second email comes, the same subject without those words, and
+// its PDF has them. The page address is written out in the email ("https://carrier.rxoconnect.rxo.com/
+// rate-confirmation?id=..."), so no tracking link is clicked.
+// emails: [{ subject, from, internalDate, html }] -> { link } | { waiting, message } | null (no email).
+const RXO_RATECON_LINK = /https:\/\/carrier\.rxoconnect\.rxo\.com\/rate-confirmation\?id=[\w-]+/;
+export function pickRxoRateConLink(emails, orderNumber) {
+  const own = (emails || [])
+    .filter(email => isRxoRateConSubject(email.subject, orderNumber) && isRxoAddress(email.from) && RXO_RATECON_LINK.test(String(email.html || '')))
+    .sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
+  if (!own.length) return null;
+  const full = own.find(email => !/Tracking Required/i.test(email.subject));
+  if (!full) return { waiting: true, message: `RXO has only sent the "Tracking Required for Full Load Details" rate confirmation for load ${orderNumber} so far.` };
+  return { link: String(full.html).match(RXO_RATECON_LINK)[0] };
+}
+
+async function handleRxoRateConLink(request = {}, { connectGmail = connect } = {}) {
+  const order = String(request.orderNumber || '').trim();
+  if (!/^\d{5,}$/.test(order)) return { status: 400, body: { error: 'An RXO load number is needed.' } };
+  const { accessToken } = await connectGmail();
+  const query = `from:rxo.com subject:"Rate Confirmation" "${order}" newer_than:45d`;
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(query)}&maxResults=10`);
+  const emails = [];
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`);
+    for (const message of thread.messages || []) {
+      const texts = [];
+      const walk = part => {
+        if (!part) return;
+        if (/^text\//i.test(part.mimeType || '') && part.body?.data) texts.push(Buffer.from(part.body.data, 'base64url').toString('utf8'));
+        (part.parts || []).forEach(walk);
+      };
+      walk(message.payload);
+      emails.push({ subject: header(message, 'Subject'), from: header(message, 'From'), internalDate: message.internalDate, html: texts.join('\n') });
+    }
+  }
+  const found = pickRxoRateConLink(emails, order);
+  if (!found) return { status: 404, body: { error: `No "RXO - Rate Confirmation - Load ${order}" email found in Gmail.` } };
+  return { status: 200, body: found };
+}
+
 // ---------- Customers tracked on the load's own email conversation (Coolmore) ----------
 // Daniel 2026-12-10: "COOLM tracked just like Paramount and RXO". Coolmore (coolmorelogistics.com)
 // sends no rate confirmation with a load number, and its loads have short numbers ("45") or DAT
@@ -1550,6 +1592,7 @@ async function handleRxoCounters({ action, to, subject, text }) {
 export async function handleParamountEmail(request = {}) {
   const { action, orderNumber, since, text } = request;
   if (action === 'alertSelf') return sendAlertToSelf(request);
+  if (action === 'rxoRateConLink') return handleRxoRateConLink(request);
   if (action === 'rxoCounters' || action === 'rxoCounterForward') return handleRxoCounters(request);
   if (action === 'checkCallSend') {
     if (!request.checkCallAt) return { status: 400, body: { error: 'The logged check call timestamp is required.' } };

@@ -6,13 +6,31 @@
 //
 //   node mercurygate-job.js <order#> <freightBill> [booked|pickedUp] [--save]   (stop the bot first)
 
-const { automaticDispatchEnabled: AUTOMATIC_DISPATCH_ENABLED, rxoReference: RXO_REFERENCE } = require('./automation-policy.json');
+const { automaticDispatchEnabled: AUTOMATIC_DISPATCH_ENABLED, rxoReference: RXO_REFERENCE, rxoDelivery: RXO_DELIVERY } = require('./automation-policy.json');
 // 🧾 step "reference" (RXO, 12/14): only the Customer Reference Number = the RXO load number. Its own
 // switch (automation-policy.json "rxoReference": off | practice | save), apart from automatic dispatch.
 const REFERENCE_MODE = ['practice', 'save'].includes(RXO_REFERENCE) ? RXO_REFERENCE : 'off';
-const jobAllowed = (job, { dispatch = AUTOMATIC_DISPATCH_ENABLED, referenceMode = REFERENCE_MODE } = {}) => (job?.step === 'reference' ? referenceMode !== 'off' : Boolean(dispatch));
-const { openMercuryGate, openLoadWindow, closeLeftoverWindow, addCustomerReference, fillStop, addSpecialInstructions, uploadConfirmation } = require('./mercurygate');
+// 🧾 step "delivery" (RXO, 12/15, Daniel's recording): the delivery stop's name, street address and
+// appointment from RXO's full rate confirmation, only while MercuryGate still shows "TBD" there. Its own
+// switch too ("rxoDelivery": off | practice | save).
+const DELIVERY_MODE = ['practice', 'save'].includes(RXO_DELIVERY) ? RXO_DELIVERY : 'off';
+const jobAllowed = (job, { dispatch = AUTOMATIC_DISPATCH_ENABLED, referenceMode = REFERENCE_MODE, deliveryMode = DELIVERY_MODE } = {}) => (
+  job?.step === 'reference' ? referenceMode !== 'off' : job?.step === 'delivery' ? deliveryMode !== 'off' : Boolean(dispatch));
+const { openMercuryGate, openLoadWindow, closeLeftoverWindow, addCustomerReference, fillStop, stopTexts, addSpecialInstructions, uploadConfirmation } = require('./mercurygate');
 const { readRateConfirmation, downloadRateCon } = require('./ratecon');
+const { readRxoRateConfirmation } = require('./rxo-ratecon');
+
+// Whether MercuryGate's delivery stop may be filled from the rate confirmation's delivery:
+// texts = what each stop shows on the load window. -> { fill: true } | { skip: message } | { error }.
+function checkDeliveryStop(texts, drop) {
+  if (texts.length !== 2) return { error: `MercuryGate shows ${texts.length} stops for this freight bill; the delivery is filled only on a load with one pickup and one delivery.` };
+  const shown = String(texts[1] || '').replace(/\s+/g, ' ').trim();
+  const zips = shown.match(/\b\d{5}\b/g) || [];
+  if (zips.length && !zips.includes(drop.zip)) return { error: `MercuryGate's delivery stop is "${shown.slice(0, 80)}", but the rate confirmation delivers to ${drop.city}, ${drop.state} ${drop.zip}. Nothing was typed.` };
+  // Daniel fills it while it says "TBD"; a stop someone already named is left as it is.
+  if (shown && !/\bTBD\b/i.test(shown)) return { skip: `The delivery stop is already filled in MercuryGate ("${shown.slice(0, 60)}"); left as it is.` };
+  return { fill: true };
+}
 
 // Daniel's special instructions for Paramount loads (2026-11-06).
 const PARAMOUNT_NOTES = '***Please use the trucker tools link they will send you via text. Customers will charge back $100 '
@@ -22,8 +40,39 @@ const PARAMOUNT_NOTES = '***Please use the trucker tools link they will send you
   + 'hours of delivery. Thank you!';
 
 // onStepDone(name): a step that saved for real (so a retry doesn't save it twice).
-async function runMercuryGateJob(context, job, { dryRun = true, log = console.log, onStepDone = () => {}, policy = {}, screens = { openMercuryGate, openLoadWindow, addCustomerReference } } = {}) {
+async function runMercuryGateJob(context, job, { dryRun = true, log = console.log, onStepDone = () => {}, policy = {}, screens: givenScreens = {} } = {}) {
+  const screens = { openMercuryGate, openLoadWindow, addCustomerReference, fillStop, stopTexts, readRxoRateConfirmation, ...givenScreens };
   if (!jobAllowed(job, policy)) throw new Error('Automatic dispatch is disabled. Assign capacity on Landstar only; finish dispatch manually.');
+  if (job.step === 'delivery') {
+    // Nothing but the delivery stop. Until RXO's full rate confirmation is out the job waits (the TMS asks again later).
+    const order = String(job.loadId);
+    log(`  MercuryGate: reading RXO's rate confirmation for load ${order}...`);
+    const rateCon = await screens.readRxoRateConfirmation(context, order);
+    if (rateCon.waiting) return { ok: false, waiting: true, message: rateCon.message, results: [] };
+    if (rateCon.error) return { ok: false, message: rateCon.error, results: [] };
+    const { drop } = rateCon;
+    const page = await context.newPage();
+    try {
+      await screens.openMercuryGate(page, log);
+      const loadPage = await screens.openLoadWindow(context, page, job.freightBill);
+      try {
+        const check = checkDeliveryStop(await screens.stopTexts(loadPage), drop);
+        if (check.error) return { ok: false, message: check.error, results: [] };
+        if (check.skip) return { ok: true, results: [{ skipped: true, message: check.skip }] };
+        const result = await screens.fillStop(loadPage, 1, { ...drop, comments: '' }, { dryRun, shotName: `${order}-delivery` });
+        if (!dryRun && !result.skipped) onStepDone('delivery');
+        const window = drop.early.time === drop.late.time && drop.early.date === drop.late.date ? `${drop.early.date} ${drop.early.time}` : `${drop.early.date} ${drop.early.time} - ${drop.late.date === drop.early.date ? '' : `${drop.late.date} `}${drop.late.time}`;
+        const details = `${result.message}, ${drop.address}, ${window}`;
+        // The delivery's own number on the rate confirmation (a PO): shown to Daniel, typed nowhere.
+        const numbers = drop.references.length ? `. Delivery number on the rate confirmation: ${drop.references.join(', ')} (not typed anywhere)` : '';
+        return { ok: true, results: [{ ...result, message: `${details}${numbers}` }] };
+      } finally {
+        await loadPage.close().catch(() => {});
+      }
+    } finally {
+      await page.close().catch(() => {});
+    }
+  }
   if (job.step === 'reference') {
     // Nothing but the reference: no rate confirmation is read, no stop or note is touched.
     const order = String(job.loadId);
@@ -100,7 +149,7 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
 
 // Runs the first queued job (status-server's mercurygate-queue.json) and reports the result.
 async function runNextMercuryGateJob(context, log = console.log) {
-  if (!AUTOMATIC_DISPATCH_ENABLED && REFERENCE_MODE === 'off') return;
+  if (!AUTOMATIC_DISPATCH_ENABLED && REFERENCE_MODE === 'off' && DELIVERY_MODE === 'off') return;
   const { readMercuryGateQueue, writeMercuryGateQueue, reportMercuryGateResult } = require('./status-server');
   // Jobs waiting for a retry (MercuryGate down) are skipped until their time comes.
   const job = readMercuryGateQueue().find(item => jobAllowed(item) && (!item.nextAt || item.nextAt <= Date.now()));
@@ -117,7 +166,8 @@ async function runNextMercuryGateJob(context, log = console.log) {
       writeMercuryGateQueue(queue);
     };
     // The reference job saves only when its switch says "save" (a queued "save" from before a switch back to practice does not).
-    const dryRun = job.step === 'reference' ? !(job.mode === 'save' && REFERENCE_MODE === 'save') : job.mode !== 'save';
+    const dryRun = job.step === 'reference' ? !(job.mode === 'save' && REFERENCE_MODE === 'save')
+      : job.step === 'delivery' ? !(job.mode === 'save' && DELIVERY_MODE === 'save') : job.mode !== 'save';
     outcome = await runMercuryGateJob(context, job, { dryRun, log, onStepDone });
   } catch (error) {
     outcome = { ok: false, message: error.message, results: [] };
@@ -128,26 +178,28 @@ async function runNextMercuryGateJob(context, log = console.log) {
   const attempts = (job.attempts || 0) + 1;
   // Only MercuryGate being down/unreachable is retried for a while; a form problem is not.
   const outage = /not signed in|HTTP 5\d\d|Internal Server Error|JDBC|net::ERR|ECONNRESET/i.test(outcome.message || '');
-  if (!outcome.ok && outage && attempts < 12) left.push({ ...job, attempts, nextAt: Date.now() + 10 * 60 * 1000 });
+  // Waiting for RXO's full rate confirmation is not a failure: the job leaves the queue and the TMS asks again in an hour.
+  if (outcome.waiting) { /* not queued again here */ }
+  else if (!outcome.ok && outage && attempts < 12) left.push({ ...job, attempts, nextAt: Date.now() + 10 * 60 * 1000 });
   else if (!outcome.ok && attempts < 2) left.push({ ...job, attempts });
   writeMercuryGateQueue(left);
   reportMercuryGateResult({
     customer: job.customer, loadId: job.loadId, freightBill: job.freightBill, step: job.step, mode: job.mode,
-    ok: Boolean(outcome.ok), message: outcome.message || '', rateCon: outcome.rateCon || null,
+    ok: Boolean(outcome.ok), waiting: Boolean(outcome.waiting), message: outcome.message || '', rateCon: outcome.rateCon || null,
     retrying: !outcome.ok && left.some(item => `${item.loadId}|${item.step}` === key && item.mode === job.mode),
     results: (outcome.results || []).map(item => ({ message: item.message, skipped: Boolean(item.skipped), shot: item.shot ? require('path').basename(item.shot) : '' }))
   });
-  log(`  MercuryGate ${job.mode} for order ${job.loadId}: ${outcome.ok ? 'done' : `failed - ${outcome.message}`}`);
+  log(`  MercuryGate ${job.step} (${job.mode}) for order ${job.loadId}: ${outcome.ok ? (outcome.results || []).map(item => item.message).join('; ') || 'done' : outcome.waiting ? `waiting - ${outcome.message}` : `failed - ${outcome.message}`}`);
 }
 
 // A queued job that is due now (not waiting for a retry).
 function hasDueMercuryGateJob() {
-  if (!AUTOMATIC_DISPATCH_ENABLED && REFERENCE_MODE === 'off') return false;
+  if (!AUTOMATIC_DISPATCH_ENABLED && REFERENCE_MODE === 'off' && DELIVERY_MODE === 'off') return false;
   const { readMercuryGateQueue } = require('./status-server');
   return readMercuryGateQueue().some(item => jobAllowed(item) && (!item.nextAt || item.nextAt <= Date.now()));
 }
 
-module.exports = { runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, jobAllowed, REFERENCE_MODE, PARAMOUNT_NOTES };
+module.exports = { runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, jobAllowed, checkDeliveryStop, REFERENCE_MODE, DELIVERY_MODE, PARAMOUNT_NOTES };
 
 if (require.main === module) {
   (async () => {

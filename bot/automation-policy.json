@@ -1,5 +1,6 @@
 {
   "automaticDispatchEnabled": false,
   "automaticPostingEnabled": true,
-  "rxoReference": "practice"
+  "rxoReference": "practice",
+  "rxoDelivery": "practice"
 }

@@ -1,5 +1,6 @@
 import { supabase } from './supabase.js';
 import { partsOf, rememberParts, partsFromText, partsFromEntries, sameEntries } from './ordersJson.js';
+import { readSharedCache, writeSharedCache, changesSince, mergeSharedRows, toCacheRows, newestUpdate } from './sharedLoadsCache.js';
 
 // Personal workspace keys, stored per user in app_data.
 export const syncedKeys = [
@@ -677,8 +678,9 @@ async function doFlush(force = false) {
 // read one 1,000-row page after another (1.6 s); now the pages are read at the same time (0.6 s).
 // The order includes the table's whole key: ordered by customer alone, rows of one customer could
 // swap places between two pages and one be read twice while another was missed.
-async function selectAll(table, columns, orderColumns = ['customer_name']) {
-  const ordered = query => orderColumns.reduce((builder, column) => builder.order(column), query);
+// filter (optional): narrows the rows (the shared loads changed since a time).
+async function selectAll(table, columns, orderColumns = ['customer_name'], filter = query => query) {
+  const ordered = query => orderColumns.reduce((builder, column) => builder.order(column), filter(query));
   const readFrom = async (from, rows) => {
     for (; ; from += pageSize) {
       const { data, error } = await ordered(supabase.from(table).select(columns)).range(from, from + pageSize - 1);
@@ -689,7 +691,7 @@ async function selectAll(table, columns, orderColumns = ['customer_name']) {
   };
   let count = null;
   try {
-    const { count: counted, error } = await supabase.from(table).select(orderColumns[0], { count: 'exact', head: true });
+    const { count: counted, error } = await filter(supabase.from(table).select(orderColumns[0], { count: 'exact', head: true }));
     if (!error && Number.isInteger(counted)) count = counted;
   } catch { /* read page by page */ }
   if (count === null) return readFrom(0, []);
@@ -705,12 +707,45 @@ async function selectAll(table, columns, orderColumns = ['customer_name']) {
   return rows.length >= pages * pageSize ? readFrom(pages * pageSize, rows) : rows;
 }
 
-async function fetchShared() {
+// The shared loads. quick (at opening): from this browser's copy plus the rows changed since it was saved
+// (src/lib/sharedLoadsCache.js); anything off, or not quick: every row, as before. Either way the copy is saved
+// again for the next opening.
+let lastSharedRead = { quick: false, changed: 0, total: 0 };
+async function fetchSharedLoads(quick) {
+  const all = () => selectAll('shared_loads', 'customer_name, load_id, data, updated_at', ['customer_name', 'load_id']);
+  let rows = null;
+  let changedCount = -1;
+  if (quick && currentUserId) {
+    try {
+      const cache = await readSharedCache(currentUserId);
+      const since = changesSince(cache);
+      if (since) {
+        const [ids, changed] = await Promise.all([
+          selectAll('shared_loads', 'customer_name, load_id', ['customer_name', 'load_id']),
+          selectAll('shared_loads', 'customer_name, load_id, data, updated_at', ['customer_name', 'load_id'], query => query.gte('updated_at', since))
+        ]);
+        rows = mergeSharedRows(cache.rows, ids, changed);
+        changedCount = changed.length;
+      }
+    } catch {
+      rows = null;
+    }
+  }
+  const quickRead = Boolean(rows);
+  if (!rows) rows = await all();
+  lastSharedRead = { quick: quickRead, changed: quickRead ? changedCount : rows.length, total: rows.length };
+  const syncedAt = newestUpdate(rows);
+  if (currentUserId && syncedAt) void writeSharedCache(currentUserId, toCacheRows(rows), syncedAt);
+  return rows;
+}
+export const getLastSharedRead = () => lastSharedRead;
+
+async function fetchShared({ quick = false } = {}) {
   const { data: customers, error } = await supabase.from('shared_customers').select('name, owner_id, load_order');
   if (error) throw error;
   const [members, loads, rates] = await Promise.all([
     selectAll('shared_customer_members', 'customer_name, user_id', ['customer_name', 'user_id']),
-    selectAll('shared_loads', 'customer_name, load_id, data', ['customer_name', 'load_id']),
+    fetchSharedLoads(quick),
     selectAll('shared_lane_rates', 'customer_name, rate_key, rate', ['customer_name', 'rate_key'])
   ]);
   const next = {};
@@ -845,10 +880,14 @@ async function applySharedChanges() {
 // Keys the user has never saved are cleared so a previous user's data on this
 // browser never leaks into, or gets uploaded to, another workspace.
 export async function startCloudSync(userId) {
-  const { data, error } = await supabase.from('app_data').select('key, value').eq('user_id', userId);
-  if (error) throw error;
+  // The personal data and the shared loads are read at the same time (12/15: one after the other before).
   currentUserId = userId;
-  shared = await fetchShared();
+  const [{ data, error }, sharedNow] = await Promise.all([
+    supabase.from('app_data').select('key, value').eq('user_id', userId),
+    fetchShared({ quick: true })
+  ]);
+  if (error) throw error;
+  shared = sharedNow;
 
   const remote = Object.fromEntries((data || []).map(row => [row.key, row.value]));
   // ⚡ My Settings' fastSaves: false turns the work-from-pieces off for this user (the long way, as before).

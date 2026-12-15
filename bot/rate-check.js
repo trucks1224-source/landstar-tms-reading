@@ -381,14 +381,14 @@ async function openBoard(context, log = console.log, { reuse = false } = {}) {
     // Landstar sometimes bounces the sign-in to "Sorry, you're not authorized to use this
     // application" (portal.../unauthorized), a page with no login form, or leaves it on
     // "Logging you in..." (signin-callback) for good. Opening the portal home again signs in
-    // normally; after 3 tries the login page is left for Daniel.
+    // normally; after 6 tries (3 until 12/15) the login page is left for Daniel.
     const onCallback = /portal\.landstaronline\.com\/signin-callback/i.test(page.url());
     callbackSince = onCallback ? (callbackSince || Date.now()) : 0;
-    const stuckOnCallback = onCallback && Date.now() - callbackSince > 20000;
-    if ((/portal\.landstaronline\.com\/unauthorized/i.test(page.url()) || stuckOnCallback) && unauthorizedTries < 3) {
+    const stuckOnCallback = onCallback && Date.now() - callbackSince > 15000; // 12/15: was 20 s
+    if ((/portal\.landstaronline\.com\/unauthorized/i.test(page.url()) || stuckOnCallback) && unauthorizedTries < 6) { // 12/15: 6 tries (was 3) before a person is asked
       unauthorizedTries += 1;
       callbackSince = 0;
-      log(`  Landstar showed "not authorized"; opening the portal again (try ${unauthorizedTries} of 3)...`);
+      log(`  Landstar showed "not authorized"; opening the portal again (try ${unauthorizedTries} of 6)...`);
       await page.waitForTimeout(3000);
       await page.goto('https://portal.landstaronline.com/agent', { waitUntil: 'domcontentloaded' }).catch(() => {});
       await page.waitForURL(/portal\.landstaronline\.com\/agent|www\.landstaronline\.com\/Loads|login|signin|oauth/i, { timeout: 20000 }).catch(() => {});

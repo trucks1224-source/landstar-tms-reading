@@ -82,6 +82,10 @@ const PROFILE_DIR = path.join(__dirname, 'browser-profile-helper');
 const LOOP_MS = 5000;
 const HELPER_FAILING_ALERT_MS = 15 * 60 * 1000; // tasks failing this long = blocked (alert)
 const TRACKING_CHECK_MS = 5 * 60 * 1000;
+// A long export list waiting to be posted comes before the next Clarity pass and the duplicate check (Daniel
+// 2026-12-15, "1 through 5": the helper sat in Clarity passes while checked files waited, so it almost never
+// helped post). Clarity is never put off longer than this, so tracking emails keep going out.
+const TRACKING_MAX_DELAY_MS = 20 * 60 * 1000;
 const DUPLICATE_CHECK_MS = 30 * 60 * 1000;
 const KEEP_ALIVE_MS = 15 * 60 * 1000;
 const timeNow = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -211,13 +215,14 @@ const off = () => {
         console.log(`\n[${timeNow()}] MercuryGate: filling in a booked load's freight bill...`);
         await runNextMercuryGateJob(context, line => console.log(line));
         lastActivity = Date.now();
-      } else if (Date.now() >= trackingDueAt && readTrackingWatch().length) {
+      } else if (Date.now() >= trackingDueAt && readTrackingWatch().length
+        && !(helperUpload.postingHelpWanted() && Date.now() - trackingDueAt < TRACKING_MAX_DELAY_MS - TRACKING_CHECK_MS)) {
         trackingDueAt = Date.now() + TRACKING_CHECK_MS;
         setStatus('working', 'Checking Clarity');
         console.log(`\n[${timeNow()}] Checking Clarity for booked loads...`);
         reportTrackingResults(await checkTracking(context, readTrackingWatch(), { log: line => console.log(line), candidateBills: readTrackingBills() }));
         lastActivity = Date.now();
-      } else if (Date.now() >= duplicatesDueAt && readTrackingBills().length) {
+      } else if (Date.now() >= duplicatesDueAt && readTrackingBills().length && !helperUpload.postingHelpWanted()) {
         duplicatesDueAt = Date.now() + DUPLICATE_CHECK_MS;
         setStatus('working', 'Checking MercuryGate for duplicated freight bills');
         console.log(`\n[${timeNow()}] MercuryGate: checking recent freight bills for duplicates...`);

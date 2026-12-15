@@ -237,6 +237,14 @@ const PORTAL_PAGE_WAIT_MS = 5 * 60 * 1000;
 // While it waits for a sign-in: Bulk Postings is opened again this often, this many times.
 const SIGN_IN_RETRY_MS = 2 * 60 * 1000;
 const SIGN_IN_RETRIES = 5;
+// Landstar's "Logging you in..." page (signin-callback) asks nobody for anything: when it hangs, the portal is
+// opened again after CALLBACK_STUCK_MS, up to CALLBACK_RETRIES times, and with tries left over the bot keeps
+// going on its own every QUIET_RETRY_MS instead of every 2 minutes (Daniel 2026-12-15, "1 through 5": the
+// upload bot sat on that page 10:21-10:27 with exports waiting; it said "ACTION NEEDED" for a page that needs
+// no one and then waited 2 minutes between tries). Only a real login page waits for a person.
+const CALLBACK_STUCK_MS = 15 * 1000;
+const CALLBACK_RETRIES = 6;
+const QUIET_RETRY_MS = 30 * 1000;
 // Somebody is filling in the sign-in page right now (the cursor is in a box that has text): the page is
 // left alone. A box the browser filled in by itself, with no cursor in it, does not count.
 async function someoneIsTyping(page) {
@@ -245,6 +253,8 @@ async function someoneIsTyping(page) {
     return Boolean(box && box.tagName === 'INPUT' && String(box.value || '').length > 0);
   }).catch(() => false);
 }
+// Landstar's own login page (a person or the saved sign-in types there): the only page worth waiting on.
+const onLoginPage = page => /www\.landstaronline\.com\/public\/login\.aspx|\/login|\/signin(?!-callback)/i.test(String(page.url() || ''));
 async function openBulkPostings(context, page, { waitForever = false } = {}) {
   await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
   const uploadBtn = uploadSpreadsheetButton(page);
@@ -272,13 +282,13 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
       // "Logging you in... should disappear in a few seconds" (signin-callback) that never finishes.
       const onCallback = /portal\.landstaronline\.com\/signin-callback/i.test(page.url());
       callbackSince = onCallback ? (callbackSince || Date.now()) : 0;
-      const stuckOnCallback = onCallback && Date.now() - callbackSince > 20000;
+      const stuckOnCallback = onCallback && Date.now() - callbackSince > CALLBACK_STUCK_MS;
       // "Sorry, you're not authorized to use this application" (no login form), or the stuck
       // "Logging you in" page: opening the portal home signs in again. After 3 tries it's left to Daniel.
-      if ((/portal\.landstaronline\.com\/unauthorized/i.test(page.url()) || stuckOnCallback) && unauthorizedTries < 3) {
+      if ((/portal\.landstaronline\.com\/unauthorized/i.test(page.url()) || stuckOnCallback) && unauthorizedTries < CALLBACK_RETRIES) {
         callbackSince = 0;
         unauthorizedTries += 1;
-        console.log(`  Landstar's sign-in got stuck ("not authorized" / "Logging you in"); opening the portal again (try ${unauthorizedTries} of 3)...`);
+        console.log(`  Landstar's sign-in got stuck ("not authorized" / "Logging you in"); opening the portal again (try ${unauthorizedTries} of ${CALLBACK_RETRIES})...`);
         await page.waitForTimeout(3000);
         await page.goto('https://portal.landstaronline.com/agent', { waitUntil: 'domcontentloaded' }).catch(() => {});
         await page.waitForURL(/portal\.landstaronline\.com\/agent/i, { timeout: 20000 }).catch(() => {});
@@ -302,6 +312,9 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
         // Signed in with the saved sign-in (bot/landstar-login.js, Daniel 2026-12-04): back to Bulk Postings.
         await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
         continue;
+      } else if (onCallback && unauthorizedTries < CALLBACK_RETRIES) {
+        // "Logging you in...": usually done in seconds, and the stuck case is handled above. Nobody is asked.
+        setStatus('signing-in', 'Landstar is signing the bot in');
       } else if (!asked) {
         asked = true;
         askedAt = Date.now();
@@ -313,7 +326,7 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
         // Where the window really is (no sign-in details: the address without what follows "?").
         console.log(`  Window is on: ${String(page.url() || '').replace(/[?#].*$/, '') || '(blank)'}`);
         await raiseWindow(page);
-      } else if (signInRetries < SIGN_IN_RETRIES && Date.now() - lastSignInRetryAt > SIGN_IN_RETRY_MS && !(await someoneIsTyping(page))) {
+      } else if (signInRetries < SIGN_IN_RETRIES && Date.now() - lastSignInRetryAt > (onLoginPage(page) ? SIGN_IN_RETRY_MS : QUIET_RETRY_MS) && !(await someoneIsTyping(page))) {
         signInRetries += 1;
         lastSignInRetryAt = Date.now();
         console.log(`  Still waiting for the Landstar sign-in after ${Math.round((Date.now() - askedAt) / 60000)} min; opening Bulk Postings again (try ${signInRetries} of ${SIGN_IN_RETRIES})...`);

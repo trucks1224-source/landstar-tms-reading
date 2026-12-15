@@ -1121,11 +1121,26 @@ async function readRateConFiles(page) {
   }
   return found.map(item => ({ ...item, order: rateConOrder(item.text) })).filter(item => item.key && item.order);
 }
+const rateConDeepLook = new Set();
 async function saveRateCons(tab, seen) {
   const fs = require('fs');
   const { chat, page } = tab;
   await scrollChat(page, 'bottom');
-  const files = await readRateConFiles(page);
+  let files = await readRateConFiles(page);
+  // The chat moves fast (offers, questions): a rate confirmation from an hour ago is above what Chat loads.
+  // Scrolled up until a rate confirmation saved before shows (or a few steps), so none in between is missed
+  // (12/15: the bot's first look saw only the newest one, and 24995117's from 3:31 PM was above it).
+  // The first check of each run looks further back (today's earlier ones, older than the last one saved).
+  const deep = !rateConDeepLook.has(chat.url);
+  rateConDeepLook.add(chat.url);
+  for (let step = 0; step < SCROLL_UP_STEPS && (deep || !files.some(item => seen.keys.has(`ratecon|${item.key}`))); step += 1) {
+    if (!(await scrollChat(page, 'top'))) break;
+    await page.waitForTimeout(1500);
+    const more = await readRateConFiles(page);
+    files = [...more.filter(item => !files.some(known => known.key === item.key)), ...files];
+  }
+  // Read again for the clicks: the file markers are numbered by place on the page, which scrolling changed.
+  files = await readRateConFiles(page);
   for (const file of files) {
     const key = `ratecon|${file.key}`;
     if (seen.keys.has(key)) continue;

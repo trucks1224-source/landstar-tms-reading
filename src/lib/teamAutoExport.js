@@ -36,13 +36,19 @@ export const ownerPostsFor = name => OWNER_POSTS_FOR.some(item => nameKey(item) 
 // The loads of such a list Daniel's TMS still has to post: open, pickup not past, not taken off Landstar,
 // and not already posted under one of his codes (a load AHP's TMS marked "exported" was never posted:
 // his bot has no working code). Each load once per session.
+// "Posted under his code" means a posting that is still his: the code on its posting record AND the
+// load still marked exported (Daniel 2026-12-15, "did AHP get all his loads": 17 AHP loads fell off
+// Landstar on 12/14, the repost check cleared their export marks to post them again, but they kept the
+// old ANQ posting record and this rule skipped them for good). A new day's import clears the mark too.
 export function getOwnerPostLoads(orders, ownCodes = [], tried = new Set(), now = Date.now()) {
   const mine = new Set(ownCodes.map(code => String(code || '').trim().toUpperCase()).filter(Boolean));
+  const postedByMe = load => mine.has(String(load.landstarPosting?.code || '').trim().toUpperCase())
+    && Boolean(load.landstarExportedAt) && !isStaleUnconfirmedExport(load, now);
   return (orders || []).filter(load => load
     && String(load.status || '').trim().toUpperCase() === 'OPEN'
     && !load.landstarRemoval
     && !isPickupPast(load, now)
-    && !mine.has(String(load.landstarPosting?.code || '').trim().toUpperCase())
+    && !postedByMe(load)
     && !tried.has(String(load.id)));
 }
 

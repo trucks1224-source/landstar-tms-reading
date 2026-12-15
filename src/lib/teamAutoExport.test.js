@@ -144,4 +144,11 @@ test("AHP's list is posted by Daniel for now: AHP's own TMS exports nothing from
   ];
   assert.deepEqual(getOwnerPostLoads(loads, ['anq'], new Set(), now).map(load => load.id), ['new', 'ahp-marked']);
   assert.deepEqual(getOwnerPostLoads(loads, ['ANQ'], new Set(['new']), now).map(load => load.id), ['ahp-marked']);
+  // 12/15: fell off Landstar, the repost check cleared its export marks (the old ANQ posting record stays): post it again.
+  const reposted = { ...base, id: 'reposted', repostCheckedAt: '2026-12-14T21:33:01Z', landstarPosting: { code: 'ANQ' } };
+  // Posted under ANQ the day before and never confirmed: the bot set that file aside, so it goes again.
+  const staleMine = { ...base, id: 'stale-mine', landstarExportedAt: '2026-12-13T17:00:00Z', landstarPosting: { code: 'ANQ' } };
+  // Confirmed under ANQ: still up, left alone.
+  const confirmed = { ...base, id: 'confirmed', landstarExportedAt: '2026-12-13T17:00:00Z', landstarConfirmedAt: '2026-12-13T17:20:00Z', landstarLoadId: '194300000', landstarPosting: { code: 'ANQ' } };
+  assert.deepEqual(getOwnerPostLoads([reposted, staleMine, confirmed], ['ANQ'], new Set(), now).map(load => load.id), ['reposted', 'stale-mine']);
 });

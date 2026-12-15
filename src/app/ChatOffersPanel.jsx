@@ -10,7 +10,7 @@
 //   - an offer the customer answered "covered" leaves the list at once (its load comes off Landstar by itself,
 //     App.jsx coveredRemovals); Show covered brings them back. Remove takes any offer off the list.
 import React, { useState } from 'react';
-import { unreadReplyCount, coveredReply, offerId, offerRate } from '../lib/chatReplies.js';
+import { unreadReplyCount, coveredReply, offerId, offerRate, chatCounter } from '../lib/chatReplies.js';
 
 const big = 'inline-flex items-center justify-center gap-1.5 rounded-lg px-3 text-white font-semibold';
 const chatNames = { rxo: 'RXO (LANDJA18)', para: 'Para', ch: 'CH (Josh)' };
@@ -138,6 +138,7 @@ export default function ChatOffersPanel({ items, error = '', seen, onClose, find
             const canOfferAgain = !covered && item.state !== 'queued' && Boolean(target || String(item.loadId || '').replace(/\D/g, '').length >= 5);
             const lastRate = offerRate(item.text);
             const typing = again?.id === rowId;
+            const counter = canOfferAgain ? chatCounter(item) : null;
             const newRate = typing ? dollars(again.rate) : 0;
             return (
               <li key={rowId} data-offer-covered={covered ? 'true' : undefined} className={`rounded border p-2 ${covered ? 'border-red-800 opacity-80' : unread ? 'border-amber-500' : 'border-[#1c2541]'}`}>
@@ -145,6 +146,19 @@ export default function ChatOffersPanel({ items, error = '', seen, onClose, find
                   <span className="text-xs text-gray-400">{when(item.at)} · {chatNames[item.kind] || item.kind} · {stateText[item.state] || item.state}</span>
                   {covered && <span className="text-xs font-bold bg-red-700 text-white px-2 py-0.5 rounded">COVERED</span>}
                   <span className="ml-auto flex flex-wrap gap-2">
+                    {counter && !typing && (
+                      <button type="button" disabled={againBusy}
+                        onClick={async () => {
+                          setAgainBusy(true);
+                          try {
+                            const number = String(item.loadId || target?.load?.id || '').replace(/\D/g, '');
+                            const result = await onSend({ kind: item.kind, loadId: number, rate: counter.amount, note: '', found: target });
+                            if (result) setAgainMessage(result);
+                          } catch (failure) { setAgainMessage(failure.message || 'Did not work.'); } finally { setAgainBusy(false); }
+                        }}
+                        title={`The chat countered ${money(counter.amount)}: one tap sends the offer at that rate.`}
+                        className={`${big} bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-xs`} style={{ minHeight: 38 }}>✅ Accept {money(counter.amount)}</button>
+                    )}
                     {canOfferAgain && !typing && (
                       <button type="button" onClick={() => { setAgain({ id: rowId, rate: '', note: '' }); setAgainMessage(''); }}
                         title="Send another offer on this load: only the new rate is typed."

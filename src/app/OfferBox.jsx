@@ -13,7 +13,7 @@ const stateText = { relay: "waiting for Daniel's computer", queued: 'waiting for
 
 // prefillRate: from 📞 Calls -> Change before sending (the driver's rate from the call); the offer
 // opens with it filled in, and nothing is sent until Daniel taps Send.
-export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER_MARGIN, onSend, prefillRate = '', startOpen = false, replies = [] }) {
+export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER_MARGIN, onSend, prefillRate = '', startOpen = false, replies = [], counter = null }) {
   const posted = postedRate(load);
   const startRate = () => String(prefillRate || posted || '');
   const [open, setOpen] = useState(Boolean(prefillRate) || startOpen);
@@ -45,6 +45,19 @@ export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER
     setBusy(true);
     try {
       await onSend({ driverRate: Number(String(quick.driverRate).replace(/[$,]/g, '')), margin: Number(String(defaultMargin).replace(/[$,]/g, '')) || 0, rate: quick.rate, eta: quick.eta, notes: driverNote, text: quick.text, kind });
+    } finally {
+      setBusy(false);
+    }
+  };
+  // ✅ Accept the customer's counter from the chat (Daniel 2026-12-15): one tap sends the offer at their rate,
+  // through the same Send; the driver's rate is their rate less the usual margin.
+  const acceptCounter = async () => {
+    if (!counter?.amount || busy) return;
+    setBusy(true);
+    try {
+      const marginValue = Number(String(defaultMargin).replace(/[$,]/g, '')) || 0;
+      const details = offerDetails(load);
+      await onSend({ driverRate: Math.max(0, counter.amount - marginValue), margin: marginValue, rate: counter.amount, eta: details.eta, notes: driverNote, text: buildOfferMessage(load, { rate: counter.amount, eta: details.eta, empty: details.empty }), kind });
     } finally {
       setBusy(false);
     }
@@ -88,6 +101,16 @@ export default function OfferBox({ load, customer, defaultMargin = DEFAULT_OFFER
               </li>
             ))}
           </ul>
+        )}
+        {counter?.amount > 0 && (
+          <span className="w-full flex flex-wrap items-center gap-2" data-kind="chat-counter">
+            <span className="text-sm font-semibold text-amber-300">Counter in the chat: ${counter.amount.toLocaleString('en-US')}{counter.reply?.from ? ` (${counter.reply.from})` : ''}</span>
+            <button type="button" onClick={acceptCounter} disabled={busy}
+              title={`Sends the offer at ${counter.amount.toLocaleString('en-US')} to the chat (driver ${Math.max(0, counter.amount - (Number(defaultMargin) || 0)).toLocaleString('en-US')} + your margin).`}
+              className="px-3 rounded bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white text-sm font-semibold" style={{ minHeight: 38 }}>
+              {busy ? 'Sending…' : `✅ Accept ${counter.amount.toLocaleString('en-US')}`}
+            </button>
+          </span>
         )}
         {quick && !open ? (
           <button type="button" onClick={sendQuick} disabled={busy}

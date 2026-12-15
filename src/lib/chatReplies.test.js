@@ -97,3 +97,18 @@ test('covered in the chat: which loads come off Landstar by themselves', async (
   assert.deepEqual(out.map(entry => `${entry.load.id} by ${entry.offer.name}`), ['a by 1'],
     'only the open, posted load once; never booked, unposted, already removing, no "covered", too old, a "covered" from before the offer, a failed offer or a teammate list');
 });
+
+test('a counter in the chat: the rate the customer answered with', async () => {
+  const { chatCounter } = await import('./chatReplies.js');
+  const item = (...texts) => ({ loadId: '24997300', replies: texts.map((text, index) => ({ key: `r${index}`, text, at: index + 1, from: 'Rep' })) });
+  assert.equal(chatCounter(item('Order # 24997300 Browns Summit, NC → Grand Prairie, TX - 2800')).amount, 2800);
+  assert.equal(chatCounter(item('countered at 1500')).amount, 1500);
+  assert.equal(chatCounter(item('can do $2,800.')).amount, 2800);
+  assert.equal(chatCounter(item('950')).amount, 950);
+  assert.equal(chatCounter(item('checking', 'Order # 24997300 A, NC → B, TX - 2800', 'He counted me back at 3200')).amount, 3200, 'the newest one');
+  assert.equal(chatCounter(item('2800', 'covered')), null, 'covered: no counter');
+  for (const text of ['checking', 'any luck on these', 'this too', '24997300', 'need it at 8 AM tomorrow', '1', 'can do 99999']) {
+    assert.equal(chatCounter(item(text)), null, text);
+  }
+  assert.equal(chatCounter(null), null);
+});

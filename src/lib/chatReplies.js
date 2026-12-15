@@ -83,6 +83,26 @@ export function coveredRemovals(items, findLoad, { now = Date.now(), skip = () =
   return out;
 }
 
+// A counter in the chat (Daniel 2026-12-15, "you can do one through 4": show the customer's counter on the
+// load with one tap to answer). RXO answers an offer with "Order # 24997300 Browns Summit, NC → Grand
+// Prairie, TX - 2800", "countered at 1500", "can do 2800" or just "950". -> { amount, reply } for the newest
+// reply that names a rate, or null. A covered offer has no counter; a load number is never a rate.
+const COUNTER_AMOUNT = /(?:^|\s-\s*|\bat\s+|@\s*|\bdo\s+|\bfor\s+|\bcounter(?:ed)?\s+(?:at\s+)?)\$?(\d{1,2},\d{3}|\d{3,5})(?:\.\d{2})?\s*$/i;
+export function chatCounter(item) {
+  if (!item || coveredReply(item)) return null;
+  const replies = [...(item.replies || [])].sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
+  for (const reply of replies) {
+    const text = String(reply?.text || '').trim().replace(/[.!]+$/, '');
+    const found = text.match(COUNTER_AMOUNT);
+    if (!found) continue;
+    const amount = Number(found[1].replace(/,/g, ''));
+    if (amount < 300 || amount > 15000) continue;
+    if (String(item.loadId || '') === String(amount)) continue;
+    return { amount, reply };
+  }
+  return null;
+}
+
 // The customer and load an offer sent from a load is about, read from its own key
 // ("offer|<customer>|<load id>|<when>"); a DAT load has no number to look it up by. -> { customer, loadId } or null.
 export function offerTarget(item) {

@@ -252,7 +252,7 @@ import ChatOffersPanel from './app/ChatOffersPanel.jsx';
 import PickupCalendar from './app/PickupCalendar.jsx';
 import { dayLabel as pickupDayLabel } from './lib/pickupCalendar.js';
 import { mixedListKinds, splitSheetFile, rxoListFileName } from './lib/mixedLists.js';
-import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText, ownOffers, offerTarget, coveredRemovals } from './lib/chatReplies.js';
+import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText, ownOffers, offerTarget, coveredRemovals, chatCounter } from './lib/chatReplies.js';
 import DatRateCard from './app/DatRateCard.jsx';
 import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
@@ -13238,6 +13238,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                   defaultMargin={profile.offerMargin ?? 200}
                   onSend={offer => sendDriverOffer(selectedBroker, selectedOrder, offer)}
                   replies={repliesForOffer(chatOutbox.items, selectedOrder.offer?.key)}
+                  counter={chatCounter((chatOutbox.items || []).find(item => item?.key && item.key === selectedOrder.offer?.key))}
                 />
               </div>
                 );

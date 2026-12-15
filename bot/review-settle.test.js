@@ -193,3 +193,38 @@ test('a file a bot is still sending is left alone; the wait counts from when it 
   assert.equal(fs.existsSync(path.join(review, 'Landstar_Bulk_Posted - Landstar sending.json')), false, 'the leftover note is cleaned up');
   assert.equal(fs.existsSync(path.join(review, 'Landstar_Bulk_CutOff - Landstar sending.json')), false, 'its note went to the archive with it');
 });
+
+// Daniel 2026-12-15: Landstar answered two files with 502 / 504 and made nothing from them ("0 of 6 on the
+// board"); they waited the full 15 minutes to go again.
+test('a file Landstar made no batch from goes again after 5 minutes, by a board reading taken after the try', async () => {
+  const { review, downloads, at, options } = folders();
+  const rows = [['30303', '33801', '12/10/26 16:00', 6000]];
+  const note = (name, value) => fs.writeFileSync(path.join(review, `${name} - Landstar sending.json`), JSON.stringify(value));
+  const other = new Set([signature('35673', '93608', '12/11/26 20:00', 42000)]);
+  writeExport(review, 'Landstar_Bulk_NoBatch.xlsx', rows);
+  at('Landstar_Bulk_NoBatch.xlsx', NOW - 30 * MIN);
+  // Sent 4 minutes ago: too soon even for this one.
+  note('Landstar_Bulk_NoBatch', { pid: 4242, at: NOW - 4 * MIN, endedAt: NOW - 2 * MIN, noBatch: true });
+  const soon = await settleReviewFiles(null, { ...options, boardSignatures: other, boardAt: NOW - MIN });
+  assert.deepEqual(soon.retried, []);
+  assert.deepEqual(soon.waiting.map(item => item.file), ['Landstar_Bulk_NoBatch.xlsx']);
+  // Sent 6 minutes ago, but the board reading is from only a minute after the try: not yet.
+  note('Landstar_Bulk_NoBatch', { pid: 4242, at: NOW - 6 * MIN, endedAt: NOW - 4 * MIN, noBatch: true });
+  const oldReading = await settleReviewFiles(null, { ...options, boardSignatures: other, boardAt: NOW - 5 * MIN });
+  assert.deepEqual(oldReading.retried, []);
+  // The same file without the mark still waits its 15 minutes.
+  writeExport(review, 'Landstar_Bulk_Usual.xlsx', [['30304', '33802', '12/10/26 16:00', 7000]]);
+  at('Landstar_Bulk_Usual.xlsx', NOW - 30 * MIN);
+  note('Landstar_Bulk_Usual', { pid: 4242, at: NOW - 6 * MIN, endedAt: NOW - 4 * MIN });
+  const result = await settleReviewFiles(null, { ...options, boardSignatures: other, boardAt: NOW - MIN });
+  assert.deepEqual(result.retried, ['Landstar_Bulk_NoBatch.xlsx']);
+  assert.deepEqual(result.waiting.map(item => item.file), ['Landstar_Bulk_Usual.xlsx']);
+  assert.deepEqual(fs.readdirSync(downloads), ['Landstar_Bulk_NoBatch.xlsx']);
+  // Its loads are on the board after all: cleared, nothing sent twice.
+  writeExport(review, 'Landstar_Bulk_Posted.xlsx', rows);
+  at('Landstar_Bulk_Posted.xlsx', NOW - 30 * MIN);
+  note('Landstar_Bulk_Posted', { pid: 4242, at: NOW - 6 * MIN, endedAt: NOW - 4 * MIN, noBatch: true });
+  const posted = await settleReviewFiles(null, { ...options, boardSignatures: new Set([signature('30303', '33801', '12/10/26 16:00', 6000)]), boardAt: NOW - MIN });
+  assert.deepEqual(posted.settled, ['Landstar_Bulk_Posted.xlsx']);
+  assert.deepEqual(posted.retried, []);
+});

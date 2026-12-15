@@ -195,6 +195,16 @@ async function uploadOne(page, filePath) {
     } catch { /* never let recording break an upload */ }
   };
   page.on('response', onResponse);
+  // The file or its check step failed with no answer at all (connection dropped): the same as an error
+  // answer for the batch watch (status 0), and it is said in the log like Landstar's other replies.
+  const onRequestFailed = request => {
+    try {
+      if (request.method() === 'GET' || !/landstaronline\.com\/loadboards\/v1\/bulkUpload(\/validateBatch\/[^/?]+)?\/?(\?|$)/i.test(request.url())) return;
+      batchWatch.noteResponse(batch, request.method(), request.url(), 0, '');
+      replies.push(`${request.method()} ${request.url().replace(/^https?:\/\/[^/]+/, '').split('?')[0]} -> no answer (${request.failure()?.errorText || 'request failed'})`);
+    } catch { /* never let recording break an upload */ }
+  };
+  page.on('requestfailed', onRequestFailed);
   // A refusal recorded for the previous file must not end this file's wait.
   await page.evaluate(() => { window.__tmsUploadRefused = 0; }).catch(() => {});
   try {
@@ -230,6 +240,8 @@ async function uploadOne(page, filePath) {
   });
   const batchCheck = () => batchWatch.checkBatch(page, batch, console.log, { clickUpload });
   Object.defineProperty(batchCheck, 'lastStatus', { get: () => batch.nudgeStatus || batch.createStatus });
+  Object.defineProperty(batchCheck, 'handoffReason', { get: () => batch.handoffReason || '' });
+  Object.defineProperty(batchCheck, 'noBatch', { get: () => batch.noBatch === true });
   await waitForUploadToFinish(page, { batchCheck });
   console.log(`  Done: ${fileName}`);
   return { batchId: batch.id };
@@ -242,6 +254,7 @@ async function uploadOne(page, filePath) {
     throw error;
   } finally {
     page.off('response', onResponse);
+    page.off('requestfailed', onRequestFailed);
     page.off('request', onRequest);
   }
 }

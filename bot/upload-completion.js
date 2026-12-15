@@ -38,8 +38,15 @@ async function closeSuccessfulUploadConfirmation(page, { timeout = RESULT_TIMEOU
           // Landstar's post step failed and the bot's own try did not finish it (Daniel 2026-12-10:
           // files waited 12 minutes each): the file goes to review and the next file goes now.
           await closeOpenResult(page);
-          const handoff = new Error(`Landstar's post step did not finish (it answered ${batchCheck.lastStatus ? `HTTP ${batchCheck.lastStatus}` : 'with an error'}); the bot moved on after ${Math.round((Date.now() - (deadline - timeout)) / 1000)} seconds. Its loads are posted by the draft check and confirmed from the board.`);
+          const seconds = Math.round((Date.now() - (deadline - timeout)) / 1000);
+          // batchCheck.handoffReason (12/15): Landstar answered the file or its check step with an error
+          // and its page stopped; noBatch: it made no batch at all, so the review check may send the
+          // file's loads again sooner (bot/review-settle.js).
+          const handoff = new Error(batchCheck.handoffReason
+            ? `${batchCheck.handoffReason}; the bot moved on after ${seconds} seconds. The review check sends its loads again if they do not show on the board.`
+            : `Landstar's post step did not finish (it answered ${batchCheck.lastStatus ? `HTTP ${batchCheck.lastStatus}` : 'with an error'}); the bot moved on after ${seconds} seconds. Its loads are posted by the draft check and confirmed from the board.`);
           handoff.handedOff = true;
+          if (batchCheck.noBatch) handoff.noBatch = true;
           throw handoff;
         }
         if (state === 'not-sent') {

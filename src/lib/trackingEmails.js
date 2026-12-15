@@ -1127,6 +1127,7 @@ export function buildParamountEtaEmail(load, tracking = {}, eta, { greetingName 
 // done by hand), his own RXO sections, once per mode ('practice' first: the bot fills the form, takes a
 // picture and cancels). -> { mode, key } or null. The switch: bot/automation-policy.json "rxoReference".
 export const RXO_REFERENCE_FROM = Date.parse('2026-12-15T00:00:00Z');
+// mode: bot/automation-policy.json rxoReference ("save" since 12/15 5 PM: loads that only had a practice run are saved too).
 export function getDueRxoReference(load, tracking = {}, { isRxo = false, mode = 'off', from = RXO_REFERENCE_FROM } = {}) {
   if (!['practice', 'save'].includes(mode) || !isRxo) return null;
   if (load?.status !== 'BOOKED' || !/^\d{5,}$/.test(String(load.id)) || !/^\d{5,}$/.test(String(tracking.freightBill || (load.landstarAssignment?.ok ? load.landstarAssignment.landstarLoadId : '') || ''))) return null;

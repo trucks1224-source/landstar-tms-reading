@@ -13,6 +13,8 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+// Read once at start: a change to the switches takes effect when the bots restart (new-pc/update.ps1 restarts them
+// for it since 12/15; until then a switch to save stayed in practice).
 const { automaticDispatchEnabled, rxoReference, rxoDelivery } = require('./automation-policy.json');
 // 🧾 12/15: the RXO delivery stop (name, street, appointment from RXO's full rate confirmation) has its own
 // switch the same way: "rxoDelivery": "off" | "practice" | "save".

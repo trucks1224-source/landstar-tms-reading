@@ -104,8 +104,10 @@ if ($changed -contains 'bot/package.json') {
   Push-Location (Join-Path $root 'bot'); & npm install --no-audit --no-fund; Pop-Location
 }
 
-$botFiles = @($changed | Where-Object { $_ -like 'bot/*' -and $_ -notlike '*.test.js' -and $_ -like '*.js' })
-$serverFiles = @($changed | Where-Object { $_ -in @('vite.config.js', 'package.json', 'index.html', 'TMS Server.bat') -or $_ -like 'api/*' -or $_ -like 'src/*' -or $_ -like 'public/*' })
+# bot/automation-policy.json (the practice / save switches, 2026-12-15) is read by the bots when they start and built into
+# the TMS screens: a change to it restarts both, or a switch never takes effect.
+$botFiles = @($changed | Where-Object { ($_ -like 'bot/*' -and $_ -notlike '*.test.js' -and $_ -like '*.js') -or $_ -eq 'bot/automation-policy.json' })
+$serverFiles = @($changed | Where-Object { $_ -in @('vite.config.js', 'package.json', 'index.html', 'TMS Server.bat', 'bot/automation-policy.json') -or $_ -like 'api/*' -or $_ -like 'src/*' -or $_ -like 'public/*' })
 $botScripts = 'upload\.js|helper\.js|removal\.js|rates\.js|refresh-bot\.js|email-bot\.js|chat-bot\.js'
 # The watchdog is only restarted when its own file changed (2026-12-07: an update stopped it with
 # the bots and the TMS server, and nothing came back for 11 minutes, until the keeper task). A running

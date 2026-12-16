@@ -7817,12 +7817,18 @@ export default function App({ sharing = null, userId = null } = {}) {
             pushNotice(`A carrier's email about AMERI ${lane} is more than a day old and was not answered by itself. Answer it by hand if the load is still open.`, 'info');
             continue;
           }
-          paramountBusy.add(id);
+          // A load with no rate yet: the email waits and is answered as soon as the rate is typed (Daniel 12/16, "Why wasn't
+          // there an email response": Ex World asked about 1216HOP1 at 3:11 PM, its $3,200 went in at 3:43 PM, and the email was
+          // dropped for good with one "answer it by hand" notice). Said once; the day-old limit above still applies.
           if (!offer) {
-            markCarrierHandled(id);
-            pushNotice(`A carrier emailed about AMERI ${lane}, but that load has no rate. Answer it by hand.`, 'warn');
+            const noRateId = `carrierNoRate|${thread.firstMessageId}`;
+            if (!handled.has(noRateId)) {
+              markCarrierHandled(noRateId);
+              pushNotice(`A carrier emailed about AMERI ${lane}, but that load has no rate yet. Type its rate and the TMS answers the carrier by itself.`, 'warn');
+            }
             continue;
           }
+          paramountBusy.add(id);
           const check = await checkMc(thread.mc);
           const draft = {
             carrierCheck: describeCarrierCheck(check), carrierCheckLevel: check?.level || '',

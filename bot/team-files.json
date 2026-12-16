@@ -70,6 +70,8 @@
     "workspace.js",
     "blocked-origins.js",
     "clear-exports.js",
-    "nightly-rxo.js"
+    "nightly-rxo.js",
+    "browser-cache.js",
+    "upload-recovery.js"
   ]
 }

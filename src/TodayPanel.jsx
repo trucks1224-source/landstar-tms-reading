@@ -231,15 +231,16 @@ export function TodayPanel({ today, ordersMap = {}, importRecords = [], isHotLan
                 ['Exported', totals.exported, 'Loads exported to Landstar from the TMS'],
                 ['Booked', totals.booked, 'Loads booked today'],
                 ['Files posted', totals.filesPosted, 'Spreadsheets the upload bot posted on Landstar'],
-                ['Files failed', totals.filesFailed, 'Upload attempts that did not go through', totals.filesFailed ? 'text-red-300' : ''],
+                ['Files failed', totals.filesFailed, `Files that are not up: their last try today did not go through. A file that went up on a later try is not counted.${totals.failedTries ? ` ${totals.failedTries} failed tries in all today.` : ''}`, totals.filesFailed ? 'text-red-300' : '', totals.failedTries > totals.filesFailed ? `${totals.failedTries} retries` : ''],
                 ['Rates raised', totals.raised, 'Rates the bot raised to beat another agent on the board'],
                 ['ATZ had it', totals.skippedAtz, 'Loads not posted because ATZ already has them'],
                 ['To check', totals.reviews, 'Uploads Landstar never confirmed (Downloads\\landstar-upload-review)', totals.reviews ? 'text-amber-300' : ''],
                 ['From chat', totals.chat, 'Lists and loads that came in from Google Chat']
-              ].map(([label, value, title, color = '']) => (
+              ].map(([label, value, title, color = '', note = '']) => (
                 <div key={label} title={title} className="bg-slate-800/60 border border-slate-700 rounded p-2 text-center">
                   <div className={`text-xl font-bold ${color || 'text-white'}`}>{value}</div>
                   <div className="text-[10px] uppercase text-gray-400">{label}</div>
+                  {note && <div className="text-[10px] text-gray-500">{note}</div>}
                 </div>
               ))}
             </div>
@@ -305,7 +306,7 @@ export function TodayPanel({ today, ordersMap = {}, importRecords = [], isHotLan
                     <th className="text-left py-1 pr-2">Account</th>
                     <th className="text-right pr-2" title="Loads exported to Landstar today">Exported</th>
                     <th className="text-right pr-2">Booked</th>
-                    <th className="text-right pr-2" title="Spreadsheets posted / failed">Files ok / failed</th>
+                    <th className="text-right pr-2" title="Spreadsheets posted / files that are not up (their last try failed)">Files ok / failed</th>
                     <th className="text-right pr-2" title="Loads the bot checked on the Landstar board">Checked</th>
                     <th className="text-right pr-2">Raised</th>
                     <th className="text-right pr-2" title="Not posted: ATZ already has the load">ATZ had it</th>

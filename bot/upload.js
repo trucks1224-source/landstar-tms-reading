@@ -785,6 +785,7 @@ async function watchSession(context, isStopping) {
         uploadPauseMessage = '';
         failed.forEach(file => failures.set(keys.get(file), (failures.get(keys.get(file)) || 0) + 1));
         const uploaded = files.length - failed.length;
+        if (uploaded > 0) require('./upload-recovery').noteUploadOk(); // the upload window works again
         console.log(`[${timeNow()}] Uploaded ${uploaded} file(s)${failed.length ? `, ${failed.length} need Landstar review` : ''}. Watching...`);
         setStatus('logged-in', failed.length ? `${failed.length} submitted export(s) need Landstar review; continuing` : `Watching for exports · last upload ${timeNow()}`);
         if (uploaded > 0 && runDedupe) dedupeDueAt = Date.now() + DEDUPE_DELAY_MS;
@@ -798,6 +799,19 @@ async function watchSession(context, isStopping) {
         // timed out from 4 AM): the page is usually signed out. Open Bulk Postings the full way, which
         // signs in again, before the next try.
         if (err.notSubmitted) {
+          // The same failure again and again gets a stronger fix each time and then longer waits, instead of the
+          // same try every 2 minutes for hours (bot/upload-recovery.js, Daniel 2026-12-16).
+          const recovery = require('./upload-recovery');
+          const step = recovery.noteNoWindow();
+          uploadBlockedUntil = Date.now() + step.waitMs;
+          if (step.action === 'fresh-window') {
+            throw new recovery.FreshWindowNeeded(`Landstar's upload window did not open ${step.streak} times in a row`);
+          }
+          if (step.action === 'clear-cache') {
+            const cleared = await require('./browser-cache').clearBrowserCache(page);
+            console.log(`[${timeNow()}] The upload window did not open twice in a row: ${cleared ? "cleared the bot browser's saved copies of Landstar's pages (sign-in kept)" : 'could not clear the saved pages'}.`);
+          }
+          if (step.waitMs > 60000) console.log(`[${timeNow()}] The upload window did not open ${step.streak} times in a row: next try in ${Math.round(step.waitMs / 60000)} minutes.`);
           try {
             console.log(`[${timeNow()}] Opening Bulk Postings again (signing in if Landstar signed the bot out)...`);
             await openBulkPostings(context, page, { waitForever: true });

@@ -167,20 +167,8 @@ async function workTab(context) {
   return page || context.newPage();
 }
 
-// Clears the browser's saved copies of web files (its cache) through Chrome itself. Cookies and sign-ins stay.
-async function clearSavedFiles(page) {
-  let session = null;
-  try {
-    session = await page.context().newCDPSession(page);
-    await session.send('Network.clearBrowserCache');
-    await session.send('Storage.clearDataForOrigin', { origin: 'https://portal.landstaronline.com', storageTypes: 'cache_storage,service_workers' }).catch(() => {});
-    return true;
-  } catch {
-    return false;
-  } finally {
-    if (session) await session.detach().catch(() => {});
-  }
-}
+// Clears the browser's saved copies of web files (its cache). Cookies and sign-ins stay (bot/browser-cache.js).
+const clearSavedFiles = page => require('./browser-cache').clearBrowserCache(page);
 
 // Opens the portal in the work tab and returns { context, page, session, log }. Nothing loads when the tab
 // is already on the portal with a sign-in that has not run out. reload: load it again all the same.

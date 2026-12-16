@@ -36,7 +36,7 @@ export function removePastPickupLoads(customerOrdersMap, now = Date.now()) {
   let changed = false;
   const orders = {};
   for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
-    const kept = (loads || []).filter(load => !isPastPickupLoad(load, now));
+    const kept = (loads || []).filter(load => !isPastPickupLoad(load, now) && !isOldLoad(load, now));
     if (kept.length !== (loads || []).length) {
       removed[customer] = (loads || []).length - kept.length;
       changed = true;
@@ -47,3 +47,25 @@ export function removePastPickupLoads(customerOrdersMap, now = Date.now()) {
   }
   return { orders: changed ? orders : customerOrdersMap, removed };
 }
+
+// Old loads leave the TMS too (Daniel 2026-12-16: "keep it on the TMS for 48 hours"; "keep the booked loads that are completed
+// with paperwork already turned in for 30 days, then you can delete"):
+//   - a list load (listedAt) its customer's lists have not shown for 48 hours;
+//   - a covered (ENT) load 48 hours after it was covered;
+//   - a booked load whose paperwork is in, 30 days after the paperwork came.
+// Never: a load marked ⭐ Needs capacity, a load typed by hand, a load with a truck or carrier (unless booked and done),
+// or a DAT load DAT still shows (those go when DAT drops them, src/app/datSync.js).
+export const OLD_LOAD_HOURS = 48;
+export const DONE_BOOKED_DAYS = 30;
+const ageMs = (value, now) => { const at = Date.parse(value || ''); return Number.isFinite(at) ? now - at : -1; };
+export function isOldLoad(load, now = Date.now()) {
+  if (!load) return false;
+  const status = String(load.status || '').trim().toUpperCase();
+  if (status === 'BOOKED') return Boolean(load.paperworkDone) && ageMs(load.paperworkReceivedAt, now) > DONE_BOOKED_DAYS * 24 * 3600 * 1000;
+  if (!REMOVABLE.has(status) || String(load.needsCapacity || '').trim() || load.manualEntry) return false;
+  if (String(load.truck || '').trim() || String(load.carrier || '').trim()) return false;
+  const limit = OLD_LOAD_HOURS * 3600 * 1000;
+  if (status === 'ENT' && ageMs(load.coveredAt, now) > limit) return true;
+  return !load.fromDat && ageMs(load.listedAt, now) > limit;
+}
+export const shouldDeleteLoad = (load, now = Date.now()) => isPastPickupLoad(load, now) || isOldLoad(load, now);

@@ -75,7 +75,7 @@ import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBig
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
 import { PANELS_ACCOUNT_KEY, panelListOf, otherListLoads, tagPanelLists } from './lib/panelLists.js';
 import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS, isTeammateAutoExported, holdTeamExport, OWNER_POSTS_FOR, getOwnerPostLoads, ownerAutoExportAccounts, ownerAutoExportLoads, ameriLoadsWithoutRate } from './lib/teamAutoExport.js';
-import { isPastPickupLoad, removePastPickupLoads } from './lib/pastPickupCleanup.js';
+import { isPastPickupLoad, removePastPickupLoads, shouldDeleteLoad } from './lib/pastPickupCleanup.js';
 import { aiRowToLoad, imageForAi } from './lib/aiScreenshot.js';
 import { chOfferToTmsLoad, getTodaysExportedLanes, CH_TMS_ACCOUNT } from './lib/chOffers.js';
 import { parseChatLoadMessage, chatLoadAccount, chatLoadToTmsLoad } from './lib/chatLoads.js';
@@ -10221,14 +10221,15 @@ export default function App({ sharing = null, userId = null } = {}) {
     return () => clearInterval(timer);
   }, []);
   // Counted when the loads change and at each 30-minute tick (a day ending), not on every redraw (12/15).
-  const pastPickupCount = useMemo(() => Object.values(customerOrdersMap || {}).reduce((sum, loads) => sum + (loads || []).filter(load => isPastPickupLoad(load)).length, 0), [customerOrdersMap, pastPickupTick]);
+  const pastPickupCount = useMemo(() => Object.values(customerOrdersMap || {}).reduce((sum, loads) => sum + (loads || []).filter(load => shouldDeleteLoad(load)).length, 0), [customerOrdersMap, pastPickupTick]);
   useEffect(() => {
     if (!pastPickupCount) return;
     const { removed } = removePastPickupLoads(customerOrdersMap);
     setCustomerOrdersMap(prev => removePastPickupLoads(prev).orders);
-    setSelectedOrder(current => (current && isPastPickupLoad(current) ? null : current));
+    setSelectedOrder(current => (current && shouldDeleteLoad(current) ? null : current));
     const summary = Object.entries(removed).map(([customer, count]) => `${customer} ${count}`).join(', ');
-    if (summary) pushNotice(`🗑 Deleted ${pastPickupCount} load${pastPickupCount === 1 ? '' : 's'} whose pickup day has passed (${summary}).`, 'auto');
+    // Past pickup, off its list 48 hours, covered 48 hours, or booked with paperwork in 30 days ago (src/lib/pastPickupCleanup.js, 12/16).
+    if (summary) pushNotice(`🗑 Deleted ${pastPickupCount} old load${pastPickupCount === 1 ? '' : 's'} (${summary}).`, 'auto');
   }, [pastPickupCount, pastPickupTick]);
 
   // Every TMS, Daniel's included, reports to Daniel's Team status panel every 2 minutes: its upload

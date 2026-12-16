@@ -646,6 +646,24 @@ function start() {
       fs.createReadStream(file).pipe(res);
       return;
     }
+    // "Over $1,500: your call" Approve on a posted load (src/app/raiseApprovals.js, 12/16): the rate worker raises it
+    // on its next pass (bot/approved-raises.js).
+    if (req.method === 'POST' && route === '/approve-raise') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; if (body.length > 10000) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const request = JSON.parse(body || '{}');
+          const saved = require('./approved-raises').approveRaise(request.landstarLoadId, request.rate);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...saved }));
+        } catch (error) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: error.message }));
+        }
+      });
+      return;
+    }
     if (req.method === 'POST' && route === '/mercurygate') {
       if (!automaticDispatchEnabled && rxoReferenceMode === 'off' && rxoDeliveryMode === 'off' && voidSwitchMode === 'off') {
         res.writeHead(409, { 'Content-Type': 'application/json' });

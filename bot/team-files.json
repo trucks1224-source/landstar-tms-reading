@@ -72,6 +72,7 @@
     "clear-exports.js",
     "nightly-rxo.js",
     "browser-cache.js",
-    "upload-recovery.js"
+    "upload-recovery.js",
+    "approved-raises.js"
   ]
 }

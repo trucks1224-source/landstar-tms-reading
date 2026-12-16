@@ -88,13 +88,17 @@ function findCompetitors(mine, boardLoads, trailerGroup, ownCodes = OWN_POSTING_
 // The raise for one posting, or null when it already pays the most on its lane.
 // The first raise on a load has no limit; once it was raised before (`beatenBefore`), any later
 // bump, by any agency code, stops at +$1,500 and is marked capped (agencies use several codes).
-function planRaise(mine, competitors, outbidBy = OUTBID_BY, beatenBefore = () => false) {
+// Since 2026-12-16 such a bump over +$1,500 is not raised at all: it is held for Daniel's OK in the TMS ("let me know so I
+// can approve if there are more than $1500"), unless he already approved that rate (approvedRate, bot/approved-raises.js).
+function planRaise(mine, competitors, outbidBy = OUTBID_BY, beatenBefore = () => false, approvedRate = () => 0) {
   const top = competitors.reduce((best, b) => (!best || Number(b.TotalRevenue) > Number(best.TotalRevenue) ? b : best), null);
   if (!top || Number(top.TotalRevenue) < Number(mine.TotalRevenue)) return null;
   const wanted0 = Number(top.TotalRevenue) + outbidBy;
   const comeback = beatenBefore(mine.LoadId, top.Agency);
-  const { to, capped, wanted } = comeback ? capRaise(mine.TotalRevenue, wanted0) : { to: wanted0, capped: false };
-  return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to, top, ...(capped ? { capped, wanted } : {}) };
+  const { capped, wanted } = comeback ? capRaise(mine.TotalRevenue, wanted0) : { capped: false };
+  if (!capped) return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to: wanted0, top };
+  if (Number(approvedRate(mine.LoadId)) >= wanted) return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to: wanted, top, approved: true };
+  return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to: wanted, top, held: true, wanted };
 }
 
 // "$8,275.00" -> 8275
@@ -243,10 +247,17 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
     const key = `${posting.OriginState}|${posting.DestinationState}|${date}`;
     if (!searches.has(key)) searches.set(key, await searchBoard(board, posting.OriginState, posting.DestinationState, date));
     const history = readHistory();
+    const approved = require('./approved-raises').readApproved();
     const raise = planRaise(posting, findCompetitors(posting, searches.get(key), trailerGroup), OUTBID_BY,
-      loadId => hasBeaten(history, loadId));
+      loadId => hasBeaten(history, loadId), loadId => require('./approved-raises').approvedRate(loadId, approved));
     const lane = `${posting.OriginCityStateForDisplay} -> ${posting.DestinationCityStateForDisplay} ${posting.PickupFromDateForDisplay}`;
     if (!raise) continue;
+    // Bumped again by more than $1,500: not raised; it waits in the TMS's list for Daniel's OK (12/16).
+    if (raise.held) {
+      log(`  #${raise.loadId} ${lane}: ${raise.top.Agency} is at $${raise.top.TotalRevenue}, more than $1,500 over your $${raise.from} after your first raise: waiting for your OK in the TMS`);
+      if (apply) reportRateRaise({ ...rateRaiseReport(posting, raise), held: true, sweep: true });
+      continue;
+    }
     log(`  #${raise.loadId} ${lane}${isHazmatPosting(posting) ? ' [HAZMAT]' : ''}: $${raise.from} -> $${raise.to} (${raise.top.Agency} pays $${raise.top.TotalRevenue}${raise.capped ? `; bumped again after our first raise, CAPPED at +$1,500, would have been $${raise.wanted}` : ''})`);
     if (apply) {
       // One load that will not save must not stop the rest of the pass (hazmat first).

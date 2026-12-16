@@ -45,6 +45,8 @@ import { getCustomerRules, hasCustomerRules, filterByImportEquipment, ruleEquipm
 import CustomerRulesPanel from './app/CustomerRulesPanel.jsx';
 import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, accountTagKind } from './app/customerGroups.js';
 import { massPlan, describeMassPlan, customerAccounts, customerShortName } from './app/massPost.js';
+import { RAISE_APPROVALS_KEY, approvalFromReport, addApprovals, denyApproval, approvedExportLoad } from './app/raiseApprovals.js';
+import RaiseApprovalsPanel from './app/RaiseApprovalsPanel.jsx';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
@@ -3317,6 +3319,13 @@ export default function App({ sharing = null, userId = null } = {}) {
   }, [selectedBroker, customerOrdersMap]);
 
   const filterMemory = useRef({ byCustomer: null, for: '', skipRestore: false });
+  // 🛑 Over $1,500: your call (src/app/raiseApprovals.js, Daniel 2026-12-16): one list to approve or deny.
+  const [raiseApprovals, setRaiseApprovals] = useState(() => {
+    try { const saved = JSON.parse(localStorage.getItem(RAISE_APPROVALS_KEY) || '{}'); return Array.isArray(saved.items) ? saved.items : []; } catch { return []; }
+  });
+  const raiseDenied = useRef((() => {
+    try { return JSON.parse(localStorage.getItem(RAISE_APPROVALS_KEY) || '{}').denied || {}; } catch { return {}; }
+  })());
   // The load last opened from a search, the Assistant, Calls or Billing (customer|id): kept on the list until the filters change.
   const openedLoad = useRef('');
   useEffect(() => {
@@ -4048,6 +4057,46 @@ export default function App({ sharing = null, userId = null } = {}) {
   const massWholeCustomer = massAccountCount > 1;
   const massCustomerName = customerShortName(selectedBroker);
   const massAccountTags = massAccounts.map(account => account.tag || account.name).join(', ');
+
+  useEffect(() => {
+    try { localStorage.setItem(RAISE_APPROVALS_KEY, JSON.stringify({ items: raiseApprovals, denied: raiseDenied.current })); } catch { /* full */ }
+  }, [raiseApprovals]);
+  // Approve: a load left out of an export takes their rate + $25 and posts; a posted load is raised by the bot on its next pass.
+  const approveRaiseItem = async item => {
+    if (item.kind === 'export') {
+      if (!item.customer || !item.loadId) { notify(`Could not find ${item.lane || 'that load'} in your TMS: post it by hand at $${item.to}.`); return false; }
+      patchParamountLoad(item.customer, item.loadId, load => approvedExportLoad(load, item));
+      queueAutoExport(item.customer, { force: true, ids: [item.loadId] });
+      return true;
+    }
+    try {
+      const reply = await fetch('http://127.0.0.1:47615/approve-raise', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ landstarLoadId: item.landstarLoadId, rate: item.to }), signal: AbortSignal.timeout(10000)
+      });
+      if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
+      return true;
+    } catch {
+      notify(`The bot did not answer, so ${item.lane || 'that load'} was not approved. Is the bot running?`);
+      return false;
+    }
+  };
+  const handleApproveRaise = async item => {
+    if (await approveRaiseItem(item)) setRaiseApprovals(current => current.filter(other => other.id !== item.id));
+  };
+  const handleDenyRaise = item => {
+    raiseDenied.current = denyApproval(raiseDenied.current, item);
+    setRaiseApprovals(current => current.filter(other => other.id !== item.id));
+  };
+  const handleApproveAllRaises = async () => {
+    const done = [];
+    for (const item of raiseApprovals) if (await approveRaiseItem(item)) done.push(item.id);
+    setRaiseApprovals(current => current.filter(other => !done.includes(other.id)));
+  };
+  const handleDenyAllRaises = () => {
+    raiseApprovals.forEach(item => { raiseDenied.current = denyApproval(raiseDenied.current, item); });
+    setRaiseApprovals([]);
+  };
 
   useEffect(() => { openedLoad.current = ''; }, [loadFilters, filter, laneSort]);
   const handleClearAllFilters = () => {
@@ -6245,7 +6294,21 @@ export default function App({ sharing = null, userId = null } = {}) {
       const all = Array.isArray(event.detail) ? event.detail : [];
       // Left out of the export: another agent is more than $1,500 over the load's rate (bot/rate-check.js, Daniel 2026-12-16).
       const money = value => `${Math.round(Number(value) || 0).toLocaleString('en-US')}`;
-      all.filter(raise => raise.held).forEach(raise => pushNotice(`🛑 Not posted: ${raise.lane || 'a load'}. ${raise.competitor || 'Another agent'} has it at ${money(raise.competitorRate)}, more than $1,500 over your ${money(raise.from)}. Check the rate before posting it.`, 'warn'));
+      // Daniel 2026-12-16: no warning per load; one list to approve or deny (src/app/raiseApprovals.js). Loads left out of an
+      // export and posted loads bumped again by more than $1,500 (sweep) both go there.
+      void money;
+      const held = all.filter(raise => raise.held);
+      if (held.length) {
+        const findMatch = raise => {
+          for (const [customer, loads] of Object.entries(paramountLatest.map || {})) {
+            const load = (loads || []).find(item => loadMatchesRateRaise(item, raise));
+            if (load) return { customer, load };
+          }
+          return null;
+        };
+        const items = held.map(raise => approvalFromReport(raise, findMatch(raise)));
+        setRaiseApprovals(current => addApprovals(current, items, raiseDenied.current));
+      }
       const raises = all.filter(raise => !raise.held);
       const found = [];
       setCustomerOrdersMap(prev => {
@@ -12260,6 +12323,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                 ))}
               </div>
             )}
+            <RaiseApprovalsPanel items={raiseApprovals} onApprove={handleApproveRaise} onDeny={handleDenyRaise} onApproveAll={handleApproveAllRaises} onDenyAll={handleDenyAllRaises} />
             <CarrierOffersPanel
               drafts={paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability')}
               onChangeMcConfirmed={(draft, mcConfirmed) => setParamountDrafts(current => current.map(item => (item.id === draft.id ? { ...item, mcConfirmed } : item)))}

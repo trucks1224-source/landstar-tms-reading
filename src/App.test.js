@@ -5764,6 +5764,40 @@ test('Unpost all and Post all work on every account of the customer, whichever o
   assert.match(asked[0], /^Take all 2 posted load\(s\) of RXO off Landstar\?\n\n• VAN: 1\n• Haz: 1\n/);
 });
 
+// Daniel 2026-12-16: "show me all the loads in one list, that way I can approve or deny which load".
+test('loads held over $1,500 go into one list; Approve posts the load at their rate + $25, Deny drops it', async () => {
+  const listeners = new Map();
+  const posting = { originZip: '60440', destZip: '59801', pickupThru: '12/17/26 17:00', weight: 42000 };
+  const app = createAppHarness(customers[1], [
+    { ...load, id: 'R1', status: 'OPEN', rateInput: '4045', landstarPosting: posting },
+    { ...load, id: 'R2', status: 'OPEN', rateInput: '2084', landstarPosting: { ...posting, destZip: '45402' } }
+  ], null, {}, {
+    window: { confirm: () => true, location: { origin: 'http://localhost:5173' }, addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) },
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {}, AbortController, AbortSignal, fetch: async () => ({ ok: true, json: async () => ({ ok: true }) })
+  });
+  app.render();
+  app.effects.findLast(effect => String(effect).includes('landstar-rate-raises'))();
+  const held = (dest, from, rate) => ({ held: true, landstarLoadId: '', posting: { ...posting, destZip: dest }, lane: 'A -> B', from, to: rate + 25, competitor: 'UNT', competitorRate: rate });
+  listeners.get('landstar-rate-raises')({ detail: [held('59801', 4045, 5550), held('45402', 2084, 5500)] });
+  app.render();
+  const panel = () => app.find(node => node.props?.onApproveAll && Array.isArray(node.props.items));
+  assert.equal(JSON.stringify(panel().props.items.map(item => [item.loadId, item.to])), JSON.stringify([['R1', 5575], ['R2', 5525]]));
+  await panel().props.onApprove(panel().props.items[0]);
+  for (let i = 0; i < 3; i += 1) await new Promise(resolve => setImmediate(resolve));
+  app.render();
+  panel().props.onDeny(panel().props.items[0]);
+  app.render();
+  assert.equal(app.find(node => node.props?.onApproveAll && Array.isArray(node.props.items) && node.props.items.length) ?? undefined, undefined, 'the list is empty');
+  const ordersMap = app.states.find(state => state && typeof state === 'object' && !Array.isArray(state) && Array.isArray(state[customers[1]]));
+  const r1 = ordersMap[customers[1]].find(item => item.id === 'R1');
+  assert.equal(JSON.stringify([r1.rateInput, r1.rateSource]), JSON.stringify(['5575', 'approved-raise']));
+  assert.equal(ordersMap[customers[1]].find(item => item.id === 'R2').rateInput, '2084', 'denied: unchanged');
+  // The same held report again: the denied load does not come back.
+  listeners.get('landstar-rate-raises')({ detail: [held('45402', 2084, 5500)] });
+  app.render();
+  assert.equal(app.find(node => node.props?.onApproveAll && Array.isArray(node.props.items) && node.props.items.length) ?? undefined, undefined);
+});
+
 // Daniel 2026-12-16: "when I use the state to state filters I want that to search for every customer".
 test('a state-to-state filter shows matching loads from every customer', () => {
   const app = createAppHarness(customers[0], [{ ...load, id: 'A1', origSt: 'TX', destSt: 'OK' }, { ...load, id: 'A2', origSt: 'GA', destSt: 'FL' }]);

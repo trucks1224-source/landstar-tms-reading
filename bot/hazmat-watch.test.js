@@ -224,22 +224,36 @@ test('every hazmat load is rate-checked, any customer, except fixed-rate AMERI, 
   assert.equal(fixedRateExport('Landstar_Bulk_Nolan_965974___VAN.xlsx'), true);
 });
 
-test('the first raise on a load has no limit; any later bump (any agency code) is +$1,500 max and capped', () => {
-  const { rateRaiseReport } = require('./hazmat-watch');
+test('the first raise on a load has no limit; a later bump over +$1,500 waits for Daniel\'s OK (12/16)', () => {
   const mine = posting(1);
   const rival = [posting(2, { Agency: 'XYZ', TotalRevenue: 5000 })];
   const first = planRaise(mine, rival);
   assert.equal(first.to, 5025, 'first time: their rate + $25, however high');
-  assert.equal(first.capped, undefined);
+  assert.equal(first.held, undefined);
   const beaten = loadId => loadId === 1;
   const back = planRaise(mine, rival, 25, beaten);
-  assert.equal(back.to, 3025 + 1500);
-  assert.equal(back.capped, true);
-  assert.equal(back.wanted, 5025);
-  assert.equal(rateRaiseReport(mine, back).capped, true);
-  assert.equal(planRaise(mine, [posting(2, { Agency: 'XYZ', TotalRevenue: 4500 })], 25, beaten).to, 4525, 'exactly +$1,500 is allowed');
-  assert.equal(planRaise(mine, [posting(2, { Agency: 'OTHER', TotalRevenue: 5000 })], 25, beaten).to, 4525, 'another code on the same load is held too');
+  assert.equal(back.held, true, 'bumped again by more than $1,500: not raised, held');
+  assert.equal(back.to, 5025);
+  assert.equal(planRaise(mine, [posting(2, { Agency: 'XYZ', TotalRevenue: 4500 })], 25, beaten).to, 4525, 'exactly +$1,500 is raised as before');
+  assert.equal(planRaise(mine, [posting(2, { Agency: 'XYZ', TotalRevenue: 4500 })], 25, beaten).held, undefined);
+  assert.equal(planRaise(mine, [posting(2, { Agency: 'OTHER', TotalRevenue: 5000 })], 25, beaten).held, true, 'another code on the same load is held too');
   assert.equal(planRaise(posting(5), rival, 25, beaten).to, 5025, 'a different load is a first time');
+  // Approved in the TMS: raised in full on the next pass; a higher rate than approved asks again.
+  const okd = planRaise(mine, rival, 25, beaten, () => 5025);
+  assert.deepEqual([okd.to, okd.approved, okd.held], [5025, true, undefined]);
+  assert.equal(planRaise(mine, [posting(2, { Agency: 'XYZ', TotalRevenue: 5600 })], 25, beaten, () => 5025).held, true);
+});
+
+test('an approval is saved by Landstar # and kept 2 days', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { approveRaise, readApproved, approvedRate } = require('./approved-raises');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'approve-')), 'approved.json');
+  approveRaise('194851321', 5025.4, file, 1000);
+  assert.equal(approvedRate('194851321', readApproved(file, 2000)), 5025);
+  assert.equal(approvedRate('194851321', readApproved(file, 1000 + 3 * 86400000)), 0);
+  assert.throws(() => approveRaise('', 100, file), /Landstar load #/);
 });
 
 test('raise history remembers the agents beaten on each load', () => {

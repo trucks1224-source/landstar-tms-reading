@@ -1,19 +1,22 @@
-// Nightly RXO reset (Daniel 2026-12-16: "Every day after 6:00 PM I want you to delete all our RXO loads from
-// Landstar and start fresh from the list in the morning"; his bots and teammates' bots alike).
-//   - After 6 PM, once a day, the removal bot asks for "Mass unpost RXO" (bot/mass-unpost.js): every RXO
-//     posting under this computer's codes comes off the board (protected loads stay) and waiting RXO export
-//     files are set aside in Downloads\landstar-held-rxo (not deleted).
-//   - From 6 PM to 6 AM no RXO export is posted: any that appears is set aside the same way, so nothing
-//     goes back up overnight. The morning lists (in the chat around 7 AM) post fresh.
-// Runs where removal.js runs: Daniel's bot PC and every teammate's computer (team-removal.js). Local time.
+// Nightly reset (Daniel 2026-12-16). First "every day after 6:00 PM delete all our RXO loads from Landstar and start
+// fresh from the list in the morning"; the same evening widened to: at 7:00 PM every load comes off Landstar, every
+// account EXCEPT AMERI (contract loads, kept fresh on DAT overnight), and except loads marked ⭐ Needs capacity
+// ("do not take off the loads that are marked as important ... so we can work on them overnight"). His bots and
+// teammates' bots alike (runs where removal.js runs). Local time.
+//   - At 7 PM, once a day, the removal bot asks for the "NIGHTLY" mass unpost (bot/mass-unpost.js): protected loads
+//     (protected-loads.json, ⭐ Needs capacity and booked loads in the TMS's snapshot) stay; waiting export files
+//     (not AMERI) are set aside in Downloads\landstar-held-all.
+//   - From 7 PM to 6 AM no export posts by itself: files that appear are set aside the same way, except AMERI and
+//     exports made by hand in the TMS (Daniel working an important load at night). The morning lists post fresh.
+// Tested in nightly-rxo.test.js.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const CLEAR_HOUR = 18; // 6 PM
+const CLEAR_HOUR = 19; // 7 PM (6 PM, RXO only, until the evening of 12/16)
 const MORNING_HOUR = 6; // 6 AM
-const RXO_PREFIX = 'landstar_bulk_r_x_o_';
 const STATE_FILE = process.env.NIGHTLY_RXO_FILE || path.join(__dirname, 'nightly-rxo-state.json');
+const HELD_FOLDER = path.join(os.homedir(), 'Downloads', 'landstar-held-all');
 
 const dayOf = (now = Date.now()) => {
   const d = new Date(now);
@@ -23,13 +26,19 @@ const inNightHold = (now = Date.now()) => {
   const hour = new Date(now).getHours();
   return hour >= CLEAR_HOUR || hour < MORNING_HOUR;
 };
-const isRxoExport = name => String(name).toLowerCase().startsWith(RXO_PREFIX) && /\.xlsx?$/i.test(name);
+const isExportFile = name => /^Landstar_Bulk_.*\.xlsx?$/i.test(String(name));
+const isAmeriExport = name => /^Landstar_Bulk_AMERI(?:CO)?_18347/i.test(String(name));
+const isRxoExport = name => /^Landstar_Bulk_R_X_O_/i.test(String(name)) && /\.xlsx?$/i.test(String(name));
+// Set aside overnight: every export except AMERI and the ones Daniel made by hand.
+function heldOvernight(name, isManual = file => { try { return require('./manual-exports').isManualExport(file); } catch { return false; } }) {
+  return isExportFile(name) && !isAmeriExport(name) && !isManual(name);
+}
 
 function readState(file = STATE_FILE) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { return {}; }
 }
 
-// True once a day, from 6 PM to midnight, until the clear has been asked for.
+// True once a day, from 7 PM to midnight, until the clear has been asked for.
 function nightlyClearDue(now = Date.now(), file = STATE_FILE) {
   return new Date(now).getHours() >= CLEAR_HOUR && readState(file).day !== dayOf(now);
 }
@@ -39,11 +48,12 @@ function markNightlyClear(now = Date.now(), file = STATE_FILE) {
   fs.renameSync(temp, file);
 }
 
-// Between 6 PM and 6 AM: RXO export files waiting in the folder are set aside (Downloads\landstar-held-rxo).
-function holdNightRxoExports(folder, { now = Date.now(), held = path.join(os.homedir(), 'Downloads', 'landstar-held-rxo') } = {}) {
+// Between 7 PM and 6 AM: export files waiting in the folder are set aside (Downloads\landstar-held-all), except
+// AMERI and hand exports. (Name kept from the RXO-only version: upload.js and helper-upload.js call it.)
+function holdNightRxoExports(folder, { now = Date.now(), held = HELD_FOLDER, isManual } = {}) {
   if (!inNightHold(now)) return [];
   let names = [];
-  try { names = fs.readdirSync(folder).filter(isRxoExport); } catch { return []; }
+  try { names = fs.readdirSync(folder).filter(name => heldOvernight(name, isManual)); } catch { return []; }
   const moved = [];
   for (const name of names) {
     try {
@@ -56,4 +66,4 @@ function holdNightRxoExports(folder, { now = Date.now(), held = path.join(os.hom
   return moved;
 }
 
-module.exports = { nightlyClearDue, markNightlyClear, holdNightRxoExports, inNightHold, isRxoExport, dayOf, CLEAR_HOUR, MORNING_HOUR };
+module.exports = { nightlyClearDue, markNightlyClear, holdNightRxoExports, inNightHold, isRxoExport, isAmeriExport, heldOvernight, dayOf, CLEAR_HOUR, MORNING_HOUR, HELD_FOLDER };

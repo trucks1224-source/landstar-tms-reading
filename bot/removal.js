@@ -60,14 +60,14 @@ async function main() {
           await sleep(10000);
           continue;
         }
-        // Nightly RXO reset (bot/nightly-rxo.js, Daniel 12/16): after 6 PM, once a day, every RXO posting comes off.
+        // Nightly reset (bot/nightly-rxo.js, Daniel 12/16): at 7 PM, once a day, every posting comes off except AMERI and ⭐ Needs capacity loads.
         try {
           const nightly = require('./nightly-rxo');
           if (nightly.nightlyClearDue()) {
-            const asked = require('./mass-unpost').requestMassUnpost('RXO');
+            const asked = require('./mass-unpost').requestMassUnpost('NIGHTLY');
             if (asked.queued) {
               nightly.markNightlyClear();
-              console.log('Nightly RXO reset: every RXO load comes off Landstar now; RXO posts again from the morning lists.');
+              console.log('Nightly reset: every load except AMERI and Needs-capacity loads comes off Landstar now; the morning lists post fresh.');
             }
           }
         } catch (error) { console.error('Nightly RXO reset could not start:', error.message); }

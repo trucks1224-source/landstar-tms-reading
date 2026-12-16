@@ -1,3 +1,4 @@
+// (12/16 10:3x: pushed again so the bot computer rebuilds the TMS screen; its 10:31 rebuild did not take.)
 // 🔎 Jump to a customer by typing part of its name (Daniel 2026-12-16: "easier for our workflow"): "nol" -> Nolan 965974 - VAN,
 // "lowes" or "snb" -> R X O 2429200 - SNB. Enter or a click opens the best match; the list shows the first 8.
 const key = value => String(value || '').toUpperCase().replace(/[^A-Z0-9$]/g, '');

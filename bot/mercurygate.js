@@ -228,15 +228,19 @@ async function fillStop(loadPage, index, stop, { dryRun = true, shotName = `stop
 // The stop window's form, the same in "edit stop" and "Append New Drop" (Daniel's video 12/16): Name, Address 1, the ZIP
 // in Search By Zip (City / State / Postal fill in), Comments (the rate confirmation's Reference # box), Early / Late date
 // and time, then Save (practice: Cancel).
-async function fillStopForm(loadPage, frame, stop, { dryRun = true, shotName = 'stop', label = 'delivery' } = {}) {
-  await setField(frame, 'locationEventName', stop.name);
-  await setField(frame, 'locationEventAddress1', stop.address);
+// Box names: the "Edit Stop Location And Dates" window, and the "Append New Drop" window (read from it in practice, 12/16).
+const EDIT_STOP_FIELDS = { name: 'locationEventName', address1: 'locationEventAddress1', citySearch: 'locationEventCitySearch', postalSearch: 'locationEventPostalSearch', city: 'locationEventCity', postal: 'locationEventPostal', comments: 'locationEventComments', earlyDate: 'targetEarlyDate', earlyTime: 'targetEarlyTime', lateDate: 'targetLateDate', lateTime: 'targetLateTime' };
+const APPEND_STOP_FIELDS = { name: 'locationName', address1: 'locationAddress1', citySearch: 'locationCitySearch', postalSearch: 'locationPostalSearch', city: 'locationCity', postal: 'locationPostal', comments: 'locationComments', earlyDate: 'locationStartDateDate', earlyTime: 'locationStartDateTime', lateDate: 'locationEndDateDate', lateTime: 'locationEndDateTime' };
+async function fillStopForm(loadPage, frame, stop, { dryRun = true, shotName = 'stop', label = 'delivery', fields = EDIT_STOP_FIELDS } = {}) {
+  const F = fields;
+  await setField(frame, F.name, stop.name);
+  await setField(frame, F.address1, stop.address);
   // City / State / Postal are filled by the zip lookup: pick the entry for the stop's city.
   const cityPattern = new RegExp(String(stop.city || '').replace(/[^A-Za-z ]/g, '').trim().split(/\s+/).join('\\s+'), 'i');
   // Only the field you can see counts (MercuryGate keeps hidden copies with other values),
   // and the stop needs both City and Postal Code or MercuryGate refuses the Save.
   const visibleValue = name => frame.locator(`[name="${name}"] >> visible=true`).first().inputValue().catch(() => '');
-  const cityValue = async () => ((await visibleValue('locationEventCity')).trim() && (await visibleValue('locationEventPostal')).trim()) || '';
+  const cityValue = async () => ((await visibleValue(F.city)).trim() && (await visibleValue(F.postal)).trim()) || '';
   // Types into a lookup box and picks the list entry for the stop's city (or the first one).
   const lookUp = async (fieldName, text) => {
     const box = frame.locator(`[name="${fieldName}"]`).first();
@@ -250,29 +254,29 @@ async function fillStopForm(loadPage, frame, stop, { dryRun = true, shotName = '
     else if (await visible(items.first())) await items.first().click();
     await loadPage.waitForTimeout(1500);
   };
-  await lookUp('locationEventPostalSearch', String(stop.zip).slice(0, 5));
-  if (!(await cityValue())) await lookUp('locationEventCitySearch', stop.city);
+  await lookUp(F.postalSearch, String(stop.zip).slice(0, 5));
+  if (!(await cityValue())) await lookUp(F.citySearch, stop.city);
   if (!(await cityValue())) {
     await screenshot(loadPage, `${shotName}-no-city`);
     await clickExtButton(loadPage, /^\s*Cancel\s*$/);
     throw new Error(`MercuryGate's address lookup didn't find ${stop.city}, ${stop.state} ${stop.zip} for the ${label} (nothing saved for that stop)`);
   }
   if (stop.comments) {
-    const comments = frame.locator('[name="locationEventComments"]').first();
+    const comments = frame.locator(`[name="${F.comments}"]`).first();
     await comments.fill(stop.comments);
   }
-  await setField(frame, 'targetEarlyDate', stop.early.date);
-  await setField(frame, 'targetEarlyTime', stop.early.time);
-  await setField(frame, 'targetLateDate', stop.late.date);
-  await setField(frame, 'targetLateTime', stop.late.time);
+  await setField(frame, F.earlyDate, stop.early.date);
+  await setField(frame, F.earlyTime, stop.early.time);
+  await setField(frame, F.lateDate, stop.late.date);
+  await setField(frame, F.lateTime, stop.late.time);
   const filled = {
-    city: await visibleValue('locationEventCity'),
-    postal: await visibleValue('locationEventPostal')
+    city: await visibleValue(F.city),
+    postal: await visibleValue(F.postal)
   };
   const shot = await screenshot(loadPage, shotName);
   await clickExtButton(loadPage, dryRun ? /^\s*Cancel\s*$/ : /^\s*Save\s*$/);
   await loadPage.waitForTimeout(1000);
-  if (!dryRun) await expectSaved(loadPage, '[name="locationEventName"]', `${label} stop`, shotName);
+  if (!dryRun) await expectSaved(loadPage, `[name="${F.name}"]`, `${label} stop`, shotName);
   await closeLeftoverWindow(loadPage);
   return { shot, filled, message: `${dryRun ? 'Filled (practice)' : 'Saved'} ${label}: ${stop.name}, ${filled.city} ${filled.postal}` };
 }
@@ -329,7 +333,7 @@ async function appendDrop(loadPage, stop, { dryRun = true, shotName = 'append-dr
   await item.click();
   let frame;
   try {
-    frame = await waitForFrameWith(loadPage, '[name="locationEventName"]', 12000);
+    frame = await waitForFrameWith(loadPage, '[name="locationName"]', 12000);
   } catch {
     // The Append New Drop window names its boxes differently: picture it and list its box names so the bot can learn them.
     const shot = await screenshot(loadPage, `${shotName}-append-window`);
@@ -341,7 +345,7 @@ async function appendDrop(loadPage, stop, { dryRun = true, shotName = 'append-dr
     await clickExtButton(loadPage, /^\s*Cancel\s*$/).catch(() => {});
     throw new Error(`The Append New Drop window opened but its boxes are named differently (nothing typed; picture ${shot || 'not saved'}; boxes: ${[...new Set(names)].slice(0, 40).join(', ')}).`);
   }
-  return fillStopForm(loadPage, frame, stop, { dryRun, shotName, label: 'extra delivery' });
+  return fillStopForm(loadPage, frame, stop, { dryRun, shotName, label: 'extra delivery', fields: APPEND_STOP_FIELDS });
 }
 
 // What each stop shows in its location column on the load window's Plan (name, street, city/state/ZIP),

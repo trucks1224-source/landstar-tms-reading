@@ -27,7 +27,8 @@ const inNightHold = (now = Date.now()) => {
   return hour >= CLEAR_HOUR || hour < MORNING_HOUR;
 };
 const isExportFile = name => /^Landstar_Bulk_.*\.xlsx?$/i.test(String(name));
-const isAmeriExport = name => /^Landstar_Bulk_AMERI(?:CO)?_18347/i.test(String(name));
+// AMERI and Para stay up overnight (Para: Daniel 2026-12-16 6:50 PM, "do not remove my PARA loads off the board at 7:00 PM").
+const isAmeriExport = name => /^Landstar_Bulk_(?:AMERI(?:CO)?_18347|Para_)/i.test(String(name));
 const isRxoExport = name => /^Landstar_Bulk_R_X_O_/i.test(String(name)) && /\.xlsx?$/i.test(String(name));
 // Set aside overnight: every export except AMERI and the ones Daniel made by hand.
 function heldOvernight(name, isManual = file => { try { return require('./manual-exports').isManualExport(file); } catch { return false; } }) {

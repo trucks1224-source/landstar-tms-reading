@@ -141,7 +141,8 @@ const hasRate = load => Number(String(load?.rateInput ?? '').replace(/[$,]/g, ''
 export function ownerAutoExportAccounts(brokers, { isUps = () => false, postedByOthers = () => false, paused = [], away = false, isAmeri = isAmeriAccountName, now = Date.now() } = {}) {
   if (away) return [];
   const night = inNightHold(now);
-  return (brokers || []).filter(account => !isUps(account) && !postedByOthers(account) && !paused.includes(account) && (!night || isAmeri(account)));
+  // Para posts overnight too (Daniel 2026-12-16: Para stays on the board at 7 PM).
+  return (brokers || []).filter(account => !isUps(account) && !postedByOthers(account) && !paused.includes(account) && (!night || isAmeri(account) || /^\s*para\b/i.test(String(account))));
 }
 
 export function ownerAutoExportLoads(orders, ownCodes = [], tried = new Set(), now = Date.now()) {

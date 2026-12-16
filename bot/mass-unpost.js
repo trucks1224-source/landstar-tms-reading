@@ -23,7 +23,7 @@ const CUSTOMERS = {
   ALL: { label: 'ALL', namePattern: /[\s\S]*/, number: '', exportPrefix: 'Landstar_Bulk_' },
   // The 7 PM nightly reset (bot/nightly-rxo.js, Daniel 2026-12-16): every customer except AMERI, and never a load the TMS
   // marks ⭐ Needs capacity or booked (its posting snapshot, bot/posting-maintenance.js). Waiting files, not AMERI, set aside.
-  NIGHTLY: { label: 'every account but AMERI', namePattern: /[\s\S]*/, number: '', exportPrefix: 'Landstar_Bulk_', skipPattern: /AMERI/i, skipNumber: '18347', keepProtected: true, heldFolder: 'landstar-held-all', keepExport: name => /^Landstar_Bulk_AMERI(?:CO)?_18347/i.test(name) }
+  NIGHTLY: { label: 'every account but AMERI', namePattern: /[\s\S]*/, number: '', exportPrefix: 'Landstar_Bulk_', skipPattern: /AMERI|PARAMOUNT|^\s*PARA\b/i, skipNumbers: ['18347', '1522166'], keepProtected: true, heldFolder: 'landstar-held-all', keepExport: name => /^Landstar_Bulk_(?:AMERI(?:CO)?_18347|Para_)/i.test(name) }
 };
 // Waiting exports set aside per customer: Downloads\landstar-held-rxo, landstar-held-ameri.
 const heldFolderFor = (label, spec = {}) => (spec.heldFolder ? path.join(DOWNLOADS, spec.heldFolder) : label === 'RXO' ? HELD_FOLDER : path.join(DOWNLOADS, `landstar-held-${String(label).toLowerCase()}`));
@@ -119,7 +119,7 @@ async function massUnpost(context, customer, log = console.log) {
     await portal.waitForURL(/portal\.landstaronline\.com\/agent/, { timeout: 60000 }).catch(() => {});
     await portal.waitForTimeout(6000);
     const details = await readPostingCustomers(portal, [...new Set(postings.map(posting => posting.LoadId))]);
-    const skipped = item => Boolean(spec.skipPattern) && (spec.skipPattern.test(String(item.customerName || '')) || String(item.customerNumber || '') === spec.skipNumber);
+    const skipped = item => Boolean(spec.skipPattern) && (spec.skipPattern.test(String(item.customerName || '')) || (spec.skipNumbers || []).includes(String(item.customerNumber || '')));
     // keepProtected: a posting the TMS marks ⭐ Needs capacity or booked (its snapshot) stays up.
     const { readSnapshot, isProtectedPosting } = require('./posting-maintenance');
     const snapshot = spec.keepProtected ? readSnapshot() : null;

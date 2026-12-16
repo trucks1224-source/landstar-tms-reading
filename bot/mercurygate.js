@@ -281,6 +281,96 @@ async function fillStopForm(loadPage, frame, stop, { dryRun = true, shotName = '
   return { shot, filled, message: `${dryRun ? 'Filled (practice)' : 'Saved'} ${label}: ${stop.name}, ${filled.city} ${filled.postal}` };
 }
 
+// The pickup stop (Daniel's video 12/16, "add the pickup address to the dispatch ... the same way you add the delivery address,
+// but you have to find a location code; you can pick any as long as they match the name and the address"):
+//   the pickup's edit window -> Address 1 (the street number) -> the magnifier next to Location Code -> "Select Location"
+//   (address, city, state and ZIP filled in) -> Search -> a row whose Name and Address 1 match the shipper -> its Location Code,
+//   Type, Name and Address fill in -> dates -> Save (practice: Cancel).
+// Picks a row only when it matches; otherwise nothing is saved and the window is pictured.
+const words = text => String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+function pickLocationRow(rows, stop) {
+  const number = words(stop.address).find(word => /^\d+$/.test(word)) || '';
+  const street = words(stop.address).filter(word => !/^\d+$/.test(word))[0] || '';
+  const nameWords = words(stop.name).filter(word => word.length > 2 && !['THE', 'INC', 'LLC', 'CORP', 'CO'].includes(word));
+  return rows.findIndex(text => {
+    const row = ` ${words(text).join(' ')} `;
+    const addressOk = number && row.includes(` ${number} `) && (!street || row.includes(` ${street.slice(0, 4)}`));
+    const nameOk = nameWords.length && nameWords.slice(0, 2).every(word => row.includes(` ${word}`));
+    return addressOk && nameOk;
+  });
+}
+async function fillPickupStop(loadPage, stop, { dryRun = true, shotName = 'pickup' } = {}) {
+  await closeLeftoverWindow(loadPage);
+  const plan = loadPage.locator('.details-menu-item').filter({ hasText: /^\s*Plan\s*$/ }).first();
+  if (await visible(plan)) { await plan.click(); await loadPage.waitForTimeout(3000); }
+  const panel = loadPage.locator('.event-details-panel').nth(0);
+  await panel.scrollIntoViewIfNeeded();
+  await panel.locator('.column-location i.icon-edit-pencil').first().click();
+  const frame = await waitForFrameWith(loadPage, '[name="locationEventName"]');
+  const F = EDIT_STOP_FIELDS;
+  const number = words(stop.address).find(word => /^\d+$/.test(word));
+  await setField(frame, F.address1, number || stop.address);
+  // The magnifier next to Location Code.
+  const codeField = frame.locator('.x-field, .x-form-item, tr').filter({ has: frame.getByText(/^\s*Location Code:?\s*$/) }).last();
+  const trigger = codeField.locator('.x-form-trigger, .x-form-search-trigger, [class*="trigger"], img, i').last();
+  if (!(await visible(trigger))) {
+    await saveDebug(loadPage, `${shotName}-no-lookup`);
+    await clickExtButton(loadPage, /^\s*Cancel\s*$/);
+    throw new Error('Could not find the magnifier next to Location Code on the pickup (nothing saved; picture saved for Claude).');
+  }
+  await trigger.click({ force: true });
+  await loadPage.waitForTimeout(2500);
+  // The "Select Location" window: fill what is empty, then Search.
+  let lookupFrame = null;
+  for (let i = 0; i < 20 && !lookupFrame; i += 1) {
+    for (const f of loadPage.frames()) if (await visible(f.getByText(/^\s*Select Location\s*$/).first())) { lookupFrame = f; break; }
+    if (!lookupFrame) await loadPage.waitForTimeout(500);
+  }
+  if (!lookupFrame) {
+    await saveDebug(loadPage, `${shotName}-no-select-window`);
+    await closeLeftoverWindow(loadPage);
+    throw new Error('MercuryGate did not open its "Select Location" window for the pickup (nothing saved).');
+  }
+  await clickExtButton(loadPage, /^\s*Search\s*$/);
+  await loadPage.waitForTimeout(3000);
+  const rowLocator = lookupFrame.locator('.x-grid-row >> visible=true, .x-grid-item >> visible=true, tr.x-grid-data-row >> visible=true');
+  const rows = await rowLocator.allInnerTexts().catch(() => []);
+  const index = pickLocationRow(rows, stop);
+  const resultsShot = await screenshot(loadPage, `${shotName}-locations`);
+  if (index < 0) {
+    await clickExtButton(loadPage, /^\s*Cancel\s*$/);
+    await closeLeftoverWindow(loadPage);
+    throw new Error(`No location in MercuryGate matches ${stop.name}, ${stop.address} (${rows.length} found${rows.length ? `: ${rows.slice(0, 3).map(row => row.replace(/\s+/g, ' ').trim().slice(0, 60)).join(' | ')}` : ''}). Nothing saved; pick it by hand.`);
+  }
+  const row = rowLocator.nth(index);
+  const radio = row.locator('input[type="radio"], .x-grid-checkcolumn, .x-form-radio, td').first();
+  await radio.click({ force: true }).catch(() => {});
+  await loadPage.waitForTimeout(1500);
+  if (await visible(lookupFrame.getByText(/^\s*Select Location\s*$/).first())) {
+    await row.dblclick({ force: true }).catch(() => {});
+    await loadPage.waitForTimeout(1500);
+  }
+  if (await visible(lookupFrame.getByText(/^\s*Select Location\s*$/).first())) await clickExtButton(loadPage, /^\s*(OK|Select)\s*$/);
+  const editFrame = await waitForFrameWith(loadPage, '[name="locationEventName"]', 8000);
+  const nameNow = await editFrame.locator(`[name="${F.name}"] >> visible=true`).first().inputValue().catch(() => '');
+  if (!String(nameNow).trim()) {
+    await saveDebug(loadPage, `${shotName}-not-picked`);
+    await closeLeftoverWindow(loadPage);
+    throw new Error('The location was not filled in after picking it (nothing saved; picture saved for Claude).');
+  }
+  if (stop.comments) await editFrame.locator(`[name="${F.comments}"]`).first().fill(stop.comments).catch(() => {});
+  await setField(editFrame, F.earlyDate, stop.early.date);
+  await setField(editFrame, F.earlyTime, stop.early.time);
+  await setField(editFrame, F.lateDate, stop.late.date);
+  await setField(editFrame, F.lateTime, stop.late.time);
+  const shot = await screenshot(loadPage, shotName);
+  await clickExtButton(loadPage, dryRun ? /^\s*Cancel\s*$/ : /^\s*Save\s*$/);
+  await loadPage.waitForTimeout(1000);
+  if (!dryRun) await expectSaved(loadPage, `[name="${F.name}"]`, 'pickup stop', shotName);
+  await closeLeftoverWindow(loadPage);
+  return { shot, resultsShot, message: `${dryRun ? 'Filled (practice)' : 'Saved'} pickup: ${nameNow} (location picked from ${rows.length} found)` };
+}
+
 // Adds a delivery stop after the last one (Daniel's video 12/16, "how to add a stop": the stop's Stop menu -> Append New
 // Drop). The menu is looked for by its words, in every frame; if it is not found the window is pictured and nothing is typed.
 async function appendDrop(loadPage, stop, { dryRun = true, shotName = 'append-drop' } = {}) {
@@ -533,5 +623,5 @@ async function findRoutes(page, freightBill) {
 
 module.exports = {
   MG_HOME, SHOTS_DIR, openMercuryGate, findRouteOid, findRoutes, openLoadWindow, closeLeftoverWindow,
-  addCustomerReference, fillStop, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation
+  addCustomerReference, fillStop, fillPickupStop, pickLocationRow, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation
 };

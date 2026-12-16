@@ -6,7 +6,9 @@
 //
 //   node mercurygate-job.js <order#> <freightBill> [booked|pickedUp] [--save]   (stop the bot first)
 
-const { automaticDispatchEnabled: AUTOMATIC_DISPATCH_ENABLED, rxoReference: RXO_REFERENCE, rxoDelivery: RXO_DELIVERY, voidOnRemoveCapacity: VOID_ON_REMOVE } = require('./automation-policy.json');
+const { automaticDispatchEnabled: AUTOMATIC_DISPATCH_ENABLED, rxoReference: RXO_REFERENCE, rxoDelivery: RXO_DELIVERY, voidOnRemoveCapacity: VOID_ON_REMOVE, rxoPickup: RXO_PICKUP } = require('./automation-policy.json');
+// The pickup stop with its Location Code (Daniel's video 12/16), done with the delivery job: "rxoPickup": off | practice | save.
+const PICKUP_MODE = ['practice', 'save'].includes(RXO_PICKUP) ? RXO_PICKUP : 'off';
 // 🗑 step "void" (12/16, Daniel's video): Remove capacity in the TMS voids the load in MercuryGate. Own switch: off | practice | save.
 const VOID_MODE = ['practice', 'save'].includes(VOID_ON_REMOVE) ? VOID_ON_REMOVE : 'off';
 // 🧾 step "reference" (RXO, 12/14): only the Customer Reference Number = the RXO load number. Its own
@@ -18,7 +20,7 @@ const REFERENCE_MODE = ['practice', 'save'].includes(RXO_REFERENCE) ? RXO_REFERE
 const DELIVERY_MODE = ['practice', 'save'].includes(RXO_DELIVERY) ? RXO_DELIVERY : 'off';
 const jobAllowed = (job, { dispatch = AUTOMATIC_DISPATCH_ENABLED, referenceMode = REFERENCE_MODE, deliveryMode = DELIVERY_MODE, voidMode = VOID_MODE } = {}) => (
   job?.step === 'reference' ? referenceMode !== 'off' : job?.step === 'delivery' ? deliveryMode !== 'off' : job?.step === 'void' ? voidMode !== 'off' : Boolean(dispatch));
-const { openMercuryGate, openLoadWindow, closeLeftoverWindow, addCustomerReference, fillStop, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation } = require('./mercurygate');
+const { openMercuryGate, openLoadWindow, closeLeftoverWindow, addCustomerReference, fillStop, fillPickupStop, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation } = require('./mercurygate');
 const { readRateConfirmation, downloadRateCon } = require('./ratecon');
 const { readRxoRateConfirmation } = require('./rxo-ratecon');
 
@@ -91,7 +93,7 @@ const PARAMOUNT_NOTES = '***Please use the trucker tools link they will send you
 
 // onStepDone(name): a step that saved for real (so a retry doesn't save it twice).
 async function runMercuryGateJob(context, job, { dryRun = true, log = console.log, onStepDone = () => {}, policy = {}, screens: givenScreens = {} } = {}) {
-  const screens = { openMercuryGate, openLoadWindow, addCustomerReference, fillStop, appendDrop, voidLoad, stopTexts, readRxoRateConfirmation, ...givenScreens };
+  const screens = { openMercuryGate, openLoadWindow, addCustomerReference, fillStop, fillPickupStop, appendDrop, voidLoad, stopTexts, readRxoRateConfirmation, ...givenScreens };
   if (!jobAllowed(job, policy)) throw new Error('Automatic dispatch is disabled. Assign capacity on Landstar only; finish dispatch manually.');
   if (job.step === 'delivery') {
     // Nothing but the delivery stop. Until RXO's full rate confirmation is out the job waits (the TMS asks again later).
@@ -129,6 +131,19 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
           return { ...result, message: `${result.message}, ${stop.address}, ${window}${stop.references.length ? `. Comments: ${stop.references.join(', ')}` : ''}` };
         };
         const results = [];
+        // The pickup first, while it still says TBD (practice until the switch says save). A pickup that cannot be done never
+        // stops the delivery: it is said in the results.
+        const pickupMode = policy.pickupMode || PICKUP_MODE;
+        if (pickupMode !== 'off' && rateCon.pickup) {
+          const shownPickup = String(dedupeRoute(await screens.stopTexts(loadPage))[0] || '').replace(/\s+/g, ' ').trim();
+          if (/\bTBD\b/i.test(shownPickup)) {
+            try {
+              results.push(await screens.fillPickupStop(loadPage, rateCon.pickup, { dryRun: dryRun || pickupMode !== 'save', shotName: `${order}-pickup` }));
+            } catch (error) {
+              results.push({ skipped: true, message: `Pickup not filled: ${error.message}` });
+            }
+          }
+        }
         if (target) results.push(describe(await screens.fillStop(loadPage, plan?.fill ? plan.fill.index : 1, { ...target, comments: comments(target) }, { dryRun, shotName: `${order}-delivery` }), target));
         if (plan?.kept.length) results.push({ skipped: true, message: `Already in MercuryGate, left as it is: ${plan.kept.map(stop => `${stop.name}, ${stop.city}`).join('; ')}` });
         for (const [index, stop] of others.entries()) {
@@ -290,7 +305,7 @@ function hasDueMercuryGateJob() {
 
 module.exports = {
   VOID_MODE,
-  planDeliveryStops, runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, jobAllowed, checkDeliveryStop, REFERENCE_MODE, DELIVERY_MODE, PARAMOUNT_NOTES };
+  PICKUP_MODE, planDeliveryStops, runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, jobAllowed, checkDeliveryStop, REFERENCE_MODE, DELIVERY_MODE, PARAMOUNT_NOTES };
 
 if (require.main === module) {
   (async () => {

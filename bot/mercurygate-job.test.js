@@ -141,3 +141,32 @@ test('void job: its own switch, practice by default, only the void', async () =>
   assert.equal(result.ok, true);
   assert.deepEqual(calls, ['open', 'void 194893427 dryRun=true']);
 });
+
+test("the pickup is filled with a matching MercuryGate location while it says TBD, practice first (Daniel's video 12/16)", async () => {
+  const { runMercuryGateJob, PICKUP_MODE } = require('./mercurygate-job');
+  const { pickLocationRow } = require('./mercurygate');
+  assert.equal(PICKUP_MODE, 'practice', 'practice until Daniel says save');
+  const pickup = { kind: 'pickup', name: 'American Colloid', address: '210 Manchester St', city: 'York', state: 'PA', zip: '17401', early: { date: '01/05/2027', time: '08:00' }, late: { date: '01/05/2027', time: '16:00' }, references: [] };
+  // The rows of the "Select Location" window: any row with the same name and address is fine.
+  assert.equal(pickLocationRow(['1902871-SC Shipper/Consignee American Colloid 210 Manchester St York PA', '2242926-SC Shipper/Consignee American Colloid 210 Manchester St York PA'], pickup), 0);
+  assert.equal(pickLocationRow(['1111 Shipper Acme Foods 210 Manchester St York PA', '2222 Shipper American Colloid 999 Other Rd York PA'], pickup), -1, 'name or address differ: none');
+  const drop = { kind: 'drop', name: 'P & G LIMA', address: '3875 RESERVOIR ROAD', city: 'Lima', state: 'OH', zip: '45801', early: { date: '12/19/2026', time: '08:00' }, late: { date: '12/19/2026', time: '08:00' }, references: [] };
+  const calls = [];
+  let texts = ['TBD York, PA 17401 US', 'TBD TBD Lima, OH 45801 US'];
+  const screens = {
+    openMercuryGate: async () => {},
+    openLoadWindow: async () => ({ close: async () => {} }),
+    stopTexts: async () => texts,
+    readRxoRateConfirmation: async order => ({ order, pickup, drop }),
+    fillPickupStop: async (loadPage, stop, options) => { calls.push(`pickup ${stop.name} dryRun=${options.dryRun}`); return { message: 'Filled (practice) pickup: American Colloid' }; },
+    fillStop: async (loadPage, index, stop) => { calls.push(`stop ${index} ${stop.name}`); return { message: 'ok' }; }
+  };
+  const context = { newPage: async () => ({ close: async () => {} }) };
+  const job = { loadId: '24996487', freightBill: '7459900', step: 'delivery' };
+  await runMercuryGateJob(context, job, { dryRun: false, log() {}, policy: { deliveryMode: 'save', pickupMode: 'practice' }, screens });
+  assert.deepEqual(calls, ['pickup American Colloid dryRun=true', 'stop 1 P & G LIMA'], 'pickup in practice even when the delivery saves');
+  calls.length = 0;
+  texts = ['American Colloid 210 Manchester St York, PA 17401', 'TBD TBD Lima, OH 45801 US'];
+  await runMercuryGateJob(context, job, { dryRun: false, log() {}, policy: { deliveryMode: 'save', pickupMode: 'save' }, screens });
+  assert.deepEqual(calls, ['stop 1 P & G LIMA'], 'a pickup already named is left alone');
+});

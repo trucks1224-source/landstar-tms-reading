@@ -3,5 +3,6 @@
   "automaticPostingEnabled": true,
   "rxoReference": "save",
   "rxoDelivery": "save",
-  "voidOnRemoveCapacity": "save"
+  "voidOnRemoveCapacity": "save",
+  "rxoPickup": "practice"
 }

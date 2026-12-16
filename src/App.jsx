@@ -257,6 +257,7 @@ import DraftInput from './app/DraftInput.jsx';
 import { sortLoadEntries } from './app/listSort.js';
 import ChatOffersPanel from './app/ChatOffersPanel.jsx';
 import PickupCalendar from './app/PickupCalendar.jsx';
+import CustomerJump from './app/CustomerJump.jsx';
 import { dayLabel as pickupDayLabel } from './lib/pickupCalendar.js';
 import { mixedListKinds, splitSheetFile, rxoListFileName } from './lib/mixedLists.js';
 import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText, ownOffers, offerTarget, coveredRemovals, chatCounter } from './lib/chatReplies.js';
@@ -2992,6 +2993,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [searchQuery, setSearchQuery] = useState('');
   const [loadFilters, setLoadFilters] = useState({ rate: '', minMiles: '', maxMiles: '', pickupState: '', deliveryState: '', pickupDate: '', posting: '' });
   const [laneSort, setLaneSort] = useState('');
+  // 🧠 Each customer keeps its own filters (Daniel 2026-12-16, "smarter"): Nolan VAN opens on With rate, RXO on what you
+  // used last there. Saved on this computer. The pickup day is not kept (it is a different day tomorrow).
   // An RXO order export (loads other agents booked: it has the carrier's line haul pay) is not a
   // load list. 📂 Import Excel sends it here and it becomes the 🔥 hot lanes instead.
   const readOrderExportRows = async file => {
@@ -3311,6 +3314,30 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
   }, [selectedBroker, customerOrdersMap]);
 
+  const filterMemory = useRef({ byCustomer: null, for: '', skipRestore: false });
+  useEffect(() => {
+    const storeKey = 'landstar_filtersByCustomer';
+    if (!filterMemory.current.byCustomer) {
+      try { filterMemory.current.byCustomer = JSON.parse(localStorage.getItem(storeKey) || '{}') || {}; } catch { filterMemory.current.byCustomer = {}; }
+    }
+    const memory = filterMemory.current.byCustomer;
+    const previous = filterMemory.current.for;
+    filterMemory.current.for = selectedBroker;
+    if (!previous || previous === selectedBroker) return;
+    const { rate, posting, minMiles, maxMiles, pickupState, deliveryState } = loadFilters;
+    memory[previous] = { rate, posting, minMiles, maxMiles, pickupState, deliveryState, laneSort };
+    try { localStorage.setItem(storeKey, JSON.stringify(memory)); } catch { /* kept for this visit */ }
+    // An import, or a search result opening another customer, shows the loads as they are.
+    if (filterMemory.current.skipRestore || searchQuery.trim()) { filterMemory.current.skipRestore = false; return; }
+    const saved = memory[selectedBroker];
+    if (!saved) return;
+    setLoadFilters(current => ({
+      ...current, rate: saved.rate || '', posting: saved.posting || '', minMiles: saved.minMiles || '', maxMiles: saved.maxMiles || '',
+      pickupState: saved.pickupState || '', deliveryState: saved.deliveryState || ''
+    }));
+    setLaneSort(saved.laneSort || '');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBroker]);
   const handleSelectBroker = (brokerName) => {
     speedUntilDrawn('switch customer');
     setSelectedBroker(brokerName);
@@ -3958,6 +3985,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   // After an import: show the imported list itself, not a leftover search, filter or the
   // Booked Loads page (those made fresh imports look like they never arrived).
   const showImportedList = (customer, importedLoads) => {
+    // An import shows its whole list: the customer's saved filters are not put back this time.
+    filterMemory.current.skipRestore = true;
     handleClearAllFilters();
     setView('loads');
     // The import is done: close the Tools & Customers drawer (even when kept open) so the
@@ -10935,6 +10964,8 @@ export default function App({ sharing = null, userId = null } = {}) {
               <PhoneBotSwitch supabase={supabase} />
             </div>
           )}
+          {/* 🔎 Type part of a customer name to open it (12/16). */}
+          <CustomerJump customers={brokers} selected={selectedBroker} onPick={name => { handleSelectBroker(name); setView('loads'); }} />
           <ToolsDrawer selected={selectedBroker} count={brokers.length}>
           <div className="tms-top-controls flex flex-col items-start gap-2 mb-2">
             <button
@@ -11361,77 +11392,73 @@ export default function App({ sharing = null, userId = null } = {}) {
             ))}
           </div>
 
-          <div className="tms-day-row" role="group" aria-label="Quick pickup dates">
-            <button
-              type="button"
-              onClick={() => { setLoadFilters(prev => ({ ...prev, pickupDate: '' })); setSelectedIds([]); setShowDatePicker(false); }}
-              aria-label="Clear pickup date filter"
-              data-tone="slate"
-              aria-pressed={!loadFilters.pickupDate}
-              className="tms-slim-btn tms-toggle"
-            >
-              All days
-            </button>
-            {[['Today', 0], ['Tomorrow', 1]].map(([label, offset]) => (
-              <button
-                key={label}
-                type="button"
-                data-tone={offset ? 'sky' : 'emerald'}
-                aria-pressed={loadFilters.pickupDate === pickupDayFromToday(offset)}
-                onClick={() => {
-                  setLoadFilters(prev => ({ ...prev, pickupDate: pickupDayFromToday(offset) }));
-                  setSelectedIds([]);
-                  setShowDatePicker(false);
-                }}
-                className="tms-slim-btn tms-toggle"
-              >
-                {label}
-              </button>
-            ))}
-            {/* 📅 Opens the big calendar under this row (Daniel 2026-12-14: "make this calendar more user
-                friendly"; it was the browser's own small date picker). A picked day shows on the button. */}
-            {(() => {
-              const otherDay = Boolean(loadFilters.pickupDate) && ![0, 1].some(offset => pickupDayFromToday(offset) === loadFilters.pickupDate);
-              return (
+          {/* 🎛 One slim filter bar (Daniel 2026-12-16: "make this easier for our workflow ... more professional and corporate";
+              the day row, Landstar row, states row and Filters box took half the panel and AHP could not reach his loads).
+              Each filter is a list to pick from; what is on shows as tags below, each with ✕. More: states, miles, sort. */}
+          {(() => {
+            const today = pickupDayFromToday(0);
+            const tomorrow = pickupDayFromToday(1);
+            const dayValue = !loadFilters.pickupDate ? '' : loadFilters.pickupDate === today ? 'today' : loadFilters.pickupDate === tomorrow ? 'tomorrow' : 'other';
+            const dayCount = day => (pickupDayCounts && pickupDayCounts[day]) || 0;
+            const pick = patch => { setLoadFilters(prev => ({ ...prev, ...patch })); setSelectedIds([]); };
+            const moreCount = activeFilterTags.filter(tag => ['states', 'miles', 'sort'].includes(tag.key)).length;
+            return (
+              <div className="tms-filter-bar" role="group" aria-label="Filters">
+                <select
+                  aria-label="Pickup day"
+                  value={dayValue}
+                  data-active={Boolean(dayValue)}
+                  onChange={e => {
+                    const choice = e.target.value;
+                    if (choice === 'pick') { setShowDatePicker(true); return; }
+                    setShowDatePicker(false);
+                    if (choice !== 'other') pick({ pickupDate: choice === 'today' ? today : choice === 'tomorrow' ? tomorrow : '' });
+                  }}
+                  className="tms-bar-select"
+                >
+                  <option value="">All days</option>
+                  <option value="today">{`Today (${dayCount(today)})`}</option>
+                  <option value="tomorrow">{`Tomorrow (${dayCount(tomorrow)})`}</option>
+                  {dayValue === 'other' && <option value="other">{pickupDayLabel(loadFilters.pickupDate) || loadFilters.pickupDate}</option>}
+                  <option value="pick">Pick a date…</option>
+                </select>
+                <select
+                  aria-label="Landstar posting"
+                  value={loadFilters.posting || ''}
+                  data-active={Boolean(loadFilters.posting)}
+                  onChange={e => pick({ posting: e.target.value })}
+                  className="tms-bar-select"
+                >
+                  <option value="">Landstar: all</option>
+                  <option value="posted">{`Posted (${postingCounts.posted})`}</option>
+                  {(postingCounts.sent > 0 || loadFilters.posting === 'sent') && <option value="sent">{`Sent to bot (${postingCounts.sent})`}</option>}
+                  <option value="unposted">{`Not posted (${postingCounts.unposted})`}</option>
+                  <option value="error">{`Errors (${postingCounts.error})`}</option>
+                </select>
+                <select
+                  aria-label="Rate"
+                  value={loadFilters.rate || ''}
+                  data-active={Boolean(loadFilters.rate)}
+                  onChange={e => pick({ rate: e.target.value })}
+                  className="tms-bar-select"
+                >
+                  <option value="">{`Any rate (${rateCountOrders.length})`}</option>
+                  <option value="with">{`With rate (${withRateCount})`}</option>
+                  <option value="without">{`No rate (${noRateCount})`}</option>
+                </select>
                 <button
                   type="button"
-                  aria-label="Open pickup date calendar"
-                  data-tone="violet"
-                  aria-controls="pickup-date-filter"
-                  aria-expanded={showDatePicker}
-                  aria-pressed={otherDay}
-                  title="Pick a pickup day from the calendar, or type one (Friday, 12/18)"
-                  onClick={() => setShowDatePicker(open => !open)}
-                  className="tms-slim-btn tms-toggle"
+                  onClick={() => setShowFilters(open => !open)}
+                  aria-expanded={showFilters}
+                  className="tms-slim-btn tms-filters-toggle"
+                  data-active={showFilters || moreCount > 0}
                 >
-                  {otherDay ? pickupDayLabel(loadFilters.pickupDate) || 'Date' : 'Date'}
+                  {`More${moreCount ? ` · ${moreCount}` : ''}`}
                   <span className="tms-caret" aria-hidden="true">▾</span>
                 </button>
-              );
-            })()}
-            <button
-              type="button"
-              onClick={() => setShowFilters(open => !open)}
-              aria-expanded={showFilters}
-              className="tms-slim-btn tms-filters-toggle"
-              data-tone="cyan"
-              data-active={showFilters || activeFilterTags.length > 0}
-            >
-              Filters{activeFilterTags.length ? ` · ${activeFilterTags.length}` : ''}
-              <span className="tms-caret" aria-hidden="true">▾</span>
-            </button>
-            {/* Outside the Filters panel (Daniel 2026-11-30: "move that clear all filter button out of the filter button"). */}
-            <button
-              type="button"
-              onClick={handleClearAllFilters}
-              disabled={!searchQuery.trim() && !loadFilters.rate && !loadFilters.minMiles && !loadFilters.maxMiles && !loadFilters.pickupState && !loadFilters.deliveryState && !loadFilters.pickupDate && !loadFilters.posting && !laneSort}
-              title="Clear the search box and all lane filters and sorting"
-              className="tms-slim-btn"
-              data-tone="amber"
-            >
-              Clear All Filters
-            </button>
-          </div>
+              </div>
+            );
+          })()}
           <PickupCalendar
             id="pickup-date-filter"
             open={showDatePicker}
@@ -11441,31 +11468,8 @@ export default function App({ sharing = null, userId = null } = {}) {
             onChange={e => { setLoadFilters(prev => ({ ...prev, pickupDate: e.target.value })); setSelectedIds([]); }}
             onClose={() => setShowDatePicker(false)}
           />
-
-          {/* Landstar posting (Daniel 2026-11-27): posted, not posted yet, and errors. */}
-          <div className="tms-day-row" role="group" aria-label="Landstar posting">
-            <span className="tms-filter-label">Landstar</span>
-            {[
-              ['', 'All', 'slate'],
-              ['posted', `Posted (${postingCounts.posted})`, 'emerald'],
-              ...(postingCounts.sent ? [['sent', `Sent to bot (${postingCounts.sent})`, 'violet']] : []),
-              ['unposted', `Not posted (${postingCounts.unposted})`, 'blue'],
-              ['error', `Errors (${postingCounts.error})`, 'red']
-            ].map(([value, label, tone]) => (
-              <button
-                key={value || 'all'}
-                type="button"
-                aria-pressed={(loadFilters.posting || '') === value}
-                onClick={() => { setLoadFilters(prev => ({ ...prev, posting: value })); setSelectedIds([]); }}
-                className="tms-slim-btn"
-                data-tone={tone}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-            <div className="tms-filter-line mb-2">
+          <div className={`tms-filter-panel${showFilters ? '' : ' hidden'}`}>
+            <div className="tms-filter-line">
               <span className="tms-filter-label">States</span>
               {/* Type a state or tap one; states with loads in this list come first. Always on screen, outside Filters (Daniel 2026-12-11). */}
               <StatePicker label="Pickup" value={loadFilters.pickupState} codes={sortedStateCodes}
@@ -11475,26 +11479,6 @@ export default function App({ sharing = null, userId = null } = {}) {
               <StatePicker label="Delivery" value={loadFilters.deliveryState} codes={sortedStateCodes}
                 counts={(orders || []).reduce((counts, load) => { const st = String(load?.destSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
                 onChange={code => { setLoadFilters(prev => ({ ...prev, deliveryState: code })); setSelectedIds([]); }} />
-            </div>
-          <div className={`tms-filter-panel${showFilters ? '' : ' hidden'}`}>
-            <div className="tms-filter-line">
-              <span className="tms-filter-label">Rate</span>
-              {[
-                ['', `All (${rateCountOrders.length})`],
-                ['with', `With rate (${withRateCount})`],
-                ['without', `No rate (${noRateCount})`]
-              ].map(([value, label]) => (
-                <button
-                  key={value || 'all'}
-                  type="button"
-                  data-tone={value === 'with' ? 'emerald' : value === 'without' ? 'amber' : 'blue'}
-                  aria-pressed={loadFilters.rate === value}
-                  onClick={() => { setLoadFilters(prev => ({ ...prev, rate: value })); setSelectedIds([]); }}
-                  className="tms-slim-btn tms-toggle"
-                >
-                  {label}
-                </button>
-              ))}
             </div>
             <div className="tms-filter-line">
               <span className="tms-filter-label">Miles</span>
@@ -11530,7 +11514,6 @@ export default function App({ sharing = null, userId = null } = {}) {
               </select>
             </div>
           </div>
-
           {activeFilterTags.length > 0 && (
             <div className="tms-tag-row">
               {activeFilterTags.map(tag => (
@@ -11538,6 +11521,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                   {tag.label}<span aria-hidden="true">✕</span>
                 </button>
               ))}
+              {/* Clear all, next to what it clears (it stays out of the More box: Daniel 2026-11-30). */}
+              {activeFilterTags.length > 1 && (<button type="button" onClick={() => { handleClearAllFilters(); setSelectedIds([]); }} className="tms-filter-tag tms-clear-all-tag" aria-label="Clear all filters">Clear all<span aria-hidden="true">✕</span></button>)}
             </div>
           )}
 

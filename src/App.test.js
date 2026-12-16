@@ -1657,41 +1657,30 @@ test('email posting codes use load overrides, profile defaults and fail closed f
   assert.equal(codes['87654321'], 'SNB');
 });
 
-test('pickup calendar has a large labeled trigger, keyboard focus and preserves date filtering', () => {
+test('pickup day list: Today, Tomorrow, the big calendar, and the picked day shown in the list (12/16 slim bar)', () => {
   const harness = createAppHarness(customers[0], [load]);
   const dateInput = () => harness.find(node => node.props.id === 'pickup-date-filter');
-  const trigger = harness.find(node => node.props['aria-label'] === 'Open pickup date calendar');
-  assert.equal(trigger.type, 'button');
-  assert.equal(trigger.props['aria-controls'], dateInput().props.id);
-  assert.match(trigger.props.className, /tms-slim-btn/);
-  // The TMS's own big calendar (src/app/PickupCalendar.jsx, 12/14), not the browser's small date picker:
-  // closed until the Date button is tapped, with the loads of each pickup day counted for it.
+  const day = () => harness.find(node => node.type === 'select' && node.props['aria-label'] === 'Pickup day');
+  const choose = value => { day().props.onChange({ target: { value } }); harness.render(); };
+  // The TMS's own big calendar (src/app/PickupCalendar.jsx, 12/14), closed until "Pick a date…" is chosen.
   assert.equal(dateInput().props.open, false);
   assert.equal(dateInput().props.today, '2026-10-01');
-  trigger.props.onClick();
-  harness.render();
-  assert.equal(dateInput().props.open, true, 'the Date button opens the calendar');
+  choose('pick');
+  assert.equal(dateInput().props.open, true, 'Pick a date opens the calendar');
   assert.equal(dateInput().props.counts['2026-10-27'], 1, 'the sample load picks up 10/27: one load on that day');
-  assert.equal(dateInput().props.counts['2026-10-28'], undefined);
-  const dateButton = () => harness.find(node => node.props['aria-label'] === 'Open pickup date calendar');
-  assert.equal(dateButton().props['aria-expanded'], true);
   dateInput().props.onChange({ target: { value: '2026-10-27' } });
   dateInput().props.onClose();
   harness.render();
   assert.equal(dateInput().props.value, '2026-10-27');
   assert.equal(dateInput().props.open, false, 'picking a day closes the calendar');
-  assert.ok(dateButton().props.children.includes('Tue 10/27'), 'the picked day shows on the Date button');
-  assert.equal(dateButton().props['aria-pressed'], true);
-  const clear = harness.find(node => node.props['aria-label'] === 'Clear pickup date filter');
-  clear.props.onClick();
-  harness.render();
+  assert.equal(day().props.value, 'other');
+  assert.ok(harness.find(node => node.type === 'option' && node.props.value === 'other' && String(node.props.children).includes('10/27')), 'the picked day shows in the list');
+  assert.equal(day().props['data-active'], true);
+  choose('');
   assert.equal(dateInput().props.value, '');
-  const shortcut = label => harness.find(node => node.type === 'button' && node.props.children.includes(label));
-  shortcut('Today').props.onClick();
-  harness.render();
+  choose('today');
   assert.equal(dateInput().props.value, '2026-10-01');
-  shortcut('Tomorrow').props.onClick();
-  harness.render();
+  choose('tomorrow');
   assert.equal(dateInput().props.value, '2026-10-02');
 });
 
@@ -2317,8 +2306,11 @@ test('With rate and No rate buttons show only those loads', () => {
     { ...load, id: '3', rateInput: '0' }
   ]);
   const shownIds = () => ['1', '2', '3'].filter(id => app.find(node => node.props?.['aria-label'] === `Rate for load ${id}`));
-  const clickButton = prefix => app.find(node => node.type === 'button'
-    && String([node.props.children].flat(Infinity).join('')).startsWith(prefix)).props.onClick();
+  // 12/16: the rate filter is a list in the slim filter bar.
+  const clickButton = prefix => {
+    const value = prefix.startsWith('With') ? 'with' : prefix.startsWith('No') ? 'without' : '';
+    app.find(node => node.type === 'select' && node.props['aria-label'] === 'Rate').props.onChange({ target: { value } });
+  };
   assert.deepEqual(shownIds(), ['1', '2', '3']);
   clickButton('With rate (1)');
   app.render();
@@ -3139,7 +3131,7 @@ test('global search applies the pickup calendar across all statuses and customer
     return false;
   });
   assert.equal(matching.length, 5, 'includes completed booked loads, offers, holds and exported loads on the selected day');
-  app.find(node => node.props?.['aria-label'] === 'Clear pickup date filter').props.onClick();
+  app.find(node => node.type === 'select' && node.props?.['aria-label'] === 'Pickup day').props.onChange({ target: { value: '' } });
   app.render();
   const cleared = [];
   app.find(node => {
@@ -3227,9 +3219,9 @@ test('OFFER Select All selects every customer using distinct identities for repe
   assert.equal(cards().length, 2);
   assert.ok(cards().some(card => textOf(card).includes(customers[0])));
   assert.ok(cards().some(card => textOf(card).includes(customers[1])));
-  assert.ok(app.find(node => node.type === 'button' && textOf(node) === 'All (2)'));
-  assert.ok(app.find(node => node.type === 'button' && textOf(node) === 'With rate (1)'));
-  assert.ok(app.find(node => node.type === 'button' && textOf(node) === 'No rate (1)'));
+  assert.ok(app.find(node => node.type === 'option' && textOf(node) === 'Any rate (2)'));
+  assert.ok(app.find(node => node.type === 'option' && textOf(node) === 'With rate (1)'));
+  assert.ok(app.find(node => node.type === 'option' && textOf(node) === 'No rate (1)'));
   const selectAll = () => app.find(node => node.type === 'input' && node.props.className === 'w-6 h-6 cursor-pointer accent-blue-600');
   selectAll().props.onChange();
   app.render();
@@ -5443,8 +5435,11 @@ test('Landstar posting filter: posted, not posted and errors, with counts and ca
     { ...load, id: '8103', status: 'OPEN', destCity: 'Reno', exportError: { message: 'Weight is missing', at } }
   ]);
   app.render();
-  const button = label => app.find(node => node.type === 'button' && textOf(node) === label);
-  assert.ok(button('Posted (1)') && button('Not posted (1)') && button('Errors (1)'));
+  // 12/16: the Landstar filter is a list in the slim filter bar.
+  const option = label => app.find(node => node.type === 'option' && textOf(node) === label);
+  assert.ok(option('Posted (1)') && option('Not posted (1)') && option('Errors (1)'));
+  const values = { 'Posted (1)': 'posted', 'Not posted (1)': 'unposted', 'Errors (1)': 'error', All: '' };
+  const button = label => ({ props: { onClick: () => app.find(node => node.type === 'select' && node.props['aria-label'] === 'Landstar posting').props.onChange({ target: { value: values[label] } }) } });
   const cards = () => {
     const found = [];
     app.find(node => { if (node.props?.className?.includes?.('tms-load-card')) found.push(node.props.id); return false; });

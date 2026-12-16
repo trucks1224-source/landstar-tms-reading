@@ -785,7 +785,7 @@ test('Google Chat spreadsheets: the account is remembered by the list name above
     ['Para 1522166 - ATZ', 'Para 1522166 - ATZ H'], 'NTG cards are never spreadsheets');
 });
 
-test('load cards: hand-added loads show their cities and dates, imported loads keep theirs', () => {
+test('load cards: loads show their own cities and dates as edited; the import text only when they have none', () => {
   const manual = policy.createManualLoad('576220745', {
     origCity: 'BLOOMINGTON', origSt: 'il', destCity: 'RENO', destSt: 'NV',
     pickupTime: '12/1/2026 1900 - 2300', deliveryTime: '12/6/2026 0800 - 1600'
@@ -798,7 +798,8 @@ test('load cards: hand-added loads show their cities and dates, imported loads k
   assert.equal(policy.getLoadCardRoute({ ...blank, destCity: 'RENO', destSt: 'NV' }), '? → RENO, NV');
   const imported = { route: 'COLONY, WY → RENO, NV', puDate: 'PU: 11/30', delDate: 'DFL: 12/2', origCity: 'X', pickupTime: '12/9/2026 0800' };
   assert.equal(policy.getLoadCardRoute(imported), 'COLONY, WY → RENO, NV');
-  assert.equal(policy.getLoadCardDates(imported), 'PU: 11/30 DFL: 12/2');
+  // Since 12/16 the load's own times win over the import's text (an edited date shows on the card).
+  assert.equal(policy.getLoadCardDates(imported), 'PU: 12/9/2026 DFL: 12/2');
 });
 
 test('AMERI 18347- ATZ: one Landstar posting offers VAN and REEFER', () => {

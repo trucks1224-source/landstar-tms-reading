@@ -5,14 +5,16 @@ import { isTeamEquipment, getLandstarEquipmentCode } from './equipment.js';
 import { isAmeriCustomer } from './laneRates.js';
 import { isHazmatLoad, isTankerLoad, vanEquipmentCodes } from './importRules.js';
 
-// What a load card shows on the left. Loads added by hand start with no route and the
-// "PU: Today" / "DFL: Upcoming" placeholders, so the card builds them from the cities and
-// pickup/delivery times typed on the load. Imported loads keep their own route and dates.
+// What a load card shows on the left: the load's own cities and pickup/delivery times, as they are now (Daniel 2026-12-16:
+// "when I copy a load or edit one that is booked it doesn't reflect on the load card on the left side": the card kept the
+// route and dates text the import wrote, so an edited delivery day still showed the old one). The import's text is used
+// only when the load has no cities or times of its own.
 function getLoadCardRoute(load) {
-  if (String(load?.route || '').trim()) return load.route;
   const place = (city, state) => [String(city || '').trim(), String(state || '').trim().toUpperCase()].filter(Boolean).join(', ');
   const origin = place(load?.origCity, load?.origSt);
   const destination = place(load?.destCity, load?.destSt);
+  if (origin && destination) return `${origin} → ${destination}`;
+  if (String(load?.route || '').trim()) return load.route;
   return origin || destination ? `${origin || '?'} → ${destination || '?'}` : '';
 }
 
@@ -29,8 +31,8 @@ function getLoadCopyText(load) {
 
 function getLoadCardDates(load) {
   const dateOf = value => String(value || '').match(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/)?.[0] || '';
-  const pickup = !load?.puDate || load.puDate === 'PU: Today' ? (dateOf(load?.pickupTime) ? `PU: ${dateOf(load.pickupTime)}` : load?.puDate || '') : load.puDate;
-  const delivery = !load?.delDate || load.delDate === 'DFL: Upcoming' ? (dateOf(load?.deliveryTime) ? `DFL: ${dateOf(load.deliveryTime)}` : load?.delDate || '') : load.delDate;
+  const pickup = dateOf(load?.pickupTime) ? `PU: ${dateOf(load.pickupTime)}` : load?.puDate || '';
+  const delivery = dateOf(load?.deliveryTime) ? `DFL: ${dateOf(load.deliveryTime)}` : load?.delDate || '';
   return `${pickup} ${delivery}`.trim();
 }
 

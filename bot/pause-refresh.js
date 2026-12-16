@@ -167,6 +167,21 @@ async function workTab(context) {
   return page || context.newPage();
 }
 
+// Clears the browser's saved copies of web files (its cache) through Chrome itself. Cookies and sign-ins stay.
+async function clearSavedFiles(page) {
+  let session = null;
+  try {
+    session = await page.context().newCDPSession(page);
+    await session.send('Network.clearBrowserCache');
+    await session.send('Storage.clearDataForOrigin', { origin: 'https://portal.landstaronline.com', storageTypes: 'cache_storage,service_workers' }).catch(() => {});
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (session) await session.detach().catch(() => {});
+  }
+}
+
 // Opens the portal in the work tab and returns { context, page, session, log }. Nothing loads when the tab
 // is already on the portal with a sign-in that has not run out. reload: load it again all the same.
 async function openPortal(context, { log = console.log, page, waitMs = SIGN_IN_WAIT_MS, reload = false } = {}) {
@@ -175,8 +190,15 @@ async function openPortal(context, { log = console.log, page, waitMs = SIGN_IN_W
   if (session) return { context, page, session, log };
   const watch = watchPortal(page);
   try {
-    // Two tries: the portal sometimes stays on a blank page the first time.
+    // Two tries: the portal sometimes stays on a blank page the first time. Before the second, the browser's saved copies
+    // of web files are cleared (sign-ins are kept): on 12/16 the refresh bot's Chrome kept getting web pages instead of the
+    // portal's own code files ("MIME type text/html", "ChunkLoadError"), so the portal never started, while the other
+    // bots, with fresh copies, opened it fine.
     for (let attempt = 1; attempt <= 2; attempt += 1) {
+      if (attempt === 2) {
+        const cleared = await clearSavedFiles(page);
+        log(cleared ? '  Pause refresh: cleared the bot browser\'s saved copies of web pages (sign-in kept); opening the portal again.' : '  Pause refresh: opening the portal again.');
+      }
       await page.goto(PORTAL_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
       for (let waited = 0; waited < waitMs; waited += 1000) {
         session = await readSession(page);

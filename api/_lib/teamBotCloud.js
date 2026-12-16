@@ -22,7 +22,7 @@ export const MAX_JOBS = 200;
 // reach their own bot (Jorge's Chrome blocks 127.0.0.1).
 // 'tracking' (Daniel 2026-12-08, teammate tracking step 1): the teammate's booked loads for their bot
 // to look up in Clarity under their own Landstar sign-in. Only the newest list is kept.
-export const JOB_TYPES = ['unpost', 'mass-unpost', 'assign', 'tracking'];
+export const JOB_TYPES = ['unpost', 'mass-unpost', 'assign', 'tracking', 'clear-exports'];
 export const KEY_FORMAT = /^[\w-]{20,100}$/;
 
 const clean = (value, max) => String(value ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);

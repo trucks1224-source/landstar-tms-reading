@@ -89,6 +89,10 @@ function applyJob(job, log) {
   if (job.type === 'unpost') {
     const queued = require('./status-server').enqueue(job.payload.postings || []);
     log(`  Cloud: ${job.payload.postings.length} load(s) to take off Landstar (queue ${queued}).`);
+  } else if (job.type === 'clear-exports') {
+    // 🧹 Clear export files from the TMS website (12/16).
+    const { removed } = require('./clear-exports').clearExports();
+    log(`  Cloud: Clear export files: ${removed} file(s) deleted.`);
   } else if (job.type === 'mass-unpost') {
     require('./mass-unpost').requestMassUnpost(job.payload.customer);
     log(`  Cloud: Remove all ${job.payload.customer} requested from the TMS.`);

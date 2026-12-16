@@ -574,6 +574,18 @@ function start() {
       return;
     }
     // TMS "Mass unpost RXO" button: saved here, run by the removal bot (bot/mass-unpost.js).
+    // 🧹 Clear export files (TMS button, 12/16): bot/clear-exports.js.
+    if (req.method === 'POST' && route === '/clear-exports') {
+      try {
+        const result = require('./clear-exports').clearExports();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, ...result }));
+      } catch (error) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: error.message }));
+      }
+      return;
+    }
     if (req.method === 'POST' && route === '/mass-unpost') {
       let body = '';
       req.on('data', chunk => { body += chunk; if (body.length > 2000) req.destroy(); });

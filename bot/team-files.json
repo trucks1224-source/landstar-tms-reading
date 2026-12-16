@@ -68,6 +68,7 @@
     "upload-completion.js",
     "upload-safety.js",
     "workspace.js",
-    "blocked-origins.js"
+    "blocked-origins.js",
+    "clear-exports.js"
   ]
 }

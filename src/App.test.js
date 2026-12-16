@@ -5734,3 +5734,17 @@ test('Unpost all sends every posted open load of the customer to the removal bot
   const queue = JSON.parse(app.storage.get('landstar_unpostQueue') || '[]');
   assert.deepEqual(queue.map(item => item.loadId), ['P1']);
 });
+
+// Daniel 2026-12-16: "when I use the state to state filters I want that to search for every customer".
+test('a state-to-state filter shows matching loads from every customer', () => {
+  const app = createAppHarness(customers[0], [{ ...load, id: 'A1', origSt: 'TX', destSt: 'OK' }, { ...load, id: 'A2', origSt: 'GA', destSt: 'FL' }]);
+  app.states[2][customers[1]] = [{ ...load, id: 'B1', origSt: 'TX', destSt: 'OK' }];
+  app.render();
+  const pickers = [];
+  app.find(node => { if (node.props?.label === 'Pickup' && typeof node.props.onChange === 'function') pickers.push(node); return false; });
+  pickers[0].props.onChange('TX');
+  app.render();
+  const cards = [];
+  app.find(node => { if (node.props?.className?.includes?.('tms-load-card')) cards.push(node.props.id); return false; });
+  assert.deepEqual(cards.sort(), ['load-card-A1', 'load-card-B1']);
+});

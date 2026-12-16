@@ -3980,6 +3980,18 @@ export default function App({ sharing = null, userId = null } = {}) {
   // unpost per customer"). Booked loads, covered (ENT) loads and loads already on their way off are left alone. Posting goes
   // through the normal export (its rules: AMERI sheet rates, Nolan no-rate, Mexico...); a re-post replaces the old posting.
   const massPostable = load => String(load?.status || '').toUpperCase() !== 'BOOKED' && String(load?.status || '').toUpperCase() !== 'ENT' && !load?.landstarRemoval;
+  const handleClearExportFiles = async () => {
+    try {
+      const reply = await fetch('http://127.0.0.1:47615/clear-exports', { method: 'POST', signal: AbortSignal.timeout(15000) });
+      const result = await reply.json();
+      if (!reply.ok || !result.ok) throw new Error(result.error || `HTTP ${reply.status}`);
+      notify(`🧹 ${result.removed} export file(s) deleted from Downloads.${result.keptAmeri ? ` ${result.keptAmeri} AMERI file(s) kept (the refresh bot uses them for 2 weeks).` : ''} Files still waiting to post were kept.`);
+    } catch {
+      // A teammate on the website whose browser cannot reach the bot: the bot gets it through the cloud within a minute.
+      if (isTeammate && await sendJobThroughCloud('clear-exports', {})) notify('🧹 Sent to your bot: it deletes the finished export files within a minute.');
+      else notify('🧹 The bot on this computer did not answer, so nothing was deleted. Is the bot running?');
+    }
+  };
   const handlePostAllForCustomer = () => {
     const customer = selectedBroker;
     const loads = ((paramountLatest.map || customerOrdersMap)[customer] || []).filter(massPostable);
@@ -9707,7 +9719,10 @@ export default function App({ sharing = null, userId = null } = {}) {
 
 
   const isGlobalSearch = Boolean(searchQuery.trim());
-  const isAllCustomersView = isGlobalSearch || filter === 'OFFER';
+  // A state-to-state filter looks across every customer (Daniel 2026-12-16: "when I use the state to state filters I want that
+  // to search for every customer not just the customer I'm on").
+  const isStateSearch = Boolean(loadFilters.pickupState || loadFilters.deliveryState);
+  const isAllCustomersView = isGlobalSearch || filter === 'OFFER' || isStateSearch;
   // An offer is this agent's when they made it; one with no name on it counts on their own lists (for
   // Daniel: not Ivan's SNB or AHP's list).
   const isOwnOffer = (customer, load) => {
@@ -9727,7 +9742,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   const { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts, pickupDayCounts } = useMemo(() => {
   // ⏱ "build list" in the speed log: how long finding, filtering and sorting the list takes (12/15).
   const listBuilt = speedTimer('build list');
-  const statusOrderEntries = getLoadSearchEntries(customerOrdersMap, selectedBroker, listSearchQuery, filter === 'OFFER')
+  const statusOrderEntries = getLoadSearchEntries(customerOrdersMap, selectedBroker, listSearchQuery, filter === 'OFFER' || isStateSearch)
     .filter(({ order: ord }) => isGlobalSearch || filter === 'ALL' || ord.status === filter)
     // The Offer tab: only this agent's own offers (Daniel 2026-12-14: "I only want to see my offers").
     .filter(({ customer, order: ord }) => isGlobalSearch || filter !== 'OFFER' || isOwnOffer(customer, ord));
@@ -11065,6 +11080,10 @@ export default function App({ sharing = null, userId = null } = {}) {
                     <span>Import Excel</span>
                     <input type="file" accept=".xlsx, .xls, .ods, .csv" multiple onChange={handleExcelImport} className="hidden" />
                   </label>
+                  {/* 🧹 Clear export files (12/16): the spreadsheets the bot is done with, deleted now instead of after a day. */}
+                  <button type="button" onClick={handleClearExportFiles} className="tms-tool" data-accent="amber" title="Delete the Landstar export spreadsheets the bot already posted or skipped (Downloads). Files still waiting to post are kept.">
+                    🧹 Clear export files
+                  </button>
                   <button
                     type="button"
                     onClick={() => setIsGmailImportOpen(open => !open)}
@@ -11381,7 +11400,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           )}
 
           <div className="flex items-center justify-between text-[11px] text-gray-400 mb-2">
-            <span>{isAllCustomersView ? `${visibleOrderEntries.length} ${isGlobalSearch ? 'matches' : 'offers'} · All customers` : `${filteredOrders.length} shown · ${orders.length} loads · ${entCount} ENT · ${bookedCount} booked`}</span>
+            <span>{isAllCustomersView ? `${visibleOrderEntries.length} ${isGlobalSearch || isStateSearch ? 'matches' : 'offers'} · All customers` : `${filteredOrders.length} shown · ${orders.length} loads · ${entCount} ENT · ${bookedCount} booked`}</span>
             <span className={storageError ? 'text-amber-400' : 'text-emerald-400'} title={storageError || 'Loads are saved in this browser.'}>
               {storageError || '🔒 Saved in this browser'}
             </span>
@@ -11601,7 +11620,7 @@ export default function App({ sharing = null, userId = null } = {}) {
 
         <div className="tms-list-bar">
           {/* The Offer tab and a search show every customer's loads (12/14: with "NOLAN" up here, RXO offers looked like they were in Nolan). */}
-          <span className="tms-list-bar-title" title={isAllCustomersView ? 'Every customer' : selectedBroker}>{isAllCustomersView ? (isGlobalSearch ? 'All customers · search' : 'All customers · your offers') : selectedBroker}</span>
+          <span className="tms-list-bar-title" title={isAllCustomersView ? 'Every customer' : selectedBroker}>{isAllCustomersView ? (isGlobalSearch ? 'All customers · search' : filter === 'OFFER' ? 'All customers · your offers' : 'All customers · state to state') : selectedBroker}</span>
           <button
             type="button"
             onClick={() => setListView(view => (view === 'table' ? 'cards' : 'table'))}

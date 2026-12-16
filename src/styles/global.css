@@ -2254,3 +2254,21 @@ body.tms-drawer-open .tms-sidebar {
 .tms-shell.tms-shell .tms-brand-actions .tms-menu-panel [class*='bg-amber-'] { --tone: 251, 191, 36; }
 .tms-shell.tms-shell .tms-brand-actions .tms-menu-panel [class*='bg-sky-'] { --tone: 56, 189, 248; }
 .tms-shell.tms-shell .tms-brand-actions .tms-menu-panel [class*='bg-purple-'] { --tone: 167, 139, 250; }
+
+/* A short or zoomed-in window (Daniel 2026-12-16: AHP could not scroll down to the loads or open the customer
+   list): when the filters and customer tools are taller than the window, the whole left panel scrolls, and the
+   load list keeps room for a few loads instead of shrinking to nothing. */
+@media (min-width: 768px) {
+  .tms-sidebar {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .tms-sidebar > .tms-sidebar-header {
+    flex-shrink: 0;
+  }
+
+  .tms-sidebar > .tms-load-list {
+    min-height: 260px;
+  }
+}

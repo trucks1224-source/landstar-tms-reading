@@ -296,8 +296,25 @@ async function appendDrop(loadPage, stop, { dryRun = true, shotName = 'append-dr
     // The last stop's menu, then the Stop menu, as in the video.
     const last = loadPage.locator('.event-details-panel').last();
     await last.scrollIntoViewIfNeeded().catch(() => {});
-    const openers = [last.locator('a, button, span').filter({ hasText: /^\s*Stop\s*▾?\s*$/ }).first(), loadPage.locator('a, button, span').filter({ hasText: /^\s*Stop\s*▾?\s*$/ }).last()];
+    // 12/16 practice: in the load window each stop has a ≡ menu at the right of its "Drop • Pending" bar (the first try looked
+    // for a "Stop" button, which is only in the dashboard's pop-up). Its class names are not known, so: anything "menu"-like in
+    // the last stop's bar, then a click on the spot where the ≡ sits.
+    const openers = [
+      last.locator('[class*="menu" i], [class*="hamburger" i], [class*="bars" i], [class*="list-ul" i]').first(),
+      last.locator('a, button, span').filter({ hasText: /^\s*Stop\s*▾?\s*$/ }).first(),
+      'spot',
+      loadPage.locator('a, button, span').filter({ hasText: /^\s*Stop\s*▾?\s*$/ }).last()
+    ];
     for (const opener of openers) {
+      if (opener === 'spot') {
+        const box = await last.boundingBox().catch(() => null);
+        if (!box) continue;
+        await loadPage.mouse.click(box.x + box.width - 30, box.y + 18).catch(() => {});
+        await loadPage.waitForTimeout(1000);
+        item = await findInFrames(APPEND);
+        if (item) break;
+        continue;
+      }
       if (!(await visible(opener))) continue;
       await opener.click().catch(() => {});
       await loadPage.waitForTimeout(1000);

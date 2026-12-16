@@ -90,7 +90,10 @@ function parseRxoRateCon(pages) {
       const times = [...arrival.matchAll(/\b(\d{1,2}):(\d{2})\b/g)].map(match => `${match[1].padStart(2, '0')}:${match[2]}`);
       const refLines = new Map();
       band.filter(item => item.x >= referenceX).forEach(item => refLines.set(Math.round(item.y), [...(refLines.get(Math.round(item.y)) || []), item]));
-      const references = [...refLines.entries()].sort((a, b) => b[0] - a[0]).map(([, list]) => clean(byLine(list).map(item => item.str).join(' ')));
+      const lines = [...refLines.entries()].sort((a, b) => b[0] - a[0]).map(([, list]) => clean(byLine(list).map(item => item.str).join(' ')));
+      // A long number wraps onto the next line ("OH 08:00-16:00,00:" / "00-00:00", 12/16): a line without its own two-letter code
+      // belongs to the line above.
+      const references = lines.reduce((all, line) => (all.length && !/^[A-Z]{2}\s/.test(line) ? [...all.slice(0, -1), all[all.length - 1] + line] : [...all, line]), []);
       stops.push({
         kind: clean(type.str) === 'PU' ? 'pickup' : 'drop', ...place,
         // One time is an appointment: early = late (Daniel sets 08:00 - 08:00, not MercuryGate's 08:01).

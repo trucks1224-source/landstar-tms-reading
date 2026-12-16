@@ -1166,7 +1166,7 @@ async function checkChat(context, tab, seen) {
   // LANDJA18 COVERED FREIGHT: only RXO's rate confirmation PDFs are taken from it.
   if (chat.kind === 'ratecon') return saveRateCons(tab, seen);
   // Josh's Hangout (kind "ch") only gets offers sent to it; its pictures and files are not lists.
-  if (SEND_ONLY_KINDS.has(chat.kind)) return;
+  if (SEND_ONLY_KINDS.has(chat.kind) || chat.sendOnly) return; // a teammate's LANDJA18: offers only, no lists (12/16)
   // RXO's chat sends spreadsheets: its pictures are only the files' previews, never lists.
   const images = chat.kind === 'rxo' ? [] : pickListImages(await readPageImages(page));
   // Gmail loads only the newest messages; with offers going into the same chat all day (40 between 12:56 and
@@ -1457,7 +1457,7 @@ async function main() {
           step(`${tab.chat.name}: reading the chat for new lists`);
           await checkChat(context, tab, seen);
           step(`${tab.chat.name}: reading its reply threads`);
-          if (tab.chat.kind === 'rxo') await checkReplyThreads(context, tab, seen);
+          if (tab.chat.kind === 'rxo' && !tab.chat.sendOnly) await checkReplyThreads(context, tab, seen);
         } catch (error) {
           log(`${tab.chat.name}: check failed: ${error.message}`);
           chatFailed = `${tab.chat.name}: ${error.message}`;

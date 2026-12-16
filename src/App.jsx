@@ -6981,7 +6981,20 @@ export default function App({ sharing = null, userId = null } = {}) {
     // 📧 A customer that takes offers by email (Coolmore -> Kevin, src/lib/offers.js), sent from Daniel's
     // Gmail on his own TMS computer. A teammate's offer on it is only saved (it would go out under Daniel's name).
     const emailTarget = !offer.kind && !teammate && local ? offerEmailTarget(customer) : null;
-    const sendState = emailTarget ? 'queued' : !offer.kind ? 'saved' : teammate ? 'relay' : (local || viaPhone) ? 'queued' : 'saved';
+    // A teammate with their own chat bot (AHP, ANP, SNB, ATK; Daniel 2026-12-16): their RXO offer goes out from THEIR Google
+    // account through their own bot (bot/chat-inbox.js teamOfferChat), with no "SNB (Ivan Lopez):" in front. Tried first; when
+    // their chat bot is not running, it goes through Daniel's chat bot as before.
+    let ownChat = false;
+    if (teammate && offer.kind === 'rxo') {
+      try {
+        const reply = await fetch('http://127.0.0.1:47615/chat-outbox', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: offer.kind, text: offer.text, key, loadId: String(load.id) }), signal: AbortSignal.timeout(8000)
+        });
+        ownChat = reply.ok;
+      } catch { ownChat = false; }
+    }
+    const sendState = emailTarget ? 'queued' : !offer.kind ? 'saved' : ownChat ? 'queued' : teammate ? 'relay' : (local || viaPhone) ? 'queued' : 'saved';
     // A teammate's offer goes out from Daniel's chat account, so it says who sent it (Daniel
     // 2026-11-30: "it is sent to the chat like it was me, not him"): "SNB (Ivan Lopez): Offer on ...".
     let teammateText = offer.text;
@@ -6991,7 +7004,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     try { senderEmail = (await supabase?.auth?.getSession?.())?.data?.session?.user?.email || ''; } catch { /* unknown */ }
     const person = senderEmail.split('@')[0].split(/[._-]+/).filter(Boolean).map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
     const by = userId ? { userId, email: senderEmail, name: person } : null;
-    if (teammate && offer.kind) {
+    if (teammate && offer.kind && !ownChat) {
       const code = String(profile.postingCode || '').trim().toUpperCase();
       const label = [code, person && (code ? `(${person})` : person)].filter(Boolean).join(' ');
       if (label) teammateText = `${label}: ${offer.text}`;
@@ -7013,6 +7026,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       return;
     }
     if (!offer.kind) { pushNotice(`💬 Offer saved on load ${load.id} ($${offer.rate}); ${customer} has no watched chat.`, 'info'); return; }
+    if (ownChat) { pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) goes to the chat from your own Google account within a few seconds.`, 'auto'); return; }
     if (teammate) {
       // A load Daniel's TMS cannot see (the teammate's own account, not shared with them by Daniel):
       // the website's server puts the offer in his chat queue (Daniel 2026-12-07: Olga's ANP offers

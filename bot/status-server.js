@@ -646,6 +646,27 @@ function start() {
       fs.createReadStream(file).pipe(res);
       return;
     }
+    // A teammate's own RXO offer (12/16): their TMS hands it to their own chat bot, which posts it in LANDJA18 from their Google
+    // account. Refused (409) while that chat bot is not running, so the TMS falls back to Daniel's chat bot.
+    if (req.method === 'POST' && route === '/chat-outbox') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; if (body.length > 4000) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const request = JSON.parse(body || '{}');
+          const inbox = require('./chat-inbox');
+          const ready = inbox.readChatConfig().chats.some(chat => chat.kind === request.kind) && inbox.readChatStatus().state !== 'off';
+          if (!ready) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Your chat bot is not running.' })); return; }
+          const result = require('./chat-outbox').addToOutbox(request);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...result }));
+        } catch (error) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: error.message }));
+        }
+      });
+      return;
+    }
     // "Over $1,500: your call" Approve on a posted load (src/app/raiseApprovals.js, 12/16): the rate worker raises it
     // on its next pass (bot/approved-raises.js).
     if (req.method === 'POST' && route === '/approve-raise') {

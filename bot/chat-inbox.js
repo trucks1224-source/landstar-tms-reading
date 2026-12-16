@@ -60,16 +60,33 @@ const isChatUrl = url => /^https:\/\/(chat|mail)\.google\.com\//.test(url);
 
 // { enabled, chats: [{ name, url, kind }], missing: [names without an address] }.
 // Missing or unreadable file = off. On only when at least one chat has its address.
-function readChatConfig(file = CONFIG_FILE) {
+// Teammates who send their own RXO offers from their own Google account (Daniel 2026-12-16: "create chat bot for agent AHP,
+// ANP, SNB and ATK"; "each teammate can put in their own offers ... so it still doesn't show that it's coming from me").
+// Their bot opens LANDJA18 only to SEND offers (sendOnly: it never reads the lists there; those stay Daniel's). They sign in
+// to Google once in its window, and RXO must have added them to LANDJA18.
+const TEAM_OFFER_CODES = ['AHP', 'ANP', 'SNB', 'ATK'];
+const LANDJA18_URL = 'https://mail.google.com/mail/u/0/#chat/space/AAAAA4kpZmM';
+function teamOfferChat({ team = process.env.TEAM_AUTO_UPDATE === '1', codes } = {}) {
+  if (!team) return null;
+  let mine = codes;
+  if (!mine) { try { mine = require('./agent-config').readPostingCodes(); } catch { mine = []; } }
+  return (mine || []).some(code => TEAM_OFFER_CODES.includes(String(code).trim().toUpperCase()))
+    ? { name: 'LANDJA18 (RXO offers)', url: LANDJA18_URL, kind: 'rxo', sendOnly: true } : null;
+}
+
+function readChatConfig(file = CONFIG_FILE, options = {}) {
   const config = readJson(file, {});
   const all = (Array.isArray(config.chats) ? config.chats : []).map(chat => ({
     name: String(chat?.name || '').trim(),
     url: String(chat?.url || '').trim(),
-    kind: CHAT_KINDS.has(chat?.kind) ? chat.kind : 'para'
+    kind: CHAT_KINDS.has(chat?.kind) ? chat.kind : 'para',
+    ...(chat?.sendOnly ? { sendOnly: true } : {})
   })).filter(chat => chat.name || chat.url);
+  const offers = teamOfferChat(options);
+  if (offers && !all.some(chat => chat.kind === 'rxo')) all.push(offers);
   const chats = all.filter(chat => isChatUrl(chat.url));
   return {
-    enabled: config.enabled === true && chats.length > 0,
+    enabled: (config.enabled === true || Boolean(offers)) && chats.length > 0,
     chats,
     missing: all.filter(chat => !isChatUrl(chat.url)).map(chat => chat.name || chat.url)
   };
@@ -183,6 +200,6 @@ function redoNewestBigList(now = Date.now()) {
 }
 module.exports = {
   redoNewestBigList,
-  INBOX_DIR, CONFIG_FILE, STATUS_FILE, SEND_ONLY_KINDS, readChatConfig, writeChatStatus, readChatStatus,
+  INBOX_DIR, CONFIG_FILE, STATUS_FILE, SEND_ONLY_KINDS, TEAM_OFFER_CODES, teamOfferChat, readChatConfig, writeChatStatus, readChatStatus,
   readSeen, writeSeen, addToInbox, listInbox, inboxFilePath, contentTypeOf, markInboxDone, spreadsheetExtension
 };

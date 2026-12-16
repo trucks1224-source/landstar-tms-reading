@@ -170,3 +170,23 @@ test("the pickup is filled with a matching MercuryGate location while it says TB
   await runMercuryGateJob(context, job, { dryRun: false, log() {}, policy: { deliveryMode: 'save', pickupMode: 'save' }, screens });
   assert.deepEqual(calls, ['stop 1 P & G LIMA'], 'a pickup already named is left alone');
 });
+
+test("Para loads get the delivery from Para's own rate confirmation, only while it says TBD (Daniel 12/16)", async () => {
+  const { runMercuryGateJob } = require('./mercurygate-job');
+  const drop = { name: 'WALMART DC 6094', address: '100 DC DRIVE', city: 'Bedford', state: 'PA', zip: '15522', early: { date: '12/18/2026', time: '06:00' }, late: { date: '12/18/2026', time: '06:00' }, comments: '' };
+  const calls = [];
+  const screens = {
+    openMercuryGate: async () => {},
+    openLoadWindow: async () => ({ close: async () => {} }),
+    stopTexts: async () => ['Chemtrade Augusta, GA 30906', 'TBD TBD Bedford, PA 15522 US'],
+    readRxoRateConfirmation: async () => { calls.push('rxo'); return {}; },
+    readParaRateConfirmation: async (context, order) => { calls.push(`para ${order}`); return { order, pickup: { name: 'Chemtrade' }, drop }; },
+    fillPickupStop: async () => { calls.push('pickup'); return { message: 'x' }; },
+    fillStop: async (loadPage, index, stop, options) => { calls.push(`stop ${index} ${stop.name} dryRun=${options.dryRun}`); return { message: 'Saved drop' }; }
+  };
+  const context = { newPage: async () => ({ close: async () => {} }) };
+  const result = await runMercuryGateJob(context, { customer: 'Para 1522166 - HAZ', loadId: '2283600', freightBill: '7368843', step: 'delivery' },
+    { dryRun: false, log() {}, policy: { deliveryMode: 'save', pickupMode: 'save' }, screens });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['para 2283600', 'stop 1 WALMART DC 6094 dryRun=false'], "Para's rate confirmation; the pickup step is RXO's only");
+});

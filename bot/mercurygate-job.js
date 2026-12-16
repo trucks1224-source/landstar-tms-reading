@@ -93,19 +93,22 @@ const PARAMOUNT_NOTES = '***Please use the trucker tools link they will send you
 
 // onStepDone(name): a step that saved for real (so a retry doesn't save it twice).
 async function runMercuryGateJob(context, job, { dryRun = true, log = console.log, onStepDone = () => {}, policy = {}, screens: givenScreens = {} } = {}) {
-  const screens = { openMercuryGate, openLoadWindow, addCustomerReference, fillStop, fillPickupStop, appendDrop, voidLoad, stopTexts, readRxoRateConfirmation, ...givenScreens };
+  const screens = { openMercuryGate, openLoadWindow, addCustomerReference, fillStop, fillPickupStop, appendDrop, voidLoad, stopTexts, readRxoRateConfirmation, readParaRateConfirmation: readRateConfirmation, ...givenScreens };
   if (!jobAllowed(job, policy)) throw new Error('Automatic dispatch is disabled. Assign capacity on Landstar only; finish dispatch manually.');
   if (job.step === 'delivery') {
     // Nothing but the delivery stop. Until RXO's full rate confirmation is out the job waits (the TMS asks again later).
+    // A Para load (12/16): Para's own rate confirmation (bot/ratecon.js), one delivery.
     const order = String(job.loadId);
-    log(`  MercuryGate: reading RXO's rate confirmation for load ${order}...`);
-    const rateCon = await screens.readRxoRateConfirmation(context, order);
+    const para = /^\s*para\b/i.test(String(job.customer || ''));
+    log(`  MercuryGate: reading ${para ? 'Para' : "RXO"}'s rate confirmation for load ${order}...`);
+    const rateCon = para ? await screens.readParaRateConfirmation(context, order) : await screens.readRxoRateConfirmation(context, order);
     if (rateCon.waiting) return { ok: false, waiting: true, message: rateCon.message, results: [] };
     if (rateCon.error) return { ok: false, message: rateCon.error, results: [] };
     // Every delivery of the rate confirmation (12/16: same-address SO rows are already one drop). The delivery MercuryGate
     // already has (TBD) gets the drop with its ZIP (usually the last); the others are added with Append New Drop, in order.
     // Each stop's Comments get its Reference # box (Daniel 12/16: "anything that's on the reference box is put in the comment box").
-    const drops = rateCon.drops || [rateCon.drop];
+    // Para stops carry no Reference # list (their rate confirmation has none per stop).
+    const drops = (rateCon.drops || [rateCon.drop]).map(stop => ({ references: [], ...stop }));
     const comments = stop => (stop.references || []).join('\n');
     const page = await context.newPage();
     try {
@@ -134,7 +137,7 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
         // The pickup first, while it still says TBD (practice until the switch says save). A pickup that cannot be done never
         // stops the delivery: it is said in the results.
         const pickupMode = policy.pickupMode || PICKUP_MODE;
-        if (pickupMode !== 'off' && rateCon.pickup) {
+        if (pickupMode !== 'off' && rateCon.pickup && !para) {
           const shownPickup = String(dedupeRoute(await screens.stopTexts(loadPage))[0] || '').replace(/\s+/g, ' ').trim();
           if (/\bTBD\b/i.test(shownPickup)) {
             try {

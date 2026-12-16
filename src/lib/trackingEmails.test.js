@@ -598,3 +598,12 @@ test('RXO delivery stop: due like the reference, its own marks, asked again an h
   assert.equal(getDueRxoDelivery(waiting, tracking, on), null);
   assert.deepEqual(getDueRxoDelivery(waiting, tracking, { ...on, now: now + RXO_DELIVERY_RETRY_MS + 1 }), { mode: 'practice', key: 'deliveryPractice' });
 });
+
+test('Para loads booked from 12/17 get the reference number and delivery too (Daniel 12/16)', async () => {
+  const { getDueRxoReference, getDueRxoDelivery, PARA_MERCURYGATE_FROM } = await import('./trackingEmails.js');
+  const booked = at => ({ id: '2283600', status: 'BOOKED', bookedAt: new Date(at).toISOString() });
+  const tracking = { freightBill: '7368843' };
+  assert.deepEqual(getDueRxoReference(booked(PARA_MERCURYGATE_FROM + 3600000), tracking, { isRxo: true, mode: 'save', from: PARA_MERCURYGATE_FROM }), { mode: 'save', key: 'reference' });
+  assert.equal(getDueRxoReference(booked(PARA_MERCURYGATE_FROM - 3600000), tracking, { isRxo: true, mode: 'save', from: PARA_MERCURYGATE_FROM }), null, 'booked before: done by hand');
+  assert.deepEqual(getDueRxoDelivery(booked(PARA_MERCURYGATE_FROM + 3600000), tracking, { isRxo: true, mode: 'save', from: PARA_MERCURYGATE_FROM }), { mode: 'save', key: 'delivery' });
+});

@@ -1127,6 +1127,10 @@ export function buildParamountEtaEmail(load, tracking = {}, eta, { greetingName 
 // done by hand), his own RXO sections, once per mode ('practice' first: the bot fills the form, takes a
 // picture and cancels). -> { mode, key } or null. The switch: bot/automation-policy.json "rxoReference".
 export const RXO_REFERENCE_FROM = Date.parse('2026-12-15T00:00:00Z');
+// Para too (Daniel 2026-12-16: "you can now turn on the reference number and delivery address ... for PARA as well"): the same two
+// steps and switches, for Para loads booked from 12/17 on (earlier ones were done by hand). The delivery comes from Para's rate
+// confirmation (bot/ratecon.js), not RXO's.
+export const PARA_MERCURYGATE_FROM = Date.parse('2026-12-17T05:00:00Z');
 // mode: bot/automation-policy.json rxoReference ("save" since 12/15 5 PM: loads that only had a practice run are saved too).
 export function getDueRxoReference(load, tracking = {}, { isRxo = false, mode = 'off', from = RXO_REFERENCE_FROM } = {}) {
   if (!['practice', 'save'].includes(mode) || !isRxo) return null;

@@ -33,7 +33,7 @@ import {
   splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, cleanPickupEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, isNtgAccount, isLaneTrackingAccount, laneTrackingName, trackingThreadParams, mustAskBeforeSending, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
   trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail,
   sendsCustomerEmail, countsAsDeliveredWithoutCustomerEmail,
-  matchCarrierBills, getsDriverEtaEmail, driverEtaPatch, isRxoOwnSection, getDueRxoReference, getDueRxoDelivery, rxoDeliveryWaiting
+  matchCarrierBills, getsDriverEtaEmail, driverEtaPatch, isRxoOwnSection, getDueRxoReference, getDueRxoDelivery, rxoDeliveryWaiting, PARA_MERCURYGATE_FROM
 } from './lib/trackingEmails.js';
 import Prospects from './Prospects.jsx';
 import ChOffers from './ChOffers.jsx';
@@ -7798,7 +7798,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (!canStartBotHere()) return;
       // 🧾 RXO: the Customer Reference Number on the freight bill (src/app/mercuryGate.js getDueRxoReference).
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
-        const due = getDueRxoReference(load, load.paramountTracking || {}, { isRxo: isRxoOwnSection(customer), mode: automationPolicy.rxoReference });
+        const para = isParamountTrackingCustomer(customer);
+        const due = getDueRxoReference(load, load.paramountTracking || {}, { isRxo: isRxoOwnSection(customer) || para, mode: automationPolicy.rxoReference, ...(para ? { from: PARA_MERCURYGATE_FROM } : {}) });
         if (!due) continue;
         const id = `mg|${customer}|${load.id}|${due.key}`;
         if (paramountBusy.has(id)) continue;
@@ -7813,7 +7814,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       // 🧾 RXO: the delivery stop's name, street and appointment from RXO's full rate confirmation (12/15).
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
-        const due = getDueRxoDelivery(load, load.paramountTracking || {}, { isRxo: isRxoOwnSection(customer), mode: automationPolicy.rxoDelivery });
+        const para = isParamountTrackingCustomer(customer);
+        const due = getDueRxoDelivery(load, load.paramountTracking || {}, { isRxo: isRxoOwnSection(customer) || para, mode: automationPolicy.rxoDelivery, ...(para ? { from: PARA_MERCURYGATE_FROM } : {}) });
         if (!due) continue;
         const id = `mg|${customer}|${load.id}|${due.key}`;
         if (paramountBusy.has(id)) continue;

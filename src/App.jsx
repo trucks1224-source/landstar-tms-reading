@@ -23,6 +23,7 @@ import { createEmailWorker, describeEmailWorker } from './lib/emailWorker.js';
 import { createSendSpacer, withGmailQuotaRetry } from './lib/gmailRetry.js';
 import { buildHotLanes, describeHotLane, getHotLane, hotLaneRate, hotLanesKey } from './lib/hotLanes.js';
 import { applyCoolmFlatCut } from './lib/coolmRateCut.js';
+import { applyVanRateCut } from './lib/vanRateCut.js';
 import { loadTextLines, morningTextReport } from './lib/textDelivery.js';
 import { applyBackgroundBrightness, readBackgroundBrightness } from './lib/backgroundBrightness.js';
 import { isUploadedLogo, nflTeams, normalizeTeamLogo, teamLogoName, teamLogoSrc } from './lib/teamLogos.js';
@@ -1100,7 +1101,8 @@ async function applyDatRatesForImportUntimed(loads, selectedBroker, laneRates, s
     // eslint-disable-next-line no-await-in-loop
     await Promise.all(batch.map(async group => {
       // Coolmore flatbeds start below DAT's rate (src/lib/coolmRateCut.js, Daniel 2026-12-15).
-      const datRateInfo = applyCoolmFlatCut(await fetchDatRateForImport(group[0], selectedBroker, laneRates), selectedBroker, group[0]);
+      // RXO VAN and Para van loads too (src/lib/vanRateCut.js, Daniel 2026-12-16).
+      const datRateInfo = applyVanRateCut(applyCoolmFlatCut(await fetchDatRateForImport(group[0], selectedBroker, laneRates), selectedBroker, group[0]), selectedBroker, group[0]);
       if (datRateInfo.rateInput) {
         group.forEach(load => {
           load.rateInput = datRateInfo.rateInput;

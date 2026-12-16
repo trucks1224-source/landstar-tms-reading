@@ -61,6 +61,8 @@ import { presplitBigList } from './app/bigListPresplit.js';
 import { isBigListLabel, backupDueAt, isOtherAgentsRxoList, BACKUP_WAIT_MS, SNB_ACCOUNT as BIG_LIST_SNB } from './app/bigListBackup.js';
 import { AHP_ACCOUNT as BIG_LIST_AHP } from './app/bigListPresplit.js';
 import { expandDatCity } from './app/datCities.js';
+import { makeCityStateLookup } from './app/cityZipLookup.js';
+import { fillBookingZips, needsBookingRetry, MISSING_POSTING_NOTE } from './app/bookingZips.js';
 import { readExcelLoadRows, getImportedHazmatTanker, isCircleCustomer, estimateRoadMilesFromZips } from './app/excelLoads.js';
 import { restoreZipZero } from './lib/usZip.js';
 import { normalizeCircleWorkbook } from './app/circleList.js';
@@ -3496,7 +3498,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     } else {
       const line = `Landstar: not assigned automatically - ${request.reason} Assign it by hand.`;
       saveLoad({ ...booked, notes: booked.notes ? `${booked.notes}\n${line}` : line });
-      notify(`Booked in the TMS only. ${line}`);
+      // No ZIPs (a CH Offers load): the bots' TMS finds them from the cities and sends the truck (src/app/bookingZips.js, 12/16).
+      notify(`Booked in the TMS only. ${line}${line.includes(MISSING_POSTING_NOTE) && booked.origCity && booked.destCity ? ' The TMS looks the ZIPs up from the cities and sends the truck to the bot in about a minute; check the load for "' + 'Landstar: Assigned' + '".' : ''}`);
     }
   };
 
@@ -3905,6 +3908,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       let booked;
       try { booked = bookLoad(next); } catch (error) { return error.message; }
+      booked = await fillBookingZips(booked);
       rememberCapacity(booked);
       const request = buildAssignRequest(customer, booked);
       if (request.item) {
@@ -8944,82 +8948,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     const zipData = zipModule.default || zipModule;
     const lookupZip = zip => zipData.codes?.[zip] || null;
-    const lookupCityState = (city, state) => {
-      const extraCities = {
-        'HAMBERG|ND': { zip: '58145', city: 'Hamberg', state: 'ND' },
-        'ROSEMONT|IL': { zip: '60018', city: 'Rosemont', state: 'IL' },
-        'MALTA|NY': { zip: '12020', city: 'Malta', state: 'NY' },
-        // Delanco's ZIP is filed under neighboring Riverside in the offline data.
-        'DELANCO|NJ': { zip: '08075', city: 'Delanco', state: 'NJ' },
-        // Pembroke's ZIP 03275 is filed under Suncook (a village in Pembroke) in the offline data.
-        'PEMBROKE|NH': { zip: '03275', city: 'Pembroke', state: 'NH' },
-        // Broker lists abbreviate North Smithfield; the offline data only has the full name.
-        'N SMITHFIELD|RI': { zip: '02896', city: 'North Smithfield', state: 'RI' },
-        // Logan Township's ZIPs are filed under Swedesboro/Bridgeport in the offline data.
-        'LOGAN TOWNSHIP|NJ': { zip: '08085', city: 'Logan Township', state: 'NJ' },
-        // Woolwich Township's ZIP 08085 is also filed under Swedesboro in the offline data.
-        'WOOLWICH TOWNSHIP|NJ': { zip: '08085', city: 'Woolwich Township', state: 'NJ' },
-        // Trappe's ZIP 19426 is filed under Collegeville in the offline data.
-        'TRAPPE|PA': { zip: '19426', city: 'Trappe', state: 'PA' },
-        // Westampton's ZIP 08060 is filed under Mount Holly in the offline data.
-        'WESTAMPTON|NJ': { zip: '08060', city: 'Westampton', state: 'NJ' },
-        // East Windsor's ZIP 08520 is filed under Hightstown in the offline data.
-        'EAST WINDSOR|NJ': { zip: '08520', city: 'East Windsor', state: 'NJ' },
-        // Brentwood's ZIPs outside NY/MD/TN/CA are filed under neighboring cities in the offline data.
-        'BRENTWOOD|MO': { zip: '63144', city: 'Brentwood', state: 'MO' },
-        'BRENTWOOD|PA': { zip: '15227', city: 'Brentwood', state: 'PA' },
-        'BRENTWOOD|NH': { zip: '03833', city: 'Brentwood', state: 'NH' },
-        // Colony, WY (AMERI's bentonite plants) shares ZIP 82710 with Aladdin. Landstar never
-        // finished a "Colony, WY 82710" upload (2026-11-25), so the posting goes out as the
-        // ZIP's own post office, Aladdin, WY 82710; the TMS still shows Colony.
-        'COLONY|WY': { zip: '82710', city: 'Aladdin', state: 'WY' },
-        // More AMERI stops whose ZIPs belong to a neighboring post office: posted as that post
-        // office (like Colony above) so Landstar's city/ZIP check matches.
-        'HOLIDAY CITY|OH': { zip: '43543', city: 'Montpelier', state: 'OH' },
-        'FIFE|WA': { zip: '98424', city: 'Tacoma', state: 'WA' },
-        // McKenzie, ND (the town in Burleigh County) shares Sterling's ZIP.
-        'MCKENZIE|ND': { zip: '58572', city: 'Sterling', state: 'ND' },
-        // Oakwood Village, OH (near Cleveland, 12/09 COOLM) is not in the offline data, and dropping
-        // "Village" finds the other Oakwood (45873): its ZIP 44146 is posted as Bedford.
-        'OAKWOOD VILLAGE|OH': { zip: '44146', city: 'Bedford', state: 'OH' },
-        'OAKWOOD VLG|OH': { zip: '44146', city: 'Bedford', state: 'OH' }
-      };
-      const extraKey = `${String(city || '').trim().toUpperCase()}|${String(state || '').trim().toUpperCase()}`;
-      if (extraCities[extraKey]) return extraCities[extraKey];
-      const rawCity = String(city || '').trim();
-      const cityName = rawCity
-        .replace(/\bMT\.?\s+/gi, 'Mount ').replace(/\bST\.?\s+/gi, 'Saint ').replace(/\bFT\.?\s+/gi, 'Fort ');
-      // Broker lists often abbreviate directions (N/S/E/W) or add suffixes the postal data omits.
-      const expandedCity = cityName
-        .replace(/^N\.?\s+/i, 'North ').replace(/^S\.?\s+/i, 'South ')
-        .replace(/^E\.?\s+/i, 'East ').replace(/^W\.?\s+/i, 'West ');
-      const strippedCity = expandedCity
-        .replace(/\s+(Township|Twp|Borough|Boro|Village|City)$/i, '');
-      const stateCode = String(state || '').trim();
-      // DAT's shorthand (MADISON HTS, MARGARETTSVL, PLEASANT PRAIE; Daniel 2026-12-09): src/app/datCities.js.
-      const datCity = expandDatCity(expandedCity);
-      const exactMatches = [cityName, rawCity, rawCity.replace(/\./g, ''), expandedCity, datCity, strippedCity, datCity.replace(/\s+(Village|Township)$/i, '')]
-        .map(name => zipData.lookupByName?.(name, stateCode) || [])
-        .find(matches => matches.length) || [];
-      const prefixCounts = exactMatches.reduce((counts, location) => {
-        const prefix = location.zip.slice(0, 3);
-        counts[prefix] = (counts[prefix] || 0) + 1;
-        return counts;
-      }, {});
-      const exactMatch = exactMatches.length > 1
-        ? exactMatches.find(location => prefixCounts[location.zip.slice(0, 3)] > 1 && !location.zip.endsWith('00')) || exactMatches[0]
-        : exactMatches[0];
-      if (exactMatch) return exactMatch;
-
-      const normalizeCity = value => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const normalizedCity = normalizeCity(cityName);
-      if (normalizedCity.length < 5) return null;
-
-      const prefixMatches = (zipData.lookupByState?.(stateCode) || [])
-        .filter(location => normalizeCity(location.city).startsWith(normalizedCity));
-      const matchingCities = Array.from(new Set(prefixMatches.map(location => normalizeCity(location.city))));
-      return matchingCities.length === 1 ? prefixMatches[0] || null : null;
-    };
+    const lookupCityState = makeCityStateLookup(zipData);
     let representativeZipCount = 0;
     const representativeZipExamples = [];
 
@@ -10301,6 +10230,32 @@ export default function App({ sharing = null, userId = null } = {}) {
   // 🔄 One-time van reset (src/app/vanReset.js, Daniel 2026-12-16): the RXO VAN, SNB, AHP and Para VAN loads that are
   // not booked come off Landstar and out of the lists, then this morning's big list is imported again with the van cut.
   // Only Daniel's TMS on the bot computer runs it, once (saved on this computer).
+  // 🔁 Bookings that could not go to the bot for want of ZIPs (12/16: #CH-PerhamMNVanBurenTownship) are sent again once
+  // the ZIPs are found from the cities (src/app/bookingZips.js). Only the TMS that runs the bots does it.
+  const bookingRetryTried = useRef(new Set());
+  useEffect(() => {
+    if (!canStartBotHere()) return;
+    const due = [];
+    for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+      for (const load of loads || []) {
+        const key = `${customer}|${load?.id}`;
+        if (needsBookingRetry(load) && !bookingRetryTried.current.has(key)) { bookingRetryTried.current.add(key); due.push({ customer, load }); }
+      }
+    }
+    if (!due.length) return;
+    void (async () => {
+      for (const { customer, load } of due) {
+        const filled = await fillBookingZips(load);
+        const request = buildAssignRequest(customer, filled);
+        if (!request.item) continue;
+        const notes = String(filled.notes || '').split('\n').filter(line => !line.includes(MISSING_POSTING_NOTE)).join('\n');
+        patchParamountLoad(customer, load.id, current => ({ ...current, origZip: filled.origZip, destZip: filled.destZip, notes }));
+        addToAssignQueue(request.item);
+        void sendAssignQueueToBot();
+      }
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerOrdersMap]);
   const vanResetIdle = useRef(0);
   useEffect(() => {
     if (!canStartBotHere() || !isTmsOwner(userId) || !chatInboxBase) return undefined;

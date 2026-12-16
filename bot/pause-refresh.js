@@ -115,7 +115,20 @@ async function waitVisible(locator, timeout) {
   }
 }
 
+// 12/16: every posting page came up blank (only Landstar's footer, address portal.landstaronline.com): the bot was signed in
+// to the load board but not to the agent portal, so 201 refreshes were skipped in a day. When the page shows neither PAUSE
+// nor UNPAUSE, the portal home is opened once (it signs the bot in to the portal, like Bulk Postings does) and the page
+// is tried again.
 async function openDetail(page, loadId) {
+  const first = await openDetailOnce(page, loadId);
+  if (first !== 'unknown') return first;
+  await page.goto('https://portal.landstaronline.com/agent', { waitUntil: 'domcontentloaded' }).catch(() => {});
+  await page.waitForURL(/portal\.landstaronline\.com\/agent/i, { timeout: 60000 }).catch(() => {});
+  await page.waitForTimeout(4000);
+  return openDetailOnce(page, loadId);
+}
+
+async function openDetailOnce(page, loadId) {
   await page.goto(DETAIL_URL(loadId), { waitUntil: 'domcontentloaded' }).catch(() => {});
   await page.waitForURL(/portal\.landstaronline\.com\/agent\/detail/, { timeout: 60000 }).catch(() => {});
   // The page is ready once it shows PAUSE or UNPAUSE.

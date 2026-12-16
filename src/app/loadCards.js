@@ -145,6 +145,14 @@ function getTruckPay(customer, load) {
 const formatDollars = value => `$${Math.round(value).toLocaleString('en-US')}`;
 
 // One table row per load (src/LoadTable.jsx).
+// The number shown for a load (Daniel 2026-12-16: "I don't need to see the DAT name, I just need to see the RXO number"): a
+// DAT load that kept its DAT-xxxx name (it was already worked when RXO's number came in) shows RXO's number from DAT's reference.
+function displayLoadId(order) {
+  const id = String(order?.id ?? '');
+  const reference = String(order?.datReference || '').trim();
+  return /^DAT-/i.test(id) && reference ? reference : id;
+}
+
 function buildLoadTableRow(customer, order, { checked, checkDisabled, isHotLane }) {
   const facts = getLoadCardFacts(order);
   const place = (city, state) => [String(city || '').trim(), String(state || '').trim().toUpperCase()].filter(Boolean).join(', ');
@@ -153,7 +161,7 @@ function buildLoadTableRow(customer, order, { checked, checkDisabled, isHotLane 
   const exportedAt = Date.parse(order.landstarExportedAt || '');
   return {
     key: JSON.stringify([customer, order.id]),
-    customer, order, id: String(order.id),
+    customer, order, id: displayLoadId(order),
     pickupAt: getPickupSortValue(order) === Number.MAX_SAFE_INTEGER ? 0 : getPickupSortValue(order),
     pickup: dateOf(order.pickupTime) || String(order.puDate || '').replace(/^PU:\s*/, ''),
     origin: place(order.origCity, order.origSt),
@@ -188,6 +196,7 @@ function hasOpenLandstarError(load) {
 }
 
 export {
+  displayLoadId,
   getLoadCardRoute,
   getLoadCopyText,
   getLoadCardDates,

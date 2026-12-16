@@ -360,6 +360,7 @@ import {
   getTruckPay,
   formatDollars,
   buildLoadTableRow,
+  displayLoadId,
   hasOpenLandstarError
 } from './app/loadCards.js';
 import {
@@ -616,7 +617,7 @@ function formatDriverInfo(load) {
 // location on the next line when one is entered.
 function formatOrderCopy(load) {
   const emptyLocation = String(load?.emptyLocation || '').trim();
-  return [String(load?.id || '').trim(), emptyLocation].filter(Boolean).join('\n');
+  return [displayLoadId(load).trim(), emptyLocation].filter(Boolean).join('\n');
 }
 
 function removeCapacity(load) {
@@ -11764,7 +11765,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                         </div>
                         {/* Line 3: the order number and small badges. */}
                         <div className="tms-card-badges flex items-center gap-1 flex-wrap mt-0.5 min-w-0">
-                          <span className="font-mono text-[10px] text-blue-300" title="Order number">#{ord.id}</span>
+                          <span className="font-mono text-[10px] text-blue-300" title="Order number">#{displayLoadId(ord)}</span>
                           <span className="bg-blue-900/60 text-blue-300 text-[9px] px-1 py-px rounded font-mono" title={getEquipmentDescription(ord.eCode)}>{getDisplayEquipmentCode(ord.eCode)}</span>
                           {(getPostingState(ord) === 'error' || (customer === selectedBroker && exportErrorIds.includes(String(ord.id)))) && (
                             <span title={getPostingErrorText(ord) || 'This load could not be exported. Open it to see what to fix.'} className="tms-post-badge" data-state="error">
@@ -12662,7 +12663,7 @@ export default function App({ sharing = null, userId = null } = {}) {
 
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center space-x-3">
-                <h2 className="text-xl font-bold tracking-wide">{String(selectedOrder.id).startsWith('MANUAL-') ? 'NEW LOAD · ORDER # OPTIONAL' : `ORDER #${selectedOrder.id}`}</h2>
+                <h2 className="text-xl font-bold tracking-wide">{String(selectedOrder.id).startsWith('MANUAL-') ? 'NEW LOAD · ORDER # OPTIONAL' : `ORDER #${displayLoadId(selectedOrder)}`}</h2>
                 <button
                   onClick={() => copyToClipboard(formatOrderCopy(selectedOrder), 'Order #')}
                   title={String(selectedOrder.emptyLocation || '').trim() ? 'Copy the order # and previous empty location' : 'Copy the order #'}

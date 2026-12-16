@@ -69,6 +69,7 @@
     "upload-safety.js",
     "workspace.js",
     "blocked-origins.js",
-    "clear-exports.js"
+    "clear-exports.js",
+    "nightly-rxo.js"
   ]
 }

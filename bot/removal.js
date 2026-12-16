@@ -60,6 +60,17 @@ async function main() {
           await sleep(10000);
           continue;
         }
+        // Nightly RXO reset (bot/nightly-rxo.js, Daniel 12/16): after 6 PM, once a day, every RXO posting comes off.
+        try {
+          const nightly = require('./nightly-rxo');
+          if (nightly.nightlyClearDue()) {
+            const asked = require('./mass-unpost').requestMassUnpost('RXO');
+            if (asked.queued) {
+              nightly.markNightlyClear();
+              console.log('Nightly RXO reset: every RXO load comes off Landstar now; RXO posts again from the morning lists.');
+            }
+          }
+        } catch (error) { console.error('Nightly RXO reset could not start:', error.message); }
         // TMS "Mass unpost" button (bot/mass-unpost.js).
         if (require('./mass-unpost').readMassUnpost().pending) {
           setStatus('working', 'Mass unpost: taking the loads off the board');

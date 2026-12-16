@@ -7,3 +7,4 @@ full-browser.txt
 stuck-restarts.json
 # Turns off automatic updates on this computer (bot/self-update.js)
 no-auto-update.txt
+nightly-rxo-state.json

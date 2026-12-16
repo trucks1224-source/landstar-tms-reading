@@ -192,6 +192,11 @@ function findPendingFiles() {
   } catch (error) {
     console.error(`Could not set aside old exports: ${error.message}`);
   }
+  // 6 PM to 6 AM: RXO exports are set aside, not posted (bot/nightly-rxo.js, Daniel 12/16).
+  try {
+    const night = require('./nightly-rxo').holdNightRxoExports(sourceFolder);
+    if (night.length) console.log(`  Night hold: ${night.length} RXO export(s) set aside until tomorrow's lists (Downloads\\landstar-held-rxo).`);
+  } catch { /* next look */ }
   return fs.readdirSync(sourceFolder)
     .filter(name => FILE_PATTERN.test(name))
     .map(name => path.join(sourceFolder, name))

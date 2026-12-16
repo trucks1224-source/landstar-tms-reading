@@ -6135,7 +6135,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     window.addEventListener('landstar-assign-result', onAssignResult);
     // The bot raised these postings on Landstar because another agency paid the same or more.
     const onRateRaises = event => {
-      const raises = Array.isArray(event.detail) ? event.detail : [];
+      const all = Array.isArray(event.detail) ? event.detail : [];
+      // Left out of the export: another agent is more than $1,500 over the load's rate (bot/rate-check.js, Daniel 2026-12-16).
+      const money = value => `${Math.round(Number(value) || 0).toLocaleString('en-US')}`;
+      all.filter(raise => raise.held).forEach(raise => pushNotice(`🛑 Not posted: ${raise.lane || 'a load'}. ${raise.competitor || 'Another agent'} has it at ${money(raise.competitorRate)}, more than $1,500 over your ${money(raise.from)}. Check the rate before posting it.`, 'warn'));
+      const raises = all.filter(raise => !raise.held);
       const found = [];
       setCustomerOrdersMap(prev => {
         let changed = false;

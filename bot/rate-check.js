@@ -55,7 +55,7 @@ function readLoads(filePath) {
   const c = {
     originCity: col('origin city'), originZip: col('origin zipcode'), originCountry: col('origin country'),
     destCity: col('destination city'), destZip: col('destination zipcode'), destCountry: col('destination country'),
-    pickupFrom: col('pickup date (from)'), postingCode: col('load posting code'),
+    pickupFrom: col('pickup date (from)'), pickupThru: header.indexOf('pickup date (thru)'), postingCode: col('load posting code'),
     equipment: col('equipment 1'), rate: col('rate'), carrierAmt: header.indexOf('carrier amt'),
     attributes: header.indexOf('load attributes'),
     weight: header.indexOf('weight'),
@@ -78,6 +78,8 @@ function readLoads(filePath) {
       destState: zipcodes.lookup(destZip)?.state || '',
       destCountry: String(row[c.destCountry] || '').trim(),
       pickupDate: excelSerialToDate(row[c.pickupFrom]),
+      // Landstar's own pickup-end text ("12/16/26 16:00"): with the ZIPs and weight, how the TMS finds its load.
+      pickupThru: c.pickupThru >= 0 ? require('./bot-postings').serialToBoardTime(row[c.pickupThru]) : '',
       postingCode: String(row[c.postingCode] || '').trim().toUpperCase(),
       equipment: String(row[c.equipment] || '').trim().toUpperCase(),
       // Rate is the linehaul and the fuel is its own flat amount (Daniel 2026-12-05); the board
@@ -91,6 +93,46 @@ function readLoads(filePath) {
   return { loads, rateColumn: c.rate, carrierAmtColumn: c.carrierAmt };
 }
 
+// A rate the export check changed in the file is the rate that goes on Landstar: the TMS is told, like a raise of
+// the board rate watch (hazmat-watch.js), so the load shows the posted rate and the ⬆ RAISED badge (Daniel
+// 2026-12-16: #32335314 Cartersville -> Statesville was posted at $2,325 while the TMS still showed $1,144, for him
+// and his team). A rate is the total (linehaul + fuel), as on the board.
+function rateChangeReports(loads, changes) {
+  const byRow = new Map(loads.map(load => [load.rowNumber, load]));
+  return changes.map(change => {
+    const load = byRow.get(change.rowNumber);
+    if (!load || !load.originZip || !load.destZip || !load.pickupThru || Number(change.newRate) === Number(load.rate)) return null;
+    return {
+      landstarLoadId: '',
+      posting: { originZip: load.originZip, destZip: load.destZip, pickupThru: load.pickupThru, weight: Number(load.weight) || 0 },
+      lane: `${load.originCity}, ${load.originState} -> ${load.destCity}, ${load.destState}`,
+      from: Number(load.rate) || 0,
+      to: Number(change.newRate) || 0,
+      competitor: String(change.top?.Agency || '').trim(),
+      competitorRate: Number(change.top?.TotalRevenue) || 0,
+      hazmat: Boolean(load.hazmat)
+    };
+  }).filter(Boolean);
+}
+// Loads left out because another agent is over $1,500 above them: the TMS shows a warning for each.
+const MAX_EXPORT_RAISE = 1500;
+function reportHeldRaises(holds) {
+  try {
+    const { reportRateRaise } = require('./status-server');
+    rateChangeReports(holds.map(hold => hold.load), holds.map(hold => ({ rowNumber: hold.load.rowNumber, newRate: hold.newRate, top: hold.top })))
+      .forEach(report => reportRateRaise({ ...report, held: true }));
+  } catch (error) {
+    console.error('Could not tell the TMS about the loads left out:', error.message);
+  }
+}
+function reportFileRateChanges(loads, changes) {
+  try {
+    const { reportRateRaise } = require('./status-server');
+    rateChangeReports(loads, changes).forEach(report => reportRateRaise(report));
+  } catch (error) {
+    console.error('Could not tell the TMS about the new rates:', error.message);
+  }
+}
 function excelSerialToDate(serial) {
   if (typeof serial !== 'number') return '';
   const d = new Date(Math.round((serial - 25569) * 86400000));
@@ -532,6 +574,8 @@ async function checkFiles(page, files, { apply, log = console.log }) {
     const changes = [];
     const warnings = [];
     const skips = [];
+    const holds = [];
+    const topByRow = new Map(); // row -> the posting it was raised over (for the TMS note)
 
     for (const load of loads) {
       const lane = `${load.originCity}, ${load.originState} -> ${load.destCity}, ${load.destState} on ${load.pickupDate}`;
@@ -620,7 +664,16 @@ async function checkFiles(page, files, { apply, log = console.log }) {
       } else if (Number(top.TotalRevenue) >= load.rate
         || (matchesTopCompetitor(fileName, load) && Number(top.TotalRevenue) + OUTBID_BY !== load.rate)) {
         const newRate = Number(top.TotalRevenue) + OUTBID_BY;
+        // More than $1,500 over the rate it was exported at: not posted, and Daniel is told (Daniel 2026-12-16: "If another
+        // agent jacks you up more than $1500 in which you originally posted do not post the load. Let me know").
+        if (newRate - Number(load.rate) > MAX_EXPORT_RAISE) {
+          skips.push(load.rowNumber);
+          holds.push({ load, newRate, top });
+          log(`  row ${load.rowNumber}: ${lane}  SKIPPED - ${String(top.Agency).trim()} is at $${top.TotalRevenue}, $${Math.round(newRate - load.rate)} over your $${load.rate} (more than $${MAX_EXPORT_RAISE}): not posted`);
+          continue;
+        }
         changes.push({ rowNumber: load.rowNumber, newRate });
+        topByRow.set(load.rowNumber, top);
         log(`  row ${load.rowNumber}: ${lane}  $${load.rate} -> $${newRate}  (top: ${top.Agency} $${top.TotalRevenue})`);
       } else {
         log(`  row ${load.rowNumber}: ${lane}  $${load.rate}  (already highest; next ${top.Agency} $${top.TotalRevenue})`);
@@ -632,10 +685,12 @@ async function checkFiles(page, files, { apply, log = console.log }) {
       const fuelOf = new Map(loads.map(load => [load.rowNumber, load.fuel]));
       await writeRates(filePath, rateColumn, carrierAmtColumn, changes.map(change => ({ ...change, fuel: fuelOf.get(change.rowNumber) || 0 })));
       log(`  Updated ${changes.length} rate(s) in ${fileName}`);
+      reportFileRateChanges(loads, changes.map(change => ({ ...change, top: topByRow.get(change.rowNumber) })));
     } else if (changes.length) {
       log(`  ${changes.length} rate(s) would change (report only; nothing written)`);
     }
     // Rate changes are written first (they use the original row numbers).
+    if (holds.length && apply) reportHeldRaises(holds);
     if (skips.length && apply) {
       await removeRows(filePath, skips);
       log(`  Removed ${skips.length} load(s) from ${fileName} (already posted by ATZ, or hazmat from a blocked place)`);
@@ -648,6 +703,8 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 }
 
 module.exports = {
+  MAX_EXPORT_RAISE,
+  rateChangeReports,
   getWorkPage, openBoard, showLoggedIn, searchBoard, boardForLoad, checkFiles, sameCity, abbreviates, OWN_POSTING_CODES, isSameLoadNearby,
   getTrailerGroups, boardPickupDate, OUTBID_BY, isSkipAgencyPosting, removeRowsFromSheetXml, SKIP_IF_POSTED_BY,
   isContractRateFile, POSTS_OVER_ATZ_CUSTOMER_NUMBERS,

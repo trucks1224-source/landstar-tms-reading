@@ -8,8 +8,21 @@ const sameZip = (a, b) => /\d/.test(String(a || '')) && !/^0+$/.test(String(a ||
 
 // The TMS load a raise belongs to: its saved Landstar posting has the same origin ZIP,
 // destination ZIP, pickup end and weight as the raised posting.
+// A load with no saved Landstar posting (Daniel 2026-12-16: RXO Haz #32335314 was up at $2,325 while the TMS showed
+// $1,144 and had lost its posting link): its own ZIPs, pickup end ("12/16/2026 0800 - 1600" -> "12/16/26 16:00") and weight.
+function postingFromLoad(load) {
+  const match = String(load?.pickupTime || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+\d{4}\s*-\s*(\d{2})(\d{2})/);
+  if (!match || !load?.origZip || !load?.destZip) return null;
+  const [, month, day, year, hour, minute] = match;
+  return {
+    originZip: load.origZip, destZip: load.destZip,
+    pickupThru: `${month.padStart(2, '0')}/${day.padStart(2, '0')}/${year.slice(-2)} ${hour}:${minute}`,
+    weight: Number(String(load.weight ?? '').replace(/[^\d.]/g, '')) || 0
+  };
+}
+
 function loadMatchesRateRaise(load, raise) {
-  const mine = load?.landstarPosting;
+  const mine = load?.landstarPosting || postingFromLoad(load);
   const theirs = raise?.posting;
   if (!mine || !theirs) return false;
   return sameZip(mine.originZip, theirs.originZip) && sameZip(mine.destZip, theirs.destZip)

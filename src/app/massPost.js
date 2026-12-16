@@ -39,3 +39,16 @@ export function describeMassPlan(plan) {
   if (plan.others.length) lines.push(`Not included: ${plan.others.join(', ')} (posted from a teammate's TMS under their own code).`);
   return lines.join('\n');
 }
+
+// Already on Landstar (Daniel 2026-12-16: "make it so you can only post the loads that are not posted on Landstar"):
+// exported from the TMS and not taken off since (fell off the board, or removed, after that export). A load that is
+// still waiting for Landstar to confirm its export counts as posted, so it is not sent twice.
+const time = value => Date.parse(value || '') || 0;
+export function isOnLandstar(load) {
+  const exportedAt = time(load?.landstarExportedAt);
+  if (!exportedAt) return false;
+  if (time(load.landstarOffBoardAt) > exportedAt) return false;
+  const removal = load.landstarRemoval;
+  if (removal && (removal.state === 'removed' || removal.state === 'gone' || removal.state === 'queued') && time(removal.at) >= exportedAt) return false;
+  return true;
+}

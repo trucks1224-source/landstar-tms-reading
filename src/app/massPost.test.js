@@ -45,3 +45,12 @@ test('a customer with one account works as before: its own name, no list of acco
   assert.equal(plan.total, 1);
   assert.equal(describeMassPlan(plan), '');
 });
+
+test('Post all leaves out loads already on Landstar (Daniel 12/16)', async () => {
+  const { isOnLandstar } = await import('./massPost.js');
+  assert.equal(isOnLandstar({}), false, 'never exported');
+  assert.equal(isOnLandstar({ landstarExportedAt: '2026-12-16T15:00:00Z' }), true, 'exported, waiting or confirmed');
+  assert.equal(isOnLandstar({ landstarExportedAt: '2026-12-16T15:00:00Z', landstarOffBoardAt: '2026-12-16T16:00:00Z' }), false, 'fell off the board since');
+  assert.equal(isOnLandstar({ landstarExportedAt: '2026-12-16T17:00:00Z', landstarOffBoardAt: '2026-12-16T16:00:00Z' }), true, 'posted again after it fell off');
+  assert.equal(isOnLandstar({ landstarExportedAt: '2026-12-16T15:00:00Z', landstarRemoval: { state: 'removed', at: '2026-12-16T16:00:00Z' } }), false, 'taken off');
+});

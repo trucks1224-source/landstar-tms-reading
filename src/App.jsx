@@ -44,7 +44,7 @@ import LoadTable from './LoadTable.jsx';
 import { getCustomerRules, hasCustomerRules, filterByImportEquipment, ruleEquipment2, ruleLaneRate, startingRate, higherRate } from './app/customerRules.js';
 import CustomerRulesPanel from './app/CustomerRulesPanel.jsx';
 import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, accountTagKind } from './app/customerGroups.js';
-import { massPlan, describeMassPlan, customerAccounts, customerShortName } from './app/massPost.js';
+import { massPlan, describeMassPlan, customerAccounts, customerShortName, isOnLandstar } from './app/massPost.js';
 import { RAISE_APPROVALS_KEY, approvalFromReport, addApprovals, denyApproval, approvedExportLoad } from './app/raiseApprovals.js';
 import RaiseApprovalsPanel from './app/RaiseApprovalsPanel.jsx';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
@@ -4033,10 +4033,11 @@ export default function App({ sharing = null, userId = null } = {}) {
   });
   const massLeftOut = plan => (plan.others.length ? ` ${plan.others.join(', ')} ${plan.others.length > 1 ? 'are' : 'is'} posted from a teammate's TMS and left alone.` : '');
   const handlePostAllForCustomer = () => {
-    const plan = massPlanFor(massPostable);
-    if (!selectedBroker || !plan.total) { notify(`${plan.label || 'This customer'} has no open loads to post.${massLeftOut(plan)}`); return; }
+    // Only loads not on Landstar now (Daniel 12/16): loads already up are left as they are.
+    const plan = massPlanFor(load => massPostable(load) && !isOnLandstar(load));
+    if (!selectedBroker || !plan.total) { notify(`${plan.label || 'This customer'} has no open loads that are not on Landstar already.${massLeftOut(plan)}`); return; }
     const detail = describeMassPlan(plan);
-    if (!window.confirm(`Post all ${plan.total} open load(s) of ${plan.label} on Landstar?${detail ? `\n\n${detail}` : ''}\n\nBooked and covered loads are left alone. Loads already up are posted again (the old posting is replaced).`)) return;
+    if (!window.confirm(`Post ${plan.total} load(s) of ${plan.label} that are not on Landstar?${detail ? `\n\n${detail}` : ''}\n\nLoads already on Landstar, booked loads and covered loads are left alone.`)) return;
     plan.accounts.filter(account => account.loads.length)
       .forEach(account => queueAutoExport(account.name, { force: true, ids: account.loads.map(load => String(load.id)) }));
   };
@@ -11762,7 +11763,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           {selectedBroker && !isAllCustomersView && (
             <>
               {/* The whole customer: with more than one account the buttons name it ("⬆ Post all RXO"), Daniel 12/16. */}
-              <button type="button" onClick={handlePostAllForCustomer} title={massWholeCustomer ? `Post every open load of ${massCustomerName} on Landstar: all ${massAccountCount} accounts (${massAccountTags})` : `Post every open load of ${selectedBroker} on Landstar`} className="tms-list-bar-button">⬆ Post all{massWholeCustomer ? ` ${massCustomerName}` : ''}</button>
+              <button type="button" onClick={handlePostAllForCustomer} title={massWholeCustomer ? `Post the open loads of ${massCustomerName} that are not on Landstar yet: all ${massAccountCount} accounts (${massAccountTags})` : `Post the open loads of ${selectedBroker} that are not on Landstar yet`} className="tms-list-bar-button">⬆ Post all{massWholeCustomer ? ` ${massCustomerName}` : ''}</button>
               <button type="button" onClick={handleUnpostAllForCustomer} title={massWholeCustomer ? `Take every posted load of ${massCustomerName} off Landstar: all ${massAccountCount} accounts (${massAccountTags})` : `Take every posted load of ${selectedBroker} off Landstar`} className="tms-list-bar-button">⬇ Unpost all{massWholeCustomer ? ` ${massCustomerName}` : ''}</button>
             </>
           )}

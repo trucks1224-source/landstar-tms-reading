@@ -64,14 +64,18 @@ test('RXO rate confirmation: stops on a later page, an appointment (one time), t
   assert.equal(`${read.pickup.city}, ${read.pickup.state} ${read.pickup.zip}`, 'Grand Prairie, TX 75050');
 });
 
-test('RXO rate confirmation: the first one (no street addresses) waits; extra stops and unreadable ones are not guessed', () => {
+test('RXO rate confirmation: the first one (no street addresses) waits; extra deliveries are read; unreadable ones are not guessed', () => {
   // "Rate_without_Ref_No_&_Street_Address": only the city under each stop.
   const early = [items([[55, 710, 69, 'LZ24996487'], [166, 677, 90, 'Name and Address'], [112, 674, 38, 'Departure'],
     [22, 655, 14, 'PU'], [59, 646, 35, '12/18/26'], [59, 635, 22, '08:00'], [176, 655, 70, 'Newark, NJ 07114'],
     [22, 540, 14, 'SO'], [59, 531, 35, '12/19/26'], [59, 521, 23, '08:00'], [180, 540, 62, 'Lima, OH 45801']])];
   assert.equal(parseRxoRateCon(early).waiting, true);
   const extra = [[...LANCASTER[1], ...items([[22, 450, 14, 'SO'], [59, 441, 35, '12/19/26'], [59, 431, 23, '10:00'], [175, 450, 72, 'SECOND PLACE'], [176, 437, 70, '1 MAIN STREET'], [171, 424, 80, 'Reading, PA 19601']])]];
-  assert.match(parseRxoRateCon(extra).error, /2 delivery stop/);
+  // 12/16: two different deliveries are read (the second is added with Append New Drop); the last one is "drop".
+  const two = parseRxoRateCon(extra);
+  assert.equal(two.error, undefined);
+  assert.deepEqual(two.drops.map(stop => stop.city), ['Lancaster', 'Reading']);
+  assert.equal(two.drop.city, 'Reading');
   assert.match(parseRxoRateCon([items([[55, 710, 69, 'LZ1234567']])]).error, /Could not find the stops/);
   // A name that starts with a number keeps its name; a lone street has no name to type.
   assert.deepEqual(splitNameAddress(['84 LUMBER', '100 MAIN ST', 'Eighty Four, PA 15330']), { name: '84 LUMBER', address: '100 MAIN ST', city: 'Eighty Four', state: 'PA', zip: '15330' });
@@ -123,4 +127,17 @@ test('RXO rate confirmation: the copy from the chat comes first; another load\'s
   // No copy from the chat: the email, as before.
   const none = await readRxoRateConfirmation({}, '24951477', { chatFile, readFileItems: async () => { throw new Error('no file to read'); }, findLink: async () => ({ waiting: true, message: 'no full email' }) });
   assert.equal(none.waiting, true);
+});
+
+// Daniel 2026-12-16: "if there's multiple boxes that say SO but it has the same delivery name and delivery address it just means it
+// has one pick one drop, it just multiple PO numbers".
+test('SO rows with the same name and address are one drop with all its numbers', () => {
+  const { mergeSameDrops } = require('./rxo-ratecon');
+  const so = (refs, late) => ({ kind: 'drop', name: 'KEG 1 NORTH TEXAS', address: '213 Patriot Drive', city: 'Weatherford', state: 'TX', zip: '76087', early: { date: '12/18/2026', time: '13:00' }, late, references: refs });
+  const merged = mergeSameDrops([so(['PO 31420215', 'SI 2650112029'], { date: '12/18/2026', time: '13:00' }), so(['PO 31420216', 'SI 2650112029'], { date: '12/18/2026', time: '15:00' })]);
+  assert.equal(merged.length, 1);
+  assert.deepEqual(merged[0].references, ['PO 31420215', 'SI 2650112029', 'PO 31420216']);
+  assert.equal(merged[0].late.time, '15:00');
+  // A different place stays its own drop.
+  assert.equal(mergeSameDrops([so([], null), { ...so([], null), name: 'GG Distributing', address: '12621 FM-3311', zip: '75708' }]).length, 2);
 });

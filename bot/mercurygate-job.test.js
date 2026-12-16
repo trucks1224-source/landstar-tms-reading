@@ -58,7 +58,7 @@ test('RXO delivery job: its own switch, waits for the full rate confirmation, ty
   const result = await runMercuryGateJob(context, job, { dryRun: true, log() {}, onStepDone: name => done.push(name), policy, screens });
   assert.deepEqual(calls, ['ratecon 24996487', 'open', 'load 7459900', 'stop 1 P & G LIMA | 3875 RESERVOIR ROAD | 45801 | 08:00-08:00 dryRun=true']);
   assert.equal(result.ok, true);
-  assert.equal(result.results[0].message, 'Filled (practice) drop: P & G LIMA, LIMA 45801, 3875 RESERVOIR ROAD, 12/19/2026 08:00. Delivery number on the rate confirmation: PO 3547211 (not typed anywhere)');
+  assert.equal(result.results[0].message, 'Filled (practice) drop: P & G LIMA, LIMA 45801, 3875 RESERVOIR ROAD, 12/19/2026 08:00. Comments: PO 3547211');
   assert.deepEqual(done, [], 'practice never counts as saved');
   assert.deepEqual(closed, ['load', 'page']);
 
@@ -77,4 +77,33 @@ test('RXO delivery job: its own switch, waits for the full rate confirmation, ty
   await runMercuryGateJob(context, job, { dryRun: false, log() {}, onStepDone: name => done.push(name), policy: { ...policy, deliveryMode: 'save' }, screens });
   assert.deepEqual(done, ['delivery']);
   await assert.rejects(runMercuryGateJob(context, job, { policy: { dispatch: true, referenceMode: 'save', deliveryMode: 'off' }, screens }), /disabled/);
+});
+
+// Daniel 2026-12-16 (his video "how to add a stop"): the existing TBD delivery gets the drop with its ZIP, the others are added with
+// Append New Drop in rate-confirmation order, and every stop's Comments get its Reference # box.
+test('RXO delivery job: a multi-stop load fills the TBD delivery and appends the other drops with their references', async () => {
+  const { runMercuryGateJob } = require('./mercurygate-job');
+  const stop = (name, address, city, zip, time, references) => ({ kind: 'drop', name, address, city, state: 'TX', zip, early: { date: '12/17/2026', time }, late: { date: '12/17/2026', time }, references });
+  const drops = [
+    stop('**GG Distributing - Longview', '12621 FM-3311', 'Tyler', '75708', '09:30', ['LK -95.1844', 'SI 2650112149', 'PO 31420277']),
+    stop('**ANDREWS DIST OF NORTH TEXAS', '1300 ANDREWS PKWY BLDG A', 'Allen', '75002', '05:30', ['PO 31420241']),
+    stop('Keg 1 North Texas', '213 Patriot Drive', 'Weatherford', '76087', '13:00', ['PO 31420215'])
+  ];
+  const calls = [];
+  const screens = {
+    openMercuryGate: async () => {},
+    openLoadWindow: async () => ({ close: async () => {} }),
+    stopTexts: async () => ['La Porte TX 77571', 'TBD Weatherford, TX 76087 US'],
+    readRxoRateConfirmation: async () => ({ order: '24959775', drops, drop: drops[2] }),
+    fillStop: async (page, index, s) => { calls.push(['fill', s.city, s.comments]); return { message: `Filled (practice) drop: ${s.name}` }; },
+    appendDrop: async (page, s) => { calls.push(['append', s.city, s.comments]); return { message: `Filled (practice) extra delivery: ${s.name}` }; }
+  };
+  const context = { newPage: async () => ({ close: async () => {} }) };
+  const result = await runMercuryGateJob(context, { step: 'delivery', loadId: '24959775', freightBill: '7656648' }, { dryRun: true, screens, policy: { deliveryMode: 'practice' }, log: () => {} });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, [
+    ['fill', 'Weatherford', 'PO 31420215'],
+    ['append', 'Tyler', 'LK -95.1844\nSI 2650112149\nPO 31420277'],
+    ['append', 'Allen', 'PO 31420241']
+  ]);
 });

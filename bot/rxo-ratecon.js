@@ -49,6 +49,24 @@ function splitNameAddress(lines) {
 // pages: [[{ x, y, w, str }, ...], ...] (pdf.js text items: x/y of the text's left end, y grows upward).
 // -> { order, pickup, drop, stops } or { waiting: true, message } (no street address in this PDF yet)
 //    or { error }.
+// Daniel 2026-12-16: "if there's multiple boxes that say SO but it has the same delivery name and delivery address it just means
+// it has one pick one drop, it just multiple PO numbers". Back-to-back SO rows with the same name, street and ZIP are one drop:
+// its numbers together (no repeats), the earliest arrival and the latest end.
+function mergeSameDrops(drops) {
+  const key = stop => [stop.name, stop.address, stop.zip].map(value => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '')).join('|');
+  const merged = [];
+  for (const stop of drops) {
+    const previous = merged[merged.length - 1];
+    if (previous && key(previous) === key(stop)) {
+      previous.references = [...new Set([...previous.references, ...stop.references])];
+      if (stop.late) previous.late = stop.late;
+      continue;
+    }
+    merged.push({ ...stop, references: [...(stop.references || [])] });
+  }
+  return merged;
+}
+
 function parseRxoRateCon(pages) {
   const all = (pages || []).flat();
   const order = all.map(item => String(item.str).match(/^LZ(\d{6,})$/)?.[1]).find(Boolean) || '';
@@ -87,18 +105,18 @@ function parseRxoRateCon(pages) {
     return { waiting: true, order, message: 'RXO has not sent the full rate confirmation yet (no street addresses until tracking is accepted).' };
   }
   const pickups = stops.filter(stop => stop.kind === 'pickup');
-  const drops = stops.filter(stop => stop.kind === 'drop');
-  // MercuryGate's stops are filled by position; a load with extra stops is left to Daniel.
-  if (pickups.length !== 1 || drops.length !== 1) {
-    return { error: `The RXO rate confirmation has ${pickups.length} pickup(s) and ${drops.length} delivery stop(s); only one of each is filled automatically.`, order, stops };
+  const drops = mergeSameDrops(stops.filter(stop => stop.kind === 'drop'));
+  // One pickup; one or more deliveries (12/16: the extra ones are added with Append New Drop).
+  if (pickups.length !== 1 || !drops.length) {
+    return { error: `The RXO rate confirmation has ${pickups.length} pickup(s) and ${drops.length} delivery stop(s); only one pickup is filled automatically.`, order, stops };
   }
   const [pickup] = pickups;
-  const [drop] = drops;
+  const drop = drops[drops.length - 1];
   const missing = [];
   if (!order) missing.push('load number');
-  if (!drop.name || !drop.address || !drop.zip || !drop.early) missing.push('delivery');
+  if (drops.some(item => !item.name || !item.address || !item.zip || !item.early)) missing.push('delivery');
   if (missing.length) return { error: `Could not read the ${missing.join(', ')} on the RXO rate confirmation.`, order, pickup, drop, stops };
-  return { order, pickup, drop, stops };
+  return { order, pickup, drop, drops, stops };
 }
 
 // RXO's page for the newest rate confirmation email of this load (through the local TMS server's Gmail).
@@ -198,4 +216,4 @@ async function readRxoRateConfirmation(context, orderNumber, { findLink = findRa
   return parsed;
 }
 
-module.exports = { parseRxoRateCon, splitNameAddress, readRxoRateConfirmation };
+module.exports = { mergeSameDrops, parseRxoRateCon, splitNameAddress, readRxoRateConfirmation };

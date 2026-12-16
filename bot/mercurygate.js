@@ -222,6 +222,13 @@ async function fillStop(loadPage, index, stop, { dryRun = true, shotName = `stop
   await panel.scrollIntoViewIfNeeded();
   await panel.locator('.column-location i.icon-edit-pencil').first().click();
   const frame = await waitForFrameWith(loadPage, '[name="locationEventName"]');
+  return fillStopForm(loadPage, frame, stop, { dryRun, shotName, label: index === 0 ? 'pickup' : 'delivery' });
+}
+
+// The stop window's form, the same in "edit stop" and "Append New Drop" (Daniel's video 12/16): Name, Address 1, the ZIP
+// in Search By Zip (City / State / Postal fill in), Comments (the rate confirmation's Reference # box), Early / Late date
+// and time, then Save (practice: Cancel).
+async function fillStopForm(loadPage, frame, stop, { dryRun = true, shotName = 'stop', label = 'delivery' } = {}) {
   await setField(frame, 'locationEventName', stop.name);
   await setField(frame, 'locationEventAddress1', stop.address);
   // City / State / Postal are filled by the zip lookup: pick the entry for the stop's city.
@@ -248,7 +255,7 @@ async function fillStop(loadPage, index, stop, { dryRun = true, shotName = `stop
   if (!(await cityValue())) {
     await screenshot(loadPage, `${shotName}-no-city`);
     await clickExtButton(loadPage, /^\s*Cancel\s*$/);
-    throw new Error(`MercuryGate's address lookup didn't find ${stop.city}, ${stop.state} ${stop.zip} for the ${index === 0 ? 'pickup' : 'delivery'} (nothing saved for that stop)`);
+    throw new Error(`MercuryGate's address lookup didn't find ${stop.city}, ${stop.state} ${stop.zip} for the ${label} (nothing saved for that stop)`);
   }
   if (stop.comments) {
     const comments = frame.locator('[name="locationEventComments"]').first();
@@ -265,9 +272,46 @@ async function fillStop(loadPage, index, stop, { dryRun = true, shotName = `stop
   const shot = await screenshot(loadPage, shotName);
   await clickExtButton(loadPage, dryRun ? /^\s*Cancel\s*$/ : /^\s*Save\s*$/);
   await loadPage.waitForTimeout(1000);
-  if (!dryRun) await expectSaved(loadPage, '[name="locationEventName"]', index === 0 ? 'pickup stop' : 'delivery stop', shotName);
+  if (!dryRun) await expectSaved(loadPage, '[name="locationEventName"]', `${label} stop`, shotName);
   await closeLeftoverWindow(loadPage);
-  return { shot, filled, message: `${dryRun ? 'Filled (practice)' : 'Saved'} ${index === 0 ? 'pickup' : 'drop'}: ${stop.name}, ${filled.city} ${filled.postal}` };
+  return { shot, filled, message: `${dryRun ? 'Filled (practice)' : 'Saved'} ${label}: ${stop.name}, ${filled.city} ${filled.postal}` };
+}
+
+// Adds a delivery stop after the last one (Daniel's video 12/16, "how to add a stop": the stop's Stop menu -> Append New
+// Drop). The menu is looked for by its words, in every frame; if it is not found the window is pictured and nothing is typed.
+async function appendDrop(loadPage, stop, { dryRun = true, shotName = 'append-drop' } = {}) {
+  await closeLeftoverWindow(loadPage);
+  const plan = loadPage.locator('.details-menu-item').filter({ hasText: /^\s*Plan\s*$/ }).first();
+  if (await visible(plan)) { await plan.click(); await loadPage.waitForTimeout(3000); }
+  const findInFrames = async pattern => {
+    for (const frame of loadPage.frames()) {
+      const hit = frame.locator('a, button, span, div, li').filter({ hasText: pattern }).last();
+      if (await visible(hit)) return hit;
+    }
+    return null;
+  };
+  const APPEND = /^\s*Append New Drop\s*$/;
+  let item = await findInFrames(APPEND);
+  if (!item) {
+    // The last stop's menu, then the Stop menu, as in the video.
+    const last = loadPage.locator('.event-details-panel').last();
+    await last.scrollIntoViewIfNeeded().catch(() => {});
+    const openers = [last.locator('a, button, span').filter({ hasText: /^\s*Stop\s*▾?\s*$/ }).first(), loadPage.locator('a, button, span').filter({ hasText: /^\s*Stop\s*▾?\s*$/ }).last()];
+    for (const opener of openers) {
+      if (!(await visible(opener))) continue;
+      await opener.click().catch(() => {});
+      await loadPage.waitForTimeout(1000);
+      item = await findInFrames(APPEND);
+      if (item) break;
+    }
+  }
+  if (!item) {
+    const shot = await screenshot(loadPage, `${shotName}-no-append-menu`);
+    throw new Error(`Could not find MercuryGate's "Append New Drop" for ${stop.name}, ${stop.city} (nothing typed; picture ${shot || 'not saved'}).`);
+  }
+  await item.click();
+  const frame = await waitForFrameWith(loadPage, '[name="locationEventName"]');
+  return fillStopForm(loadPage, frame, stop, { dryRun, shotName, label: 'extra delivery' });
 }
 
 // What each stop shows in its location column on the load window's Plan (name, street, city/state/ZIP),
@@ -363,5 +407,5 @@ async function findRoutes(page, freightBill) {
 
 module.exports = {
   MG_HOME, SHOTS_DIR, openMercuryGate, findRouteOid, findRoutes, openLoadWindow, closeLeftoverWindow,
-  addCustomerReference, fillStop, stopTexts, addSpecialInstructions, uploadConfirmation
+  addCustomerReference, fillStop, appendDrop, stopTexts, addSpecialInstructions, uploadConfirmation
 };

@@ -16,7 +16,7 @@ const REFERENCE_MODE = ['practice', 'save'].includes(RXO_REFERENCE) ? RXO_REFERE
 const DELIVERY_MODE = ['practice', 'save'].includes(RXO_DELIVERY) ? RXO_DELIVERY : 'off';
 const jobAllowed = (job, { dispatch = AUTOMATIC_DISPATCH_ENABLED, referenceMode = REFERENCE_MODE, deliveryMode = DELIVERY_MODE } = {}) => (
   job?.step === 'reference' ? referenceMode !== 'off' : job?.step === 'delivery' ? deliveryMode !== 'off' : Boolean(dispatch));
-const { openMercuryGate, openLoadWindow, closeLeftoverWindow, addCustomerReference, fillStop, stopTexts, addSpecialInstructions, uploadConfirmation } = require('./mercurygate');
+const { openMercuryGate, openLoadWindow, closeLeftoverWindow, addCustomerReference, fillStop, appendDrop, stopTexts, addSpecialInstructions, uploadConfirmation } = require('./mercurygate');
 const { readRateConfirmation, downloadRateCon } = require('./ratecon');
 const { readRxoRateConfirmation } = require('./rxo-ratecon');
 
@@ -26,8 +26,9 @@ const { readRxoRateConfirmation } = require('./rxo-ratecon');
 // CL-: Roanoke -> Ponca City on both), 4 panels. When the second pair is the same two stops, the first pair is the
 // load: its delivery is filled (the practice picture shows which one before anything is saved).
 const sameStop = (a, b) => String(a || '').replace(/\s+/g, ' ').trim().toUpperCase() === String(b || '').replace(/\s+/g, ' ').trim().toUpperCase();
+const dedupeRoute = allTexts => (allTexts.length === 4 && sameStop(allTexts[0], allTexts[2]) && sameStop(allTexts[1], allTexts[3]) ? allTexts.slice(0, 2) : allTexts);
 function checkDeliveryStop(allTexts, drop) {
-  const texts = allTexts.length === 4 && sameStop(allTexts[0], allTexts[2]) && sameStop(allTexts[1], allTexts[3]) ? allTexts.slice(0, 2) : allTexts;
+  const texts = dedupeRoute(allTexts);
   if (texts.length !== 2) return { error: `MercuryGate shows ${texts.length} stops for this freight bill (${texts.map(text => `"${String(text).replace(/\s+/g, ' ').trim().slice(0, 40)}"`).join(', ')}); the delivery is filled only on a load with one pickup and one delivery.` };
   const shown = String(texts[1] || '').replace(/\s+/g, ' ').trim();
   const zips = shown.match(/\b\d{5}\b/g) || [];
@@ -46,7 +47,7 @@ const PARAMOUNT_NOTES = '***Please use the trucker tools link they will send you
 
 // onStepDone(name): a step that saved for real (so a retry doesn't save it twice).
 async function runMercuryGateJob(context, job, { dryRun = true, log = console.log, onStepDone = () => {}, policy = {}, screens: givenScreens = {} } = {}) {
-  const screens = { openMercuryGate, openLoadWindow, addCustomerReference, fillStop, stopTexts, readRxoRateConfirmation, ...givenScreens };
+  const screens = { openMercuryGate, openLoadWindow, addCustomerReference, fillStop, appendDrop, stopTexts, readRxoRateConfirmation, ...givenScreens };
   if (!jobAllowed(job, policy)) throw new Error('Automatic dispatch is disabled. Assign capacity on Landstar only; finish dispatch manually.');
   if (job.step === 'delivery') {
     // Nothing but the delivery stop. Until RXO's full rate confirmation is out the job waits (the TMS asks again later).
@@ -55,22 +56,39 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
     const rateCon = await screens.readRxoRateConfirmation(context, order);
     if (rateCon.waiting) return { ok: false, waiting: true, message: rateCon.message, results: [] };
     if (rateCon.error) return { ok: false, message: rateCon.error, results: [] };
-    const { drop } = rateCon;
+    // Every delivery of the rate confirmation (12/16: same-address SO rows are already one drop). The delivery MercuryGate
+    // already has (TBD) gets the drop with its ZIP (usually the last); the others are added with Append New Drop, in order.
+    // Each stop's Comments get its Reference # box (Daniel 12/16: "anything that's on the reference box is put in the comment box").
+    const drops = rateCon.drops || [rateCon.drop];
+    const comments = stop => (stop.references || []).join('\n');
     const page = await context.newPage();
     try {
       await screens.openMercuryGate(page, log);
       const loadPage = await screens.openLoadWindow(context, page, job.freightBill);
       try {
-        const check = checkDeliveryStop(await screens.stopTexts(loadPage), drop);
+        const texts = await screens.stopTexts(loadPage);
+        const shownZips = String(dedupeRoute(texts)[1] || '').match(/\b\d{5}\b/g) || [];
+        const target = drops.find(stop => shownZips.includes(stop.zip)) || drops[drops.length - 1];
+        const check = checkDeliveryStop(texts, target);
         if (check.error) return { ok: false, message: check.error, results: [] };
         if (check.skip) return { ok: true, results: [{ skipped: true, message: check.skip }] };
-        const result = await screens.fillStop(loadPage, 1, { ...drop, comments: '' }, { dryRun, shotName: `${order}-delivery` });
-        if (!dryRun && !result.skipped) onStepDone('delivery');
-        const window = drop.early.time === drop.late.time && drop.early.date === drop.late.date ? `${drop.early.date} ${drop.early.time}` : `${drop.early.date} ${drop.early.time} - ${drop.late.date === drop.early.date ? '' : `${drop.late.date} `}${drop.late.time}`;
-        const details = `${result.message}, ${drop.address}, ${window}`;
-        // The delivery's own number on the rate confirmation (a PO): shown to Daniel, typed nowhere.
-        const numbers = drop.references.length ? `. Delivery number on the rate confirmation: ${drop.references.join(', ')} (not typed anywhere)` : '';
-        return { ok: true, results: [{ ...result, message: `${details}${numbers}` }] };
+        const describe = (result, stop) => {
+          const window = stop.early.time === stop.late.time && stop.early.date === stop.late.date ? `${stop.early.date} ${stop.early.time}` : `${stop.early.date} ${stop.early.time} - ${stop.late.date === stop.early.date ? '' : `${stop.late.date} `}${stop.late.time}`;
+          return { ...result, message: `${result.message}, ${stop.address}, ${window}${stop.references.length ? `. Comments: ${stop.references.join(', ')}` : ''}` };
+        };
+        const results = [describe(await screens.fillStop(loadPage, 1, { ...target, comments: comments(target) }, { dryRun, shotName: `${order}-delivery` }), target)];
+        const others = drops.filter(stop => stop !== target);
+        for (const [index, stop] of others.entries()) {
+          try {
+            results.push(describe(await screens.appendDrop(loadPage, { ...stop, comments: comments(stop) }, { dryRun, shotName: `${order}-drop-${index + 2}` }), stop));
+          } catch (error) {
+            results.push({ ok: false, message: `Extra delivery ${stop.name}, ${stop.city}: ${error.message}` });
+            break; // the next ones would be out of order
+          }
+        }
+        const allDone = results.every(result => result.ok !== false);
+        if (!dryRun && allDone) onStepDone('delivery');
+        return { ok: allDone, ...(allDone ? {} : { message: results.find(result => result.ok === false).message }), results };
       } finally {
         await loadPage.close().catch(() => {});
       }

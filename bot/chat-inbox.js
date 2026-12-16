@@ -64,7 +64,7 @@ const isChatUrl = url => /^https:\/\/(chat|mail)\.google\.com\//.test(url);
 // ANP, SNB and ATK"; "each teammate can put in their own offers ... so it still doesn't show that it's coming from me").
 // Their bot opens LANDJA18 only to SEND offers (sendOnly: it never reads the lists there; those stay Daniel's). They sign in
 // to Google once in its window, and RXO must have added them to LANDJA18.
-const TEAM_OFFER_CODES = ['AHP', 'ANP', 'SNB', 'ATK'];
+const TEAM_OFFER_CODES = ['AHP', 'ANP', 'SNB', 'ATK', 'ATZ']; // ATK as Daniel wrote it; the teammate's code in the TMS is ATZ
 const LANDJA18_URL = 'https://mail.google.com/mail/u/0/#chat/space/AAAAA4kpZmM';
 function teamOfferChat({ team = process.env.TEAM_AUTO_UPDATE === '1', codes } = {}) {
   if (!team) return null;

@@ -654,6 +654,8 @@ async function watchSession(context, isStopping) {
   const autoUpdate = process.env.TEAM_AUTO_UPDATE === '1';
   let updateCheckAt = Date.now() + 30 * 60 * 1000;
   let updateWaiting = false;
+  let updateWaitingSince = 0;
+  const UPDATE_FORCE_AFTER_MS = 20 * 60 * 1000;
   // The check downloads every bot file to compare it. It used to be waited for right here in the upload
   // loop, so an export that came in meanwhile sat until all 67 downloads were through, and for many
   // minutes when the website or GitHub answered slowly (Daniel 2026-12-13: "I don't want their bots to
@@ -677,10 +679,14 @@ async function watchSession(context, isStopping) {
         updateChecking = false;
         if (!waiting) return;
         updateWaiting = true;
+        updateWaitingSince = Date.now();
         console.log(`\n[${timeNow()}] A bot update is ready; it installs as soon as nothing is uploading.`);
       });
     }
-    if (updateWaiting && Date.now() - lastActivity > 60 * 1000) {
+    // Installed once nothing has happened for a minute, or after UPDATE_FORCE_AFTER_MS anyway (Daniel 2026-12-16, "make sure all my
+    // team bots are set up properly": AHP's bot had an update waiting from 8:21 AM all day, because its failing uploads never let it be
+    // quiet for a minute, so it never got the fixes). This spot is between rounds, never in the middle of an upload.
+    if (updateWaiting && (Date.now() - lastActivity > 60 * 1000 || Date.now() - updateWaitingSince > UPDATE_FORCE_AFTER_MS)) {
       console.log(`[${timeNow()}] Restarting to install the bot update...`);
       setStatus('starting', 'Installing a bot update');
       process.exit(75);

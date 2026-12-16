@@ -3316,6 +3316,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   }, [selectedBroker, customerOrdersMap]);
 
   const filterMemory = useRef({ byCustomer: null, for: '', skipRestore: false });
+  // The load last opened from a search, the Assistant, Calls or Billing (customer|id): kept on the list until the filters change.
+  const openedLoad = useRef('');
   useEffect(() => {
     const storeKey = 'landstar_filtersByCustomer';
     if (!filterMemory.current.byCustomer) {
@@ -4022,6 +4024,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     posted.forEach(load => patchParamountLoad(customer, String(load.id), current => markRemovalQueued(current, 'mass unpost')));
   };
 
+  useEffect(() => { openedLoad.current = ''; }, [loadFilters, filter, laneSort]);
   const handleClearAllFilters = () => {
     setSearchQuery('');
     setLoadFilters({ rate: '', minMiles: '', maxMiles: '', pickupState: '', deliveryState: '', pickupDate: '', posting: '' });
@@ -9815,7 +9818,14 @@ export default function App({ sharing = null, userId = null } = {}) {
     ? visibleOrderEntries.findIndex(({ customer, order }) => customer === selectedBroker && order.id === selectedOrder.id)
     : -1;
   // The selected load is always drawn, even if it is further down the list.
-  const shownOrderEntries = visibleOrderEntries.slice(0, Math.max(listLimit, selectedCardIndex + 1));
+  // A load opened from a search, the Assistant, Calls or Billing is always on the list, at the top when the filters would
+  // hide it (Daniel 2026-12-16: "when you click on the load it doesn't show the load card on the left side").
+  const selectedHidden = Boolean(selectedOrder) && selectedCardIndex < 0 && openedLoad.current === `${selectedBroker}|${selectedOrder.id}`
+    && (customerOrdersMap[selectedBroker] || []).some(load => String(load.id) === String(selectedOrder.id));
+  const shownOrderEntries = [
+    ...(selectedHidden ? [{ customer: selectedBroker, order: (customerOrdersMap[selectedBroker] || []).find(load => String(load.id) === String(selectedOrder.id)) }] : []),
+    ...visibleOrderEntries.slice(0, Math.max(listLimit, selectedCardIndex + 1))
+  ];
   const hiddenLoadCount = visibleOrderEntries.length - shownOrderEntries.length;
   useEffect(() => {
     const end = listEndRef.current;
@@ -9831,7 +9841,10 @@ export default function App({ sharing = null, userId = null } = {}) {
     .map(({ order }) => order);
 
   const handleSelectSearchResult = (customer, order) => {
+    openedLoad.current = `${customer}|${order?.id}`;
     if (customer !== selectedBroker) {
+      // Opening one load: its customer's saved filters are not put back (they could hide it).
+      filterMemory.current.skipRestore = true;
       setSelectedBroker(customer);
       setSelectedIds([]);
       setExportErrorIds([]);
@@ -11720,7 +11733,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                   className="mt-1 cursor-pointer accent-blue-600"
                 />
                 <div className="flex-1 min-w-0">
-                  {isAllCustomersView && <div className="text-[10px] text-teal-200 mb-1">{customer}</div>}
+                  {(isAllCustomersView || customer !== selectedBroker || (selectedHidden && selectedOrder?.id === ord.id)) && <div className="tms-card-customer" title="Customer">{customer}{selectedHidden && customer === selectedBroker && selectedOrder?.id === ord.id ? ' · opened (hidden by your filters)' : ''}</div>}
                   {(() => {
                     const facts = getLoadCardFacts(ord);
                     const raise = ord.rateRaise || getTeamRateRaise(ord.id);
@@ -12671,6 +12684,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                 >
                   <span>Copy Order #</span>
                 </button>
+                {/* Which customer the open load belongs to (12/16: hard to tell after a search or the Assistant). */}
+                <span className="tms-order-customer" title="Customer of this load">{selectedBroker}</span>
               </div>
               <div className="flex items-center gap-2">
                 {String(selectedOrder.needsCapacity || '').trim() && (

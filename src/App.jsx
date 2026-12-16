@@ -48,6 +48,7 @@ import { massPlan, describeMassPlan, customerAccounts, customerShortName, isOnLa
 import { RAISE_APPROVALS_KEY, approvalFromReport, addApprovals, denyApproval, approvedExportLoad } from './app/raiseApprovals.js';
 import RaiseApprovalsPanel from './app/RaiseApprovalsPanel.jsx';
 import { recallDatRate, rememberDatRate } from './app/datRateMemory.js';
+import { countExport, overExportLimit, boardMismatches, describeMismatches, morningReport, MAX_EXPORTS_PER_DAY } from './lib/exportGuard.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
@@ -687,7 +688,8 @@ function markLoadsExported(loads, exportedIds, exportedAt) {
     // A finished removal (Daniel 2026-12-10: 4 checked AMERI loads removed 12/09 said "No loads
     // selected for export") is over once the load is posted again.
     const { exportError, landstarConfirmedAt, landstarOffBoardAt, landstarRemoval, ...rest } = load;
-    return { ...rest, landstarExportedAt: exportedAt, ...(landstarRemoval && !isRemovalFinished(landstarRemoval) ? { landstarRemoval } : {}) };
+    // Counted per day (src/lib/exportGuard.js): a load exported 3 times today is not exported again by itself.
+    return countExport({ ...rest, landstarExportedAt: exportedAt, ...(landstarRemoval && !isRemovalFinished(landstarRemoval) ? { landstarRemoval } : {}) });
   });
 }
 
@@ -7520,6 +7522,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     // What is live on Landstar (bot/board-snapshot.js): posted = on the board now, with its Landstar #.
     let boardSnapshotAt = 0;
+    // 🔎 Once an hour (src/lib/exportGuard.js, Daniel 2026-12-16): loads the TMS thinks are up that Landstar does not show, and
+    // postings no load claims. Only the owner's TMS on the bot computer says it, only when something is off.
+    let mismatchCheckedAt = 0;
     // Also on the website (Daniel 2026-11-30): teammates use the website, and the board copy from
     // their own bot is how their TMS learns the Landstar # and posted rate of each load.
     const syncBoardPostings = async () => {
@@ -7541,6 +7546,11 @@ export default function App({ sharing = null, userId = null } = {}) {
         // AMERI posts its contract rate: the board never changes it (Daniel 2026-12-09).
         const fixedRate = customer => isAmeriCustomer(customer);
         const { strays } = applyBoardSnapshot(paramountLatest.map || {}, snapshot, keyOf, Date.now(), { skip, fixedRate, foreign });
+        if (canStartBotHere() && isTmsOwner(userId) && Date.now() - mismatchCheckedAt >= 60 * 60 * 1000) {
+          mismatchCheckedAt = Date.now();
+          const text = describeMismatches(boardMismatches(paramountLatest.map || {}, snapshot, keyOf, { skip, foreign }));
+          if (text) pushNotice(text, 'warn');
+        }
         if (strays.length) {
           addToUnpostQueue(strays);
           void sendUnpostQueueToBot();
@@ -7603,7 +7613,12 @@ export default function App({ sharing = null, userId = null } = {}) {
           for (const item of applied.booked) {
             pushNotice(`✅ Load ${item.id} (${item.customer}) was booked on Landstar (Landstar #${item.landstarLoadId}${item.freightBill ? `, FB ${item.freightBill}` : ''}): marked BOOKED. Add the truck and driver.`, 'auto');
           }
-          for (const [account, ids] of Object.entries(applied.toExport)) {
+          for (const [account, allIds] of Object.entries(applied.toExport)) {
+            // A load that already went out 3 times today is not sent again by itself (a loop; src/lib/exportGuard.js).
+            const capped = allIds.filter(id => overExportLimit((applied.orders[account] || []).find(load => String(load.id) === String(id))));
+            const ids = allIds.filter(id => !capped.includes(id));
+            if (capped.length) pushNotice(`🔁 ${capped.length} load(s) in ${account} fell off Landstar again after ${MAX_EXPORTS_PER_DAY} exports today (${capped.slice(0, 5).join(', ')}): not posted again by itself. Check ${capped.length === 1 ? 'it' : 'them'} on Landstar.`, 'warn');
+            if (!ids.length) continue;
             pushNotice(`🔁 ${ids.length} load(s) in ${account} fell off Landstar (canceled or expired) and are being posted again.`, 'auto');
             queueAutoExport(account, { force: true, ids });
           }
@@ -8509,6 +8524,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     const posted = (existingLoads || []).filter(load => load.landstarPosting).length;
     // Full customer lists queue missing postings automatically, with a large-drop safeguard.
     if (dropped.length > LARGE_DROP_MIN && dropped.length > posted / 2) {
+      if (!interactive) {
+        // Automatic imports cannot ask (Daniel 2026-12-16, clean imports): the loads stay on Landstar and he is told.
+        pushNotice(`⚠ A new ${dropped[0].customer} list would take ${dropped.length} of its ${posted} posted loads off Landstar. That is unusually many (the file may be cut off), so they were left up. Import the list again or remove them by hand if they are really gone.`, 'warn');
+        return 0;
+      }
       const ok = interactive && window.confirm(
         `This import would remove ${dropped.length} of ${posted} ${dropped[0].customer} loads posted on Landstar `
         + '(they are not on the new list).\n\nThat is unusually many. The file may be cut off or the wrong list.\n\n'
@@ -10234,6 +10254,28 @@ export default function App({ sharing = null, userId = null } = {}) {
     const timer = setInterval(() => setPastPickupTick(tick => tick + 1), 30 * 60 * 1000);
     return () => clearInterval(timer);
   }, []);
+  // ☀️ Morning report (src/lib/exportGuard.js, Daniel 2026-12-16): after 7:30 AM, once a day, on the bot computer's TMS.
+  const [morningTick, setMorningTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setMorningTick(tick => tick + 1), 5 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId)) return;
+    const now = new Date();
+    if (now.getHours() * 60 + now.getMinutes() < 7 * 60 + 30) return;
+    const today = now.toDateString();
+    try { if (localStorage.getItem('landstar_morningReport') === today) return; localStorage.setItem('landstar_morningReport', today); } catch { return; }
+    void (async () => {
+      const signIn = [];
+      try {
+        const status = await fetch(BOT_STATUS_URL, { cache: 'no-store', signal: AbortSignal.timeout(8000) }).then(r => r.json());
+        if (status?.state === 'signing-in') signIn.push('posting bot');
+        for (const [name, part] of Object.entries(status || {})) if (part && typeof part === 'object' && part.state === 'signing-in') signIn.push(`${name} bot`);
+      } catch { signIn.push('the bots are not answering'); }
+      pushNotice(morningReport(paramountLatest.map || {}, { skip: account => isUpsAccount(normalizeCustomerName(account)), botsNeedingSignIn: signIn }), 'warn');
+    })();
+  }, [morningTick, userId]);
   // Counted when the loads change and at each 30-minute tick (a day ending), not on every redraw (12/15).
   const pastPickupCount = useMemo(() => Object.values(customerOrdersMap || {}).reduce((sum, loads) => sum + (loads || []).filter(load => shouldDeleteLoad(load)).length, 0), [customerOrdersMap, pastPickupTick]);
   useEffect(() => {

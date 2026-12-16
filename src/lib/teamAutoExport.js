@@ -1,3 +1,4 @@
+import { overExportLimit } from './exportGuard.js';
 // Teammates' TMS exports by itself (Daniel 2026-11-27: Ivan's RXO loads "should be automatically
 // getting imported and exported"; "can this just happen for all my teammates?"; "even the
 // accounts that I don't share, when they create their own accounts, I want them to be able to
@@ -121,7 +122,9 @@ export function getLoadsToAutoExport(orders, tried = new Set(), { skipHandAdded 
     && !load.landstarRemoval
     && !(skipHandAdded && load.manualEntry)
     && !isPickupPast(load, now)
-    && !tried.has(String(load.id)));
+    && !tried.has(String(load.id))
+    // Exported 3 times today already: not again by itself (src/lib/exportGuard.js, 12/16).
+    && !overExportLimit(load, now));
 }
 
 // The owner's TMS exports every account by itself (Daniel 2026-12-16: "you can automatically turn exports for every account
@@ -142,7 +145,7 @@ export function ownerAutoExportAccounts(brokers, { isUps = () => false, postedBy
 }
 
 export function ownerAutoExportLoads(orders, ownCodes = [], tried = new Set(), now = Date.now()) {
-  return getOwnerPostLoads(orders, ownCodes, tried, now).filter(hasRate);
+  return getOwnerPostLoads(orders, ownCodes, tried, now).filter(load => hasRate(load) && !overExportLimit(load, now));
 }
 
 // AMERI loads still open with no rate: they post on DAT but wait for a rate before Landstar; Daniel is told once per load.

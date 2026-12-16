@@ -14,6 +14,7 @@ import * as emailWorker from './lib/emailWorker.js';
 import * as gmailRetry from './lib/gmailRetry.js';
 import * as hotLanes from './lib/hotLanes.js';
 import * as coolmRateCut from './lib/coolmRateCut.js';
+import * as exportGuard from './lib/exportGuard.js';
 import * as vanRateCut from './lib/vanRateCut.js';
 import * as vanReset from './app/vanReset.js';
 import * as cityZipLookup from './app/cityZipLookup.js';
@@ -170,7 +171,7 @@ const context = {
     if (name === './lib/trackingEmails.js') return trackingEmails;
     if (name === './lib/gmailRetry.js') return gmailRetry;
     if (name === './lib/hotLanes.js') return hotLanes;
-    if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
+    if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
     if (name === './lib/textDelivery.js') return textDelivery;
     if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
     if (name === './lib/teamLogos.js') return teamLogos;
@@ -1753,7 +1754,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/trackingEmails.js') return trackingEmails;
       if (name === './lib/gmailRetry.js') return gmailRetry;
       if (name === './lib/hotLanes.js') return hotLanes;
-      if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
+      if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
       if (name === './lib/textDelivery.js') return textDelivery;
       if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
       if (name === './lib/teamLogos.js') return teamLogos;
@@ -2011,7 +2012,7 @@ function createSyncContext(storage) {
       if (name === './lib/trackingEmails.js') return trackingEmails;
       if (name === './lib/gmailRetry.js') return gmailRetry;
       if (name === './lib/hotLanes.js') return hotLanes;
-      if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
+      if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
       if (name === './lib/textDelivery.js') return textDelivery;
       if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
       if (name === './lib/teamLogos.js') return teamLogos;
@@ -3924,11 +3925,13 @@ test('full customer lists automatically queue missing postings, including Paramo
   const queued = [];
   let sends = 0;
   let confirmations = 0;
+  const notices = [];
   const handler = source.slice(source.indexOf('  const queueDroppedPostings ='), source.indexOf('  const unseenInquiryCount ='));
   const queueDropped = vm.runInNewContext(`${handler}; queueDroppedPostings`, {
     LARGE_DROP_MIN: 10,
     addToUnpostQueue: items => queued.push(...items),
     sendUnpostQueueToBot: () => { sends += 1; },
+    pushNotice: text => notices.push(text),
     window: { confirm: () => { confirmations += 1; return false; } }
   });
   const dropped = [{ customer: 'Para 1522166 - ATZ', loadId: '222222', posting: { originZip: '60007' } }];
@@ -3940,6 +3943,7 @@ test('full customer lists automatically queue missing postings, including Paramo
   const posted = many.map(() => ({ landstarPosting: {} }));
   assert.equal(queueDropped({ droppedPostings: many }, posted, { interactive: false }), 0);
   assert.equal(confirmations, 0, 'background imports cannot confirm a large drop');
+  assert.match(notices.join(' '), /left up/, 'and Daniel is told the loads were left on Landstar (12/16)');
   assert.equal(queueDropped({ droppedPostings: many }, posted), 0);
   assert.equal(confirmations, 1, 'interactive Paramount imports retain the large-drop safeguard');
   assert.equal(queued.length, 1);

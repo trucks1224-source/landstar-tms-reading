@@ -821,7 +821,7 @@ async function watchSession(context, isStopping) {
         }
       }
       lastActivity = Date.now();
-    } else if ((readUnpostQueue().length || require('./mass-unpost').readMassUnpost().pending) && !removalActive()) {
+    } else if ((require('./unpost').dueQueue(readUnpostQueue()).length || require('./mass-unpost').readMassUnpost().pending) && !removalActive()) {
       // The TMS sent loads that dropped off a customer's list: remove their postings. (When the
       // removal bot is running it takes them; review 2026-11-30: this branch reloaded Bulk Postings
       // every few seconds while the removal bot was busy, and blocked the checks below.)

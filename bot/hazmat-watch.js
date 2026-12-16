@@ -198,6 +198,16 @@ async function raisePostingRate(context, loadId, rate, log) {
   }
 }
 
+// Which postings a round looks at first (Daniel 2026-12-16): loads an agent already raised against us (they come back),
+// then hazmat, then the soonest pickup. A round stops for the next AMERI pass and carries on, so the late ones still come.
+function checkOrder(postings, history = {}) {
+  const bumped = posting => Object.keys(history || {}).some(key => key.startsWith(`${posting.LoadId}|`));
+  const pickup = posting => { const at = boardPickupDate(posting); const ms = Date.parse(at || ''); return Number.isFinite(ms) ? ms : Infinity; };
+  return [...postings].sort((a, b) => Number(bumped(b)) - Number(bumped(a))
+    || Number(isHazmatPosting(b)) - Number(isHazmatPosting(a))
+    || pickup(a) - pickup(b));
+}
+
 // One full pass. Returns the raises made (or planned, without apply).
 // shouldYield: checked before each posting; when it returns true the pass stops early and the
 // result is marked yielded (raises already saved stay saved; the next pass picks up the rest).
@@ -221,7 +231,8 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
   const searches = new Map();
   const raises = [];
   const done = progress?.done instanceof Set ? progress.done : null;
-  const todo = done ? mine.filter(posting => !done.has(String(posting.LoadId ?? posting.loadId ?? ''))) : mine;
+  // The loads that matter most first (Daniel 2026-12-16, "smarter and faster"): see checkOrder.
+  const todo = checkOrder(done ? mine.filter(posting => !done.has(String(posting.LoadId ?? posting.loadId ?? ''))) : mine, readHistory());
   if (done && todo.length < mine.length) log(`  Rate check continues: ${mine.length - todo.length} of ${mine.length} posting(s) already checked this pass.`);
   let checkedThisCall = 0;
   for (const posting of todo) {
@@ -280,7 +291,7 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
   return raises;
 }
 
-module.exports = { checkHazmatRates, findCompetitors, planRaise, isHazmatPosting, raisePostingRate, selectRateWatchPostings, eligibleExport, fixedRateExport, rateRaiseReport };
+module.exports = { checkOrder, checkHazmatRates, findCompetitors, planRaise, isHazmatPosting, raisePostingRate, selectRateWatchPostings, eligibleExport, fixedRateExport, rateRaiseReport };
 
 if (require.main === module) {
   const { chromium } = require('playwright');

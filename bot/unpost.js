@@ -17,6 +17,13 @@ const { listPostings, cancelPostings, STATES } = require('./dedupe');
 const { readQueue, writeQueue, setStatus, QUEUE_FILE, reportRemovalResults } = require('./status-server');
 
 const MAX_ATTEMPTS = 3;
+// Between tries (Daniel 2026-12-16, "make my removal bot smarter and faster"): a load with no posting on the board is looked for
+// again in 5 minutes (a fresh upload can take that long to show), one Landstar would not cancel in 1 minute. Until 12/16 the
+// next try came 10 seconds later: 3 board reads and sign-ins in 30 seconds for loads that were already off Landstar.
+const MISSING_RETRY_MS = 5 * 60 * 1000;
+const STILL_POSTED_RETRY_MS = 60 * 1000;
+// The queued loads whose turn it is now.
+const dueQueue = (queue, now = Date.now()) => (queue || []).filter(item => !(Number(item.retryAt) > now));
 // Up to this many queued loads get a log line each; a longer list is summed up in one line.
 const LIST_EACH_UP_TO = 25;
 
@@ -82,7 +89,7 @@ async function processUnpostQueue(context, { log = console.log } = {}) {
 }
 
 async function processClaimedQueue(context, { log }) {
-  const queue = readQueue();
+  const queue = dueQueue(readQueue());
   if (!queue.length) return 0;
   setStatus('logged-in', `Removing ${queue.length} dropped load(s) from Landstar`);
   log(`Removing ${queue.length} load(s) that are no longer on the customer list from Landstar...`);
@@ -90,10 +97,14 @@ async function processClaimedQueue(context, { log }) {
   // The board, read with the window on the board. One more try when the page reloads under the read
   // (12/15: "Execution context was destroyed" ended 23 passes in a day, each started over from nothing).
   let boardPage = null;
+  // The first read reuses the board when the window was on it in the last 5 minutes (no sign-in again); the check after the
+  // removals always loads it fresh.
+  let fresh = false;
   const readBoard = async () => {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        boardPage = await openBoard(context, log);
+        boardPage = await openBoard(context, log, { reuse: !fresh && attempt === 1 });
+        fresh = true;
         return await listPostings(boardPage, OWN_POSTING_CODES, log, statesFor(queue));
       } catch (error) {
         if (attempt >= 2 || !/context was destroyed|navigation|could not be read/i.test(String(error?.message))) throw error;
@@ -151,6 +162,7 @@ async function processClaimedQueue(context, { log }) {
 
   // Re-read: the TMS may have added more while this ran.
   const report = [];
+  const now = Date.now();
   const remaining = readQueue().flatMap(item => {
     const result = outcome.get(`${item.customer}|${item.loadId}`);
     const done = state => report.push({ customer: item.customer, loadId: String(item.loadId), state });
@@ -171,7 +183,7 @@ async function processClaimedQueue(context, { log }) {
         }
         return [];
       }
-      return [{ ...item, attempts }];
+      return [{ ...item, attempts, retryAt: now + (result === 'missing' ? MISSING_RETRY_MS : STILL_POSTED_RETRY_MS) }];
     }
     return [item];
   });
@@ -185,7 +197,7 @@ async function processClaimedQueue(context, { log }) {
   return removed;
 }
 
-module.exports = { processUnpostQueue, findMatchingPostings, statesFor, claimUnpostQueue };
+module.exports = { processUnpostQueue, findMatchingPostings, statesFor, claimUnpostQueue, dueQueue, MISSING_RETRY_MS };
 
 if (require.main === module) {
   const { chromium } = require('playwright');

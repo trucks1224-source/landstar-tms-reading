@@ -273,3 +273,15 @@ test('raise history remembers the agents beaten on each load', () => {
   assert.deepEqual(capRaise(2000, 3600), { to: 3500, capped: true, wanted: 3600 });
   assert.deepEqual(capRaise(0, 2010), { to: 2010, capped: false });
 });
+
+test('each round checks loads an agent raised against us first, then hazmat, then the soonest pickup (Daniel 12/16)', () => {
+  const { checkOrder } = require('./hazmat-watch');
+  const p = (id, extra) => ({ LoadId: id, SourceSystemID: 'PORTAL', Agency: 'ANQ', CommodityCode: 'CGAPP', PickupFromDateForDisplay: '12/20/26 08:00', PickupThruDateForDisplay: '12/20/26 17:00', ...extra });
+  const order = checkOrder([
+    p(1, { PickupFromDateForDisplay: '12/18/26 08:00', PickupThruDateForDisplay: '12/18/26 17:00' }),
+    p(2),
+    p(3, { CommodityCode: 'HAZMAT' }),
+    p(4)
+  ], { '4|XYZ': Date.now() }).map(item => item.LoadId);
+  assert.deepEqual(order, [4, 3, 1, 2]);
+});

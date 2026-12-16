@@ -12,6 +12,10 @@ const { runPauseRefresh } = require('./pause-refresh');
 const { readBotControl } = require('./local-bot-control');
 
 const CHECK_MS = 60 * 1000; // looks for due postings once a minute
+// Board rate check (Daniel 2026-12-16, its own bot): rounds back to back, with a short rest after a full round.
+const { checkHazmatRates } = require('./hazmat-watch');
+const { claimRateWatch } = require('./rate-watch-owner');
+const SWEEP_REST_MS = 2 * 60 * 1000;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function main() {
@@ -28,6 +32,9 @@ async function main() {
   let context;
   let closed = false;
   let problem = '';
+  let lastAmeriAt = 0;
+  let sweepRestAt = 0;
+  const sweepProgress = { done: new Set() };
   const heartbeat = setInterval(() => {
     const status = readRefreshStatus();
     setStatus(status.state === 'off' ? 'logged-in' : status.state, status.message);
@@ -48,13 +55,31 @@ async function main() {
           await sleep(10000);
           continue;
         }
-        setStatus('working', 'Refreshing AMERI and hazmat postings (pause/unpause)');
+        // AMERI first, always (Daniel 2026-12-16): the pause/unpause pass runs before anything else, every minute.
+        setStatus('working', 'Refreshing AMERI postings (pause/unpause)');
         const result = await runPauseRefresh(context);
+        lastAmeriAt = Date.now();
         problem = result.problems.join(' ');
         if (problem) console.error(`Needs attention: ${problem}`);
+        // Then the board rate check in this bot's own window (bot/rate-watch-owner.js): it never stops for exports, only
+        // for the next AMERI pass (after a minute), and carries on where it stopped.
+        claimRateWatch();
+        if (Date.now() >= sweepRestAt) {
+          setStatus('working', `Checking other agents' rates on your postings${sweepProgress.done.size ? ` (${sweepProgress.done.size} checked this round)` : ''}`);
+          try {
+            const raises = await checkHazmatRates(context, { apply: true, progress: sweepProgress, shouldYield: () => Date.now() - lastAmeriAt >= CHECK_MS });
+            if (!raises.yielded) sweepRestAt = Date.now() + SWEEP_REST_MS;
+          } catch (error) {
+            if (closed) break;
+            console.error('Board rate check failed; it carries on after the next AMERI pass:', error.message);
+            sweepRestAt = Date.now() + CHECK_MS; // not again at once: a minute later, after the next AMERI pass
+          }
+        }
         setStatus(problem ? 'blocked' : 'logged-in', problem
           ? `Needs attention: ${problem}`
           : `Waiting · last pass ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}${result.refreshed ? ` (${result.refreshed} refreshed)` : ''}`);
+        if (Date.now() < sweepRestAt) { await sleep(Math.max(0, CHECK_MS - (Date.now() - lastAmeriAt))); continue; }
+        continue;
       } catch (error) {
         if (closed) break;
         console.error('Refresh pass failed; it runs again in a minute:', error.message);

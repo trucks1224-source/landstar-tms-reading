@@ -97,7 +97,10 @@ async function main() {
         if (!files.length) { exportRunSince = 0; exportStuck = false; }
         // New exports go first: the board-rate sweep can take 15+ minutes. Overdue, it takes a turn
         // only when the exports are stuck or have run 15 minutes without a break (rate-work.js).
-        const task = nextRateTask({ files: files.length, hazmatEnabled, hazmatDueAt, intervalMs: HAZMAT_INTERVAL_MS, lastTask, exportStuck, exportRunSince });
+        // The refresh bot runs the board rate check in its own window while it is up (bot/rate-watch-owner.js, 12/16);
+        // teammates' rate workers always run their own.
+        const sweepHere = hazmatEnabled && (sweepOnly || assist || !require('./rate-watch-owner').refreshBotHasRateWatch());
+        const task = nextRateTask({ files: files.length, hazmatEnabled: sweepHere, hazmatDueAt, intervalMs: HAZMAT_INTERVAL_MS, lastTask, exportStuck, exportRunSince });
         lastTask = task;
         const hazmatOverdue = task === 'sweep-overdue';
         // A booked truck waits for nobody (Daniel 2026-12-10: Book Load on #24943649 took 10 minutes

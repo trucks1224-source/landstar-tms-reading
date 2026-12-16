@@ -76,7 +76,8 @@ async function main() {
           setStatus('working', 'Mass unpost: taking the loads off the board');
           await require('./mass-unpost').runPendingMassUnpost(context, console.log);
         }
-        const count = readQueue().length;
+        // Only loads whose turn it is (a load not found waits 5 minutes before the next look, bot/unpost.js).
+        const count = require('./unpost').dueQueue(readQueue()).length;
         if (count) {
           setStatus('working', `Removing ${count} queued load(s)`);
           await processUnpostQueue(context);

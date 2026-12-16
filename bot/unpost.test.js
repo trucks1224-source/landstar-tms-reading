@@ -162,3 +162,10 @@ test('a removal that stops early still checks the board: what went is done, the 
   // #1 matched 101 and 102; 102 is still up -> retried. #2 had no posting -> one try used.
   assert.deepEqual(worker.queue().map(item => [item.loadId, item.attempts]), [['1', 1], ['2', 1]]);
 });
+
+test('a load with no posting is looked for again in 5 minutes, not 10 seconds (Daniel 12/16)', () => {
+  const { dueQueue, MISSING_RETRY_MS } = require('./unpost');
+  assert.equal(MISSING_RETRY_MS, 5 * 60 * 1000);
+  const queue = [{ loadId: '1' }, { loadId: '2', retryAt: 2000 }, { loadId: '3', retryAt: 500 }];
+  assert.deepEqual(dueQueue(queue, 1000).map(item => item.loadId), ['1', '3']);
+});

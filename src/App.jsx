@@ -11554,15 +11554,24 @@ export default function App({ sharing = null, userId = null } = {}) {
               </select>
             </div>
           </div>
-          {activeFilterTags.length > 0 && (
-            <div className="tms-tag-row">
+          {(
+            <div className="tms-tag-row tms-tag-row-with-clear">
               {activeFilterTags.map(tag => (
                 <button key={tag.key} type="button" onClick={() => { tag.clear(); setSelectedIds([]); }} aria-label={`Remove filter ${tag.label}`} className="tms-filter-tag">
                   {tag.label}<span aria-hidden="true">✕</span>
                 </button>
               ))}
-              {/* Clear all, next to what it clears (it stays out of the More box: Daniel 2026-11-30). */}
-              {activeFilterTags.length > 1 && (<button type="button" onClick={() => { handleClearAllFilters(); setSelectedIds([]); }} className="tms-filter-tag tms-clear-all-tag" aria-label="Clear all filters">Clear all<span aria-hidden="true">✕</span></button>)}
+              {/* Always on screen (Daniel 2026-11-30 and again 12/16: "leave the Clear all Filters button on there"). */}
+              <button
+                type="button"
+                onClick={() => { handleClearAllFilters(); setSelectedIds([]); setShowDatePicker(false); }}
+                disabled={!searchQuery.trim() && !activeFilterTags.length}
+                title="Clear the search box and all filters and sorting"
+                className="tms-slim-btn tms-clear-filters"
+                data-tone="amber"
+              >
+                Clear All Filters
+              </button>
             </div>
           )}
 

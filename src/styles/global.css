@@ -2402,3 +2402,17 @@ body.tms-drawer-open .tms-sidebar {
 .tms-states-line {
   margin-bottom: 8px;
 }
+
+.tms-tag-row-with-clear {
+  align-items: center;
+}
+
+.tms-shell .tms-tag-row-with-clear .tms-clear-filters {
+  margin-left: auto;
+}
+
+.tms-shell .tms-clear-filters {
+  height: 38px;
+  padding: 0 10px;
+  white-space: nowrap;
+}

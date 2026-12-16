@@ -5717,3 +5717,19 @@ test('Book Load on a load that is not on Landstar: the bot is asked, and the loa
   assert.equal(policy.mayPostFirst(carrier, { ...answer, truck: '', carrierMc: '111111' }, now), false);
   assert.equal(policy.mayPostFirst(carrier, answer, now), false, 'the answer was about a truck, the load now has a carrier');
 });
+
+// Daniel 2026-12-16: "give me the ability to mass post and mass unpost per customer".
+test('Unpost all sends every posted open load of the customer to the removal bot; booked loads stay', () => {
+  const posting = { originZip: '33830', destZip: '28625', pickupThru: '10/27/26 17:00', weight: 42000 };
+  const app = createAppHarness(customers[0], [
+    { ...load, id: 'P1', status: 'OPEN', landstarPosting: posting },
+    { ...load, id: 'P2', status: 'OPEN' },
+    { ...load, id: 'P3', status: 'BOOKED', landstarPosting: posting }
+  ], null, {}, { window: { confirm: () => true, location: { origin: 'http://localhost:5173' } }, AbortController, fetch: async () => ({ ok: true, json: async () => ({ ok: true }) }) });
+  app.render();
+  assert.ok(app.find(node => node.type === 'button' && textOf(node) === '⬆ Post all'));
+  app.find(node => node.type === 'button' && textOf(node) === '⬇ Unpost all').props.onClick();
+  app.render();
+  const queue = JSON.parse(app.storage.get('landstar_unpostQueue') || '[]');
+  assert.deepEqual(queue.map(item => item.loadId), ['P1']);
+});

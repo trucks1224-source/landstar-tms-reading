@@ -3976,6 +3976,27 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
   };
 
+  // ⬆ Post all / ⬇ Unpost all for the customer that is open (Daniel 2026-12-16: "give me the ability to mass post and mass
+  // unpost per customer"). Booked loads, covered (ENT) loads and loads already on their way off are left alone. Posting goes
+  // through the normal export (its rules: AMERI sheet rates, Nolan no-rate, Mexico...); a re-post replaces the old posting.
+  const massPostable = load => String(load?.status || '').toUpperCase() !== 'BOOKED' && String(load?.status || '').toUpperCase() !== 'ENT' && !load?.landstarRemoval;
+  const handlePostAllForCustomer = () => {
+    const customer = selectedBroker;
+    const loads = ((paramountLatest.map || customerOrdersMap)[customer] || []).filter(massPostable);
+    if (!customer || !loads.length) { notify(`${customer || 'This customer'} has no open loads to post.`); return; }
+    if (!window.confirm(`Post all ${loads.length} open load(s) of ${customer} on Landstar?\n\nBooked and covered loads are left alone. Loads already up are posted again (the old posting is replaced).`)) return;
+    queueAutoExport(customer, { force: true, ids: loads.map(load => String(load.id)) });
+  };
+  const handleUnpostAllForCustomer = () => {
+    const customer = selectedBroker;
+    const posted = ((paramountLatest.map || customerOrdersMap)[customer] || []).filter(load => massPostable(load) && load.landstarPosting);
+    if (!customer || !posted.length) { notify(`${customer || 'This customer'} has no loads posted on Landstar from this TMS.`); return; }
+    if (!window.confirm(`Take all ${posted.length} posted load(s) of ${customer} off Landstar?\n\nThe loads stay in your TMS; booked loads are left alone. The removal bot takes them down in a few minutes.`)) return;
+    addToUnpostQueue(posted.map(load => ({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
+    void sendUnpostQueueToBot();
+    posted.forEach(load => patchParamountLoad(customer, String(load.id), current => markRemovalQueued(current, 'mass unpost')));
+  };
+
   const handleClearAllFilters = () => {
     setSearchQuery('');
     setLoadFilters({ rate: '', minMiles: '', maxMiles: '', pickupState: '', deliveryState: '', pickupDate: '', posting: '' });
@@ -11590,6 +11611,12 @@ export default function App({ sharing = null, userId = null } = {}) {
           >
             {listView === 'table' ? '▤ Cards' : '▦ Table'}
           </button>
+          {selectedBroker && !isAllCustomersView && (
+            <>
+              <button type="button" onClick={handlePostAllForCustomer} title={`Post every open load of ${selectedBroker} on Landstar`} className="tms-list-bar-button">⬆ Post all</button>
+              <button type="button" onClick={handleUnpostAllForCustomer} title={`Take every posted load of ${selectedBroker} off Landstar`} className="tms-list-bar-button">⬇ Unpost all</button>
+            </>
+          )}
           {selectedBroker && (
             <button
               type="button"

@@ -327,7 +327,20 @@ async function appendDrop(loadPage, stop, { dryRun = true, shotName = 'append-dr
     throw new Error(`Could not find MercuryGate's "Append New Drop" for ${stop.name}, ${stop.city} (nothing typed; picture ${shot || 'not saved'}).`);
   }
   await item.click();
-  const frame = await waitForFrameWith(loadPage, '[name="locationEventName"]');
+  let frame;
+  try {
+    frame = await waitForFrameWith(loadPage, '[name="locationEventName"]', 12000);
+  } catch {
+    // The Append New Drop window names its boxes differently: picture it and list its box names so the bot can learn them.
+    const shot = await screenshot(loadPage, `${shotName}-append-window`);
+    const names = [];
+    for (const one of loadPage.frames()) {
+      const found = await one.evaluate(() => Array.from(document.querySelectorAll('input[name], textarea[name]')).filter(el => el.offsetParent).map(el => el.name)).catch(() => []);
+      names.push(...found);
+    }
+    await clickExtButton(loadPage, /^\s*Cancel\s*$/).catch(() => {});
+    throw new Error(`The Append New Drop window opened but its boxes are named differently (nothing typed; picture ${shot || 'not saved'}; boxes: ${[...new Set(names)].slice(0, 40).join(', ')}).`);
+  }
   return fillStopForm(loadPage, frame, stop, { dryRun, shotName, label: 'extra delivery' });
 }
 

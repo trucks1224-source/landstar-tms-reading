@@ -23,7 +23,9 @@ test('only RXO VAN and Para van loads, only a DAT-looked-up rate', () => {
   // Not cut:
   assert.equal(applyVanRateCut(dat(1200), 'R X O 2429200 - REEFER', { eCode: 'R' }).rateInput, '1200');
   assert.equal(applyVanRateCut(dat(1200), 'R X O 2429200 - Haz', { eCode: 'VZ' }).rateInput, '1200');
-  assert.equal(applyVanRateCut(dat(1200), 'R X O 2429200 - SNB', { eCode: 'V' }).rateInput, '1200', 'other RXO lists');
+  assert.equal(applyVanRateCut(dat(1200), 'R X O 2429200 - SNB', { eCode: 'V' }).rateInput, '1000', 'SNB vans from the big list (12/16)');
+  assert.equal(applyVanRateCut(dat(2500), 'R X O 2429200 - AHP', { eCode: 'V' }).rateInput, '2250', 'AHP vans');
+  assert.equal(applyVanRateCut(dat(1200), 'R X O 2429200 - Panels', { eCode: 'V' }).rateInput, '1200', 'other RXO lists');
   assert.equal(applyVanRateCut(dat(1200), 'Para 1522166 - ATZ H', { eCode: 'VZ' }).rateInput, '1200', 'Para hazmat');
   assert.equal(applyVanRateCut(dat(1200), 'Para 1522166 - HAZ', { eCode: 'V', hazmat: 'true' }).rateInput, '1200');
   assert.equal(applyVanRateCut(dat(1200), 'Para 1522166 - FLAT', { eCode: 'F' }).rateInput, '1200');

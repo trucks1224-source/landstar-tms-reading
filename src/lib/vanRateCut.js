@@ -4,8 +4,9 @@
 // typed by hand or a saved lane rate is never changed.
 
 const key = name => String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-// Only RXO's VAN section, not its Reefer, Flat, Haz, Panels, UPS, SNB or AHP lists.
-const isRxoVan = name => /^RXO2429200VANS?$/.test(key(name));
+// RXO's VAN section and the big list's vans given to SNB and AHP (Daniel 2026-12-16: "Yes, cut them too"); not its
+// Reefer, Flat, Haz, Panels or UPS lists.
+const isRxoVan = name => /^RXO2429200(VANS?|SNB|AHP)$/.test(key(name));
 const isPara = name => /^PARA1522166/.test(key(name));
 const isHazmat = load => String(load?.hazmat || '').toLowerCase() === 'true' || /^(VZ|RZ|FV)$/i.test(String(load?.eCode || '').trim());
 // Landstar van codes start with V (V, VR, V53...); VZ is a hazmat van.

@@ -12,6 +12,7 @@ import { applyRxoPayerBusinessHours } from './excelHelpers.js';
 import { getSavedLaneRate, createLaneRateKey } from './laneRates.js';
 import { splitBigList, addToSnbList } from '../lib/bigListSplit.js';
 import { replaceSnbList } from '../lib/snbLists.js';
+import { applyVanRateCut } from '../lib/vanRateCut.js';
 
 export const BIG_LIST_ACCOUNT = 'R X O 2429200 - VAN';
 export const SNB_ACCOUNT = 'R X O 2429200 - SNB';
@@ -75,7 +76,8 @@ export async function presplitBigList({ buffer, XLSX, profile = {}, laneRates = 
       let info = saved ? { rateInput: String(saved), rateSource: 'user-entered' } : null;
       if (!info) {
         const result = await getDatRate(group[0]).catch(error => ({ error: error.message }));
-        if (result?.rate) info = { rateInput: String(result.rate), rateSource: 'dat-api', ...(result.details ? { datRate: result.details } : {}) };
+        // SNB's and AHP's vans from the big list take the van cut too (Daniel 2026-12-16, src/lib/vanRateCut.js).
+        if (result?.rate) info = applyVanRateCut({ rateInput: String(result.rate), rateSource: 'dat-api', ...(result.details ? { datRate: result.details } : {}) }, customer, group[0]);
         else if (!datError) datError = result?.error || 'No DAT rate.';
       }
       if (info) group.forEach(load => Object.assign(load, info));

@@ -167,7 +167,22 @@ function markInboxDone(name) {
   return true;
 }
 
+// The newest big list the TMS already took, put back in the inbox as a new file (Daniel 2026-12-16: "remove all RXO and
+// Paramount van loads ... and re-import the big list this morning"): the bot computer splits it again for SNB and
+// AHP and Daniel's TMS imports it again, as if it had just come in. Only one from the last 24 hours. -> new name or ''.
+function redoNewestBigList(now = Date.now()) {
+  let names = [];
+  try { names = fs.readdirSync(DONE_DIR); } catch { return ''; }
+  const lists = names.filter(name => INBOX_NAME.test(name))
+    .map(name => ({ name, meta: readJson(path.join(DONE_DIR, `${name}.json`), {}) }))
+    .filter(item => item.meta.type === 'spreadsheet' && /^\s*big\s*list\s*$/i.test(item.meta.label || '') && now - Number(item.meta.savedAt) < 24 * 60 * 60 * 1000)
+    .sort((x, y) => Number(y.meta.savedAt) - Number(x.meta.savedAt));
+  if (!lists.length) return '';
+  const { name, meta } = lists[0];
+  return addToInbox(fs.readFileSync(path.join(DONE_DIR, name)), '', { ...meta, key: `redo|${meta.key || name}` }, now);
+}
 module.exports = {
+  redoNewestBigList,
   INBOX_DIR, CONFIG_FILE, STATUS_FILE, SEND_ONLY_KINDS, readChatConfig, writeChatStatus, readChatStatus,
   readSeen, writeSeen, addToInbox, listInbox, inboxFilePath, contentTypeOf, markInboxDone, spreadsheetExtension
 };

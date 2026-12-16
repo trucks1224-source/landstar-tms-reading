@@ -268,6 +268,8 @@ export default defineConfig(({ mode }) => {
               }
               res.setHeader('Content-Type', 'application/json')
               if (req.method === 'GET') return res.end(JSON.stringify({ items: chatInbox.listInbox(), bot: chatInbox.readChatStatus() }))
+              // The van reset (src/app/vanReset.js): this morning's big list back in the inbox.
+              if (req.method === 'POST' && url.pathname === '/redo-big-list') return res.end(JSON.stringify({ name: chatInbox.redoNewestBigList() }))
               if (req.method === 'POST' && url.pathname === '/done') {
                 let body = ''
                 req.on('data', chunk => {

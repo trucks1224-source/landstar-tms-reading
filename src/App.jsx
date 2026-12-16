@@ -24,6 +24,7 @@ import { createSendSpacer, withGmailQuotaRetry } from './lib/gmailRetry.js';
 import { buildHotLanes, describeHotLane, getHotLane, hotLaneRate, hotLanesKey } from './lib/hotLanes.js';
 import { applyCoolmFlatCut } from './lib/coolmRateCut.js';
 import { applyVanRateCut } from './lib/vanRateCut.js';
+import { VAN_RESET_ID, VAN_RESET_LISTS, planVanReset, nextVanResetStep } from './app/vanReset.js';
 import { loadTextLines, morningTextReport } from './lib/textDelivery.js';
 import { applyBackgroundBrightness, readBackgroundBrightness } from './lib/backgroundBrightness.js';
 import { isUploadedLogo, nflTeams, normalizeTeamLogo, teamLogoName, teamLogoSrc } from './lib/teamLogos.js';
@@ -10293,6 +10294,54 @@ export default function App({ sharing = null, userId = null } = {}) {
   }, [chatOutbox.items]);
   // 🚫 Hazmat out of New Philadelphia, OH already on the board comes off it (Daniel 2026-12-15: "make sure no agent
   // is posting loads out at this location"): the same as the 🚫 Covered button, on this TMS's computer.
+  // 🔄 One-time van reset (src/app/vanReset.js, Daniel 2026-12-16): the RXO VAN, SNB, AHP and Para VAN loads that are
+  // not booked come off Landstar and out of the lists, then this morning's big list is imported again with the van cut.
+  // Only Daniel's TMS on the bot computer runs it, once (saved on this computer).
+  const vanResetIdle = useRef(0);
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId) || !chatInboxBase) return undefined;
+    const storeKey = `landstar_vanReset_${VAN_RESET_ID}`;
+    const read = () => { try { return JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch { return null; } };
+    const save = value => { try { localStorage.setItem(storeKey, JSON.stringify(value)); } catch { /* next check */ } };
+    const tick = async () => {
+      const state = read();
+      let removalIdle = false;
+      if (state?.phase === 'removing') {
+        try {
+          const status = await (await fetch('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(8000) })).json();
+          removalIdle = /Waiting for queued removals/i.test(String(status?.removal?.message || ''));
+        } catch { removalIdle = false; }
+        vanResetIdle.current = removalIdle ? vanResetIdle.current + 1 : 0;
+      }
+      const step = nextVanResetStep(state, { removalIdle, idleChecks: vanResetIdle.current });
+      if (step === 'start') {
+        const map = paramountLatest.map || customerOrdersMap;
+        // Only once every list is loaded (an empty list on a fresh start must not count as done).
+        if (!VAN_RESET_LISTS.every(name => Array.isArray(map?.[name]) && map[name].length)) return;
+        const plan = planVanReset(map);
+        if (plan.unpost.length) {
+          addToUnpostQueue(plan.unpost.map(({ customer, load }) => ({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
+          void sendUnpostQueueToBot();
+        }
+        setCustomerOrdersMap(prev => Object.fromEntries(Object.entries(prev).map(([customer, loads]) => [customer,
+          plan.remove[customer] && Array.isArray(loads) ? loads.filter(load => !plan.remove[customer].has(String(load.id))) : loads])));
+        save({ phase: 'removing', at: Date.now(), removed: plan.removed, unposted: plan.unpost.length, kept: plan.kept });
+        console.info(`🔄 Van reset: ${plan.removed} load(s) removed, ${plan.unpost.length} sent to the removal bot, ${plan.kept} booked kept.`);
+      } else if (step === 'reimport') {
+        try {
+          const reply = await (await fetch(`${chatInboxBase}/redo-big-list`, { method: 'POST' })).json();
+          save({ ...state, phase: 'reimported', reimportedAt: Date.now(), name: reply?.name || '' });
+          if (!reply?.name) pushNotice('🔄 Van reset: the removals are done, but this morning\'s big list was not found to import again. Import it by hand.', 'warn');
+        } catch (error) {
+          pushNotice(`🔄 Van reset: the big list could not be put back for import (${error.message}). It tries again in a minute.`, 'warn');
+        }
+      }
+    };
+    void tick();
+    const timer = setInterval(() => { void tick(); }, 60 * 1000);
+    return () => clearInterval(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, chatInboxBase, Boolean((paramountLatest.map || customerOrdersMap)?.[VAN_RESET_LISTS[0]]?.length)]);
   const blockedHandledRef = useRef(new Set());
   useEffect(() => {
     if (!canStartBotHere()) return;

@@ -5735,6 +5735,35 @@ test('Unpost all sends every posted open load of the customer to the removal bot
   assert.deepEqual(queue.map(item => item.loadId), ['P1']);
 });
 
+// Daniel 2026-12-16: "I wanted it to be the whole customer, not just certain accounts within the customer".
+test('Unpost all and Post all work on every account of the customer, whichever one is open', () => {
+  const posting = { originZip: '33830', destZip: '28625', pickupThru: '10/27/26 17:00', weight: 42000 };
+  const van = 'R X O 2429200 - VAN';
+  const haz = 'R X O 2429200 - Haz';
+  const para = 'Para 1522166 - ATZ';
+  const asked = [];
+  const app = createAppHarness(van, [], null, {}, {
+    window: { confirm: text => { asked.push(text); return true; }, location: { origin: 'http://localhost:5173' } },
+    AbortController, fetch: async () => ({ ok: true, json: async () => ({ ok: true }) }),
+    initialStorage: {
+      landstar_brokers: JSON.stringify([van, para, haz]),
+      landstar_customerOrdersMap: JSON.stringify({
+        [van]: [{ ...load, id: 'V1', status: 'OPEN', landstarPosting: posting }, { ...load, id: 'V2', status: 'OPEN' }],
+        [haz]: [{ ...load, id: 'H1', status: 'OPEN', landstarPosting: posting }, { ...load, id: 'H2', status: 'BOOKED', landstarPosting: posting }],
+        [para]: [{ ...load, id: 'X1', status: 'OPEN', landstarPosting: posting }]
+      })
+    }
+  });
+  app.render();
+  // The buttons name the customer when it has more than one account.
+  assert.ok(app.find(node => node.type === 'button' && textOf(node) === '⬆ Post all RXO'));
+  app.find(node => node.type === 'button' && textOf(node) === '⬇ Unpost all RXO').props.onClick();
+  app.render();
+  const queue = JSON.parse(app.storage.get('landstar_unpostQueue') || '[]');
+  assert.deepEqual(queue.map(item => [item.customer, item.loadId]), [[van, 'V1'], [haz, 'H1']], 'both RXO accounts; Para and the booked load stay');
+  assert.match(asked[0], /^Take all 2 posted load\(s\) of RXO off Landstar\?\n\n• VAN: 1\n• Haz: 1\n/);
+});
+
 // Daniel 2026-12-16: "when I use the state to state filters I want that to search for every customer".
 test('a state-to-state filter shows matching loads from every customer', () => {
   const app = createAppHarness(customers[0], [{ ...load, id: 'A1', origSt: 'TX', destSt: 'OK' }, { ...load, id: 'A2', origSt: 'GA', destSt: 'FL' }]);

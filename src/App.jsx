@@ -44,6 +44,7 @@ import LoadTable from './LoadTable.jsx';
 import { getCustomerRules, hasCustomerRules, filterByImportEquipment, ruleEquipment2, ruleLaneRate, startingRate, higherRate } from './app/customerRules.js';
 import CustomerRulesPanel from './app/CustomerRulesPanel.jsx';
 import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, accountTagKind } from './app/customerGroups.js';
+import { massPlan, describeMassPlan, customerAccounts, customerShortName } from './app/massPost.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
@@ -4007,22 +4008,46 @@ export default function App({ sharing = null, userId = null } = {}) {
       else notify('🧹 The bot on this computer did not answer, so nothing was deleted. Is the bot running?');
     }
   };
+  // Both buttons work on the WHOLE customer: every account that shares the open account's name and number (Daniel
+  // 2026-12-16: "I wanted it to be the whole customer, not just certain accounts within the customer"; src/app/massPost.js).
+  // A list another agent's TMS posts under their own code is left to that agent (the owner's TMS: SNB, the Coolmore
+  // vans; a teammate's TMS: a shared list it does not export itself), and the question says so.
+  const massPostedByOthers = account => {
+    const shared = sharedCustomers[account];
+    if (!shared) return false;
+    return isTmsOwner(userId)
+      ? Boolean(shared.isOwner) && isTeammateAutoExported(account, { ownerExports: isDanielsChatAccount })
+      : !shared.isOwner && !teamExport.some(item => item.account === account);
+  };
+  const massPlanFor = pick => massPlan({
+    brokers, selected: selectedBroker, ordersMap: paramountLatest.map || customerOrdersMap, pick, postedByOthers: massPostedByOthers
+  });
+  const massLeftOut = plan => (plan.others.length ? ` ${plan.others.join(', ')} ${plan.others.length > 1 ? 'are' : 'is'} posted from a teammate's TMS and left alone.` : '');
   const handlePostAllForCustomer = () => {
-    const customer = selectedBroker;
-    const loads = ((paramountLatest.map || customerOrdersMap)[customer] || []).filter(massPostable);
-    if (!customer || !loads.length) { notify(`${customer || 'This customer'} has no open loads to post.`); return; }
-    if (!window.confirm(`Post all ${loads.length} open load(s) of ${customer} on Landstar?\n\nBooked and covered loads are left alone. Loads already up are posted again (the old posting is replaced).`)) return;
-    queueAutoExport(customer, { force: true, ids: loads.map(load => String(load.id)) });
+    const plan = massPlanFor(massPostable);
+    if (!selectedBroker || !plan.total) { notify(`${plan.label || 'This customer'} has no open loads to post.${massLeftOut(plan)}`); return; }
+    const detail = describeMassPlan(plan);
+    if (!window.confirm(`Post all ${plan.total} open load(s) of ${plan.label} on Landstar?${detail ? `\n\n${detail}` : ''}\n\nBooked and covered loads are left alone. Loads already up are posted again (the old posting is replaced).`)) return;
+    plan.accounts.filter(account => account.loads.length)
+      .forEach(account => queueAutoExport(account.name, { force: true, ids: account.loads.map(load => String(load.id)) }));
   };
   const handleUnpostAllForCustomer = () => {
-    const customer = selectedBroker;
-    const posted = ((paramountLatest.map || customerOrdersMap)[customer] || []).filter(load => massPostable(load) && load.landstarPosting);
-    if (!customer || !posted.length) { notify(`${customer || 'This customer'} has no loads posted on Landstar from this TMS.`); return; }
-    if (!window.confirm(`Take all ${posted.length} posted load(s) of ${customer} off Landstar?\n\nThe loads stay in your TMS; booked loads are left alone. The removal bot takes them down in a few minutes.`)) return;
-    addToUnpostQueue(posted.map(load => ({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
+    const plan = massPlanFor(load => massPostable(load) && load.landstarPosting);
+    if (!selectedBroker || !plan.total) { notify(`${plan.label || 'This customer'} has no loads posted on Landstar from this TMS.${massLeftOut(plan)}`); return; }
+    const detail = describeMassPlan(plan);
+    if (!window.confirm(`Take all ${plan.total} posted load(s) of ${plan.label} off Landstar?${detail ? `\n\n${detail}` : ''}\n\nThe loads stay in your TMS; booked loads are left alone. The removal bot takes them down in a few minutes.`)) return;
+    const posted = plan.accounts.flatMap(account => account.loads.map(load => ({ customer: account.name, load })));
+    addToUnpostQueue(posted.map(({ customer, load }) => ({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
     void sendUnpostQueueToBot();
-    posted.forEach(load => patchParamountLoad(customer, String(load.id), current => markRemovalQueued(current, 'mass unpost')));
+    posted.forEach(({ customer, load }) => patchParamountLoad(customer, String(load.id), current => markRemovalQueued(current, 'mass unpost')));
   };
+
+  // What the two buttons are called: with several accounts, the customer's short name goes on them.
+  const massAccounts = customerAccounts(brokers, selectedBroker);
+  const massAccountCount = massAccounts.length;
+  const massWholeCustomer = massAccountCount > 1;
+  const massCustomerName = customerShortName(selectedBroker);
+  const massAccountTags = massAccounts.map(account => account.tag || account.name).join(', ');
 
   useEffect(() => { openedLoad.current = ''; }, [loadFilters, filter, laneSort]);
   const handleClearAllFilters = () => {
@@ -11673,8 +11698,9 @@ export default function App({ sharing = null, userId = null } = {}) {
           </button>
           {selectedBroker && !isAllCustomersView && (
             <>
-              <button type="button" onClick={handlePostAllForCustomer} title={`Post every open load of ${selectedBroker} on Landstar`} className="tms-list-bar-button">⬆ Post all</button>
-              <button type="button" onClick={handleUnpostAllForCustomer} title={`Take every posted load of ${selectedBroker} off Landstar`} className="tms-list-bar-button">⬇ Unpost all</button>
+              {/* The whole customer: with more than one account the buttons name it ("⬆ Post all RXO"), Daniel 12/16. */}
+              <button type="button" onClick={handlePostAllForCustomer} title={massWholeCustomer ? `Post every open load of ${massCustomerName} on Landstar: all ${massAccountCount} accounts (${massAccountTags})` : `Post every open load of ${selectedBroker} on Landstar`} className="tms-list-bar-button">⬆ Post all{massWholeCustomer ? ` ${massCustomerName}` : ''}</button>
+              <button type="button" onClick={handleUnpostAllForCustomer} title={massWholeCustomer ? `Take every posted load of ${massCustomerName} off Landstar: all ${massAccountCount} accounts (${massAccountTags})` : `Take every posted load of ${selectedBroker} off Landstar`} className="tms-list-bar-button">⬇ Unpost all{massWholeCustomer ? ` ${massCustomerName}` : ''}</button>
             </>
           )}
           {selectedBroker && (

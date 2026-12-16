@@ -126,3 +126,17 @@ test('RXO delivery job: stops already added by hand are kept, the TBD one is fil
   // A named stop that is not on the rate confirmation: nothing is typed.
   assert.match(planDeliveryStops([route[0], 'ACME 1 Main St Dallas, TX 75201 US'], [gg]).error, /not on the RXO rate confirmation/);
 });
+
+// Daniel 2026-12-16 (video "here is how you void loads"): Remove capacity voids the load in MercuryGate; its own switch.
+test('void job: its own switch, practice by default, only the void', async () => {
+  const { runMercuryGateJob, jobAllowed, VOID_MODE } = require('./mercurygate-job');
+  assert.equal(VOID_MODE, 'practice');
+  assert.equal(jobAllowed({ step: 'void' }, { dispatch: false, referenceMode: 'off', deliveryMode: 'off', voidMode: 'practice' }), true);
+  assert.equal(jobAllowed({ step: 'void' }, { dispatch: true, voidMode: 'off' }), false);
+  const calls = [];
+  const screens = { openMercuryGate: async () => calls.push('open'), voidLoad: async (page, bill, options) => { calls.push(`void ${bill} dryRun=${options.dryRun}`); return { message: 'Practice: Void is ready' }; } };
+  const context = { newPage: async () => ({ close: async () => {} }) };
+  const result = await runMercuryGateJob(context, { step: 'void', loadId: '32301014', freightBill: '194893427' }, { dryRun: true, screens, policy: { voidMode: 'practice' }, log: () => {} });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['open', 'void 194893427 dryRun=true']);
+});

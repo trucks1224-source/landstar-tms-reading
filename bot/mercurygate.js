@@ -425,6 +425,93 @@ async function uploadConfirmation(page, pdfPath, { dryRun = true, shotName = 'up
 
 // Every MercuryGate route matching the freight bill. More than one means the bill was
 // duplicated (two routes tendering the same BCO) - the helper bot reports those.
+// Voids the load in MercuryGate (Daniel's video 12/16, "here is how you void loads": the row's ≡ Other Actions -> Void -> Void;
+// the load drops off the list). Run when capacity is removed in the TMS. Practice: the menu is opened and pictured, nothing voided.
+async function voidLoad(page, freightBill, { dryRun = true, shotName = 'void' } = {}) {
+  await page.bringToFront().catch(() => {});
+  // Only when the search finds exactly this one load: a search that fails shows the whole list, and the first row there is
+  // somebody else's load.
+  const search = page.locator(SEARCH_BOX).first();
+  const answer = page.waitForResponse(response => /\/rest\/routes\/?$/.test(new URL(response.url()).pathname)
+    && response.request().method() === 'POST' && /anyRef/.test(response.request().postData() || ''), { timeout: 45000 }).catch(() => null);
+  await search.click({ clickCount: 3 });
+  await search.fill(String(freightBill));
+  await search.press('Enter');
+  const response = await answer;
+  const found = response ? (await response.json().catch(() => [])) : [];
+  const routes = (Array.isArray(found) ? found : []).filter(item => item?.oid > 0);
+  if (routes.length !== 1) {
+    const shot = await screenshot(page, `${shotName}-search`);
+    throw new Error(`MercuryGate found ${routes.length} loads for ${freightBill}; only exactly one is voided (nothing voided; picture ${shot || 'not saved'}).`);
+  }
+  await page.waitForTimeout(4000);
+  const findInFrames = async (pattern, scope = 'a, button, span, div, li, td') => {
+    const hits = [];
+    for (const frame of page.frames()) {
+      const list = frame.locator(scope).filter({ hasText: pattern });
+      for (let i = 0, n = Math.min(await list.count().catch(() => 0), 20); i < n; i += 1) {
+        const one = list.nth(i);
+        if (await visible(one)) hits.push(one);
+      }
+    }
+    return hits;
+  };
+  // The row of this freight bill (its number shows in the row), then its ≡ at the right of the row.
+  const rowText = new RegExp(`\\b${String(freightBill).replace(/\D/g, '')}\\b`);
+  const rows = page.locator('tr, .x-grid-row, [role="row"]').filter({ hasText: rowText });
+  const anyRow = page.locator('tr, .x-grid-row, [role="row"]').filter({ hasText: /Freight Bill/i });
+  const row = (await visible(rows.first())) ? rows.first() : anyRow.first();
+  if (!(await visible(row))) {
+    const shot = await screenshot(page, `${shotName}-no-row`);
+    throw new Error(`Freight bill ${freightBill} was not found in MercuryGate's list (nothing voided; picture ${shot || 'not saved'}).`);
+  }
+  const OTHER = /OTHER ACTIONS/i;
+  const opened = async () => (await findInFrames(OTHER)).length > 0;
+  const menuIcon = row.locator('[class*="menu" i], [class*="actions" i], [class*="list" i]').last();
+  if (await visible(menuIcon)) { await menuIcon.click().catch(() => {}); await page.waitForTimeout(1500); }
+  if (!(await opened())) {
+    const box = await row.boundingBox().catch(() => null);
+    if (box) { await page.mouse.click(box.x + box.width - 25, box.y + 14).catch(() => {}); await page.waitForTimeout(1500); }
+  }
+  if (!(await opened())) {
+    const shot = await screenshot(page, `${shotName}-no-menu`);
+    throw new Error(`MercuryGate's Other Actions menu did not open for ${freightBill} (nothing voided; picture ${shot || 'not saved'}).`);
+  }
+  // The "Void" group on the right, then the "Void" action it lists on the left.
+  const VOID = /^\s*Void\s*$/;
+  const groups = await findInFrames(VOID);
+  if (!groups.length) {
+    const shot = await screenshot(page, `${shotName}-no-void`);
+    throw new Error(`MercuryGate's Other Actions has no Void for ${freightBill} (nothing voided; picture ${shot || 'not saved'}).`);
+  }
+  await groups[groups.length - 1].click().catch(() => {});
+  await page.waitForTimeout(1200);
+  const both = await findInFrames(VOID);
+  // The action is the left-most "Void" now on screen.
+  let action = null;
+  let leftX = Infinity;
+  for (const one of both) {
+    const box = await one.boundingBox().catch(() => null);
+    if (box && box.x < leftX) { leftX = box.x; action = one; }
+  }
+  const shot = await screenshot(page, shotName);
+  if (dryRun || !action) {
+    await page.keyboard.press('Escape').catch(() => {});
+    if (!action && !dryRun) throw new Error(`MercuryGate showed no Void action for ${freightBill} (nothing voided; picture ${shot || 'not saved'}).`);
+    return { shot, message: `Practice: Void is ready for freight bill ${freightBill} (not clicked)` };
+  }
+  await action.click();
+  await page.waitForTimeout(1500);
+  // A yes/OK question, if MercuryGate asks one.
+  for (const label of [/^\s*Yes\s*$/, /^\s*OK\s*$/]) {
+    const confirm = (await findInFrames(label, 'a, button, span'))[0];
+    if (confirm) { await confirm.click().catch(() => {}); await page.waitForTimeout(1500); break; }
+  }
+  await page.waitForTimeout(4000);
+  const after = await screenshot(page, `${shotName}-after`);
+  return { shot: after || shot, message: `Voided freight bill ${freightBill} in MercuryGate` };
+}
+
 async function findRoutes(page, freightBill) {
   await page.bringToFront().catch(() => {});
   const search = page.locator(SEARCH_BOX).first();
@@ -441,5 +528,5 @@ async function findRoutes(page, freightBill) {
 
 module.exports = {
   MG_HOME, SHOTS_DIR, openMercuryGate, findRouteOid, findRoutes, openLoadWindow, closeLeftoverWindow,
-  addCustomerReference, fillStop, appendDrop, stopTexts, addSpecialInstructions, uploadConfirmation
+  addCustomerReference, fillStop, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation
 };

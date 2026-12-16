@@ -3477,8 +3477,20 @@ export default function App({ sharing = null, userId = null } = {}) {
     + landstarAssignmentWarning(load)
   );
 
+  // 🗑 Remove capacity also voids the load in MercuryGate (Daniel's video 12/16, "when I remove capacity of a load you can
+  // automatically void the load"). Switch "voidOnRemoveCapacity" in bot/automation-policy.json: practice (picture only) or save.
+  const voidInMercuryGate = (customer, load) => {
+    if (!['practice', 'save'].includes(automationPolicy.voidOnRemoveCapacity)) return;
+    const freightBill = getMercuryGateSearchNumber(load, load.paramountTracking || {});
+    if (!freightBill) return;
+    fetch(BOT_MERCURYGATE_URL, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobs: [{ customer, loadId: String(load.id), freightBill, step: 'void', mode: automationPolicy.voidOnRemoveCapacity }] })
+    }).catch(() => {});
+  };
   const handleRemoveCapacity = () => {
     if (!selectedOrder || !confirmRemoveCapacity(selectedOrder)) return;
+    voidInMercuryGate(selectedBroker, selectedOrder);
     dropBookingLogEntry(selectedBroker, selectedOrder.id);
     saveLoad(removeCapacity(selectedOrder));
   };
@@ -12630,6 +12642,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             onRemoveCapacity={(customer, id) => {
               const load = (customerOrdersMap[customer] || []).find(o => String(o.id) === String(id));
               if (load && confirmRemoveCapacity(load)) {
+                voidInMercuryGate(customer, load);
                 dropBookingLogEntry(customer, id);
                 updateCustomerLoad(customer, id, removeCapacity(load));
               }

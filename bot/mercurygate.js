@@ -460,7 +460,12 @@ async function voidLoad(page, freightBill, { dryRun = true, shotName = 'void' } 
   const rowText = new RegExp(`\\b${String(freightBill).replace(/\D/g, '')}\\b`);
   const rows = page.locator('tr, .x-grid-row, [role="row"]').filter({ hasText: rowText });
   const anyRow = page.locator('tr, .x-grid-row, [role="row"]').filter({ hasText: /Freight Bill/i });
-  const row = (await visible(rows.first())) ? rows.first() : anyRow.first();
+  // 12/16 practice: the search answer is a "Search Results" panel with one card per load (EL- and CL-), not a list row.
+  // The execution load's card (header "EL- EL...") is used; its cards take a few seconds to fill in.
+  await page.waitForTimeout(5000);
+  const elHeader = page.locator('div, span').filter({ hasText: /^\s*EL-\s*EL\d+\s*$/ }).last();
+  const elCard = elHeader.locator('xpath=ancestor::*[contains(@class, "card") or contains(@class, "result") or contains(@class, "panel")][1]');
+  const row = (await visible(rows.first())) ? rows.first() : (await visible(elCard)) ? elCard : (await visible(elHeader)) ? elHeader.locator('xpath=..') : anyRow.first();
   if (!(await visible(row))) {
     const shot = await screenshot(page, `${shotName}-no-row`);
     throw new Error(`Freight bill ${freightBill} was not found in MercuryGate's list (nothing voided; picture ${shot || 'not saved'}).`);

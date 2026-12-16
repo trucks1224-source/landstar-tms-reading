@@ -107,3 +107,22 @@ test('RXO delivery job: a multi-stop load fills the TBD delivery and appends the
     ['append', 'Allen', 'PO 31420241']
   ]);
 });
+
+// 12/16: freight bill 194893427 (RXO 24959775) after Daniel added GG Distributing by hand: 6 panels (EL and CL), Baytown, a TBD
+// Weatherford under 76085, and GG Distributing. GG is left alone, Weatherford gets Keg 1, Allen is appended.
+test('RXO delivery job: stops already added by hand are kept, the TBD one is filled, the missing ones are appended', () => {
+  const { planDeliveryStops } = require('./mercurygate-job');
+  const drop = (name, city, zip) => ({ name, city, zip, state: 'TX', references: [] });
+  const gg = drop('**GG Distributing - Longview', 'Tyler', '75708');
+  const allen = drop('**ANDREWS DIST OF NORTH TEXAS', 'Allen', '75002');
+  const keg = drop('Keg 1 North Texas', 'Weatherford', '76087');
+  const route = ['TBD TBD Baytown, TX 77520 US Location comment', 'TBD TBD Weatherford, TX 76085 US Location comment', '**GG Distributing - Longview 12621 FM-3311 Tyler, TX 75708 US'];
+  const plan = planDeliveryStops([...route, ...route], [gg, allen, keg]);
+  assert.equal(plan.error, undefined);
+  assert.deepEqual(plan.kept, [gg]);
+  assert.equal(plan.fill.index, 1);
+  assert.equal(plan.fill.drop, keg);
+  assert.deepEqual(plan.append, [allen]);
+  // A named stop that is not on the rate confirmation: nothing is typed.
+  assert.match(planDeliveryStops([route[0], 'ACME 1 Main St Dallas, TX 75201 US'], [gg]).error, /not on the RXO rate confirmation/);
+});

@@ -26,7 +26,49 @@ const { readRxoRateConfirmation } = require('./rxo-ratecon');
 // CL-: Roanoke -> Ponca City on both), 4 panels. When the second pair is the same two stops, the first pair is the
 // load: its delivery is filled (the practice picture shows which one before anything is saved).
 const sameStop = (a, b) => String(a || '').replace(/\s+/g, ' ').trim().toUpperCase() === String(b || '').replace(/\s+/g, ' ').trim().toUpperCase();
-const dedupeRoute = allTexts => (allTexts.length === 4 && sameStop(allTexts[0], allTexts[2]) && sameStop(allTexts[1], allTexts[3]) ? allTexts.slice(0, 2) : allTexts);
+// The route shown twice (EL- and CL-): its first half. 12/16: also with more than two stops (6 panels for 3 stops).
+const dedupeRoute = allTexts => {
+  const half = allTexts.length / 2;
+  if (allTexts.length < 4 || allTexts.length % 2) return allTexts;
+  return allTexts.slice(0, half).every((text, index) => sameStop(text, allTexts[half + index])) ? allTexts.slice(0, half) : allTexts;
+};
+
+// What to do with each delivery (12/16, Daniel's multi-stop loads): MercuryGate's stops after the pickup are matched to the rate
+// confirmation's drops by ZIP. A named stop that matches is left as it is (someone already did it); the TBD stop gets the drop with
+// its ZIP (or the last drop still missing); drops not in MercuryGate are added with Append New Drop. A named stop matching no drop
+// means it is not this load: nothing is typed.
+// -> { error } or { fill: { index, drop } | null, append: [drops], kept: [drops] }
+function planDeliveryStops(allTexts, drops) {
+  const texts = dedupeRoute(allTexts).map(text => String(text || '').replace(/\s+/g, ' ').trim());
+  if (texts.length < 2) return { error: `MercuryGate shows ${texts.length} stop(s) for this freight bill; nothing was typed.` };
+  const zipsOf = text => text.match(/\b\d{5}\b/g) || [];
+  const left = [...drops];
+  const take = stop => { const index = left.indexOf(stop); if (index >= 0) left.splice(index, 1); return stop; };
+  const kept = [];
+  let tbd = null;
+  for (let index = 1; index < texts.length; index += 1) {
+    const text = texts[index];
+    const match = left.find(stop => zipsOf(text).includes(stop.zip));
+    if (/\bTBD\b/i.test(text)) {
+      if (tbd) return { error: `MercuryGate has more than one TBD delivery ("${text.slice(0, 50)}"); nothing was typed.` };
+      tbd = { index, text, match };
+      continue;
+    }
+    if (!match) return { error: `MercuryGate's stop "${text.slice(0, 60)}" is not on the RXO rate confirmation; nothing was typed.` };
+    kept.push(take(match));
+  }
+  let fill = null;
+  if (tbd) {
+    const drop = tbd.match && left.includes(tbd.match) ? tbd.match : left[left.length - 1];
+    if (!drop) return { error: `MercuryGate has a TBD delivery but every drop of the rate confirmation is already there; nothing was typed.` };
+    // A TBD stop in the same city under another ZIP (Weatherford 76085 for Keg 1 at 76087, 12/16) is that drop.
+    if (zipsOf(tbd.text).length && !zipsOf(tbd.text).includes(drop.zip) && !tbd.match && !tbd.text.toUpperCase().includes(String(drop.city || '').toUpperCase())) {
+      return { error: `MercuryGate's delivery stop is "${tbd.text.slice(0, 80)}", but the rate confirmation delivers to ${drop.city}, ${drop.state} ${drop.zip}. Nothing was typed.` };
+    }
+    fill = { index: tbd.index, drop: take(drop) };
+  }
+  return { fill, append: left, kept };
+}
 function checkDeliveryStop(allTexts, drop) {
   const texts = dedupeRoute(allTexts);
   if (texts.length !== 2) return { error: `MercuryGate shows ${texts.length} stops for this freight bill (${texts.map(text => `"${String(text).replace(/\s+/g, ' ').trim().slice(0, 40)}"`).join(', ')}); the delivery is filled only on a load with one pickup and one delivery.` };
@@ -66,18 +108,27 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
       await screens.openMercuryGate(page, log);
       const loadPage = await screens.openLoadWindow(context, page, job.freightBill);
       try {
-        const texts = await screens.stopTexts(loadPage);
-        const shownZips = String(dedupeRoute(texts)[1] || '').match(/\b\d{5}\b/g) || [];
-        const target = drops.find(stop => shownZips.includes(stop.zip)) || drops[drops.length - 1];
-        const check = checkDeliveryStop(texts, target);
-        if (check.error) return { ok: false, message: check.error, results: [] };
-        if (check.skip) return { ok: true, results: [{ skipped: true, message: check.skip }] };
+        const plan = drops.length === 1 ? null : planDeliveryStops(await screens.stopTexts(loadPage), drops);
+        // One drop: as before (one pickup and one delivery, TBD only).
+        let target = drops[0];
+        let others = [];
+        if (!plan) {
+          const check = checkDeliveryStop(await screens.stopTexts(loadPage), target);
+          if (check.error) return { ok: false, message: check.error, results: [] };
+          if (check.skip) return { ok: true, results: [{ skipped: true, message: check.skip }] };
+        } else {
+          if (plan.error) return { ok: false, message: plan.error, results: [] };
+          if (!plan.fill && !plan.append.length) return { ok: true, results: [{ skipped: true, message: `Every delivery is already in MercuryGate (${plan.kept.map(stop => stop.city).join(', ')}); left as it is.` }] };
+          target = plan.fill ? plan.fill.drop : null;
+          others = plan.append;
+        }
         const describe = (result, stop) => {
           const window = stop.early.time === stop.late.time && stop.early.date === stop.late.date ? `${stop.early.date} ${stop.early.time}` : `${stop.early.date} ${stop.early.time} - ${stop.late.date === stop.early.date ? '' : `${stop.late.date} `}${stop.late.time}`;
           return { ...result, message: `${result.message}, ${stop.address}, ${window}${stop.references.length ? `. Comments: ${stop.references.join(', ')}` : ''}` };
         };
-        const results = [describe(await screens.fillStop(loadPage, 1, { ...target, comments: comments(target) }, { dryRun, shotName: `${order}-delivery` }), target)];
-        const others = drops.filter(stop => stop !== target);
+        const results = [];
+        if (target) results.push(describe(await screens.fillStop(loadPage, plan?.fill ? plan.fill.index : 1, { ...target, comments: comments(target) }, { dryRun, shotName: `${order}-delivery` }), target));
+        if (plan?.kept.length) results.push({ skipped: true, message: `Already in MercuryGate, left as it is: ${plan.kept.map(stop => `${stop.name}, ${stop.city}`).join('; ')}` });
         for (const [index, stop] of others.entries()) {
           try {
             results.push(describe(await screens.appendDrop(loadPage, { ...stop, comments: comments(stop) }, { dryRun, shotName: `${order}-drop-${index + 2}` }), stop));
@@ -222,7 +273,8 @@ function hasDueMercuryGateJob() {
   return readMercuryGateQueue().some(item => jobAllowed(item) && (!item.nextAt || item.nextAt <= Date.now()));
 }
 
-module.exports = { runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, jobAllowed, checkDeliveryStop, REFERENCE_MODE, DELIVERY_MODE, PARAMOUNT_NOTES };
+module.exports = {
+  planDeliveryStops, runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, jobAllowed, checkDeliveryStop, REFERENCE_MODE, DELIVERY_MODE, PARAMOUNT_NOTES };
 
 if (require.main === module) {
   (async () => {

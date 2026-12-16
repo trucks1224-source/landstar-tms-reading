@@ -152,3 +152,11 @@ test("AHP's list is posted by Daniel for now: AHP's own TMS exports nothing from
   const confirmed = { ...base, id: 'confirmed', landstarExportedAt: '2026-12-13T17:00:00Z', landstarConfirmedAt: '2026-12-13T17:20:00Z', landstarLoadId: '194300000', landstarPosting: { code: 'ANQ' } };
   assert.deepEqual(getOwnerPostLoads([reposted, staleMine, confirmed], ['ANQ'], new Set(), now).map(load => load.id), ['reposted', 'stale-mine']);
 });
+
+// Daniel 2026-12-16: Nolan VAN is shared with AHP but posted by Daniel's TMS under ANQ with AHP's phone.
+test('a teammate\'s TMS never exports Nolan VAN by itself', async () => {
+  const { getTeamAutoExportAccounts, isTeammateAutoExported } = await import('./teamAutoExport.js');
+  const accounts = getTeamAutoExportAccounts({ userId: 'ahp', ownerId: 'daniel', brokers: ['Nolan 965974 - VAN', 'R X O 2429200 - SNB'], sharedCustomers: { 'Nolan 965974 - VAN': { ownerId: 'daniel' }, 'R X O 2429200 - SNB': { ownerId: 'daniel' } }, postingCode: 'AHP' });
+  assert.deepEqual(accounts.map(item => item.account), ['R X O 2429200 - SNB']);
+  assert.equal(isTeammateAutoExported('Nolan 965974 - VAN'), false);
+});

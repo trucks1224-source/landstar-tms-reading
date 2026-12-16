@@ -29,7 +29,8 @@ test('RXO reference job: its own switch, practice by default, only the Customer 
 
 test('RXO delivery job: its own switch, waits for the full rate confirmation, types only into a "TBD" delivery of the right city (12/15)', async () => {
   const { runMercuryGateJob, jobAllowed, checkDeliveryStop, DELIVERY_MODE } = require('./mercurygate-job');
-  assert.equal(DELIVERY_MODE, 'practice', 'the switch starts in practice: nothing is saved');
+  // Switched to save on 12/16 by Daniel ("Switch both to save").
+  assert.equal(DELIVERY_MODE, 'save');
   assert.equal(jobAllowed({ step: 'delivery' }, { dispatch: false, referenceMode: 'off', deliveryMode: 'practice' }), true);
   assert.equal(jobAllowed({ step: 'delivery' }, { dispatch: true, referenceMode: 'save', deliveryMode: 'off' }), false);
   const drop = { kind: 'drop', name: 'P & G LIMA', address: '3875 RESERVOIR ROAD', city: 'Lima', state: 'OH', zip: '45801', early: { date: '12/19/2026', time: '08:00' }, late: { date: '12/19/2026', time: '08:00' }, references: ['PO 3547211'] };
@@ -130,7 +131,7 @@ test('RXO delivery job: stops already added by hand are kept, the TBD one is fil
 // Daniel 2026-12-16 (video "here is how you void loads"): Remove capacity voids the load in MercuryGate; its own switch.
 test('void job: its own switch, practice by default, only the void', async () => {
   const { runMercuryGateJob, jobAllowed, VOID_MODE } = require('./mercurygate-job');
-  assert.equal(VOID_MODE, 'practice');
+  assert.equal(VOID_MODE, 'save', 'switched to save on 12/16 by Daniel');
   assert.equal(jobAllowed({ step: 'void' }, { dispatch: false, referenceMode: 'off', deliveryMode: 'off', voidMode: 'practice' }), true);
   assert.equal(jobAllowed({ step: 'void' }, { dispatch: true, voidMode: 'off' }), false);
   const calls = [];

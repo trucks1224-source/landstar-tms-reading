@@ -33,6 +33,11 @@ const isCoolmNonVan = name => /^COOLM\b/i.test(String(name || '').trim()) && !/\
 export const OWNER_POSTS_FOR = ['R X O 2429200 - AHP'];
 const nameKey = name => String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 export const ownerPostsFor = name => OWNER_POSTS_FOR.some(item => nameKey(item) === nameKey(name));
+// Shared lists a teammate's TMS never exports by itself; Daniel exports them from his TMS as usual, under ANQ with the
+// teammate's phone (Daniel 2026-12-16: Nolan VAN shared with AHP, "still post under my code with his phone number"; AHP's
+// TMS was auto-exporting it under AHP, which has no working Landstar code yet).
+export const TEAMMATE_NEVER_EXPORTS = ['Nolan 965974 - VAN'];
+const teammateNeverExports = name => TEAMMATE_NEVER_EXPORTS.some(item => nameKey(item) === nameKey(name));
 // The loads of such a list Daniel's TMS still has to post: open, pickup not past, not taken off Landstar,
 // and not already posted under one of his codes (a load AHP's TMS marked "exported" was never posted:
 // his bot has no working code). Each load once per session.
@@ -56,7 +61,7 @@ export function getOwnerPostLoads(orders, ownCodes = [], tried = new Set(), now 
 // accounts), so its postings are up under that teammate's code, not the owner's (12/14: the owner's
 // board copy must leave them alone; src/lib/boardPostings.js isForeignPosting).
 export function isTeammateAutoExported(name, { ownerExports = () => false } = {}) {
-  return !isAmeriAccountName(name) && !ownerExports(name) && !isCoolmNonVan(name) && !ownerPostsFor(name);
+  return !isAmeriAccountName(name) && !ownerExports(name) && !isCoolmNonVan(name) && !ownerPostsFor(name) && !teammateNeverExports(name);
 }
 
 // A teammate's TMS holds its automatic exports while its bot is not running (Daniel 2026-12-14: "make
@@ -89,7 +94,7 @@ export function getTeamAutoExportAccounts({ userId, ownerId, sharedCustomers, br
     if (isAmeriAccountName(name)) continue;
     const shared = sharedCustomers?.[name];
     if (!shared || shared.isOwner) accounts.push({ account: name, own: true });
-    else if (shared.ownerId === ownerId && !ownerExports(name) && !isCoolmNonVan(name) && !ownerPostsFor(name)) accounts.push({ account: name, own: false });
+    else if (shared.ownerId === ownerId && !ownerExports(name) && !isCoolmNonVan(name) && !ownerPostsFor(name) && !teammateNeverExports(name)) accounts.push({ account: name, own: false });
   }
   return accounts;
 }

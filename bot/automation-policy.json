@@ -2,6 +2,6 @@
   "automaticDispatchEnabled": false,
   "automaticPostingEnabled": true,
   "rxoReference": "save",
-  "rxoDelivery": "practice",
-  "voidOnRemoveCapacity": "practice"
+  "rxoDelivery": "save",
+  "voidOnRemoveCapacity": "save"
 }

@@ -1657,30 +1657,31 @@ test('email posting codes use load overrides, profile defaults and fail closed f
   assert.equal(codes['87654321'], 'SNB');
 });
 
-test('pickup day list: Today, Tomorrow, the big calendar, and the picked day shown in the list (12/16 slim bar)', () => {
+test('pickup day buttons: one click for Today and Tomorrow, the big calendar from Date, the picked day on the button (12/16)', () => {
   const harness = createAppHarness(customers[0], [load]);
   const dateInput = () => harness.find(node => node.props.id === 'pickup-date-filter');
-  const day = () => harness.find(node => node.type === 'select' && node.props['aria-label'] === 'Pickup day');
-  const choose = value => { day().props.onChange({ target: { value } }); harness.render(); };
-  // The TMS's own big calendar (src/app/PickupCalendar.jsx, 12/14), closed until "Pick a date…" is chosen.
+  const dateButton = () => harness.find(node => node.props['aria-label'] === 'Open pickup date calendar');
+  const button = start => harness.find(node => node.type === 'button' && String([node.props.children].flat(Infinity).join('')).startsWith(start));
   assert.equal(dateInput().props.open, false);
   assert.equal(dateInput().props.today, '2026-10-01');
-  choose('pick');
-  assert.equal(dateInput().props.open, true, 'Pick a date opens the calendar');
-  assert.equal(dateInput().props.counts['2026-10-27'], 1, 'the sample load picks up 10/27: one load on that day');
+  dateButton().props.onClick();
+  harness.render();
+  assert.equal(dateInput().props.open, true, 'the Date button opens the calendar');
+  assert.equal(dateInput().props.counts['2026-10-27'], 1);
   dateInput().props.onChange({ target: { value: '2026-10-27' } });
   dateInput().props.onClose();
   harness.render();
   assert.equal(dateInput().props.value, '2026-10-27');
-  assert.equal(dateInput().props.open, false, 'picking a day closes the calendar');
-  assert.equal(day().props.value, 'other');
-  assert.ok(harness.find(node => node.type === 'option' && node.props.value === 'other' && String(node.props.children).includes('10/27')), 'the picked day shows in the list');
-  assert.equal(day().props['data-active'], true);
-  choose('');
+  assert.ok(String(dateButton().props.children).includes('10/27'), 'the picked day shows on the Date button');
+  assert.equal(dateButton().props['aria-pressed'], true);
+  harness.find(node => node.props['aria-label'] === 'Clear pickup date filter').props.onClick();
+  harness.render();
   assert.equal(dateInput().props.value, '');
-  choose('today');
+  button('Today (').props.onClick();
+  harness.render();
   assert.equal(dateInput().props.value, '2026-10-01');
-  choose('tomorrow');
+  button('Tomorrow (').props.onClick();
+  harness.render();
   assert.equal(dateInput().props.value, '2026-10-02');
 });
 
@@ -3131,7 +3132,7 @@ test('global search applies the pickup calendar across all statuses and customer
     return false;
   });
   assert.equal(matching.length, 5, 'includes completed booked loads, offers, holds and exported loads on the selected day');
-  app.find(node => node.type === 'select' && node.props?.['aria-label'] === 'Pickup day').props.onChange({ target: { value: '' } });
+  app.find(node => node.props?.['aria-label'] === 'Clear pickup date filter').props.onClick();
   app.render();
   const cleared = [];
   app.find(node => {

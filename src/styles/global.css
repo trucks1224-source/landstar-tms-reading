@@ -2279,7 +2279,7 @@ body.tms-drawer-open .tms-sidebar {
 .tms-filter-bar {
   display: grid;
   /* Two by two: each list reads in full on a 384px panel (three in a row cut "Landstar" to "Landsta"). */
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   gap: 6px;
   margin-bottom: 8px;
 }
@@ -2381,4 +2381,24 @@ body.tms-drawer-open .tms-sidebar {
 .tms-shell .tms-sidebar .tms-status-tab {
   text-shadow: none;
   box-shadow: none;
+}
+
+/* 12/16: the day buttons are one click again (All days, Today, Tomorrow, Date) on their own row of the bar. */
+.tms-day-buttons {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 6px;
+}
+
+.tms-shell .tms-day-buttons .tms-slim-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tms-states-line {
+  margin-bottom: 8px;
 }

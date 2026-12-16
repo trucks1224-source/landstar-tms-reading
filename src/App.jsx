@@ -11422,27 +11422,27 @@ export default function App({ sharing = null, userId = null } = {}) {
             const dayValue = !loadFilters.pickupDate ? '' : loadFilters.pickupDate === today ? 'today' : loadFilters.pickupDate === tomorrow ? 'tomorrow' : 'other';
             const dayCount = day => (pickupDayCounts && pickupDayCounts[day]) || 0;
             const pick = patch => { setLoadFilters(prev => ({ ...prev, ...patch })); setSelectedIds([]); };
-            const moreCount = activeFilterTags.filter(tag => ['states', 'miles', 'sort'].includes(tag.key)).length;
+            const moreCount = activeFilterTags.filter(tag => ['miles', 'sort'].includes(tag.key)).length;
             return (
               <div className="tms-filter-bar" role="group" aria-label="Filters">
-                <select
-                  aria-label="Pickup day"
-                  value={dayValue}
-                  data-active={Boolean(dayValue)}
-                  onChange={e => {
-                    const choice = e.target.value;
-                    if (choice === 'pick') { setShowDatePicker(true); return; }
-                    setShowDatePicker(false);
-                    if (choice !== 'other') pick({ pickupDate: choice === 'today' ? today : choice === 'tomorrow' ? tomorrow : '' });
-                  }}
-                  className="tms-bar-select"
-                >
-                  <option value="">All days</option>
-                  <option value="today">{`Today (${dayCount(today)})`}</option>
-                  <option value="tomorrow">{`Tomorrow (${dayCount(tomorrow)})`}</option>
-                  {dayValue === 'other' && <option value="other">{pickupDayLabel(loadFilters.pickupDate) || loadFilters.pickupDate}</option>}
-                  <option value="pick">Pick a date…</option>
-                </select>
+                {/* One click for a day (Daniel 2026-12-16: "I like where I only had to click one button for today or tomorrow"). */}
+                <div className="tms-day-buttons" role="group" aria-label="Quick pickup dates">
+                  <button type="button" aria-label="Clear pickup date filter" aria-pressed={!dayValue} onClick={() => { setShowDatePicker(false); pick({ pickupDate: '' }); }} className="tms-slim-btn tms-toggle">All days</button>
+                  <button type="button" aria-pressed={dayValue === 'today'} onClick={() => { setShowDatePicker(false); pick({ pickupDate: today }); }} className="tms-slim-btn tms-toggle">{`Today (${dayCount(today)})`}</button>
+                  <button type="button" aria-pressed={dayValue === 'tomorrow'} onClick={() => { setShowDatePicker(false); pick({ pickupDate: tomorrow }); }} className="tms-slim-btn tms-toggle">{`Tomorrow (${dayCount(tomorrow)})`}</button>
+                  <button
+                    type="button"
+                    aria-label="Open pickup date calendar"
+                    aria-controls="pickup-date-filter"
+                    aria-expanded={showDatePicker}
+                    aria-pressed={dayValue === 'other'}
+                    title="Pick a pickup day from the calendar, or type one (Friday, 12/18)"
+                    onClick={() => setShowDatePicker(open => !open)}
+                    className="tms-slim-btn tms-toggle"
+                  >
+                    {dayValue === 'other' ? pickupDayLabel(loadFilters.pickupDate) || '📅 Date' : '📅 Date'}
+                  </button>
+                </div>
                 <select
                   aria-label="Landstar posting"
                   value={loadFilters.posting || ''}
@@ -11489,18 +11489,18 @@ export default function App({ sharing = null, userId = null } = {}) {
             onChange={e => { setLoadFilters(prev => ({ ...prev, pickupDate: e.target.value })); setSelectedIds([]); }}
             onClose={() => setShowDatePicker(false)}
           />
+          <div className="tms-filter-line tms-states-line">
+            <span className="tms-filter-label">States</span>
+            {/* Always on screen, outside More (Daniel 2026-12-11, again 12/16: "always show the state to state filter"). */}
+            <StatePicker label="Pickup" value={loadFilters.pickupState} codes={sortedStateCodes}
+              counts={(orders || []).reduce((counts, load) => { const st = String(load?.origSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
+              onChange={code => { setLoadFilters(prev => ({ ...prev, pickupState: code })); setSelectedIds([]); }} />
+            <span className="tms-filter-arrow" aria-hidden="true">→</span>
+            <StatePicker label="Delivery" value={loadFilters.deliveryState} codes={sortedStateCodes}
+              counts={(orders || []).reduce((counts, load) => { const st = String(load?.destSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
+              onChange={code => { setLoadFilters(prev => ({ ...prev, deliveryState: code })); setSelectedIds([]); }} />
+          </div>
           <div className={`tms-filter-panel${showFilters ? '' : ' hidden'}`}>
-            <div className="tms-filter-line">
-              <span className="tms-filter-label">States</span>
-              {/* Type a state or tap one; states with loads in this list come first. Always on screen, outside Filters (Daniel 2026-12-11). */}
-              <StatePicker label="Pickup" value={loadFilters.pickupState} codes={sortedStateCodes}
-                counts={(orders || []).reduce((counts, load) => { const st = String(load?.origSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
-                onChange={code => { setLoadFilters(prev => ({ ...prev, pickupState: code })); setSelectedIds([]); }} />
-              <span className="tms-filter-arrow" aria-hidden="true">→</span>
-              <StatePicker label="Delivery" value={loadFilters.deliveryState} codes={sortedStateCodes}
-                counts={(orders || []).reduce((counts, load) => { const st = String(load?.destSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
-                onChange={code => { setLoadFilters(prev => ({ ...prev, deliveryState: code })); setSelectedIds([]); }} />
-            </div>
             <div className="tms-filter-line">
               <span className="tms-filter-label">Miles</span>
               <input

@@ -382,7 +382,7 @@ test('near a city: loads within the miles asked, closest first; none in the city
   assert.deepEqual(near.results.map(item => item.load.id), ['2', '1'], 'West Memphis (8 mi) before Southaven (11 mi); Nashville is 200 mi away');
   assert.deepEqual(near.nearby, { miles: 50, asked: true, cities: ['Memphis'] });
   const none = searchLoads(map, { originCities: ['Memphis'], originStates: ['TN'] }, now, { locate });
-  assert.equal(none.count, 2, 'nothing in Memphis itself: 75 miles around it');
+  assert.equal(none.count, 2, 'nothing in Memphis itself: 150 miles around it (75 until 12/16)');
   assert.equal(none.nearby.asked, false);
   assert.equal(searchLoads(map, { originCities: ['Memphis'], originStates: ['TN'] }, now).count, 0, 'without the ZIP data (the TMS page): as before');
 });

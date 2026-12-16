@@ -410,7 +410,8 @@ export function milesBetween(a, b) {
   return 3958.8 * 2 * Math.asin(Math.sqrt(h));
 }
 // When no load is in the city itself, the search looks this far around it.
-export const NEARBY_MILES = 75;
+// 150 since 12/16 (Daniel: "Do 150 radius"; it was 75).
+export const NEARBY_MILES = 150;
 
 // locate (server only, api/_lib/nearby.js): ({ city, state, zip }) -> [{ lat, lon }]. With it,
 // search.radiusMiles finds loads within that many miles of the named cities; and a city search that

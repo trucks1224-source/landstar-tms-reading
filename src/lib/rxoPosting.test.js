@@ -52,3 +52,8 @@ test('Leaving office: every account but Para and SNB comes off; Back posts the s
   // Posted marks left from a removal done another way also count.
   assert.deepEqual(backInOfficeIds(map, accounts), { 'R X O 2429200 - REEFER': ['R1'] });
 });
+
+test("Leaving office keeps AHP's list up (Daniel 12/16: AHP gets his list even when Daniel is not working)", async () => {
+  const { officeAwayAccounts } = await import('./rxoPosting.js');
+  assert.deepEqual(officeAwayAccounts(['R X O 2429200 - VAN', 'R X O 2429200 - AHP', 'R X O 2429200 - SNB', 'Para 1522166 - VAN']), ['R X O 2429200 - VAN']);
+});

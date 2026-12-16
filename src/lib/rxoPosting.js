@@ -35,8 +35,10 @@ export function countOpenLoads(customerOrdersMap, accounts) {
 // 🚪 Leaving office / Back in office (Daniel 2026-12-08: "a button I can push when I leave the office
 // and when I come back"). Leaving takes every account off the board except Para (stays up) and
 // SNB (Ivan's loads, posted under his own code), and pauses them. Back posts again what was up.
+// AHP's list stays up too (Daniel 2026-12-16: "make sure AHP still gets his part of his list even if I'm not working"):
+// his TMS posts nothing yet, so this TMS posts it for him, away or not.
 export function officeAwayAccounts(brokers) {
-  return (brokers || []).filter(name => !/^\s*para\b/i.test(String(name)) && !/-\s*SNB\s*$/i.test(String(name)));
+  return (brokers || []).filter(name => !/^\s*para\b/i.test(String(name)) && !/-\s*SNB\s*$/i.test(String(name)) && !/-\s*AHP\s*$/i.test(String(name)));
 }
 
 const isOpenLoad = load => String(load?.status || '').toUpperCase() === 'OPEN';

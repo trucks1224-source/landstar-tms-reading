@@ -45,11 +45,18 @@ const EMPTY = { importEquipment: [], equipment2: 'auto', rateSource: 'default', 
 const key = name => String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 // The rules for one customer (all rules default to "as usual").
+// Lists posted under Daniel's code with an agent's phone until that agent's own Landstar code works: Landstar callers reach
+// the agent. A phone saved in the customer's ⚙ Rules still wins. (Daniel 2026-12-16: "all Nolan transportation van, post
+// them for AHP, still post under my code with his phone number, we don't have his account set up yet".)
+const AHP_PHONE = '4843340138';
+const POSTED_FOR_AGENT = { NOLAN965974VAN: AHP_PHONE, NOLAN965974VANS: AHP_PHONE };
+
 export function getCustomerRules(allRules, customer) {
   const saved = allRules && typeof allRules === 'object'
     ? allRules[customer] || Object.entries(allRules).find(([name]) => key(name) === key(customer))?.[1]
     : null;
-  return normalizeCustomerRules(saved);
+  const rules = normalizeCustomerRules(saved);
+  return rules.callbackPhone || !POSTED_FOR_AGENT[key(customer)] ? rules : { ...rules, callbackPhone: POSTED_FOR_AGENT[key(customer)] };
 }
 
 export function normalizeCustomerRules(raw) {

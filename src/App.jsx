@@ -74,7 +74,7 @@ import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTru
 import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBigListLane, danielsRxoOrderIds } from './lib/bigListSplit.js';
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
 import { PANELS_ACCOUNT_KEY, panelListOf, otherListLoads, tagPanelLists } from './lib/panelLists.js';
-import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS, isTeammateAutoExported, holdTeamExport, OWNER_POSTS_FOR, getOwnerPostLoads } from './lib/teamAutoExport.js';
+import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS, isTeammateAutoExported, holdTeamExport, OWNER_POSTS_FOR, getOwnerPostLoads, ownerAutoExportAccounts, ownerAutoExportLoads, ameriLoadsWithoutRate } from './lib/teamAutoExport.js';
 import { isPastPickupLoad, removePastPickupLoads } from './lib/pastPickupCleanup.js';
 import { aiRowToLoad, imageForAi } from './lib/aiScreenshot.js';
 import { chOfferToTmsLoad, getTodaysExportedLanes, CH_TMS_ACCOUNT } from './lib/chOffers.js';
@@ -10159,11 +10159,32 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   // Lists Daniel posts for a teammate (AHP until his code works on Landstar, 12/14): from the TMS on his
   // computer only, under his code, with the list's call-back phone. Same 90-second settle as above.
-  const ownerPost = canStartBotHere() && isTmsOwner(userId)
-    ? OWNER_POSTS_FOR.map(name => findListedAccount(name, brokers)).filter(Boolean)
-      .map(account => ({ account, loads: getOwnerPostLoads(customerOrdersMap[account] || [], [profile.postingCode], triedIn(account)) }))
+  // Since 12/16 every account exports by itself from here (src/lib/teamAutoExport.js ownerAutoExportAccounts): only its loads
+  // not up under his code and with a rate; not UPS, not a teammate's list, not while away, not 7 PM - 6 AM (AMERI excepted).
+  const ownerIsHere = canStartBotHere() && isTmsOwner(userId);
+  const ownerAutoAccounts = ownerIsHere ? ownerAutoExportAccounts(brokers, {
+    isUps: account => isUpsAccount(normalizeCustomerName(account)), postedByOthers: massPostedByOthers,
+    paused: pausedPostingAccounts, away: Boolean(profile.awayFromOffice), isAmeri: isAmeriCustomer
+  }) : [];
+  const ownerPost = ownerIsHere
+    ? [...new Set([...OWNER_POSTS_FOR.map(name => findListedAccount(name, brokers)).filter(Boolean), ...ownerAutoAccounts])]
+      .map(account => ({ account, loads: ownerAutoExportLoads(customerOrdersMap[account] || [], [profile.postingCode], triedIn(account)) }))
       .find(entry => entry.loads.length)
     : null;
+  // AMERI loads with no rate (12/16): they go on DAT but wait for a rate before Landstar. Told once per load.
+  const ameriNoRateTold = useRef(null);
+  if (ameriNoRateTold.current === null) {
+    try { ameriNoRateTold.current = new Set(JSON.parse(localStorage.getItem('landstar_ameriNoRateTold') || '[]')); } catch { ameriNoRateTold.current = new Set(); }
+  }
+  const ameriNoRate = ownerIsHere ? ameriLoadsWithoutRate(customerOrdersMap, ameriNoRateTold.current) : [];
+  const ameriNoRateKey = ameriNoRate.map(item => `${item.customer}|${item.load.id}`).join(',');
+  useEffect(() => {
+    if (!ameriNoRate.length) return;
+    ameriNoRate.forEach(item => ameriNoRateTold.current.add(`${item.customer}|${item.load.id}`));
+    try { localStorage.setItem('landstar_ameriNoRateTold', JSON.stringify([...ameriNoRateTold.current].slice(-2000))); } catch { /* full */ }
+    const lanes = ameriNoRate.slice(0, 5).map(({ load }) => `${load.id} ${load.origCity || ''}, ${load.origSt || ''} → ${load.destCity || ''}, ${load.destSt || ''}`).join('; ');
+    pushNotice(`💲 ${ameriNoRate.length} AMERI load${ameriNoRate.length === 1 ? ' has' : 's have'} no rate: ${lanes}${ameriNoRate.length > 5 ? '; ...' : ''}. ${ameriNoRate.length === 1 ? 'It goes' : 'They go'} on DAT, but not on Landstar until you type a rate.`, 'warn');
+  }, [ameriNoRateKey]);
   const ownerPostKey = ownerPost ? `${ownerPost.account}\n${ownerPost.loads.map(load => load.id).join(',')}` : '';
   useEffect(() => {
     if (!ownerPost) return undefined;
@@ -10171,8 +10192,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (exportGuard.running || autoExportFor || pendingChatSheet) return;
       const { account, loads } = ownerPost;
       loads.forEach(load => triedIn(account).add(String(load.id)));
-      pushNotice(`🚀 ${loads.length} load${loads.length === 1 ? '' : 's'} in ${account}: posting under your code with that list's call-back phone...`, 'auto');
-      queueAutoExport(account, { ids: loads.map(load => String(load.id)) });
+      pushNotice(`🚀 ${loads.length} new load${loads.length === 1 ? '' : 's'} in ${account}: exporting to Landstar...`, 'auto');
+      // force: the RXO on/off switch no longer stops it (every account exports, 12/16); UPS, paused and away were left out above.
+      queueAutoExport(account, { force: true, ids: loads.map(load => String(load.id)) });
     }, TEAM_EXPORT_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [ownerPostKey, autoExportFor, pendingChatSheet]);

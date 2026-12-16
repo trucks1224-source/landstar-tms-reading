@@ -123,3 +123,31 @@ export function getLoadsToAutoExport(orders, tried = new Set(), { skipHandAdded 
     && !isPickupPast(load, now)
     && !tried.has(String(load.id)));
 }
+
+// The owner's TMS exports every account by itself (Daniel 2026-12-16: "you can automatically turn exports for every account
+// on"; "don't auto export the UPS loads"; "you can export the AMERI ... but don't post it on Landstar until I have a rate").
+// Only the loads not up under his code (getOwnerPostLoads), so a list imported again exports only its new loads, and only
+// loads with a rate (Nolan: "only export loads that have rates"). Left out: UPS, lists a teammate's TMS posts under their own
+// code (postedByOthers), paused accounts, everything while he is away from the office, and from 7 PM to 6 AM every account
+// but AMERI (the nightly reset, bot/nightly-rxo.js).
+export const NIGHT_HOLD_FROM_HOUR = 19;
+export const NIGHT_HOLD_UNTIL_HOUR = 6;
+export const inNightHold = (now = Date.now()) => { const hour = new Date(now).getHours(); return hour >= NIGHT_HOLD_FROM_HOUR || hour < NIGHT_HOLD_UNTIL_HOUR; };
+const hasRate = load => Number(String(load?.rateInput ?? '').replace(/[$,]/g, '')) > 0;
+
+export function ownerAutoExportAccounts(brokers, { isUps = () => false, postedByOthers = () => false, paused = [], away = false, isAmeri = isAmeriAccountName, now = Date.now() } = {}) {
+  if (away) return [];
+  const night = inNightHold(now);
+  return (brokers || []).filter(account => !isUps(account) && !postedByOthers(account) && !paused.includes(account) && (!night || isAmeri(account)));
+}
+
+export function ownerAutoExportLoads(orders, ownCodes = [], tried = new Set(), now = Date.now()) {
+  return getOwnerPostLoads(orders, ownCodes, tried, now).filter(hasRate);
+}
+
+// AMERI loads still open with no rate: they post on DAT but wait for a rate before Landstar; Daniel is told once per load.
+export function ameriLoadsWithoutRate(ordersMap, notified = new Set(), now = Date.now()) {
+  return Object.entries(ordersMap || {}).filter(([name]) => isAmeriAccountName(name))
+    .flatMap(([customer, loads]) => (loads || []).filter(load => load && String(load.status || '').trim().toUpperCase() === 'OPEN'
+      && !hasRate(load) && !isPickupPast(load, now) && !notified.has(`${customer}|${load.id}`)).map(load => ({ customer, load })));
+}

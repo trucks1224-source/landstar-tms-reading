@@ -160,3 +160,23 @@ test('a teammate\'s TMS never exports Nolan VAN by itself', async () => {
   assert.deepEqual(accounts.map(item => item.account), ['R X O 2429200 - SNB']);
   assert.equal(isTeammateAutoExported('Nolan 965974 - VAN'), false);
 });
+
+test('the owner TMS exports every account but UPS and teammates\' lists, only new loads with a rate (Daniel 12/16)', async () => {
+  const { ownerAutoExportAccounts, ownerAutoExportLoads, ameriLoadsWithoutRate } = await import('./teamAutoExport.js');
+  const day = new Date(2026, 11, 16, 10, 0).getTime();
+  const night = new Date(2026, 11, 16, 20, 0).getTime();
+  const brokers = ['R X O 2429200 - VAN', 'R X O 2429200 - UPS', 'R X O 2429200 - SNB', 'Para 1522166 - VAN', 'AMERI 18347- ATZ', 'Nolan 965974 - VAN'];
+  const options = { isUps: name => / - UPS$/.test(name), postedByOthers: name => / - SNB$/.test(name), paused: ['Para 1522166 - VAN'] };
+  assert.deepEqual(ownerAutoExportAccounts(brokers, { ...options, now: day }), ['R X O 2429200 - VAN', 'AMERI 18347- ATZ', 'Nolan 965974 - VAN']);
+  assert.deepEqual(ownerAutoExportAccounts(brokers, { ...options, now: night }), ['AMERI 18347- ATZ'], '7 PM - 6 AM: AMERI only');
+  assert.deepEqual(ownerAutoExportAccounts(brokers, { ...options, away: true, now: day }), [], 'away from the office: nothing');
+  const loads = [
+    { id: '1', status: 'OPEN', rateInput: '2000', pickupTime: '12/18/2026 0800' },
+    { id: '2', status: 'OPEN', rateInput: '', pickupTime: '12/18/2026 0800' },
+    { id: '3', status: 'OPEN', rateInput: '1500', pickupTime: '12/18/2026 0800', landstarExportedAt: new Date(day).toISOString(), landstarPosting: { code: 'ANQ' } }
+  ];
+  assert.deepEqual(ownerAutoExportLoads(loads, ['ANQ'], new Set(), day).map(load => load.id), ['1'], 'no rate and already up: left out');
+  const noRate = ameriLoadsWithoutRate({ 'AMERI 18347- ATZ': loads, 'R X O 2429200 - VAN': loads }, new Set(), day);
+  assert.deepEqual(noRate.map(item => `${item.customer}|${item.load.id}`), ['AMERI 18347- ATZ|2']);
+  assert.deepEqual(ameriLoadsWithoutRate({ 'AMERI 18347- ATZ': loads }, new Set(['AMERI 18347- ATZ|2']), day), [], 'told once');
+});

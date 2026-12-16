@@ -23,8 +23,10 @@ const NUDGE_AFTER_MS = 4 * 60 * 1000;
 //     folder; the draft check (batch-post.js) repeats the post step and review-settle.js clears the
 //     file from the board, or sends only its missing loads again.
 const FAILED_NUDGE_AFTER_MS = 60 * 1000;
-const HANGING_NUDGE_AFTER_MS = 2 * 60 * 1000;
-const HANDOFF_AFTER_MS = 2 * 60 * 1000;
+// Daniel 2026-12-16 ("move on after 2 minutes when Landstar stalls"): 1 minute each (were 2 and 2): a file whose post step
+// hangs now waits about 2 minutes, not 5 to 7; the draft check and the review check still post and confirm its loads.
+const HANGING_NUDGE_AFTER_MS = 60 * 1000;
+const HANDOFF_AFTER_MS = 60 * 1000;
 // Landstar's upload window can stay open with the file attached and nothing sent (AMERI, 12/08:
 // "Upload your spreadsheet here..." still on screen 12 minutes later, no Landstar reply at all).
 // Nothing sent after RECLICK_AFTER_MS: click its Upload button once more. Still nothing after

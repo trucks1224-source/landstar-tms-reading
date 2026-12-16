@@ -47,6 +47,7 @@ import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, acc
 import { massPlan, describeMassPlan, customerAccounts, customerShortName, isOnLandstar } from './app/massPost.js';
 import { RAISE_APPROVALS_KEY, approvalFromReport, addApprovals, denyApproval, approvedExportLoad } from './app/raiseApprovals.js';
 import RaiseApprovalsPanel from './app/RaiseApprovalsPanel.jsx';
+import { recallDatRate, rememberDatRate } from './app/datRateMemory.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
@@ -1058,7 +1059,11 @@ async function fetchDatRateForImport(order, selectedBroker, laneRates) {
   // AMERI (Daniel 2026-12-04): a lane not on the rate sheet stays at $0, never a DAT rate.
   if (isAmeriCustomer(selectedBroker)) return { rateInput: '', rateSource: undefined };
 
-  // 2. Fetch live rate automatically via backend DAT Ratecast API
+  // 2. DAT's answer for this lane from the last 30 days (src/app/datRateMemory.js, Daniel 2026-12-16): no new lookup.
+  const remembered = recallDatRate(order);
+  if (remembered) return { rateInput: remembered.rate, rateSource: 'dat-api', ...(remembered.details ? { datRate: remembered.details } : {}) };
+
+  // 3. Fetch live rate automatically via backend DAT Ratecast API
   try {
     const response = await fetch('/api/dat-rate', {
       method: 'POST',
@@ -1072,6 +1077,7 @@ async function fetchDatRateForImport(order, selectedBroker, laneRates) {
     
     const data = await response.json();
     if (data && data.rate) {
+      rememberDatRate(order, data.rate, data.details || null);
       // DAT's rate card details (rate type, area, range, reports, rate strength) go with the load.
       return { rateInput: String(data.rate), rateSource: 'dat-api', ...(data.details ? { datRate: data.details } : {}) };
     }

@@ -24,5 +24,13 @@ test('the export hold is $1,500 over the exported rate', () => {
   const { MAX_EXPORT_RAISE } = require('./rate-check');
   assert.equal(MAX_EXPORT_RAISE, 1500);
   const src = require('fs').readFileSync(require('path').join(__dirname, 'rate-check.js'), 'utf8');
-  assert.match(src, /if \(newRate - Number\(load\.rate\) > MAX_EXPORT_RAISE\) \{\s+skips\.push\(load\.rowNumber\);\s+holds\.push/);
+  assert.match(src, /if \(isRxoExportFile\(fileName\) && newRate - Number\(load\.rate\) > MAX_EXPORT_RAISE\) \{\s+skips\.push\(load\.rowNumber\);\s+holds\.push/);
+});
+
+test('the $1,500 hold is for RXO loads only (Daniel 12/16)', () => {
+  const { isRxoExportFile } = require('./rate-check');
+  assert.equal(isRxoExportFile('Landstar_Bulk_R_X_O_2429200___Haz.xlsx'), true);
+  assert.equal(isRxoExportFile('C:\\Users\\x\\Downloads\\Landstar_Bulk_R_X_O_2429200___VAN_6of6.xlsx'), true);
+  assert.equal(isRxoExportFile('Landstar_Bulk_Para_1522166.xlsx'), false);
+  assert.equal(isRxoExportFile('Landstar_Bulk_COOLM_1.xlsx'), false);
 });

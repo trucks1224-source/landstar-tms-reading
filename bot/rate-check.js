@@ -116,6 +116,7 @@ function rateChangeReports(loads, changes) {
 }
 // Loads left out because another agent is over $1,500 above them: the TMS shows a warning for each.
 const MAX_EXPORT_RAISE = 1500;
+const isRxoExportFile = name => /^Landstar_Bulk_R_X_O_2429200/i.test(require('path').basename(String(name)));
 function reportHeldRaises(holds) {
   try {
     const { reportRateRaise } = require('./status-server');
@@ -666,7 +667,8 @@ async function checkFiles(page, files, { apply, log = console.log }) {
         const newRate = Number(top.TotalRevenue) + OUTBID_BY;
         // More than $1,500 over the rate it was exported at: not posted, and Daniel is told (Daniel 2026-12-16: "If another
         // agent jacks you up more than $1500 in which you originally posted do not post the load. Let me know").
-        if (newRate - Number(load.rate) > MAX_EXPORT_RAISE) {
+        // RXO loads only (Daniel 2026-12-16: "this rule only applies to RXO loads").
+        if (isRxoExportFile(fileName) && newRate - Number(load.rate) > MAX_EXPORT_RAISE) {
           skips.push(load.rowNumber);
           holds.push({ load, newRate, top });
           log(`  row ${load.rowNumber}: ${lane}  SKIPPED - ${String(top.Agency).trim()} is at $${top.TotalRevenue}, $${Math.round(newRate - load.rate)} over your $${load.rate} (more than $${MAX_EXPORT_RAISE}): not posted`);
@@ -703,7 +705,7 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 }
 
 module.exports = {
-  MAX_EXPORT_RAISE,
+  MAX_EXPORT_RAISE, isRxoExportFile,
   rateChangeReports,
   getWorkPage, openBoard, showLoggedIn, searchBoard, boardForLoad, checkFiles, sameCity, abbreviates, OWN_POSTING_CODES, isSameLoadNearby,
   getTrailerGroups, boardPickupDate, OUTBID_BY, isSkipAgencyPosting, removeRowsFromSheetXml, SKIP_IF_POSTED_BY,

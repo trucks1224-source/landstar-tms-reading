@@ -67,7 +67,7 @@ async function main() {
         if (Date.now() >= sweepRestAt) {
           setStatus('working', `Checking other agents' rates on your postings${sweepProgress.done.size ? ` (${sweepProgress.done.size} checked this round)` : ''}`);
           try {
-            const raises = await checkHazmatRates(context, { apply: true, progress: sweepProgress, shouldYield: () => Date.now() - lastAmeriAt >= CHECK_MS });
+            const raises = await checkHazmatRates(context, { apply: true, progress: sweepProgress, shouldYield: () => { claimRateWatch(); return Date.now() - lastAmeriAt >= CHECK_MS; } });
             if (!raises.yielded) sweepRestAt = Date.now() + SWEEP_REST_MS;
           } catch (error) {
             if (closed) break;

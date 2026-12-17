@@ -7857,9 +7857,18 @@ export default function App({ sharing = null, userId = null } = {}) {
     // (or the freight bill is known), and the PDF upload after pickup. Checked every minute.
     const queueMercuryGateJobs = () => {
       if (!canStartBotHere()) return;
+      // A freight bill two booked loads point to (Daniel 2026-12-16: Para 2298548 and 2298550 both read as 7742381 from Clarity;
+      // 2298550 is really 7742366): neither is filled in MercuryGate, so one load's details never go on the other's freight bill.
+      const billCounts = new Map();
+      for (const { load } of getBookedLoads(paramountLatest.map)) {
+        const bill = String(getMercuryGateSearchNumber(load, load.paramountTracking || {}) || '');
+        if (bill) billCounts.set(bill, (billCounts.get(bill) || 0) + 1);
+      }
+      const sharedBill = load => (billCounts.get(String(getMercuryGateSearchNumber(load, load.paramountTracking || {}) || '')) || 0) > 1;
       // 🧾 RXO: the Customer Reference Number on the freight bill (src/app/mercuryGate.js getDueRxoReference).
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
         const para = isParamountTrackingCustomer(customer);
+        if (sharedBill(load)) continue;
         const due = getDueRxoReference(load, load.paramountTracking || {}, { isRxo: isRxoOwnSection(customer) || para, mode: automationPolicy.rxoReference, ...(para ? { from: PARA_MERCURYGATE_FROM } : {}) });
         if (!due) continue;
         const id = `mg|${customer}|${load.id}|${due.key}`;
@@ -7876,6 +7885,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       // 🧾 RXO: the delivery stop's name, street and appointment from RXO's full rate confirmation (12/15).
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
         const para = isParamountTrackingCustomer(customer);
+        if (sharedBill(load)) continue;
         const due = getDueRxoDelivery(load, load.paramountTracking || {}, { isRxo: isRxoOwnSection(customer) || para, mode: automationPolicy.rxoDelivery, ...(para ? { from: PARA_MERCURYGATE_FROM } : {}) });
         if (!due) continue;
         const id = `mg|${customer}|${load.id}|${due.key}`;

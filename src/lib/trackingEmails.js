@@ -474,9 +474,16 @@ export function isTrackedBookedLoad(load, now = Date.now()) {
 // truck no longer shows in Clarity's freight list.
 // pickupAt lets the bot skip another shipment of the same truck days away from this pickup, and a
 // freight bill saved from such a shipment (before that check) isn't handed back.
+// A saved freight bill picking up in another city than the load is another load's (12/16: Para 2298550 Colquitt took the
+// Spartanburg load's 7742381, same truck): not handed back, and not used for MercuryGate.
+export function trackedCityMismatch(load, tracking = load?.paramountTracking) {
+  const saved = String(tracking?.pickupCity || '').split(',')[0].trim().toLowerCase();
+  const ours = String(load?.origCity || '').trim().toLowerCase();
+  return Boolean(saved && ours && saved !== ours);
+}
 export const trackingWatchEntry = (customer, load, billTo) => {
   const pickupAt = parseScheduleStart(load.pickupTime);
-  const savedBill = load.paramountTracking?.freightBill && isTrackingForLoad(load, load.paramountTracking);
+  const savedBill = load.paramountTracking?.freightBill && isTrackingForLoad(load, load.paramountTracking) && !trackedCityMismatch(load);
   return {
     key: `${customer}|${load.id}`, customer, loadId: String(load.id), truck: isCarrierCapacity(load) ? '' : String(load.truck || '').trim(),
     pickupCity: load.origCity || '', pickupState: load.origSt || '', billTo,

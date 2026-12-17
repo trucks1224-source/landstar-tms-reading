@@ -188,5 +188,5 @@ test("Para loads get the delivery from Para's own rate confirmation, only while 
   const result = await runMercuryGateJob(context, { customer: 'Para 1522166 - HAZ', loadId: '2283600', freightBill: '7368843', step: 'delivery' },
     { dryRun: false, log() {}, policy: { deliveryMode: 'save', pickupMode: 'save' }, screens });
   assert.equal(result.ok, true);
-  assert.deepEqual(calls, ['para 2283600', 'stop 1 WALMART DC 6094 dryRun=false'], "Para's rate confirmation; the pickup step is RXO's only");
+  assert.deepEqual(calls, ['para 2283600', 'stop 1 WALMART DC 6094 dryRun=false'], "Para's rate confirmation; its pickup is already named here, so no pickup step");
 });

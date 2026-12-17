@@ -137,7 +137,8 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
         // The pickup first, while it still says TBD (practice until the switch says save). A pickup that cannot be done never
         // stops the delivery: it is said in the results.
         const pickupMode = policy.pickupMode || PICKUP_MODE;
-        if (pickupMode !== 'off' && rateCon.pickup && !para) {
+        // Para loads too (12/16: Daniel asked to practice the pickup on them); their rate confirmation names the shipper.
+        if (pickupMode !== 'off' && rateCon.pickup) {
           const shownPickup = String(dedupeRoute(await screens.stopTexts(loadPage))[0] || '').replace(/\s+/g, ' ').trim();
           if (/\bTBD\b/i.test(shownPickup)) {
             try {

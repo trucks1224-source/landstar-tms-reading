@@ -74,6 +74,7 @@ import { AHP_ACCOUNT as BIG_LIST_AHP } from './app/bigListPresplit.js';
 import { expandDatCity } from './app/datCities.js';
 import { makeCityStateLookup } from './app/cityZipLookup.js';
 import { fillBookingZips, needsBookingRetry, MISSING_POSTING_NOTE } from './app/bookingZips.js';
+import { payToRetry, payRetryKey, PAY_SETTLE_MS } from './app/payRetry.js';
 import { readExcelLoadRows, getImportedHazmatTanker, isCircleCustomer, estimateRoadMilesFromZips } from './app/excelLoads.js';
 import { restoreZipZero } from './lib/usZip.js';
 import { normalizeCircleWorkbook } from './app/circleList.js';
@@ -2435,6 +2436,8 @@ const trackingMaySendItself = (kind, customer, info) => !mustAskBeforeSending(ki
 const trackingNoteName = customer => (isLaneTrackingAccount(customer) ? { customerName: laneTrackingName(customer) } : {});
 // The App's latest loads/profile for the email timers, and drafts already being handled.
 const paramountLatest = {};
+// Booked loads whose carrier pay was typed after the bot refused them (src/app/payRetry.js): key -> 'waiting' | 'sent'.
+const payRetries = new Map();
 // A chat list is importing (Daniel 2026-11-30): the next list waits until it is saved. Lists for the
 // same account (lowes and $$ both go to SNB) imported side by side replaced each other's loads.
 const chatImportGuard = { running: false };
@@ -10811,6 +10814,22 @@ export default function App({ sharing = null, userId = null } = {}) {
       for (const load of loads || []) {
         const key = `${customer}|${load?.id}`;
         if (needsBookingRetry(load) && !bookingRetryTried.current.has(key)) { bookingRetryTried.current.add(key); due.push({ customer, load }); }
+        // 💲 Carrier pay typed after the bot said "no carrier pay" (Daniel 12/17, 2555744): sent to the bot again once
+        // the pay has not changed for a minute, once per amount.
+        const pay = payToRetry(load);
+        const payKey = pay ? payRetryKey(customer, load, pay) : '';
+        if (payKey && !payRetries.has(payKey)) {
+          payRetries.set(payKey, 'waiting');
+          setTimeout(() => {
+            const current = (paramountLatest.map?.[customer] || []).find(item => String(item?.id) === String(load.id));
+            if (!current || payToRetry(current) !== pay) { payRetries.delete(payKey); return; }
+            const request = buildAssignRequest(customer, current);
+            if (!request.item) return;
+            payRetries.set(payKey, 'sent');
+            addToAssignQueue(request.item);
+            void sendAssignQueueToBot();
+          }, PAY_SETTLE_MS);
+        }
       }
     }
     if (!due.length) return;

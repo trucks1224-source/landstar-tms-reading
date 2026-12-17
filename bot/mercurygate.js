@@ -292,6 +292,12 @@ function pickLocationRow(rows, stop) {
   const number = words(stop.address).find(word => /^\d+$/.test(word)) || '';
   const street = words(stop.address).filter(word => !/^\d+$/.test(word))[0] || '';
   const nameWords = words(stop.name).filter(word => word.length > 2 && !['THE', 'INC', 'LLC', 'CORP', 'CO'].includes(word));
+  // A known location (bot/known-pickups.js): the row with its Location Code, when MercuryGate lists it.
+  if (stop.locationCode) {
+    const code = String(stop.locationCode).toUpperCase();
+    const byCode = rows.findIndex(text => String(text || '').toUpperCase().includes(code));
+    if (byCode >= 0) return byCode;
+  }
   return rows.findIndex(text => {
     const row = ` ${words(text).join(' ')} `;
     const addressOk = number && row.includes(` ${number} `) && (!street || row.includes(` ${street.slice(0, 4)}`));

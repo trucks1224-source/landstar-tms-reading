@@ -26,6 +26,8 @@ const jobAllowed = (job, { dispatch = AUTOMATIC_DISPATCH_ENABLED, referenceMode 
 const { openMercuryGate, openLoadWindow, closeLeftoverWindow, addCustomerReference, fillStop, fillPickupStop, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation, addAccessorials } = require('./mercurygate');
 const { readRateConfirmation, downloadRateCon } = require('./ratecon');
 const { readRxoRateConfirmation } = require('./rxo-ratecon');
+// AMERI pickups in Aladdin, WY go in as American Colloid, Colony, WY, Location Code 1350002-SC (Daniel 12/17).
+const { knownPickup } = require('./known-pickups');
 
 // Whether MercuryGate's delivery stop may be filled from the rate confirmation's delivery:
 // texts = what each stop shows on the load window. -> { fill: true } | { skip: message } | { error }.
@@ -153,7 +155,7 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
           const shownPickup = String(dedupeRoute(await screens.stopTexts(loadPage))[0] || '').replace(/\s+/g, ' ').trim();
           if (/\bTBD\b/i.test(shownPickup)) {
             try {
-              results.push(await screens.fillPickupStop(loadPage, rateCon.pickup, { dryRun: dryRun || pickupMode !== 'save', shotName: `${order}-pickup` }));
+              results.push(await screens.fillPickupStop(loadPage, knownPickup(job.customer, rateCon.pickup), { dryRun: dryRun || pickupMode !== 'save', shotName: `${order}-pickup` }));
             } catch (error) {
               results.push({ skipped: true, message: `Pickup not filled: ${error.message}` });
             }

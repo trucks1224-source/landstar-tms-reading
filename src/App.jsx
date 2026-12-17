@@ -53,6 +53,7 @@ import { countExport, overExportLimit, boardMismatches, describeMismatches, morn
 import { createWriterLog, findRemovedLoads, buildRemovalRecord } from './lib/removalLog.js';
 import { RATE_CON_INSTRUCTIONS, RATE_CON_FILE_TYPES, isRateConFile, rateConToLoad } from './app/rateConImport.js';
 import { planAmeriTenders, ameriAccountFor, readHandled, HANDLED_KEY } from './app/ameriTenders.js';
+import { ACCESSORIAL_NAMES, readAccessorials, addAccessorial, setAccessorialAmount, removeAccessorial, accessorialsTotal, getDueAccessorials } from './app/accessorials.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
@@ -8041,6 +8042,23 @@ export default function App({ sharing = null, userId = null } = {}) {
           patchParamountLoad(customer, load.id, current => ({ ...current, mercurygate: { ...(current.mercurygate || {}), [due.key]: new Date().toISOString() } }));
         }).catch(() => paramountBusy.delete(id));
       }
+      // 💲 Accessorials (Daniel 12/17): the charges picked on the load go on MercuryGate's Customer Rate once it is booked.
+      for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
+        if (customer in sharedAccounts || sharedBill(load)) continue;
+        const freightBill = getMercuryGateSearchNumber(load, load.paramountTracking || {});
+        const due = getDueAccessorials(load, freightBill);
+        if (!due) continue;
+        const id = `mg|${customer}|${load.id}|${due.key}`;
+        if (paramountBusy.has(id)) continue;
+        paramountBusy.add(id);
+        fetch(BOT_MERCURYGATE_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobs: [{ customer, loadId: String(load.id), freightBill, step: 'accessorials', charges: due.charges }] })
+        }).then(response => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          patchParamountLoad(customer, load.id, current => ({ ...current, mercurygate: { ...(current.mercurygate || {}), [due.key]: new Date().toISOString() } }));
+        }).catch(() => paramountBusy.delete(id));
+      }
       // 🧾 RXO: the delivery stop's name, street and appointment from RXO's full rate confirmation (12/15).
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
         const para = isParamountTrackingCustomer(customer);
@@ -13768,6 +13786,41 @@ export default function App({ sharing = null, userId = null } = {}) {
                     )}
                   </div>
                 )}
+                {/* Accessorial charges (Daniel 12/17): MercuryGate's exact "Select Charge to Add" names. After Book Load the
+                    MercuryGate bot adds each one to the Customer Rate (src/app/accessorials.js). */}
+                <div className="mb-3">
+                  <label htmlFor="assignment-accessorial" className="tms-detail-label">Accessorials</label>
+                  <select
+                    id="assignment-accessorial"
+                    value=""
+                    onChange={(e) => { if (e.target.value) saveLoad(addAccessorial(selectedOrder, e.target.value)); }}
+                    className="tms-slim-input w-full"
+                    title="Pick a charge to add to this load; type its amount next to it"
+                  >
+                    <option value="">＋ Add a charge…</option>
+                    {ACCESSORIAL_NAMES.map(name => (
+                      <option key={name} value={name} disabled={readAccessorials(selectedOrder).some(item => item.name === name)}>{name}</option>
+                    ))}
+                  </select>
+                  {readAccessorials(selectedOrder).map(item => (
+                    <div key={item.name} className="flex items-center gap-2 mt-1">
+                      <span className="text-xs text-white flex-1">{item.name}</span>
+                      <span className="text-xs text-white">$</span>
+                      <input
+                        type="text" inputMode="decimal" autoComplete="off" aria-label={`${item.name} amount`}
+                        value={item.amount}
+                        onChange={(e) => saveLoad(setAccessorialAmount(selectedOrder, item.name, e.target.value))}
+                        placeholder="Amount" className="tms-slim-input" style={{ width: '7rem' }}
+                      />
+                      <button type="button" onClick={() => saveLoad(removeAccessorial(selectedOrder, item.name))} title={`Take ${item.name} off this load`} className="tms-slim-btn" data-tone="red">✕</button>
+                    </div>
+                  ))}
+                  {readAccessorials(selectedOrder).length > 0 && (
+                    <p className="tms-field-note">
+                      Total ${accessorialsTotal(selectedOrder).toLocaleString('en-US', { maximumFractionDigits: 2 })}. Added to the Customer Rate in MercuryGate after the load is booked{selectedOrder.mercurygateAccessorials?.message ? ` · ${selectedOrder.mercurygateAccessorials.message}` : ''}.
+                    </p>
+                  )}
+                </div>
                 <div className="tms-field-grid">
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.truck || '', 'Truck #')} title="Click to copy the truck #" className="tms-copy-label">Truck #<span aria-hidden="true">⧉</span></button>

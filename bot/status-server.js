@@ -15,7 +15,9 @@ const fs = require('fs');
 const path = require('path');
 // Read once at start: a change to the switches takes effect when the bots restart (new-pc/update.ps1 restarts them
 // for it since 12/15; until then a switch to save stayed in practice).
-const { automaticDispatchEnabled, rxoReference, rxoDelivery, voidOnRemoveCapacity } = require('./automation-policy.json');
+const { automaticDispatchEnabled, rxoReference, rxoDelivery, voidOnRemoveCapacity, accessorials: accessorialsSwitch } = require('./automation-policy.json');
+// 💲 12/17: accessorial charges on MercuryGate's Customer Rate (Daniel's videos): "accessorials": off | practice | save.
+const accessorialsMode = ['practice', 'save'].includes(accessorialsSwitch) ? accessorialsSwitch : 'off';
 const voidSwitchMode = ['practice', 'save'].includes(voidOnRemoveCapacity) ? voidOnRemoveCapacity : 'off';
 // 🧾 12/15: the RXO delivery stop (name, street, appointment from RXO's full rate confirmation) has its own
 // switch the same way: "rxoDelivery": "off" | "practice" | "save".
@@ -349,8 +351,8 @@ function writeMercuryGateQueue(queue) {
 }
 
 // One entry per load + step; a newer request (e.g. practice -> save) replaces it.
-function enqueueMercuryGate(jobs, { dispatch = automaticDispatchEnabled, referenceMode = rxoReferenceMode, deliveryMode = rxoDeliveryMode, voidMode = voidSwitchMode } = {}) {
-  if (!dispatch && referenceMode === 'off' && deliveryMode === 'off' && voidMode === 'off') throw new Error('Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.');
+function enqueueMercuryGate(jobs, { dispatch = automaticDispatchEnabled, referenceMode = rxoReferenceMode, deliveryMode = rxoDeliveryMode, voidMode = voidSwitchMode, chargesMode = accessorialsMode } = {}) {
+  if (!dispatch && referenceMode === 'off' && deliveryMode === 'off' && voidMode === 'off' && chargesMode === 'off') throw new Error('Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.');
   const queue = readMercuryGateQueue();
   (jobs || []).forEach(job => {
     const loadId = String(job?.loadId || '').trim();
@@ -358,10 +360,17 @@ function enqueueMercuryGate(jobs, { dispatch = automaticDispatchEnabled, referen
     if (!/^\d{5,}$/.test(loadId) || !/^\d{5,}$/.test(freightBill)) return;
     // The RXO jobs (reference, delivery stop) run in the mode their own switch says, whatever was asked;
     // the dispatch jobs (stops, notes, PDF) only with automatic dispatch on.
-    const ownMode = job.step === 'reference' ? referenceMode : job.step === 'delivery' ? deliveryMode : job.step === 'void' ? voidMode : '';
+    const ownMode = job.step === 'reference' ? referenceMode : job.step === 'delivery' ? deliveryMode : job.step === 'void' ? voidMode : job.step === 'accessorials' ? chargesMode : '';
     if (ownMode ? ownMode === 'off' : !dispatch) return;
     const step = ownMode ? job.step : job.step === 'pickedUp' ? 'pickedUp' : 'booked';
     const entry = { customer: String(job.customer || ''), loadId, freightBill, step, mode: ownMode || (job.mode === 'save' ? 'save' : 'practice'), attempts: 0 };
+    // The charges to add: MercuryGate's names and amounts (src/app/accessorials.js), at most 20.
+    if (step === 'accessorials') {
+      entry.charges = (Array.isArray(job.charges) ? job.charges : []).slice(0, 20)
+        .map(item => ({ name: String(item?.name || '').slice(0, 60), amount: Number(item?.amount) }))
+        .filter(item => item.name && Number.isFinite(item.amount) && item.amount > 0);
+      if (!entry.charges.length) return;
+    }
     const index = queue.findIndex(item => item.loadId === loadId && item.step === step);
     if (index >= 0) queue[index] = entry; else queue.push(entry);
   });
@@ -724,7 +733,7 @@ function start() {
       return;
     }
     if (req.method === 'POST' && route === '/mercurygate') {
-      if (!automaticDispatchEnabled && rxoReferenceMode === 'off' && rxoDeliveryMode === 'off' && voidSwitchMode === 'off') {
+      if (!automaticDispatchEnabled && rxoReferenceMode === 'off' && rxoDeliveryMode === 'off' && voidSwitchMode === 'off' && accessorialsMode === 'off') {
         res.writeHead(409, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.' }));
         return;

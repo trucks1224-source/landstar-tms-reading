@@ -6,7 +6,9 @@
 //
 //   node mercurygate-job.js <order#> <freightBill> [booked|pickedUp] [--save]   (stop the bot first)
 
-const { automaticDispatchEnabled: AUTOMATIC_DISPATCH_ENABLED, rxoReference: RXO_REFERENCE, rxoDelivery: RXO_DELIVERY, voidOnRemoveCapacity: VOID_ON_REMOVE, rxoPickup: RXO_PICKUP } = require('./automation-policy.json');
+const { automaticDispatchEnabled: AUTOMATIC_DISPATCH_ENABLED, rxoReference: RXO_REFERENCE, rxoDelivery: RXO_DELIVERY, voidOnRemoveCapacity: VOID_ON_REMOVE, rxoPickup: RXO_PICKUP, accessorials: ACCESSORIALS } = require('./automation-policy.json');
+// 💲 step "accessorials" (12/17, Daniel's videos): the charges picked on the TMS load go on the Customer Rate. Own switch: off | practice | save.
+const ACCESSORIALS_MODE = ['practice', 'save'].includes(ACCESSORIALS) ? ACCESSORIALS : 'off';
 // The pickup stop with its Location Code (Daniel's video 12/16), done with the delivery job: "rxoPickup": off | practice | save.
 const PICKUP_MODE = ['practice', 'save'].includes(RXO_PICKUP) ? RXO_PICKUP : 'off';
 // 🗑 step "void" (12/16, Daniel's video): Remove capacity in the TMS voids the load in MercuryGate. Own switch: off | practice | save.
@@ -18,9 +20,10 @@ const REFERENCE_MODE = ['practice', 'save'].includes(RXO_REFERENCE) ? RXO_REFERE
 // appointment from RXO's full rate confirmation, only while MercuryGate still shows "TBD" there. Its own
 // switch too ("rxoDelivery": off | practice | save).
 const DELIVERY_MODE = ['practice', 'save'].includes(RXO_DELIVERY) ? RXO_DELIVERY : 'off';
-const jobAllowed = (job, { dispatch = AUTOMATIC_DISPATCH_ENABLED, referenceMode = REFERENCE_MODE, deliveryMode = DELIVERY_MODE, voidMode = VOID_MODE } = {}) => (
-  job?.step === 'reference' ? referenceMode !== 'off' : job?.step === 'delivery' ? deliveryMode !== 'off' : job?.step === 'void' ? voidMode !== 'off' : Boolean(dispatch));
-const { openMercuryGate, openLoadWindow, closeLeftoverWindow, addCustomerReference, fillStop, fillPickupStop, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation } = require('./mercurygate');
+const jobAllowed = (job, { dispatch = AUTOMATIC_DISPATCH_ENABLED, referenceMode = REFERENCE_MODE, deliveryMode = DELIVERY_MODE, voidMode = VOID_MODE, chargesMode = ACCESSORIALS_MODE } = {}) => (
+  job?.step === 'reference' ? referenceMode !== 'off' : job?.step === 'delivery' ? deliveryMode !== 'off' : job?.step === 'void' ? voidMode !== 'off'
+    : job?.step === 'accessorials' ? chargesMode !== 'off' : Boolean(dispatch));
+const { openMercuryGate, openLoadWindow, closeLeftoverWindow, addCustomerReference, fillStop, fillPickupStop, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation, addAccessorials } = require('./mercurygate');
 const { readRateConfirmation, downloadRateCon } = require('./ratecon');
 const { readRxoRateConfirmation } = require('./rxo-ratecon');
 
@@ -93,7 +96,7 @@ const PARAMOUNT_NOTES = '***Please use the trucker tools link they will send you
 
 // onStepDone(name): a step that saved for real (so a retry doesn't save it twice).
 async function runMercuryGateJob(context, job, { dryRun = true, log = console.log, onStepDone = () => {}, policy = {}, screens: givenScreens = {} } = {}) {
-  const screens = { openMercuryGate, openLoadWindow, addCustomerReference, fillStop, fillPickupStop, appendDrop, voidLoad, stopTexts, readRxoRateConfirmation, readParaRateConfirmation: readRateConfirmation, ...givenScreens };
+  const screens = { openMercuryGate, openLoadWindow, addCustomerReference, fillStop, fillPickupStop, appendDrop, voidLoad, stopTexts, addAccessorials, readRxoRateConfirmation, readParaRateConfirmation: readRateConfirmation, ...givenScreens };
   if (!jobAllowed(job, policy)) throw new Error('Automatic dispatch is disabled. Assign capacity on Landstar only; finish dispatch manually.');
   if (job.step === 'delivery') {
     // Nothing but the delivery stop. Until RXO's full rate confirmation is out the job waits (the TMS asks again later).
@@ -192,6 +195,18 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
       await page.close().catch(() => {});
     }
   }
+  if (job.step === 'accessorials') {
+    // Nothing but the charges on the Customer Rate (route list -> Financials -> Customer Load -> pencil -> Edit Customer Rate).
+    const page = await context.newPage();
+    try {
+      await screens.openMercuryGate(page, log);
+      const result = await screens.addAccessorials(page, job.freightBill, job.charges || [], { dryRun, shotName: `${String(job.loadId)}-accessorials` });
+      if (!dryRun && !result.skipped) onStepDone('accessorials');
+      return { ok: true, results: [result] };
+    } finally {
+      await page.close().catch(() => {});
+    }
+  }
   if (job.step === 'reference') {
     // Nothing but the reference: no rate confirmation is read, no stop or note is touched.
     const order = String(job.loadId);
@@ -268,7 +283,7 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
 
 // Runs the first queued job (status-server's mercurygate-queue.json) and reports the result.
 async function runNextMercuryGateJob(context, log = console.log) {
-  if (!AUTOMATIC_DISPATCH_ENABLED && REFERENCE_MODE === 'off' && DELIVERY_MODE === 'off' && VOID_MODE === 'off') return;
+  if (!AUTOMATIC_DISPATCH_ENABLED && REFERENCE_MODE === 'off' && DELIVERY_MODE === 'off' && VOID_MODE === 'off' && ACCESSORIALS_MODE === 'off') return;
   const { readMercuryGateQueue, writeMercuryGateQueue, reportMercuryGateResult } = require('./status-server');
   // Jobs waiting for a retry (MercuryGate down) are skipped until their time comes.
   const job = readMercuryGateQueue().find(item => jobAllowed(item) && (!item.nextAt || item.nextAt <= Date.now()));
@@ -287,7 +302,8 @@ async function runNextMercuryGateJob(context, log = console.log) {
     // The reference job saves only when its switch says "save" (a queued "save" from before a switch back to practice does not).
     const dryRun = job.step === 'reference' ? !(job.mode === 'save' && REFERENCE_MODE === 'save')
       : job.step === 'delivery' ? !(job.mode === 'save' && DELIVERY_MODE === 'save')
-      : job.step === 'void' ? !(job.mode === 'save' && VOID_MODE === 'save') : job.mode !== 'save';
+      : job.step === 'void' ? !(job.mode === 'save' && VOID_MODE === 'save')
+      : job.step === 'accessorials' ? !(job.mode === 'save' && ACCESSORIALS_MODE === 'save') : job.mode !== 'save';
     outcome = await runMercuryGateJob(context, job, { dryRun, log, onStepDone });
   } catch (error) {
     outcome = { ok: false, message: error.message, results: [] };
@@ -314,13 +330,13 @@ async function runNextMercuryGateJob(context, log = console.log) {
 
 // A queued job that is due now (not waiting for a retry).
 function hasDueMercuryGateJob() {
-  if (!AUTOMATIC_DISPATCH_ENABLED && REFERENCE_MODE === 'off' && DELIVERY_MODE === 'off' && VOID_MODE === 'off') return false;
+  if (!AUTOMATIC_DISPATCH_ENABLED && REFERENCE_MODE === 'off' && DELIVERY_MODE === 'off' && VOID_MODE === 'off' && ACCESSORIALS_MODE === 'off') return false;
   const { readMercuryGateQueue } = require('./status-server');
   return readMercuryGateQueue().some(item => jobAllowed(item) && (!item.nextAt || item.nextAt <= Date.now()));
 }
 
 module.exports = {
-  VOID_MODE,
+  VOID_MODE, ACCESSORIALS_MODE,
   PICKUP_MODE, planDeliveryStops, runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, jobAllowed, checkDeliveryStop, REFERENCE_MODE, DELIVERY_MODE, PARAMOUNT_NOTES };
 
 if (require.main === module) {

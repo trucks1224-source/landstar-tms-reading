@@ -644,6 +644,117 @@ async function voidLoad(page, freightBill, { dryRun = true, shotName = 'void' } 
   return { shot: after || shot, message: `Voided freight bill ${freightBill} in MercuryGate` };
 }
 
+// 💲 Accessorial charges on the Customer Rate (Daniel's videos 12/17): route list -> search the freight bill -> the load's
+// Financials amount -> "Customer Loads" -> its amount -> "CUSTOMER LOAD" -> the pencil by the customer's name -> Edit Customer
+// Rate -> "Select Charge to Add" -> the charge -> its Rate -> SAVE RATE. A charge the rate already lists is left as it is.
+// charges: [{ name, amount }] with MercuryGate's own names. Practice (dryRun): everything is typed, photographed, CANCEL.
+const MONEY = /^\s*✓?\s*\$\s?[\d,]+\.\d{2}\s*(USD)?\s*$/;
+async function visibleAll(page, locatorFor, limit = 40) {
+  const hits = [];
+  for (const frame of page.frames()) {
+    const list = locatorFor(frame);
+    for (let i = 0, n = Math.min(await list.count().catch(() => 0), limit); i < n; i += 1) {
+      const one = list.nth(i);
+      if (await visible(one)) hits.push(one);
+    }
+  }
+  return hits;
+}
+async function addAccessorials(page, freightBill, charges, { dryRun = true, shotName = 'accessorials' } = {}) {
+  const wanted = (charges || []).filter(item => item && item.name && Number(item.amount) > 0);
+  if (!wanted.length) return { skipped: true, message: 'No charges with an amount to add.' };
+  const fail = async (what, name) => {
+    await saveDebug(page, `${shotName}-${name}`);
+    const shot = await screenshot(page, `${shotName}-${name}`);
+    throw new Error(`${what} (nothing was saved; picture ${path.basename(shot)}).`);
+  };
+  // Only when the search finds exactly this one load.
+  const routes = await (async () => {
+    await page.bringToFront().catch(() => {});
+    const search = page.locator(SEARCH_BOX).first();
+    const answer = page.waitForResponse(response => /\/rest\/routes\/?$/.test(new URL(response.url()).pathname)
+      && response.request().method() === 'POST' && /anyRef/.test(response.request().postData() || ''), { timeout: 45000 }).catch(() => null);
+    await search.click({ clickCount: 3 });
+    await search.fill(String(freightBill));
+    await search.press('Enter');
+    const response = await answer;
+    const found = response ? await response.json().catch(() => []) : [];
+    return (Array.isArray(found) ? found : []).filter(item => item?.oid > 0);
+  })();
+  if (routes.length !== 1) await fail(`MercuryGate found ${routes.length} loads for freight bill ${freightBill}; charges are added only when it finds exactly one`, 'search');
+  await page.waitForTimeout(6000);
+  // 1. The load's Financials amount ("✓ $2200.00").
+  const amounts = await visibleAll(page, frame => frame.locator('a, span, div, td').filter({ hasText: MONEY }));
+  const first = amounts.find(Boolean);
+  if (!first) await fail(`No Financials amount showed for freight bill ${freightBill}`, 'no-financials');
+  await first.click().catch(() => {});
+  await page.waitForTimeout(2500);
+  // 2. "Customer Loads (1)": its amount.
+  const customerLoads = (await visibleAll(page, frame => frame.locator('div, section').filter({ hasText: /Customer Loads\s*\(\d+\)/ }))).pop();
+  if (!customerLoads) await fail('The Customer Loads box did not open', 'no-customer-loads');
+  const clAmount = customerLoads.locator('a, span, div').filter({ hasText: MONEY }).last();
+  if (!(await visible(clAmount))) await fail('The Customer Loads box shows no amount', 'no-customer-amount');
+  await clAmount.click().catch(() => {});
+  await page.waitForTimeout(2500);
+  // 3. "CUSTOMER LOAD": the pencil at the right of the customer's name row.
+  const panel = (await visibleAll(page, frame => frame.locator('div, section').filter({ hasText: /CUSTOMER LOAD/ }).filter({ hasText: /CUSTOMER\s*Rate|Rated/i }))).pop();
+  if (!panel) await fail('The Customer Load box did not open', 'no-customer-load');
+  const pencil = panel.locator('[class*="edit" i], [class*="pencil" i], [title*="Edit" i], [aria-label*="Edit" i]').first();
+  const opened = async () => (await visibleAll(page, frame => frame.getByText(/Edit Customer Rate/))).length > 0;
+  if (await visible(pencil)) await pencil.click().catch(() => {});
+  if (!(await opened())) {
+    // The pencil has no name: it is the icon at the right end of the customer's name row (12/17 video).
+    const nameRow = panel.locator('div, span').filter({ hasText: /\d{4,}\s*-\s*[A-Z]{2,4}\s*$/ }).first();
+    const box = await nameRow.boundingBox().catch(() => null);
+    if (box) await page.mouse.click(box.x + box.width - 12, box.y + box.height / 2).catch(() => {});
+    await page.waitForTimeout(3000);
+  }
+  if (!(await opened())) await fail('Edit Customer Rate did not open from the Customer Load box', 'no-edit-rate');
+  await page.waitForTimeout(2000);
+  // 4. Each charge not on the rate yet: Select Charge to Add -> the charge -> its Rate.
+  const editor = (await visibleAll(page, frame => frame.locator('div, section, form').filter({ hasText: /Edit Customer Rate/ }).filter({ hasText: /SAVE RATE/i }))).pop();
+  if (!editor) await fail('Edit Customer Rate opened without its SAVE RATE button', 'no-editor');
+  const lines = async () => {
+    const values = await editor.locator('input').evaluateAll(nodes => nodes.map(node => node.value)).catch(() => []);
+    return `${await editor.innerText().catch(() => '')}\n${values.join('\n')}`;
+  };
+  const added = [];
+  const kept = [];
+  for (const charge of wanted) {
+    const text = await lines();
+    const name = String(charge.name);
+    if (new RegExp(`(^|\\n)\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(\\n|$)`, 'i').test(text)) { kept.push(name); continue; }
+    const picker = editor.locator('select').filter({ has: page.locator('option', { hasText: /Select Charge to Add/i }) }).last();
+    if (!(await visible(picker))) await fail('The "Select Charge to Add" list was not found', 'no-picker');
+    const picked = await picker.selectOption({ label: name }).catch(() => null);
+    if (!picked || !picked.length) await fail(`MercuryGate has no charge named "${name}"`, 'no-charge');
+    await page.waitForTimeout(1500);
+    // The new line's Rate box: the first box of the row that shows the charge's name.
+    const row = editor.getByText(name, { exact: true }).last().locator('xpath=ancestor::*[.//input][1]');
+    const rate = row.locator('input:not([type="hidden"])').first();
+    if (!(await visible(rate))) await fail(`The Rate box for ${name} was not found`, 'no-rate-box');
+    await rate.click({ clickCount: 3 });
+    await rate.fill(Number(charge.amount).toFixed(2));
+    await rate.press('Tab').catch(() => {});
+    await page.waitForTimeout(800);
+    added.push(`${name} $${Number(charge.amount).toFixed(2)}`);
+  }
+  const shot = await screenshot(page, shotName);
+  const button = async label => (await visibleAll(page, frame => frame.locator('button, a, span').filter({ hasText: label }))).pop();
+  if (dryRun || !added.length) {
+    await (await button(/^\s*CANCEL\s*$/i))?.click().catch(() => {});
+    await page.waitForTimeout(1500);
+    if (!added.length) return { skipped: true, shot, message: `Charges already on the Customer Rate: ${kept.join(', ')}` };
+    return { shot, message: `Practice: ${added.join(', ')} typed on the Customer Rate (cancelled)${kept.length ? `; already there: ${kept.join(', ')}` : ''}` };
+  }
+  const save = await button(/^\s*SAVE RATE\s*$/i);
+  if (!save) await fail('SAVE RATE was not found', 'no-save');
+  await save.click();
+  await page.waitForTimeout(4000);
+  if (await opened()) await fail('Edit Customer Rate is still open after SAVE RATE (MercuryGate may have refused it)', 'not-saved');
+  return { shot, message: `Added to the Customer Rate: ${added.join(', ')}${kept.length ? `; already there: ${kept.join(', ')}` : ''}` };
+}
+
 async function findRoutes(page, freightBill) {
   await page.bringToFront().catch(() => {});
   const search = page.locator(SEARCH_BOX).first();
@@ -661,5 +772,5 @@ async function findRoutes(page, freightBill) {
 module.exports = {
   markLookupTrigger,
   MG_HOME, SHOTS_DIR, openMercuryGate, findRouteOid, findRoutes, openLoadWindow, closeLeftoverWindow,
-  addCustomerReference, fillStop, fillPickupStop, pickLocationRow, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation
+  addCustomerReference, fillStop, fillPickupStop, pickLocationRow, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation, addAccessorials
 };

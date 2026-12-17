@@ -318,14 +318,16 @@ test('pickup ETA in emails: the time from what was typed or dictated, nothing wh
   assert.equal(cleanPickupEta(' 12/1 1:00pm '), '12/1 1:00pm');
   assert.equal(cleanPickupEta(''), '');
   const before = { ok: true, trackingLink: 'https://t', pickupCity: 'Dallas, TX' };
-  const booked = { ...rollingLoad, trackingStage: 'Booked', pickupEta: 'ETA to pick US 10:00 AM', paramountTracking: { emails: {} } };
-  assert.match(buildParamountEmail('initial', booked, before), /scheduled to pick up in Dallas, TX, with an estimated arrival of 10:00 AM\./);
-  assert.match(buildParamountEmail('pickupEta', booked, before), /today, with an estimated arrival at the shipper of 10:00 AM\. We'll confirm/);
+  const booked = { ...rollingLoad, trackingStage: 'Booked', pickupEta: 'ETA to pick US 10:00 AM', pickupEtaAt: new Date(local(4, 6)).toISOString(), paramountTracking: { emails: {} } };
+  const fresh = { now: local(4, 7, 30) };
+  assert.match(buildParamountEmail('initial', booked, before, fresh), /scheduled to pick up in Dallas, TX, with an estimated arrival of 10:00 AM\./);
+  assert.match(buildParamountEmail('pickupEta', booked, before, fresh), /today, with an estimated arrival at the shipper of 10:00 AM\. We'll confirm/);
   const noTime = { ...booked, pickupEta: 'ETA for pickup is', paramountTracking: { emails: { initial: { at: 'x' } } } };
   assert.match(buildParamountEmail('initial', noTime, before), /scheduled to pick up in Dallas, TX\./);
   assert.deepEqual(getDueParamountEmails(noTime, before, local(4, 7, 30)), [], 'no morning ETA email without a time');
   assert.deepEqual(getDueParamountEmails({ ...noTime, pickupEta: 'ETA is 11:00 AM' }, before, local(4, 7, 30)), ['pickupEta']);
-  assert.match(buildRxoUpdateEmail({ ...booked, id: '24816336' }, { freightBill: '1', trackingLink: 'https://t', lastLocation: 'Waco, TX' }).text, /Pickup ETA: 10:00 AM\n/);
+  assert.match(buildRxoUpdateEmail({ ...booked, id: '24816336' }, { freightBill: '1', trackingLink: 'https://t', lastLocation: 'Waco, TX' }, fresh).text, /Pickup ETA: 10:00 AM\n/);
+  assert.doesNotMatch(buildRxoUpdateEmail({ ...booked, id: '24816336' }, { freightBill: '1', trackingLink: 'https://t', lastLocation: 'Waco, TX' }, { now: local(5, 7, 30) }).text, /10:00 AM/, '26 hours later: not sent');
   assert.equal(buildRxoUpdateEmail({ ...noTime, id: '24816336' }, { freightBill: '1', trackingLink: 'https://t', lastLocation: 'Waco, TX' }).complete, false, 'no ETA to give: waits for Daniel');
 });
 

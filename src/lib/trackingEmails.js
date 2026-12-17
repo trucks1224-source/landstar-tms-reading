@@ -595,12 +595,25 @@ export function confirmedDeliveryEta(load, now = Date.now()) {
   if (!eta || !Number.isFinite(at) || now - at > DELIVERY_ETA_GOOD_HOURS * 60 * 60 * 1000 || at - now > 5 * 60 * 1000) return '';
   return eta;
 }
+// The pickup ETA the same way (Daniel 2026-12-17: "I'm getting complaints of emails being sent with ETAs that are
+// not confirmed by the drivers ... they should be for all customers"): the load's Pickup ETA box only counts
+// while it is fresh, from the driver's reply or typed by Daniel within PICKUP_ETA_GOOD_HOURS. Before, a pickup
+// ETA had no time stamp and stayed on the load for good, so one the driver gave days before (or one left from
+// an earlier pickup) went to the customer as if he had just confirmed it. A box typed before this change has no
+// time stamp and is not sent: the driver is asked again on pickup morning.
+export const PICKUP_ETA_GOOD_HOURS = 24;
+export function confirmedPickupEta(load, now = Date.now()) {
+  const eta = cleanPickupEta(load?.pickupEta);
+  const at = Date.parse(load?.pickupEtaAt || '');
+  if (!eta || !Number.isFinite(at) || now - at > PICKUP_ETA_GOOD_HOURS * 60 * 60 * 1000 || at - now > 5 * 60 * 1000) return '';
+  return eta;
+}
 // What a driver's ETA answer changes on the load: the Delivery ETA once loaded, else the Pickup ETA.
 export function driverEtaPatch(load, tracking = {}, eta, now = Date.now()) {
   const time = cleanPickupEta(eta);
   if (!time) return {};
   const loaded = hasLeftShipper(tracking) || ['Loaded', 'In Transit', 'At Delivery'].includes(load?.trackingStage);
-  return loaded ? { deliveryEta: time, deliveryEtaAt: new Date(now).toISOString() } : { pickupEta: time };
+  return loaded ? { deliveryEta: time, deliveryEtaAt: new Date(now).toISOString() } : { pickupEta: time, pickupEtaAt: new Date(now).toISOString() };
 }
 
 // The email text for one update. info = the bot's Clarity result; greetingName from the thread.
@@ -610,9 +623,9 @@ export function buildParamountEmail(kind, load, info = {}, { greetingName = '', 
   const driver = titleCase(info.driver || load.driver || '') || 'our driver';
   const pickupPlace = info.pickupCity || [titleCase(load.origCity), load.origSt].filter(Boolean).join(', ');
   const deliveryPlace = info.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ');
-  // Pickup ETA: only what Daniel typed in the load's Pickup ETA box, never Clarity's (often wrong),
-  // and only the time in it (cleanPickupEta).
-  const pickupEta = cleanPickupEta(load.pickupEta);
+  // Pickup ETA: only the load's Pickup ETA box (the driver's reply or what Daniel typed), never Clarity's
+  // (often wrong), only the time in it, and only while fresh (confirmedPickupEta).
+  const pickupEta = confirmedPickupEta(load, now);
   // Delivery ETA: only the driver's own (confirmedDeliveryEta), never Clarity's estimate or the appointment.
   const deliveryEta = confirmedDeliveryEta(load, now);
   const link = info.trackingLink ? `\n\nHere is the live tracking link for this load, so you can follow the truck at any time:\n${info.trackingLink}` : '';
@@ -731,7 +744,7 @@ export function getDueParamountEmails(load, rawInfo, now = Date.now()) {
   // Daniel 2026-11-29: it asked to send while the driver never confirmed he was on his way.
   // At the shipper by GPS with no check-in (gpsArrivalTime): the same "arrived" email, waiting for Send.
   const gpsArrivedAt = gpsArrivalTime(load, info, now);
-  if (!sent.pickupEta && !info.arrivedShipperAt && !info.leftShipperAt && !gpsArrivedAt && cleanPickupEta(load.pickupEta)) {
+  if (!sent.pickupEta && !info.arrivedShipperAt && !info.leftShipperAt && !gpsArrivedAt && confirmedPickupEta(load, now)) {
     const pickupAt = parseScheduleStart(load.pickupTime);
     if (Number.isFinite(pickupAt) && sameLocalDay(pickupAt, now) && now >= atHourOf(now, PICKUP_ETA_EMAIL_HOUR)) due.push('pickupEta');
   }
@@ -1313,7 +1326,7 @@ export function findRxoLoadForRequest(customerOrdersMap, orderNumber) {
 }
 
 // The reply to an RXO update request. complete = nothing left to fill in (may send on its own).
-export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', availableOnly = false } = {}) {
+export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', availableOnly = false, now = Date.now() } = {}) {
   if (availableOnly) {
     const lines = [];
     const delivered = Boolean(load.deliveredAt) || load.trackingStage === 'Delivered';
@@ -1330,11 +1343,11 @@ export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', available
     }
     if (!delivered) {
       if (departed || load.trackingStage === 'Loaded') {
-        const eta = confirmedDeliveryEta(load);
+        const eta = confirmedDeliveryEta(load, now);
         lines.push(eta ? `Delivery ETA confirmed by the driver: ${eta}.` : 'Delivery ETA has not yet been confirmed by the driver.');
       } else {
-        lines.push(cleanPickupEta(load.pickupEta)
-          ? `Reported pickup ETA: ${cleanPickupEta(load.pickupEta)}.` : 'Pickup ETA has not yet been confirmed.');
+        const pickupEta = confirmedPickupEta(load, now);
+        lines.push(pickupEta ? `Pickup ETA confirmed by the driver: ${pickupEta}.` : 'Pickup ETA has not yet been confirmed by the driver.');
       }
     }
     if (tracking.trackingLink) lines.push(`Live tracking: ${tracking.trackingLink}`);
@@ -1349,7 +1362,7 @@ export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', available
   const deliveryPlace = tracking.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ');
   const loaded = hasLeftShipper(tracking) || ['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage);
   const atShipper = !loaded && (Boolean(tracking.arrivedShipperAt) || load.trackingStage === 'At Pickup');
-  const typedEta = cleanPickupEta(load.pickupEta);
+  const typedEta = confirmedPickupEta(load, now);
   const lines = [];
   if (loaded) lines.push(`The truck is loaded and on the way to ${deliveryPlace}.`);
   else if (atShipper) lines.push(`The driver is at the shipper in ${pickupPlace}.`);
@@ -1360,7 +1373,7 @@ export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', available
   }
   if (!loaded && !atShipper) lines.push(`Pickup ETA: ${typedEta || RXO_ETA_BLANK}`);
   if (loaded) {
-    const deliveryEta = confirmedDeliveryEta(load);
+    const deliveryEta = confirmedDeliveryEta(load, now);
     lines.push(deliveryEta ? `Delivery ETA (confirmed by the driver): ${deliveryEta}` : 'Delivery ETA: we are confirming it with the driver and will send it shortly.');
   }
   if (tracking.trackingLink) lines.push(`Live tracking: ${tracking.trackingLink}`);

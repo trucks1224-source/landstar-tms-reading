@@ -344,13 +344,13 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     // offer, tracking or Landstar posting. (An old load the new day replaces hands them on, as before.)
     const oldLoadStays = existing && (existing.status === 'BOOKED' || existing.manualEntry);
     if (oldLoadStays && isNewDayForExistingLoad(existing, load)) {
-      [...postedFields, 'driver', 'driverPhone', 'truck', 'trailer', 'carrier', 'carrierMc', 'pickupEta', 'emptyLocation', 'offer',
+      [...postedFields, 'driver', 'driverPhone', 'truck', 'trailer', 'carrier', 'carrierMc', 'pickupEta', 'pickupEtaAt', 'emptyLocation', 'offer',
         'landstarAssignment', 'landstarFreightBill', 'paramountTracking', 'driverEmails', 'trackingStage', 'trackingStartedAt', 'checkCalls',
         'bookedAt', 'coveredAt', 'needsCapacity', 'landstarComment', 'paperworkReceivedAt', 'paperworkDone', 'paperworkFiles', 'paperworkSince', 'paperworkSentAt', 'paperworkSaidSentAt']
         .forEach(field => { if (!(field in populatedFields)) delete merged[field]; });
     }
     if (existing && !isNewDayForExistingLoad(existing, load)) {
-      ['rateInput', 'rateSource', 'carrier', 'driver', 'driverPhone', 'truck', 'trailer', 'pickupEta', 'emptyLocation', 'notes', 'landstarComment', 'needsCapacity', 'commodity'].forEach(field => {
+      ['rateInput', 'rateSource', 'carrier', 'driver', 'driverPhone', 'truck', 'trailer', 'pickupEta', 'pickupEtaAt', 'emptyLocation', 'notes', 'landstarComment', 'needsCapacity', 'commodity'].forEach(field => {
         if (String(existing[field] || '').trim()) merged[field] = existing[field];
       });
       // The load still carries a DAT rate but you have typed a rate for this lane since: use yours.
@@ -549,7 +549,7 @@ const isDatRateSource = source => /^dat/i.test(String(source || ''));
 // when it started. Anything typed on a load meanwhile (Daniel 2026-11-30: "when I put an offer
 // it's deleting the driver's information") is put back: driver details and the offer, and an
 // OFFER or BOOKED status the import would turn back to OPEN.
-const WORKED_FIELDS = ['driver', 'driverPhone', 'truck', 'trailer', 'pickupEta', 'emptyLocation', 'offer', 'carrierName', 'carrierMc', 'capacityType'];
+const WORKED_FIELDS = ['driver', 'driverPhone', 'truck', 'trailer', 'pickupEta', 'pickupEtaAt', 'emptyLocation', 'offer', 'carrierName', 'carrierMc', 'capacityType'];
 function keepNewerDriverInfo(finalLoads, currentLoads) {
   const current = new Map((currentLoads || []).map(load => [String(load?.id), load]));
   return (finalLoads || []).map(load => {

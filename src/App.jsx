@@ -639,7 +639,7 @@ function removeCapacity(load) {
     trackingStartedByHand, paperworkReceivedAt, paperworkFiles, paperworkSince, paperworkDone,
     paperworkSentAt, driverReplyIds, driverRepliesSeenAt, etaReplyIds, customerStatusReplyIds,
     customerStatusReportedAt, landstarPostFirst, ...rest } = load || {};
-  return { ...rest, manualEntry: true, needsCapacity: 'true', status: 'OPEN', tag: 'OPEN', driver: '', driverPhone: '', truck: '', trailer: '', pickupEta: '', deliveryEta: '', deliveryEtaAt: '', emptyLocation: '' };
+  return { ...rest, manualEntry: true, needsCapacity: 'true', status: 'OPEN', tag: 'OPEN', driver: '', driverPhone: '', truck: '', trailer: '', pickupEta: '', pickupEtaAt: '', deliveryEta: '', deliveryEtaAt: '', emptyLocation: '' };
 }
 
 function getPostingRefreshDetails(load) {
@@ -3477,6 +3477,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (field === 'miles') updatedOrder.milesSource = 'manual';
     // The Delivery ETA is the driver's: typed here after talking to him, it counts from now (12/14).
     if (field === 'deliveryEta') updatedOrder.deliveryEtaAt = String(value || '').trim() ? new Date().toISOString() : '';
+    // The Pickup ETA too: it reaches a customer only for PICKUP_ETA_GOOD_HOURS after it is typed (12/17).
+    if (field === 'pickupEta') updatedOrder.pickupEtaAt = String(value || '').trim() ? new Date().toISOString() : '';
     if (field === 'driverPhone') updatedOrder = moveToOfferWithDriverPhone(updatedOrder);
     if (field === 'eCode' && isTeamEquipment(selectedOrder.eCode)) {
       updatedOrder.team = 'true';

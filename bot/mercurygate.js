@@ -299,6 +299,32 @@ function pickLocationRow(rows, stop) {
     return addressOk && nameOk;
   });
 }
+// The Location Code magnifier found by where it sits (12/17, RXO 25021572: it shows as a plain blue box with no icon, and the
+// class/image search missed it): the box on the "Location Code:" label's row, then whatever is drawn just right of that box.
+// Marks it with data-tms-lookup="1" and returns true, or false when there is no such box.
+async function markLookupTrigger(frame, labelPattern = '^\\s*Location Code:?\\s*$') {
+  return frame.evaluate(pattern => {
+    const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+    document.querySelectorAll('[data-tms-lookup]').forEach(el => el.removeAttribute('data-tms-lookup'));
+    const re = new RegExp(pattern, 'i');
+    const label = [...document.querySelectorAll('label, td, div, span')].find(el => shown(el) && re.test(el.textContent || '') && ![...el.children].some(child => re.test(child.textContent || '')));
+    if (!label) return false;
+    const lr = label.getBoundingClientRect();
+    const middle = lr.top + lr.height / 2;
+    const box = [...document.querySelectorAll('input')]
+      .filter(el => shown(el) && el.type !== 'hidden' && el.getBoundingClientRect().left >= lr.left && Math.abs(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2 - middle) < 12)
+      .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0];
+    if (!box) return false;
+    const br = box.getBoundingClientRect();
+    const y = br.top + br.height / 2;
+    for (let dx = 3; dx <= 30; dx += 3) {
+      const hit = document.elementsFromPoint(br.right + dx, y).find(el => el !== box && !el.contains(box) && el.tagName !== 'INPUT' && shown(el));
+      if (hit) { hit.setAttribute('data-tms-lookup', '1'); return true; }
+    }
+    return false;
+  }, labelPattern);
+}
+
 async function fillPickupStop(loadPage, stop, { dryRun = true, shotName = 'pickup' } = {}) {
   await closeLeftoverWindow(loadPage);
   const plan = loadPage.locator('.details-menu-item').filter({ hasText: /^\s*Plan\s*$/ }).first();
@@ -312,7 +338,8 @@ async function fillPickupStop(loadPage, stop, { dryRun = true, shotName = 'picku
   await setField(frame, F.address1, number || stop.address);
   // The magnifier next to Location Code.
   const codeField = frame.locator('.x-field, .x-form-item, tr').filter({ has: frame.getByText(/^\s*Location Code:?\s*$/) }).last();
-  const trigger = codeField.locator('.x-form-trigger, .x-form-search-trigger, [class*="trigger"], img, i').last();
+  let trigger = codeField.locator('.x-form-trigger, .x-form-search-trigger, [class*="trigger"], img, i').last();
+  if (!(await visible(trigger)) && await markLookupTrigger(frame).catch(() => false)) trigger = frame.locator('[data-tms-lookup="1"]').first();
   if (!(await visible(trigger))) {
     await saveDebug(loadPage, `${shotName}-no-lookup`);
     await clickExtButton(loadPage, /^\s*Cancel\s*$/);
@@ -622,6 +649,7 @@ async function findRoutes(page, freightBill) {
 }
 
 module.exports = {
+  markLookupTrigger,
   MG_HOME, SHOTS_DIR, openMercuryGate, findRouteOid, findRoutes, openLoadWindow, closeLeftoverWindow,
   addCustomerReference, fillStop, fillPickupStop, pickLocationRow, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation
 };

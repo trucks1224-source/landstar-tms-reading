@@ -1663,6 +1663,7 @@ export async function handleParamountEmail(request = {}) {
   if (action === 'settlementSend') return sendSettlementToIvan(request);
   if (action === 'truckerToolsStarts') return listTruckerToolsStarts();
   if (action === 'paraRateCons') return listParaRateCons();
+  if (action === 'ameriRateCons') return listAmeriRateCons();
   return handleTrackingOrderEmail(request);
 }
 
@@ -2023,6 +2024,30 @@ export function paraRateConFromThread(thread) {
   const confirmation = all.match(/has been Accepted[\s\S]{0,80}?Confirmation Number:?\s*(\d+)/i)?.[1] || '';
   return { order, url, threadId: thread.id, at: new Date(Number(first.internalDate) || 0).toISOString(), accepted: /has been Accepted/i.test(all), confirmation };
 }
+// ---------- AMERI tenders (Daniel 2026-12-17) ----------
+// Ameri-Co's "Rate Confirmation for order: <order> ... has been Accepted" emails (the PDF is on them) of the last
+// 2 days. The TMS adds an order no AMERI account has yet as a Needs capacity load (src/app/ameriTenders.js); the
+// PDF itself comes with the 'rateConPdf' action.
+export const AMERI_RATECON_QUERY = 'newer_than:2d from:mineralstech.com subject:("Rate Confirmation for order") "has been Accepted" has:attachment filename:pdf';
+export function ameriRateConFromMessage(message) {
+  const subject = header(message, 'Subject');
+  const order = (subject.match(/Rate Confirmation for order:?\s*(\d{6,8})\b/i) || [])[1];
+  if (!order || /^(re|fwd?):/i.test(subject.trim())) return null;
+  if (!/@mineralstech\.com/i.test(header(message, 'From'))) return null;
+  return { orderNumber: order, messageId: message.id, acceptedAt: Number(message.internalDate) || 0 };
+}
+async function listAmeriRateCons() {
+  const { accessToken } = await connect();
+  const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(AMERI_RATECON_QUERY)}&maxResults=30`);
+  const items = [];
+  for (const { id } of list.messages || []) {
+    const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From`);
+    const item = ameriRateConFromMessage(message);
+    if (item && !items.some(other => other.orderNumber === item.orderNumber)) items.push(item);
+  }
+  return { status: 200, body: { items } };
+}
+
 async function listParaRateCons() {
   const { accessToken } = await connect();
   const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(PARA_RATECON_QUERY)}&maxResults=30`);

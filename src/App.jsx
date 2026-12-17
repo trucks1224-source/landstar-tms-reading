@@ -52,6 +52,7 @@ import { recallDatRate, rememberDatRate } from './app/datRateMemory.js';
 import { countExport, overExportLimit, boardMismatches, describeMismatches, morningReport, MAX_EXPORTS_PER_DAY } from './lib/exportGuard.js';
 import { createWriterLog, findRemovedLoads, buildRemovalRecord } from './lib/removalLog.js';
 import { RATE_CON_INSTRUCTIONS, RATE_CON_FILE_TYPES, isRateConFile, rateConToLoad } from './app/rateConImport.js';
+import { planAmeriTenders, ameriAccountFor, readHandled, HANDLED_KEY } from './app/ameriTenders.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
@@ -2320,6 +2321,8 @@ const ordersWriters = createWriterLog();
 let lastComparedOrders = null;
 const removalLogTab = Math.random().toString(36).slice(2, 8);
 const notedSetters = new WeakMap();
+// The AMERI tender check of the latest render (no hook: the App test harness counts hooks by position).
+const ameriTendersRef = { current: null };
 function noteOrdersSetter(setter) {
   if (typeof setter !== 'function') return setter;
   if (!notedSetters.has(setter)) {
@@ -4167,6 +4170,43 @@ export default function App({ sharing = null, userId = null } = {}) {
     setRaiseApprovals([]);
   };
 
+  // 📄 AMERI tenders (src/app/ameriTenders.js, 12/17): every 5 minutes on the TMS of the bot computer, an accepted
+  // AMERI rate confirmation whose order no AMERI account has is read from its PDF and added as ⭐ Needs capacity.
+  // Through a ref, so each check uses this render's loads and import (not the ones from when the timer started).
+  ameriTendersRef.current = async () => {
+    const { items = [] } = await callParamountEmail({ action: 'ameriRateCons' });
+    const handled = readHandled(localStorage.getItem(HANDLED_KEY));
+    const due = planAmeriTenders(items, paramountLatest.map || customerOrdersMap, { handled });
+    for (const item of due) {
+      const order = item.orderNumber;
+      handled[order] = Date.now();
+      localStorage.setItem(HANDLED_KEY, JSON.stringify(handled));
+      try {
+        const pdf = await callParamountEmail({ action: 'rateConPdf', orderNumber: order });
+        const response = await fetch('/api/read-screenshot', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ images: [{ data: pdf.data, mediaType: 'application/pdf' }], instructions: RATE_CON_INSTRUCTIONS, customer: 'AMERI' })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `the AI reader answered HTTP ${response.status}`);
+        const read = rateConToLoad(result);
+        if (read.error) throw new Error(read.error);
+        const account = ameriAccountFor(read.load, brokers);
+        if (!account) throw new Error('no AMERI account in this TMS');
+        await importScreenshotFile([], 'ai', account, { presetLoads: [read.load], rateCon: true, addOnly: true, quiet: true });
+        pushNotice(`📄 AMERI tender ${order} added to ${account} as ⭐ Needs capacity: ${read.load.route}, pickup ${read.load.pickupTime}, $${read.load.rateInput}. Check it and export it.`, 'warn');
+      } catch (error) {
+        pushNotice(`📄 AMERI tender ${order} was accepted but could not be added (${error.message || 'unknown error'}). Add it with Data → Load from rate con.`, 'warn');
+      }
+    }
+  };
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId)) return undefined;
+    const run = () => { void ameriTendersRef.current?.().catch(() => { /* next time */ }); };
+    const first = setTimeout(run, 60 * 1000);
+    const timer = setInterval(run, 5 * 60 * 1000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [userId]);
   // Para's rate confirmation emails, every 3 minutes, on the TMS of the bot computer.
   useEffect(() => {
     if (!canStartBotHere() || !isTmsOwner(userId)) return undefined;
@@ -5275,7 +5315,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
 
       // ⚙ Rules say how to read this customer's screenshots: read by AI, no OCR engine needed.
-      const aiInstructions = rateCon ? RATE_CON_INSTRUCTIONS
+      const aiInstructions = rateCon && !presetLoads ? RATE_CON_INSTRUCTIONS
         : importMode === 'ai' && !textLines && !presetLoads ? getCustomerRules(profile.customerRules, brokerName).screenshotInstructions : '';
       let createWorker = null;
       if (!aiInstructions && !textLines && !presetLoads) {

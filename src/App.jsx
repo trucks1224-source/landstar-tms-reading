@@ -406,7 +406,9 @@ import {
   getDueMercuryGateStep,
   applyMercuryGateResult,
   tenderTimeMismatches,
-  describeTenderMismatch
+  describeTenderMismatch,
+  getFreightBillSync,
+  applyFreightBillSyncResult
 } from './app/mercuryGate.js';
 import {
   pasteImportChoices,
@@ -2483,6 +2485,8 @@ async function saveExportOnServer(blob, name, { manual = false } = {}) {
   return result;
 }
 const paramountBusy = new Set();
+// 🔁 Freight bill sync: when each change was first seen ("customer|load|step" -> { key, at }), so it is sent after a minute unchanged.
+const freightBillSyncSeen = new Map();
 // Clarity results already handed to the App (the bot repeats them on every status check).
 const paramountResultSeen = new Map();
 // When the bot last read each load in Clarity ("customer|load" -> time). The time saved on the
@@ -8109,6 +8113,36 @@ export default function App({ sharing = null, userId = null } = {}) {
           patchParamountLoad(customer, load.id, current => ({ ...current, mercurygate: { ...(current.mercurygate || {}), [due.key]: new Date().toISOString() } }));
         }).catch(() => paramountBusy.delete(id));
       }
+      // 🔁 Freight bill sync (Daniel 12/17): a change to a booked load's times or rate goes onto the Landstar freight bill. A change is
+      // sent once it has stayed the same for a minute (no half-typed rate), and only changes made from now on.
+      if (automationPolicy.freightBillSync === 'save' || automationPolicy.freightBillSync === 'practice') {
+        for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
+          if (customer in sharedAccounts || sharedBill(load)) continue;
+          const freightBill = getMercuryGateSearchNumber(load, load.paramountTracking || {});
+          const sync = getFreightBillSync(load, freightBill);
+          if (!sync) continue;
+          if (sync.baseline) {
+            patchParamountLoad(customer, load.id, current => (current.freightBillSync ? current : { ...current, freightBillSync: sync.baseline }));
+            continue;
+          }
+          for (const job of sync.jobs) {
+            const id = `mg|${customer}|${load.id}|sync|${job.key}`;
+            const seenKey = `${customer}|${load.id}|${job.step}`;
+            const seen = freightBillSyncSeen.get(seenKey);
+            if (!seen || seen.key !== job.key) { freightBillSyncSeen.set(seenKey, { key: job.key, at: Date.now() }); continue; }
+            if (Date.now() - seen.at < 60 * 1000 || paramountBusy.has(id)) continue;
+            paramountBusy.add(id);
+            const { key, pickupTime, deliveryTime, ...sent } = job;
+            fetch(BOT_MERCURYGATE_URL, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ jobs: [{ customer, loadId: String(load.id), freightBill, mode: 'save', ...sent }] })
+            }).then(response => {
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              patchParamountLoad(customer, load.id, current => ({ ...current, freightBillSync: { ...(current.freightBillSync || {}), pending: { ...(current.freightBillSync?.pending || {}), [job.step]: key, ...(job.step === 'times' ? { pickupTime, deliveryTime } : {}) } } }));
+            }).catch(() => paramountBusy.delete(id));
+          }
+        }
+      }
       // 🧾 RXO: the delivery stop's name, street and appointment from RXO's full rate confirmation (12/15).
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
         const para = isParamountTrackingCustomer(customer);
@@ -8803,6 +8837,14 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (mismatch.length && before.tenderTimeMismatch?.key !== key) pushNotice(describeTenderMismatch(before, mismatch), 'warn');
       }
       patchParamountLoad(result.customer, result.loadId, current => applyMercuryGateResult(current, result));
+      // 🔁 Freight bill sync: a saved change is the load's new remembered value; one that failed is said (change it again to retry).
+      if (result.step === 'times' || result.step === 'rate') {
+        patchParamountLoad(result.customer, result.loadId, current => applyFreightBillSyncResult(current, result));
+        const what = result.step === 'times' ? 'times' : 'rate';
+        if (result.ok) pushNotice(`🔁 Freight bill ${result.freightBill} (order #${result.loadId}): ${(result.results || []).map(item => item.message).join('; ') || `${what} updated`}.`, 'auto');
+        else if (!result.retrying) pushNotice(`🔁 The ${what} change on order #${result.loadId} did NOT reach freight bill ${result.freightBill}: ${String(result.message || '').split('\n')[0]}. Change it in MercuryGate by hand.`, 'warn');
+        return;
+      }
       // 🧾 A practice run of the RXO reference or delivery stop: what the bot would have typed, and its picture.
       if ((result.step === 'reference' || result.step === 'delivery') && result.mode !== 'save') {
         const shot = (result.results || []).map(item => item.shot).find(Boolean);

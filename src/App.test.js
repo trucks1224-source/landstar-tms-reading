@@ -141,7 +141,7 @@ export {
   getStatusTag, bookLoad, addBookingEntry, removeBookingEntry, summarizeBookings, getBookingWeekStart, buildDriverDirectory, findKnownDriver, getPostingMaintenanceLoads, getPostingRefreshDetails,
   getBookedLoads, getTrackingAlert, logCheckCall, parseScheduleStart, loadMatchesSearch, isExactNumberMatch, isBookedLoadComplete, getPaperworkStatus, getDeliveredAt, buildPaperworkEmail, getPaperworkTarget, getPaperworkSince, checkBeforePodRequest, isDailyCustomerUpdateDue, getLoadedTimeWarning, getNearStopWarning, getTrackingEmailWarning, milesBetween, createStatusStore, emailCheckRow, mergeSystemCheck, toUsPhoneE164, getGoogleVoiceUrl, buildDriverText, rememberLaneRate, fetchDatRateForImport,
   buildInquiryDetails, getInquiryUrl, getLandstarExportComment, getExportPlace, addRateHistoryEntries,
-  getEarliestPickupSerial, adjustPickupWindow, adjustDeliveryEnd, removeCapacity, formatDriverInfo, formatOrderCopy, describeBotProgress, isNolanCustomer, isParaCustomer, createManualLoad, copyLoadDetails, estimateRoadMilesFromZips, getGoogleRoadMiles, getRoadMilesLaneKey, buildAssignRequest, applyAssignResult, getRxoAtzDatVanDiscount, isRxoSameCityLoad, getParamountWatchList, buildParamountEmail, getDueParamountEmails, markParamountEmail, applyParamountTrackingInfo, greetingNameFrom, isParamountTrackingCustomer, formatParamountTime, getRxoWatchList, findRxoLoadForRequest, getTrackingEmailBroker, getCustomerRequestOrders, buildRxoUpdateEmail, getDueDriverEmails, buildDriverEmail, markDriverEmail, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getTrackingWatchList, findDriverEta, buildParamountEtaEmail, getDueMercuryGateStep, applyMercuryGateResult, tenderTimeMismatches, describeTenderMismatch, paramountMaySendItself,
+  getEarliestPickupSerial, adjustPickupWindow, adjustDeliveryEnd, removeCapacity, formatDriverInfo, formatOrderCopy, describeBotProgress, isNolanCustomer, isParaCustomer, createManualLoad, copyLoadDetails, estimateRoadMilesFromZips, getGoogleRoadMiles, getRoadMilesLaneKey, buildAssignRequest, applyAssignResult, getRxoAtzDatVanDiscount, isRxoSameCityLoad, getParamountWatchList, buildParamountEmail, getDueParamountEmails, markParamountEmail, applyParamountTrackingInfo, greetingNameFrom, isParamountTrackingCustomer, formatParamountTime, getRxoWatchList, findRxoLoadForRequest, getTrackingEmailBroker, getCustomerRequestOrders, buildRxoUpdateEmail, getDueDriverEmails, buildDriverEmail, markDriverEmail, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getTrackingWatchList, findDriverEta, buildParamountEtaEmail, getDueMercuryGateStep, applyMercuryGateResult, tenderTimeMismatches, describeTenderMismatch, getFreightBillSync, applyFreightBillSyncResult, paramountMaySendItself,
   buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory, mayPostFirst, isLiveOnLandstar, cleanWeightText
 };`, { loader: 'jsx', format: 'cjs', supported: { 'dynamic-import': false } }); // import() -> the harness require (xlsx loads on first use)
 // Test loads are dated October 2026, so "today" inside the TMS code is 10/1/2026:
@@ -5841,4 +5841,31 @@ test('tender times: a load whose pickup or delivery differs from the customer\'s
   const again = policy.applyMercuryGateResult(once, { step: 'delivery', ok: true, at: 2, results: [], tender });
   assert.equal(again.notes, once.notes, 'the same difference is not said twice');
   assert.doesNotMatch(policy.applyMercuryGateResult({ ...load, pickupTime: '12/18/2026 0800 - 1600', deliveryTime: '12/18/2026 1300' }, { step: 'delivery', ok: true, results: [], tender }).notes, /tender/);
+});
+
+test('freight bill sync: a change to a booked load\'s times or rate goes to the freight bill once (Daniel 12/17)', () => {
+  const j = value => JSON.parse(JSON.stringify(value));
+  const load = { id: '2298551', status: 'BOOKED', pickupTime: '12/18/2026 0600 - 1400', deliveryTime: '12/21/2026 0800 - 1600', rateInput: '1700' };
+  assert.equal(policy.getFreightBillSync({ ...load, status: 'OPEN' }, '7817510'), null, 'not booked');
+  assert.equal(policy.getFreightBillSync(load, ''), null, 'no freight bill yet');
+  const first = j(policy.getFreightBillSync(load, '7817510'));
+  assert.equal(JSON.stringify(first), JSON.stringify({ baseline: { pickupTime: load.pickupTime, deliveryTime: load.deliveryTime, rate: 1700 } }), 'first time: only remembered, nothing sent');
+  const remembered = { ...load, freightBillSync: first.baseline };
+  assert.equal(policy.getFreightBillSync(remembered, '7817510'), null, 'no change');
+  const changed = { ...remembered, deliveryTime: '12/18/2026 1300', rateInput: '1,800' };
+  const jobs = j(policy.getFreightBillSync(changed, '7817510').jobs);
+  assert.equal(JSON.stringify(j(policy.getFreightBillSync({ ...remembered, pickupTime: '1/2/2027 800 - 1/3/2027 1600' }, '7817510').jobs)[0].times.pickup),
+    JSON.stringify({ early: { date: '01/02/2027', time: '08:00' }, late: { date: '01/03/2027', time: '16:00' } }), 'a window over two days');
+  assert.equal(jobs.map(job => job.step).join(','), 'times,rate');
+  assert.equal(jobs[0].times.pickup, null, 'the pickup did not change');
+  assert.equal(JSON.stringify(jobs[0].times.drop), JSON.stringify({ early: { date: '12/18/2026', time: '13:00' }, late: { date: '12/18/2026', time: '13:00' } }));
+  assert.equal(jobs[1].amount, 1800);
+  const sent = { ...changed, freightBillSync: { ...first.baseline, pending: { times: jobs[0].key, rate: jobs[1].key, pickupTime: changed.pickupTime, deliveryTime: changed.deliveryTime } } };
+  assert.equal(policy.getFreightBillSync(sent, '7817510'), null, 'already sent: not again');
+  const saved = policy.applyFreightBillSyncResult(policy.applyFreightBillSyncResult(sent, { step: 'times', ok: true }), { step: 'rate', ok: true, amount: 1800 });
+  assert.equal(saved.freightBillSync.deliveryTime, '12/18/2026 1300');
+  assert.equal(saved.freightBillSync.rate, 1800);
+  assert.equal(policy.getFreightBillSync(saved, '7817510'), null, 'saved: nothing left to do');
+  assert.equal(policy.applyFreightBillSyncResult(sent, { step: 'rate', ok: false }), sent, 'a failure keeps the load as it was');
+  assert.equal(j(policy.getFreightBillSync({ ...saved, rateInput: '1900' }, '7817510').jobs)[0].amount, 1900, 'a later change is sent again');
 });

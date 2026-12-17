@@ -72,6 +72,50 @@ const describeTenderMismatch = (load, mismatches) => `⏰ Order #${load?.id}: th
   + mismatches.map(item => `${item.stop}: load ${item.load}, tender ${item.tender}`).join('. ')
   + '. The tender is usually right: fix the load (and its Landstar / DAT posting and the driver) if so.';
 
+// 🔁 Freight bill sync (Daniel 2026-12-17: "When I make change on my TMS can you automatically make the change on the Landstar
+// freight bill?" - pickup / delivery times and the rate, saved right away). The first time a booked load with a freight bill is
+// seen, its times and rate are remembered (freightBillSync); from then on a change to either is sent to the bot (step "times"
+// or "rate"). pending: the change already sent, so it is not sent again; a new change is. Carrier pay is not part of it yet.
+// The window as MercuryGate's Edit Stop boxes take it: { early: { date: 'MM/DD/YYYY', time: 'HH:MM' }, late }.
+function stopWindow(text) {
+  const match = String(text || '').replace(/[–—]/g, '-').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+(\d{1,2}):?(\d{2})(?:\s*-\s*(?:(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+)?(\d{1,2}):?(\d{2}))?/);
+  if (!match) return null;
+  const date = (m, d, y) => `${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}/${String(y).length === 2 ? `20${y}` : y}`;
+  const time = (h, m) => `${String(h).padStart(2, '0')}:${m}`;
+  const early = { date: date(match[1], match[2], match[3]), time: time(match[4], match[5]) };
+  const late = match[9] ? { date: match[6] ? date(match[6], match[7], match[8]) : early.date, time: time(match[9], match[10]) } : early;
+  return { early, late };
+}
+const loadRate = load => Math.round((Number(String(load?.rateInput || '').replace(/[$,\s]/g, '')) || 0) * 100) / 100;
+// -> { baseline } (remember the load as it is now), { jobs: [{ step, key, times | amount }] }, or null (nothing to do).
+function getFreightBillSync(load, freightBill) {
+  if (load?.status !== 'BOOKED' || !freightBill) return null;
+  const now = { pickupTime: String(load.pickupTime || ''), deliveryTime: String(load.deliveryTime || ''), rate: loadRate(load) };
+  const base = load.freightBillSync;
+  if (!base) return { baseline: now };
+  const jobs = [];
+  const pickupChanged = now.pickupTime !== base.pickupTime;
+  const deliveryChanged = now.deliveryTime !== base.deliveryTime;
+  if (pickupChanged || deliveryChanged) {
+    const times = { pickup: pickupChanged ? stopWindow(now.pickupTime) : null, drop: deliveryChanged ? stopWindow(now.deliveryTime) : null };
+    const key = `times|${now.pickupTime}|${now.deliveryTime}`;
+    if ((times.pickup || times.drop) && base.pending?.times !== key) jobs.push({ step: 'times', key, times, pickupTime: now.pickupTime, deliveryTime: now.deliveryTime });
+  }
+  if (now.rate > 0 && now.rate !== base.rate) {
+    const key = `rate|${now.rate}`;
+    if (base.pending?.rate !== key) jobs.push({ step: 'rate', key, amount: now.rate });
+  }
+  return jobs.length ? { jobs } : null;
+}
+// The load after the bot's answer to a sync job: a saved change becomes the new remembered value.
+function applyFreightBillSyncResult(load, result) {
+  const base = load.freightBillSync || {};
+  if (!result.ok) return load;
+  if (result.step === 'times') return { ...load, freightBillSync: { ...base, pickupTime: base.pending?.pickupTime ?? base.pickupTime, deliveryTime: base.pending?.deliveryTime ?? base.deliveryTime, pending: { ...(base.pending || {}), times: '' } } };
+  if (result.step === 'rate') return { ...load, freightBillSync: { ...base, rate: Number(result.amount) || base.rate, pending: { ...(base.pending || {}), rate: '' } } };
+  return load;
+}
+
 // The load's notes after the bot's MercuryGate run.
 function applyMercuryGateResult(load, result) {
   const lines = (result.results || []).map(item => `MercuryGate: ${item.message}`);
@@ -97,5 +141,8 @@ export {
   applyMercuryGateResult,
   tenderTimeMismatches,
   describeTenderMismatch,
+  stopWindow,
+  getFreightBillSync,
+  applyFreightBillSyncResult,
   TENDER_TIME_SLACK_MINUTES
 };

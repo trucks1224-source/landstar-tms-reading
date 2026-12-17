@@ -236,3 +236,23 @@ test('12/17 AMERI: delivery from its Para-style rate confirmation, and its picku
   assert.deepEqual(calls, ['ratecon 2555415', 'pickup', 'delivery MENARDS']);
   assert.equal(result.ok, true);
 });
+
+test('freight bill sync jobs: times on filled stops, the rate on the Customer Rate (12/17)', async () => {
+  const { runMercuryGateJob, jobAllowed } = require('./mercurygate-job');
+  assert.equal(jobAllowed({ step: 'times' }, { syncMode: 'off' }), false);
+  assert.equal(jobAllowed({ step: 'rate' }, { syncMode: 'save' }), true);
+  const calls = [];
+  const page = { close: async () => {} };
+  const context = { newPage: async () => page };
+  const screens = {
+    openMercuryGate: async () => {}, openLoadWindow: async () => ({ close: async () => {} }),
+    editStopTimes: async (loadPage, index, window, options) => { calls.push(['times', index, window.early.time, options.dryRun]); return { message: `Changed ${options.label}` }; },
+    setCustomerRate: async (p, bill, amount, options) => { calls.push(['rate', bill, amount, options.dryRun]); return { message: 'rate' }; }
+  };
+  const w = { early: { date: '12/18/2026', time: '13:00' }, late: { date: '12/18/2026', time: '13:00' } };
+  const times = await runMercuryGateJob(context, { loadId: '2298551', freightBill: '7817510', step: 'times', times: { pickup: null, drop: w } }, { dryRun: false, screens, policy: {} });
+  assert.equal(times.ok, true);
+  const rate = await runMercuryGateJob(context, { loadId: '2298551', freightBill: '7817510', step: 'rate', amount: 1800 }, { dryRun: false, screens });
+  assert.equal(rate.ok, true);
+  assert.deepEqual(calls, [['times', 'last', '13:00', false], ['rate', '7817510', 1800, false]]);
+});

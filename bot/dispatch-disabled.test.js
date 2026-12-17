@@ -14,7 +14,7 @@ test('disabled dispatch rejects new jobs and cannot run existing jobs or direct 
   fs.writeFileSync(process.env.MG_QUEUE_FILE, queue);
   // 12/14: the RXO reference-only job has its own switch; a dispatch job (stops, notes, PDF) is still
   // refused: with every switch off it is an error, and with only the reference switch on it is not queued.
-  assert.throws(() => enqueueMercuryGate([{ loadId: '2283184', freightBill: '4431900' }], { dispatch: false, referenceMode: 'off', deliveryMode: 'off', voidMode: 'off', chargesMode: 'off' }), /dispatch is disabled/i);
+  assert.throws(() => enqueueMercuryGate([{ loadId: '2283184', freightBill: '4431900' }], { dispatch: false, referenceMode: 'off', deliveryMode: 'off', voidMode: 'off', chargesMode: 'off', syncMode: 'off' }), /dispatch is disabled/i);
   enqueueMercuryGate([{ loadId: '2283185', freightBill: '4431900', step: 'booked', mode: 'save' }, { loadId: '2283186', freightBill: '4431901', step: 'pickedUp', mode: 'save' }], { dispatch: false, referenceMode: 'practice', deliveryMode: 'practice' });
   assert.equal(fs.readFileSync(process.env.MG_QUEUE_FILE, 'utf8').includes('228318' + '5'), false, 'a dispatch job is never queued');
   fs.writeFileSync(process.env.MG_QUEUE_FILE, queue);

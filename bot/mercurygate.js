@@ -225,6 +225,38 @@ async function fillStop(loadPage, index, stop, { dryRun = true, shotName = `stop
   return fillStopForm(loadPage, frame, stop, { dryRun, shotName, label: index === 0 ? 'pickup' : 'delivery' });
 }
 
+// 🔁 Only the dates and times of a stop that is already filled in (Daniel 12/17: "when I make a change on my TMS can you
+// automatically make the change on the Landstar freight bill"): the same "Edit Stop Location And Dates" window, the four
+// date / time boxes, Save. A stop still "TBD" is left alone (its stop comes from the tender later). index: 0 = pickup,
+// 'last' = the last delivery. window: { early: { date: 'MM/DD/YYYY', time: 'HH:MM' }, late: {...} }.
+async function editStopTimes(loadPage, index, window, { dryRun = true, shotName = 'stop-times', label = 'stop' } = {}) {
+  await closeLeftoverWindow(loadPage);
+  const plan = loadPage.locator('.details-menu-item').filter({ hasText: /^\s*Plan\s*$/ }).first();
+  if (await visible(plan)) { await plan.click(); await loadPage.waitForTimeout(3000); }
+  const panels = loadPage.locator('.event-details-panel');
+  const count = await panels.count();
+  if (!count) throw new Error(`No stops showed on the freight bill (nothing saved for the ${label})`);
+  const at = index === 'last' ? count - 1 : index;
+  const panel = panels.nth(at);
+  await panel.scrollIntoViewIfNeeded();
+  const shown = String(await panel.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+  if (/\bTBD\b/i.test(shown)) return { skipped: true, message: `${label} still TBD in MercuryGate: times not changed (they come with the stop from the tender)` };
+  await panel.locator('.column-location i.icon-edit-pencil').first().click();
+  const frame = await waitForFrameWith(loadPage, '[name="locationEventName"]');
+  const F = EDIT_STOP_FIELDS;
+  await setField(frame, F.earlyDate, window.early.date);
+  await setField(frame, F.earlyTime, window.early.time);
+  await setField(frame, F.lateDate, window.late.date);
+  await setField(frame, F.lateTime, window.late.time);
+  const shot = await screenshot(loadPage, shotName);
+  await clickExtButton(loadPage, dryRun ? /^\s*Cancel\s*$/ : /^\s*Save\s*$/);
+  await loadPage.waitForTimeout(1000);
+  if (!dryRun) await expectSaved(loadPage, `[name="${F.name}"]`, `${label} times`, shotName);
+  await closeLeftoverWindow(loadPage);
+  const text = `${window.early.date} ${window.early.time}${window.late.date === window.early.date && window.late.time === window.early.time ? '' : ` - ${window.late.date === window.early.date ? '' : `${window.late.date} `}${window.late.time}`}`;
+  return { shot, message: `${dryRun ? 'Practice:' : 'Changed'} ${label} times ${dryRun ? 'typed (cancelled): ' : 'to '}${text}` };
+}
+
 // The stop window's form, the same in "edit stop" and "Append New Drop" (Daniel's video 12/16): Name, Address 1, the ZIP
 // in Search By Zip (City / State / Postal fill in), Comments (the rate confirmation's Reference # box), Early / Late date
 // and time, then Save (practice: Cancel).
@@ -706,9 +738,9 @@ async function visibleAll(page, locatorFor, limit = 40) {
   }
   return hits;
 }
-async function addAccessorials(page, freightBill, charges, { dryRun = true, shotName = 'accessorials' } = {}) {
-  const wanted = (charges || []).filter(item => item && item.name && Number(item.amount) > 0);
-  if (!wanted.length) return { skipped: true, message: 'No charges with an amount to add.' };
+// Route list -> Financials -> Customer Loads -> CUSTOMER LOAD pencil -> "Edit Customer Rate" (Daniel's 12/17 videos).
+// -> { editor, fail, button, opened } with the editor open. Used for the accessorials and for the rate (freight bill sync).
+async function openCustomerRateEditor(page, freightBill, shotName) {
   const fail = async (what, name) => {
     await saveDebug(page, `${shotName}-${name}`);
     const shot = await screenshot(page, `${shotName}-${name}`);
@@ -760,6 +792,14 @@ async function addAccessorials(page, freightBill, charges, { dryRun = true, shot
   // 4. Each charge not on the rate yet: Select Charge to Add -> the charge -> its Rate.
   const editor = (await visibleAll(page, frame => frame.locator('div, section, form').filter({ hasText: /Edit Customer Rate/ }).filter({ hasText: /SAVE RATE/i }))).pop();
   if (!editor) await fail('Edit Customer Rate opened without its SAVE RATE button', 'no-editor');
+  const button = async label => (await visibleAll(page, frame => frame.locator('button, a, span').filter({ hasText: label }))).pop();
+  return { editor, fail, button, opened };
+}
+
+async function addAccessorials(page, freightBill, charges, { dryRun = true, shotName = 'accessorials' } = {}) {
+  const wanted = (charges || []).filter(item => item && item.name && Number(item.amount) > 0);
+  if (!wanted.length) return { skipped: true, message: 'No charges with an amount to add.' };
+  const { editor, fail, button, opened } = await openCustomerRateEditor(page, freightBill, shotName);
   const lines = async () => {
     const values = await editor.locator('input').evaluateAll(nodes => nodes.map(node => node.value)).catch(() => []);
     return `${await editor.innerText().catch(() => '')}\n${values.join('\n')}`;
@@ -786,7 +826,6 @@ async function addAccessorials(page, freightBill, charges, { dryRun = true, shot
     added.push(`${name} $${Number(charge.amount).toFixed(2)}`);
   }
   const shot = await screenshot(page, shotName);
-  const button = async label => (await visibleAll(page, frame => frame.locator('button, a, span').filter({ hasText: label }))).pop();
   if (dryRun || !added.length) {
     await (await button(/^\s*CANCEL\s*$/i))?.click().catch(() => {});
     await page.waitForTimeout(1500);
@@ -799,6 +838,53 @@ async function addAccessorials(page, freightBill, charges, { dryRun = true, shot
   await page.waitForTimeout(4000);
   if (await opened()) await fail('Edit Customer Rate is still open after SAVE RATE (MercuryGate may have refused it)', 'not-saved');
   return { shot, message: `Added to the Customer Rate: ${added.join(', ')}${kept.length ? `; already there: ${kept.join(', ')}` : ''}` };
+}
+
+// 🔁 The rate the TMS shows on the load, on the Customer Rate (freight bill sync, 12/17). amount = the load's Rate: Line Haul
+// plus the Fuel line when there is one (the Landstar posting splits the rate that way, src/App.jsx export), so Line Haul
+// becomes amount - fuel and the total of the two is the new rate. Accessorial lines are left as they are. Saves nothing
+// unless it finds exactly one Line Haul line, and the fuel (if any) leaves a line haul above $0.
+const LINE_HAUL = /^\s*(?:line\s*haul|linehaul)\b/i;
+const FUEL = /fuel/i;
+async function setCustomerRate(page, freightBill, amount, { dryRun = true, shotName = 'rate' } = {}) {
+  const total = Math.round(Number(amount) * 100) / 100;
+  if (!(total > 0)) return { skipped: true, message: 'No rate to set.' };
+  const { editor, fail, button, opened } = await openCustomerRateEditor(page, freightBill, shotName);
+  // Each charge line: its name and its first visible box (the Rate).
+  const rows = await editor.locator('input:not([type="hidden"])').evaluateAll(nodes => nodes.map((node, i) => {
+    let row = node.parentElement;
+    while (row && !(row.innerText || '').trim()) row = row.parentElement;
+    return { i, value: node.value, text: String(row?.innerText || '').split('\n').map(line => line.trim()).filter(Boolean)[0] || '' };
+  })).catch(() => []);
+  const firstBox = pattern => { const seen = new Set(); return rows.filter(row => pattern.test(row.text) && !seen.has(row.text) && seen.add(row.text)); };
+  const lineHauls = firstBox(LINE_HAUL);
+  if (lineHauls.length !== 1) await fail(`Found ${lineHauls.length} Line Haul lines on the Customer Rate; the rate is changed only when there is exactly one`, 'line-haul');
+  const fuelRows = firstBox(FUEL);
+  const fuel = fuelRows.reduce((sum, row) => sum + (Number(String(row.value).replace(/[$,]/g, '')) || 0), 0);
+  const lineHaul = Math.round((total - fuel) * 100) / 100;
+  if (!(lineHaul > 0)) await fail(`The fuel on the Customer Rate ($${fuel.toFixed(2)}) is more than the new rate ($${total.toFixed(2)})`, 'fuel');
+  const box = editor.locator('input:not([type="hidden"])').nth(lineHauls[0].i);
+  const before = Number(String(await box.inputValue().catch(() => '')).replace(/[$,]/g, ''));
+  const said = `Line Haul $${lineHaul.toFixed(2)}${fuel ? ` + fuel $${fuel.toFixed(2)} = $${total.toFixed(2)}` : ''}`;
+  if (Math.abs(before - lineHaul) < 0.005) {
+    await (await button(/^\s*CANCEL\s*$/i))?.click().catch(() => {});
+    return { skipped: true, message: `Customer Rate already ${said}` };
+  }
+  await box.click({ clickCount: 3 });
+  await box.fill(lineHaul.toFixed(2));
+  await box.press('Tab').catch(() => {});
+  await page.waitForTimeout(800);
+  const shot = await screenshot(page, shotName);
+  if (dryRun) {
+    await (await button(/^\s*CANCEL\s*$/i))?.click().catch(() => {});
+    return { shot, message: `Practice: Customer Rate ${said} typed (was Line Haul $${before.toFixed(2)}; cancelled)` };
+  }
+  const save = await button(/^\s*SAVE RATE\s*$/i);
+  if (!save) await fail('SAVE RATE was not found', 'no-save');
+  await save.click();
+  await page.waitForTimeout(4000);
+  if (await opened()) await fail('Edit Customer Rate is still open after SAVE RATE (MercuryGate may have refused it)', 'not-saved');
+  return { shot, message: `Customer Rate changed to ${said} (Line Haul was $${before.toFixed(2)})` };
 }
 
 async function findRoutes(page, freightBill) {
@@ -818,5 +904,5 @@ async function findRoutes(page, freightBill) {
 module.exports = {
   markLookupTrigger,
   MG_HOME, SHOTS_DIR, openMercuryGate, findRouteOid, findRoutes, openLoadWindow, closeLeftoverWindow,
-  addCustomerReference, fillStop, fillPickupStop, pickLocationRow, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation, addAccessorials
+  addCustomerReference, fillStop, fillPickupStop, pickLocationRow, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation, addAccessorials, editStopTimes, setCustomerRate
 };

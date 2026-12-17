@@ -151,6 +151,9 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
             } catch (error) {
               results.push({ skipped: true, message: `Pickup not filled: ${error.message}` });
             }
+          } else {
+            // Said in the results (12/17: 25021572 sent again showed nothing about its pickup).
+            results.push({ skipped: true, message: `Pickup not TBD in MercuryGate, left as it is: "${shownPickup.slice(0, 80)}"` });
           }
         }
         if (deliveryDone) return { ok: true, results: [...results, { skipped: true, message: deliveryDone }] };

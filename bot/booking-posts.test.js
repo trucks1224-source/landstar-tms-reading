@@ -155,3 +155,13 @@ test('export rate check: a load posted for its booking goes up exactly as typed,
 });
 
 test.after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+test('a carrier booking keeps its carrier pay in the bot queue (2555744 to B C Freight was refused "no carrier pay", 12/17)', () => {
+  writeAssignQueue([]);
+  const posting = { originZip: '82710', destZip: '96080', pickupThru: '12/18/26 23:00', deliveryThru: '12/19/26 08:01', weight: 41500 };
+  enqueueAssign([{ customer: 'AMERI 18347- ATZ', loadId: '2555744', carrierMc: '819284', carrierName: 'B C Freight Corp', carrierPay: 3400, driver: 'MARK', posting }]);
+  const entry = readAssignQueue().find(item => item.loadId === '2555744');
+  assert.equal(entry.carrierPay, 3400);
+  assert.equal(entry.carrierMc, '819284');
+  writeAssignQueue([]);
+});

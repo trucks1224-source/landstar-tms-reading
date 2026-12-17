@@ -224,6 +224,9 @@ function enqueueAssign(bookings) {
       customer: String(item.customer || ''), loadId: String(item.loadId || ''), truck: carrierMc ? '' : truck,
       ...(carrierMc ? { carrierMc } : {}),
       ...(carrierMc && String(item.carrierName || '').trim() ? { carrierName: String(item.carrierName).trim().slice(0, 120) } : {}),
+      // The carrier's own pay for Landstar's Pay Capacity (bot/assign.js). Dropped here before 12/17 2 PM, so every carrier
+      // booking reached the bot with none and was refused "no carrier pay on the load" (2555744, B C Freight).
+      ...(carrierMc && Number(item.carrierPay) > 0 ? { carrierPay: Math.round(Number(item.carrierPay) * 100) / 100 } : {}),
       driver: String(item.driver || ''), attempts: 0, recoverPosting: item.recoverPosting === true,
       // Book Load posts a load that is not on Landstar first (Daniel 2026-12-10; bot/assign.js
       // judgeMissingPosting). askToPost: say so at once when the load has no posting, so the TMS posts

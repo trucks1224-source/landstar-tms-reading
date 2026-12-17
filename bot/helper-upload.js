@@ -50,7 +50,8 @@ function uploadedHashes(folder) {
 // (bot/export-order.js). Cheap (no file reads): the helper looks every few seconds.
 function waitingExports(folder = DOWNLOADS, now = Date.now()) {
   let names = [];
-  try { require('./nightly-rxo').holdNightRxoExports(folder); } catch { /* next look */ } // 6 PM-6 AM: no RXO (Daniel 12/16)
+  // 7 PM-6 AM: exports set aside, except AMERI, Para and hand exports (Daniel 12/16). Only the real Downloads folder.
+  if (folder === DOWNLOADS) { try { require('./nightly-rxo').holdNightRxoExports(folder); } catch { /* next look */ } }
   try { names = fs.readdirSync(folder).filter(name => FILE_PATTERN.test(name)); } catch { return []; }
   return hotFirst(names.map(name => path.join(folder, name)).filter(file => {
     try {

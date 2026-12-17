@@ -102,7 +102,7 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
     const para = /^\s*para\b/i.test(String(job.customer || ''));
     log(`  MercuryGate: reading ${para ? 'Para' : "RXO"}'s rate confirmation for load ${order}...`);
     // Para's PDF not in Gmail yet: waits and is asked again later, like RXO's (12/16: 2298548/2298550 failed for good instead).
-    const rateCon = para ? await screens.readParaRateConfirmation(context, order).catch(error => /No PDF|No "Rate Confirmation/i.test(error.message) ? { waiting: true, message: String(error.message).split('\n')[0] } : Promise.reject(error)) : await screens.readRxoRateConfirmation(context, order);
+    const rateCon = para ? await screens.readParaRateConfirmation(context, order).catch(error => /No PDF|No "Rate Confirmation|quota limit|Email checks are paused/i.test(error.message) ? { waiting: true, message: String(error.message).split('\n')[0] } : Promise.reject(error)) : await screens.readRxoRateConfirmation(context, order);
     if (rateCon.waiting) return { ok: false, waiting: true, message: rateCon.message, results: [] };
     if (rateCon.error && rateCon.readText) log(`  MercuryGate: what the bot read on order ${order}: ${rateCon.readText}`);
     if (rateCon.error) return { ok: false, message: rateCon.error, results: [] };

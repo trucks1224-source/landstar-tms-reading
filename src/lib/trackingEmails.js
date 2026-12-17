@@ -1139,6 +1139,9 @@ export const RXO_REFERENCE_FROM = Date.parse('2026-12-15T00:00:00Z');
 // confirmation (bot/ratecon.js), not RXO's.
 // 7 PM Eastern 12/16 (was midnight 12/17: Daniel's Colquitt -> Spartanburg load 2298550, booked 8:45 PM, was skipped).
 export const PARA_MERCURYGATE_FROM = Date.parse('2026-12-17T00:00:00Z');
+// Every other customer of Daniel's own gets the Customer Reference Number too (Daniel 12/17 11:05 AM: "make every customer able
+// to add reference number"; delivery and shipper stay Para + RXO until he sees them working). Loads booked from then on only.
+export const ALL_MERCURYGATE_REFERENCE_FROM = Date.parse('2026-12-17T16:10:00Z');
 // mode: bot/automation-policy.json rxoReference ("save" since 12/15 5 PM: loads that only had a practice run are saved too).
 export function getDueRxoReference(load, tracking = {}, { isRxo = false, mode = 'off', from = RXO_REFERENCE_FROM } = {}) {
   if (!['practice', 'save'].includes(mode) || !isRxo) return null;

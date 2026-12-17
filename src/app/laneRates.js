@@ -26,7 +26,7 @@ function fixedRateCustomerKey(name) {
 
 const ameriColonyRates = [
   ['BENTONVILLE', 'AR', 3000], ['BUCKEYE', 'AZ', 4100], ['APPLE VALLEY', 'CA', 4000],
-  ['RED BLUFF', 'CA', 4500, 'Got $4,800 approved on 11/19'], ['PORTERVILLE', 'CA', 4500], ['LOVELAND', 'CO', 1800],
+  ['RED BLUFF', 'CA', 4000, 'Got $4,800 approved on 11/19'], ['PORTERVILLE', 'CA', 4000 /* both were 4500; Daniel 2026-12-17: "colony Wyoming going to Red Bluff and Porterville California pay 4000" */], ['LOVELAND', 'CO', 1800],
   ['MOUNT PLEASANT', 'IA', 2600], ['SHELL ROCK', 'IA', 1900], ['PLANO', 'IL', 2300],
   ['GRANITE CITY', 'IL', 2150], ['SPRING VALLEY', 'IL', 2800], ['TERRE HAUTE', 'IN', 3000],
   ['HOPKINSVILLE', 'KY', 3200 /* Daniel 2026-12-09: "colony Wyoming to Hopkinsville KY pays 3200" */],
@@ -94,6 +94,20 @@ function ameriSaturdayHours(city, state, pickupDate) {
   const [month, day, year] = String(pickupDate || '').split('/').map(Number);
   if (!hours || !month || !day || !year) return null;
   return new Date(year, month - 1, day).getDay() === 6 ? hours : null;
+}
+
+// Every way an AMERI load gets its pickup time (DAT/AI screenshot import, the assistant's copies and
+// new loads) ends here, so a Saturday Colony pickup is 0800 - 1200 and never the 0800 - 1600 default
+// (Daniel 2026-12-17: 2555985 Colony -> Hopkinsville on Saturday 12/19 showed 0800 - 1600).
+// One-day windows only; a window spanning several days is left as it is.
+function withAmeriSaturdayPickup(customer, load) {
+  if (!load || !isAmeriCustomer(customer)) return load;
+  const dates = String(load.pickupTime || '').match(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/g) || [];
+  if (new Set(dates).size !== 1) return load;
+  const hours = ameriSaturdayHours(load.origCity, load.origSt, dates[0]);
+  if (!hours) return load;
+  const pickupTime = `${dates[0]} ${hours[0]} - ${hours[1]}`;
+  return pickupTime === load.pickupTime ? load : { ...load, pickupTime };
 }
 
 const AMERI_MENARDS_WEIGHT = '43500 lbs';
@@ -253,6 +267,7 @@ export {
   ameriPlaceKey,
   isAmeriMenardsLoad,
   applyAmeriLoadDefaults,
+  withAmeriSaturdayPickup,
   normalizeFixedLaneCity,
   getFixedLaneRate,
   fixedLaneEquipment,

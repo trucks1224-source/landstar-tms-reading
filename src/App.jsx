@@ -116,6 +116,7 @@ import {
   ameriPlaceKey,
   isAmeriMenardsLoad,
   applyAmeriLoadDefaults,
+  withAmeriSaturdayPickup,
   normalizeFixedLaneCity,
   getFixedLaneRate,
   createLaneRateKey,
@@ -5876,6 +5877,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       // DAT screenshots (and AI-read pictures, e.g. COOLM's DAT loads) leave times out (Daniel 2026-12-09):
       // pickup 0800-1600, delivery 1/2/3 business days by miles (src/app/datSchedule.js).
       if ((isDatImport || importMode === 'ai') && !isNolanCustomer(brokerName)) recognizedLoads = recognizedLoads.map(applyDatScheduleDefaults);
+      // AMERI Colony, WY on a Saturday picks up 0800 - 1200, not the 0800 - 1600 default (Daniel 2026-12-17).
+      recognizedLoads = recognizedLoads.map(load => withAmeriSaturdayPickup(brokerName, load));
       const existingOrders = customerOrdersMap[brokerName] || [];
       const latestRegistry = getLatestExportedRegistry();
       const exportedRecords = getExportedRecordsForCustomer(latestRegistry, brokerName);

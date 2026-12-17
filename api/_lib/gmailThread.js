@@ -10,6 +10,7 @@ import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVA
 import { buildAlertHtml } from './alertEmailHtml.js';
 import { checkCarrierMc } from './fmcsa.js';
 import { pushTeamFuel } from './teamFuel.js';
+import { createGmailMeter, createThreadCache, runAs } from './gmailUsage.js';
 import { DISPATCH_QUERY, parseDispatchSubject, parseDispatchPdf, isAmeriDispatch, dispatchRecipients, buildDispatchNotice, sentKey, AMERI_DISPATCH_MARK,
   AMERI_POD_MARK, POD_DRAFTS_FIRST, buildPodReminder, findAmeriLoad, podDeliveryDay, podReminderDue,
   POD_FORWARD_DRAFTS_FIRST, buildPodForward, pickCarrierPodFiles } from './ameriDispatch.js';
@@ -123,6 +124,10 @@ export function buildReplyMessage(message) {
 
 let gmailRetryAt = 0;
 let gmailNextRequestAt = 0;
+// What each check costs Gmail (action 'gmailUsage'), and unchanged threads served from their last copy.
+const gmailMeter = createGmailMeter();
+let threadCache = createThreadCache();
+let threadCacheToken = '';
 const gmailReads = new Map();
 async function gmailJson(accessToken, url, options = {}) {
   if (Date.now() < gmailRetryAt) {
@@ -131,8 +136,19 @@ async function gmailJson(accessToken, url, options = {}) {
   const isRead = !options.method || options.method === 'GET';
   if (!isRead) gmailReads.clear();
   const cached = gmailReads.get(url);
-  if (isRead && cached?.accessToken === accessToken && cached.at + 30000 > Date.now()) return cached.promise;
-  const promise = requestGmailJson(accessToken, url, options);
+  if (isRead && cached?.accessToken === accessToken && cached.at + 30000 > Date.now()) { gmailMeter.cached(url); return cached.promise; }
+  // A thread that has not changed since it was downloaded (its historyId in a list moments ago): the copy.
+  const unchanged = isRead && accessToken === threadCacheToken ? threadCache.get(url) : null;
+  if (unchanged) { gmailMeter.cached(url); return unchanged; }
+  const promise = requestGmailJson(accessToken, url, options).then(result => {
+    if (isRead) {
+      // One account's threads only (the website serves teammates' own Gmail through this code too).
+      if (accessToken !== threadCacheToken) { threadCacheToken = accessToken; threadCache = createThreadCache(); }
+      threadCache.noteList(url, result);
+      threadCache.noteThread(url, result);
+    }
+    return result;
+  });
   if (isRead) {
     gmailReads.set(url, { at: Date.now(), accessToken, promise });
     for (const [key, item] of gmailReads) {
@@ -159,11 +175,14 @@ async function requestGmailJson(accessToken, url, options = {}) {
   if (Date.now() < gmailRetryAt) {
     throw new Error('Gmail quota limit reached. Email checks are paused briefly and will retry on the next poll.');
   }
+  gmailMeter.request(url, options.method || 'GET');
   const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json', ...(options.headers || {}) } });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
     const reason = result.error?.message || `Gmail request failed (HTTP ${response.status})`;
+    if (response.status === 401 && savedToken.token === accessToken) savedToken = { refreshToken: '', token: '', until: 0 };
     if (response.status === 429 || /quota exceeded|rate limit|userRateLimitExceeded/i.test(reason)) {
+      gmailMeter.quota();
       const retrySeconds = Number(response.headers.get('Retry-After'));
       gmailRetryAt = Date.now() + Math.max(60, Number.isFinite(retrySeconds) ? retrySeconds : 60) * 1000;
       gmailNextRequestAt = gmailRetryAt;
@@ -176,6 +195,17 @@ async function requestGmailJson(accessToken, url, options = {}) {
   return result;
 }
 
+// Google's access token lasts an hour: kept 45 minutes instead of asking for a new one on every check (12/17: with a
+// new token each time, the 30-second read cache and the thread copies never matched and every check re-read Gmail).
+const TOKEN_KEEP_MS = 45 * 60 * 1000;
+let savedToken = { refreshToken: '', token: '', until: 0 };
+async function cachedAccessToken(refreshToken) {
+  if (savedToken.refreshToken === refreshToken && savedToken.token && Date.now() < savedToken.until) return savedToken.token;
+  const token = await getAccessToken(refreshToken);
+  savedToken = { refreshToken, token, until: Date.now() + TOKEN_KEEP_MS };
+  return token;
+}
+
 async function connect() {
   const supabase = getServiceClient();
   if (!supabase || !process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
@@ -184,7 +214,7 @@ async function connect() {
   const { data, error } = await supabase.from('gmail_connection').select('refresh_token, email').eq('id', 1).maybeSingle();
   if (error) throw error;
   if (!data?.refresh_token) throw new Error('Gmail is not connected yet.');
-  const accessToken = await getAccessToken(data.refresh_token);
+  const accessToken = await cachedAccessToken(data.refresh_token);
   let email = data.email;
   if (!email) email = (await gmailJson(accessToken, `${GMAIL}/profile`)).emailAddress;
   return { accessToken, myEmail: String(email || '').toLowerCase() };
@@ -1231,6 +1261,7 @@ export function buildUploadBody(raw, threadId, boundary = `up_${Date.now().toStr
 }
 async function sendLargeMessage(accessToken, raw, threadId) {
   const { body, contentType } = buildUploadBody(raw, threadId);
+  gmailMeter.request('/messages/send', 'POST');
   const response = await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart', {
     method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': contentType }, body
   });
@@ -1635,6 +1666,12 @@ async function handleRxoCounters({ action, to, subject, text }) {
 }
 
 export async function handleParamountEmail(request = {}) {
+  // What Gmail was asked for, by check, over the last minutes (Daniel 2026-12-17: the Gmail limit).
+  if (request.action === 'gmailUsage') return { status: 200, body: { ...gmailMeter.report({ last: request.minutes }), threadsKept: threadCache.size() } };
+  return runAs(request.action || 'tracking', () => handleParamountEmailAction(request));
+}
+
+async function handleParamountEmailAction(request = {}) {
   const { action, orderNumber, since, text } = request;
   if (action === 'alertSelf') return sendAlertToSelf(request);
   if (action === 'rxoRateConLink') return handleRxoRateConLink(request);
@@ -1907,6 +1944,7 @@ async function forwardCarrierPod({ accessToken, myEmail, messages, fb, info, sto
   if (dryRun) return result;
   if (slot) {
     const { body, contentType } = buildUploadBody(raw, found.threadId);
+    gmailMeter.request('/drafts', 'POST');
     const response = await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=multipart', {
       method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': contentType },
       // A draft's thread is named inside its message ({ message: { threadId } }).

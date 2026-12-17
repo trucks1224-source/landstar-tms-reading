@@ -336,6 +336,10 @@ async function fillPickupStop(loadPage, stop, { dryRun = true, shotName = 'picku
   const F = EDIT_STOP_FIELDS;
   const number = words(stop.address).find(word => /^\d+$/.test(word));
   await setField(frame, F.address1, number || stop.address);
+  // Name "TBD" goes into MercuryGate's location search too and finds nothing (12/17, 2296909: 0 results; Daniel's video: he
+  // cleared it, typed only the street number, and the magnifier listed the 5 locations at 2801 State Road, Bartow).
+  const nameBox = frame.locator(`[name="${F.name}"] >> visible=true`).first();
+  if (/^\s*TBD\s*$/i.test(await nameBox.inputValue().catch(() => ''))) await setField(frame, F.name, '').catch(() => {});
   // The magnifier next to Location Code.
   const codeField = frame.locator('.x-field, .x-form-item, tr').filter({ has: frame.getByText(/^\s*Location Code:?\s*$/) }).last();
   let trigger = codeField.locator('.x-form-trigger, .x-form-search-trigger, [class*="trigger"], img, i').last();
@@ -357,6 +361,12 @@ async function fillPickupStop(loadPage, stop, { dryRun = true, shotName = 'picku
     await saveDebug(loadPage, `${shotName}-no-select-window`);
     await closeLeftoverWindow(loadPage);
     throw new Error('MercuryGate did not open its "Select Location" window for the pickup (nothing saved).');
+  }
+  // The search's own Name box, if "TBD" still came over: emptied before Search (typed like a person, so MercuryGate sees it).
+  const filterInputs = lookupFrame.locator('input[type="text"] >> visible=true, input:not([type]) >> visible=true');
+  for (let i = 0, n = Math.min(await filterInputs.count().catch(() => 0), 20); i < n; i += 1) {
+    const input = filterInputs.nth(i);
+    if (/^\s*TBD\s*$/i.test(await input.inputValue().catch(() => ''))) { await input.fill('').catch(() => {}); await input.press('Tab').catch(() => {}); }
   }
   await clickExtButton(loadPage, /^\s*Search\s*$/);
   await loadPage.waitForTimeout(3000);

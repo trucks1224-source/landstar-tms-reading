@@ -211,3 +211,10 @@ test('12/17 RXO 25021572: sent again with the delivery already saved, the TBD pi
   assert.equal(result.ok, true);
   assert.match(result.results.at(-1).message, /already filled/);
 });
+
+test('12/17 Para 2296909: INEOS BARTOW picks an Ineos row at 2801 State Road (Daniel picked one by hand)', () => {
+  const { pickLocationRow } = require('./mercurygate');
+  const rows = ['286733-SC\tShipper/Consignee\tAlta Performance\t2801 State Road 60 W\t\tBartow\tFL', '2091309-SC\tShipper/Consignee\tAshland Chemical\t2801 State Road 60 W\t\tBartow\tFL',
+    '2726985-SC\tShipper/Consignee\tIneos Composites\t2801 State Road 60 W\t\tBartow\tFL', '2726984-SC\tShipper/Consignee\tIneos Composites\t2801 State Road 60 W\t\tBartow\tFL', '2743363-SC\tShipper/Consignee\tIneos Chemical\t2801 Fl 60 W\t\tBartow\tFL'];
+  assert.equal(pickLocationRow(rows, { name: 'INEOS BARTOW', address: '2801 STATE ROAD 60 WEST' }), 2);
+});

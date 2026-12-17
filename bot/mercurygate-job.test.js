@@ -190,3 +190,24 @@ test("Para loads get the delivery from Para's own rate confirmation, only while 
   assert.equal(result.ok, true);
   assert.deepEqual(calls, ['para 2283600', 'stop 1 WALMART DC 6094 dryRun=false'], "Para's rate confirmation; its pickup is already named here, so no pickup step");
 });
+
+test('12/17 RXO 25021572: sent again with the delivery already saved, the TBD pickup is still done', async () => {
+  const { runMercuryGateJob } = require('./mercurygate-job');
+  const drop = { kind: 'drop', name: 'ATT - OLATHE', address: '15405 S KEELER ST', city: 'Olathe', state: 'KS', zip: '66062', early: { date: '12/21/2026', time: '08:00' }, late: { date: '12/21/2026', time: '14:00' }, references: [] };
+  const pickup = { kind: 'pickup', name: 'SHIPPER', address: '10 MAIN ST', city: 'McAlester', state: 'OK', zip: '74501', early: { date: '12/18/2026', time: '08:00' }, late: { date: '12/18/2026', time: '14:00' } };
+  const calls = [];
+  const screens = {
+    openMercuryGate: async () => {},
+    openLoadWindow: async () => ({ close: async () => {} }),
+    stopTexts: async () => ['TBD TBD McAlester, OK 74501 US', 'ATT - OLATHE 15405 S KEELER ST Olathe, KS 66062 US'],
+    readRxoRateConfirmation: async order => ({ order, drop, pickup }),
+    fillPickupStop: async (loadPage, stop) => { calls.push(`pickup ${stop.name}`); return { message: 'Saved pickup' }; },
+    fillStop: async () => { calls.push('delivery typed again'); return { message: 'x' }; }
+  };
+  const context = { newPage: async () => ({ close: async () => {} }) };
+  const result = await runMercuryGateJob(context, { loadId: '25021572', freightBill: '7748745', step: 'delivery' },
+    { dryRun: false, log() {}, onStepDone() {}, policy: { dispatch: false, referenceMode: 'off', deliveryMode: 'save', pickupMode: 'save' }, screens });
+  assert.deepEqual(calls, ['pickup SHIPPER']);
+  assert.equal(result.ok, true);
+  assert.match(result.results.at(-1).message, /already filled/);
+});

@@ -121,13 +121,16 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
         // One drop: as before (one pickup and one delivery, TBD only).
         let target = drops[0];
         let others = [];
+        // A delivery already in MercuryGate no longer ends the job before the pickup (12/17: 25021572's delivery was saved and its
+        // pickup failed; sent again, the pickup must still be done).
+        let deliveryDone = '';
         if (!plan) {
           const check = checkDeliveryStop(await screens.stopTexts(loadPage), target);
           if (check.error) return { ok: false, message: check.error, results: [] };
-          if (check.skip) return { ok: true, results: [{ skipped: true, message: check.skip }] };
+          if (check.skip) { deliveryDone = check.skip; target = null; }
         } else {
           if (plan.error) return { ok: false, message: plan.error, results: [] };
-          if (!plan.fill && !plan.append.length) return { ok: true, results: [{ skipped: true, message: `Every delivery is already in MercuryGate (${plan.kept.map(stop => stop.city).join(', ')}); left as it is.` }] };
+          if (!plan.fill && !plan.append.length) deliveryDone = `Every delivery is already in MercuryGate (${plan.kept.map(stop => stop.city).join(', ')}); left as it is.`;
           target = plan.fill ? plan.fill.drop : null;
           others = plan.append;
         }
@@ -150,6 +153,7 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
             }
           }
         }
+        if (deliveryDone) return { ok: true, results: [...results, { skipped: true, message: deliveryDone }] };
         if (target) results.push(describe(await screens.fillStop(loadPage, plan?.fill ? plan.fill.index : 1, { ...target, comments: comments(target) }, { dryRun, shotName: `${order}-delivery` }), target));
         if (plan?.kept.length) results.push({ skipped: true, message: `Already in MercuryGate, left as it is: ${plan.kept.map(stop => `${stop.name}, ${stop.city}`).join('; ')}` });
         for (const [index, stop] of others.entries()) {

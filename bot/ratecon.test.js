@@ -50,3 +50,13 @@ test('an empty BOL box does not take the next word as the BOL (2298550, 12/16)',
   assert.equal(parseParamountRateCon('Order: 2298550\nBOL: Reference: \n').bol, '');
   assert.equal(parseParamountRateCon('Order: 2298548\nBOL: 259664 Reference:\n').bol, '259664');
 });
+
+test('Para rate confirmation: the bot PC reads the SO2 stop label as 802 (2298550, 12/17)', () => {
+  const text = `Order: 2298550\nPU1 Name: BIRDSONG Date: 12/18/2026 0800\nAddress: 808 East Main Street 12/18/2026 0800\nCOLQUITT GA 39837 Driver Load: No driver loading or unload\n802 Name: CARDINAL PROFESSIONAL PRODUCT Date: 12/18/2026 0800\nAddress: 160 TRADD ST 12/18/2026 1700\nSPARTANBURG SC 29301 Driver Load: No driver loading or unload\nPayment Carrier Freight Pay: $1.00`;
+  const parsed = parseParamountRateCon(text);
+  assert.equal(parsed.error, undefined);
+  assert.equal(parsed.pickup.city, 'COLQUITT');
+  assert.equal(parsed.drop.name, 'CARDINAL PROFESSIONAL PRODUCT');
+  assert.equal(parsed.drop.zip, '29301');
+  assert.equal(parsed.drop.late.time, '17:00');
+});

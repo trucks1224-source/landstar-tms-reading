@@ -57,8 +57,8 @@ function parseParamountRateCon(text) {
   // With a digit: an empty BOL box must not take the next word (12/16: 2298550 got "BOL number Reference").
   const bol = value.match(/BOL:[ \t]*(?=[A-Z-]*\d)([A-Z0-9-]{4,})/i)?.[1] || '';
   const reference = value.match(/Reference:[ \t]*[^A-Za-z0-9\n]*?(\d[A-Z0-9-]{3,})/i)?.[1] || '';
-  // Stop blocks start with PU1 / SO2 (OCR may read SO as S0, 50, or SO2 as S502: 2298550 on 12/16).
-  const starts = [...value.matchAll(/^\s*(PU|S[O05]0?|50)\s*(\d)\b/gim)].map(match => ({ index: match.index, kind: /PU/i.test(match[1]) ? 'pickup' : 'drop' }));
+  // Stop blocks start with PU1 / SO2 (OCR may read SO as S0, 50, or SO2 as S502: 2298550 on 12/16; the bot PC reads SO2 as 802: 12/17).
+  const starts = [...value.matchAll(/^\s*(PU|S[O05]0?|50|8[O0](?=\d\s*Name:))\s*(\d)\b/gim)].map(match => ({ index: match.index, kind: /PU/i.test(match[1]) ? 'pickup' : 'drop' }));
   const stops = starts.map((start, i) => ({ kind: start.kind, ...parseStop(value.slice(start.index, starts[i + 1]?.index ?? value.search(/^\s*\w*ayment\b|^\s*Special Instructions/im) >>> 0)) }));
   const pickup = stops.find(stop => stop.kind === 'pickup');
   const drop = [...stops].reverse().find(stop => stop.kind === 'drop');

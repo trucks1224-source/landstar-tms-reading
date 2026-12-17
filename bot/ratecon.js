@@ -26,7 +26,8 @@ function parseStop(block) {
   const cityLine = lines.slice(addressIndex + 1).find(line => /\b[A-Z]{2}\s+\d{5}\b/.test(line)) || '';
   // OCR sometimes reads "/" as 7 or 1 ("11/09/2026" -> "1170972026"); dates are MM/DD/YYYY.
   const DATE = String.raw`(\d{2}[\/71|]\d{2}[\/71|]20\d{2}|\d{1,2}\/\d{1,2}\/\d{4})`;
-  const start = nameLine.match(new RegExp(String.raw`Date:\s*${DATE}\s+(\d{4})`, 'i'));
+  // OCR misreads the D of "Date:" (12/16: "Sate:", "ate:" on 2298548 made the pickup unreadable).
+  const start = nameLine.match(new RegExp(String.raw`\b[A-Za-z]?ate:\s*${DATE}\s+(\d{4})`, 'i'));
   const end = addressLine.match(new RegExp(String.raw`${DATE}\s+(\d{4})\s*$`));
   const fixDate = text => {
     const plain = String(text).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
@@ -38,7 +39,7 @@ function parseStop(block) {
   if (end) end[1] = fixDate(end[1]);
   const place = cityLine.match(/^(.*?)\s+([A-Z]{2})\s+(\d{5})(?:-\d{4})?\b/);
   return {
-    name: clean(nameLine.replace(/^.*?Name:\s*/i, '').replace(/\s*Date:.*$/i, '').replace(/[-–—]+\s*$/, '')),
+    name: clean(nameLine.replace(/^.*?Name:\s*/i, '').replace(/\s*\b[A-Za-z]?ate:.*$/i, '').replace(/[-–—]+\s*$/, '')),
     address: clean(addressLine.replace(/^.*?Address:\s*/i, '').replace(/\s*\d{1,2}\/\d{1,2}\/\d{4}\s+\d{4}\s*$/, '')),
     city: clean(place?.[1]),
     state: place?.[2] || '',
@@ -53,10 +54,11 @@ function parseParamountRateCon(text) {
   const value = String(text || '').replace(/\r/g, '');
   const order = value.match(/Order:\s*(\d{6,})/i)?.[1] || value.match(/Load Confirmation\s+(\d{6,})/i)?.[1] || '';
   // Same line only: an empty "Reference:" must not pick up the next line's words.
-  const bol = value.match(/BOL:[ \t]*([A-Z0-9-]{4,})/i)?.[1] || '';
+  // With a digit: an empty BOL box must not take the next word (12/16: 2298550 got "BOL number Reference").
+  const bol = value.match(/BOL:[ \t]*(?=[A-Z-]*\d)([A-Z0-9-]{4,})/i)?.[1] || '';
   const reference = value.match(/Reference:[ \t]*[^A-Za-z0-9\n]*?(\d[A-Z0-9-]{3,})/i)?.[1] || '';
-  // Stop blocks start with PU1 / SO2 (OCR may read SO as S0 or 50).
-  const starts = [...value.matchAll(/^\s*(PU|SO|S0|50)\s*(\d)\b/gim)].map(match => ({ index: match.index, kind: /PU/i.test(match[1]) ? 'pickup' : 'drop' }));
+  // Stop blocks start with PU1 / SO2 (OCR may read SO as S0, 50, or SO2 as S502: 2298550 on 12/16).
+  const starts = [...value.matchAll(/^\s*(PU|S[O05]0?|50)\s*(\d)\b/gim)].map(match => ({ index: match.index, kind: /PU/i.test(match[1]) ? 'pickup' : 'drop' }));
   const stops = starts.map((start, i) => ({ kind: start.kind, ...parseStop(value.slice(start.index, starts[i + 1]?.index ?? value.search(/^\s*\w*ayment\b|^\s*Special Instructions/im) >>> 0)) }));
   const pickup = stops.find(stop => stop.kind === 'pickup');
   const drop = [...stops].reverse().find(stop => stop.kind === 'drop');

@@ -33,3 +33,20 @@ test('a misread date ("1170972026") and an empty Reference are handled', () => {
   assert.deepEqual(r.drop.late, { date: '11/09/2026', time: '17:00' });
   assert.deepEqual([r.drop.city, r.drop.state, r.drop.zip], ['ESTILL', 'SC', '29918']);
 });
+
+test('a misread "Date:" and stop label still give the stops (Para 2298548 / 2298550, 12/16)', () => {
+  const { parseParamountRateCon } = require('./ratecon');
+  const text = `Order: 2298550\nPU1 Name: BIRDSONG Sate: 12/18/2026 0800\nAddress: 608 East Main Street 12/18/2026 0800\nCOLQUITT GA 39837 Driver Load: No\nS502 Name: CARDINAL PROFESSIONAL PRODUCT ate: 12/18/2026 0800\nAddress: 160 TRADD ST 12/18/2026 1700\nSPARTANBURG SC 29301 Driver Load: No\nPayment Carrier Freight Pay: $1.00`;
+  const parsed = parseParamountRateCon(text);
+  assert.equal(parsed.error, undefined);
+  assert.equal(parsed.pickup.name, 'BIRDSONG');
+  assert.deepEqual(parsed.pickup.early, { date: '12/18/2026', time: '08:00' });
+  assert.equal(parsed.drop.name, 'CARDINAL PROFESSIONAL PRODUCT');
+  assert.deepEqual(parsed.drop.late, { date: '12/18/2026', time: '17:00' });
+});
+
+test('an empty BOL box does not take the next word as the BOL (2298550, 12/16)', () => {
+  const { parseParamountRateCon } = require('./ratecon');
+  assert.equal(parseParamountRateCon('Order: 2298550\nBOL: Reference: \n').bol, '');
+  assert.equal(parseParamountRateCon('Order: 2298548\nBOL: 259664 Reference:\n').bol, '259664');
+});

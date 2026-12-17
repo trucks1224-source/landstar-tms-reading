@@ -12,7 +12,8 @@ const path = require('path');
 const QUEUE_FILE = process.env.PARA_ACCEPT_QUEUE || path.join(__dirname, 'para-accept-queue.json');
 const SHOTS_DIR = path.join(__dirname, 'mercurygate-shots');
 const SIGNATURE = 'Daniel';
-const LINK = /^https:\/\/services\.goptls\.com\/dp\/dpeforms\?eN=[A-Za-z0-9]{4,64}$/;
+// Para's form, and AMERI's (12/17: the same McLeod eForm on Ameri-Co's own address).
+const LINK = /^https:\/\/(?:services\.goptls\.com|tms-aioe\.loadtracking\.com:5690)\/dp\/dpeforms\?eN=[A-Za-z0-9]{4,64}$/;
 
 const readQueue = (file = QUEUE_FILE) => { try { const list = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(list) ? list : []; } catch { return []; } };
 const writeQueue = (list, file = QUEUE_FILE) => { const temp = `${file}.${process.pid}.tmp`; fs.writeFileSync(temp, JSON.stringify(list, null, 1)); fs.renameSync(temp, file); };
@@ -64,29 +65,44 @@ async function acceptOnPage(page, job, { submit = true, readPicture } = {}) {
   }
   if (/has been submitted|Accepted/i.test(body) && !/Signature/i.test(body)) throw new Error('This rate confirmation was already answered; nothing was submitted.');
   // The input that follows a label's words in the page, marked so it can be filled.
-  const mark = await page.evaluate(labels => {
-    // Only boxes that are drawn (12/17, 2296909: a click on Para's real form timed out; a box with no size or hidden by CSS
-    // can never be clicked).
+  // Each box by its name on the McLeod form (drname, drcell, tractor, trailer: 12/17, the real Para and AMERI pages list their
+  // boxes in another order than their labels, so "the box after the label" could be the wrong one); otherwise the drawn box
+  // on the label's row, right of it (or just under it). The signature box has no fixed name: found by its label's position.
+  const mark = await page.evaluate(({ labels, names }) => {
     const drawn = el => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 2 && r.height > 2 && cs.visibility !== 'hidden' && cs.display !== 'none' && !el.disabled && !el.readOnly; };
-    const all = [...document.querySelectorAll('input, textarea')].filter(el => el.type !== 'hidden' && el.type !== 'radio' && el.type !== 'checkbox' && el.type !== 'submit' && el.type !== 'button' && drawn(el));
-    const out = {};
+    const boxes = [...document.querySelectorAll('input, textarea')].filter(el => !['hidden', 'radio', 'checkbox', 'submit', 'button'].includes(el.type) && drawn(el));
     const textNodes = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) textNodes.push(walker.currentNode);
-    for (const [key, pattern] of Object.entries(labels)) {
-      const re = new RegExp(pattern, 'i');
+    const rectOf = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+    const used = new Set();
+    const out = {};
+    const nearLabel = re => {
       const node = textNodes.find(n => re.test(n.textContent.trim()));
-      if (!node) continue;
-      const after = all.find(el => node.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
-      if (after) { after.setAttribute('data-tms', key); out[key] = true; }
+      if (!node) return null;
+      const lr = rectOf(node);
+      const middle = lr.top + lr.height / 2;
+      const score = el => {
+        const r = el.getBoundingClientRect();
+        const dy = r.top + r.height / 2 - middle;
+        if (Math.abs(dy) < 14 && r.left >= lr.right - 4) return r.left - lr.right;
+        if (dy > 0 && dy < 60 && r.left >= lr.left - 20 && r.left <= lr.right + 40) return 500 + dy;
+        return Infinity;
+      };
+      return boxes.filter(el => !used.has(el)).map(el => [el, score(el)]).filter(([, d]) => d < Infinity).sort((a, b) => a[1] - b[1])[0]?.[0] || null;
+    };
+    for (const [key, pattern] of Object.entries(labels)) {
+      const named = names[key] ? boxes.find(el => el.name && el.name.toLowerCase() === names[key]) : null;
+      const box = named || nearLabel(new RegExp(pattern, 'i'));
+      if (box && !used.has(box)) { used.add(box); box.setAttribute('data-tms', key); out[key] = true; }
     }
-    const radios = [...document.querySelectorAll('input[type=radio]')];
-    const accept = radios.find(el => /accept/i.test(`${el.value} ${el.id} ${el.name} ${(el.labels?.[0]?.innerText) || ''} ${el.nextSibling?.textContent || ''} ${el.parentElement?.innerText || ''}`) && !/decline/i.test(`${el.value} ${el.id}`));
+    const radios = [...document.querySelectorAll('input[type=radio]')].filter(drawn);
+    const accept = radios.find(el => /^A(_RDB|$)/i.test(el.value)) || radios.find(el => /accept/i.test(`${el.value} ${el.id} ${(el.labels?.[0]?.innerText) || ''} ${el.nextSibling?.textContent || ''}`) && !/decline|^D(_RDB|$)/i.test(`${el.value} ${el.id}`));
     if (accept) { accept.setAttribute('data-tms', 'accept'); out.accept = true; }
     const button = [...document.querySelectorAll('input[type=submit], input[type=button], button')].find(el => /submit/i.test(el.value || el.innerText || ''));
     if (button) { button.setAttribute('data-tms', 'submit'); out.submit = true; }
     return out;
-  }, { signature: '^Signature:?$', driver: '^Driver Name:?$', cell: '^Driver Cell:?$', tractor: '^Tractor #?:?$', trailer: '^Trailer #?:?$' });
+  }, { labels: { driver: '^Driver Name:?$', cell: '^Driver Cell:?$', tractor: '^Tractor #?:?$', trailer: '^Trailer #?:?$', signature: '^(Please Sign|Signature):?$' }, names: { driver: 'drname', cell: 'drcell', tractor: 'tractor', trailer: 'trailer' } });
   const missing = ['signature', 'driver', 'cell', 'tractor', 'accept', 'submit'].filter(key => !mark[key]);
   const shot = name => { fs.mkdirSync(SHOTS_DIR, { recursive: true }); const file = path.join(SHOTS_DIR, `para-${job.order}-${name}.png`); return page.screenshot({ path: file, fullPage: true }).then(() => file, () => ''); };
   if (missing.length) { await shot('not-found'); throw new Error(`Could not find ${missing.join(', ')} on Para's form; nothing was submitted (picture saved).`); }

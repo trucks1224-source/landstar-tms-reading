@@ -4226,16 +4226,19 @@ export default function App({ sharing = null, userId = null } = {}) {
   // cell and tractor, or while one is being sent (or was sent in the last 30 minutes).
   const paraRateConCards = paraRateCons.filter(item => item.url && !item.accepted).flatMap(item => {
     for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
-      if (!/^\s*para\b/i.test(customer)) continue;
+      // AMERI signs the same way (Daniel 12/17).
+      if (!/^\s*(para\b|ameri)/i.test(customer)) continue;
       const load = (loads || []).find(entry => String(entry.id) === item.order && String(entry.status || '').toUpperCase() === 'BOOKED');
       if (!load) continue;
       const sentAt = Date.parse(load.paraRateCon?.sentAt || '');
       if (load.paraRateCon?.confirmation || (Number.isFinite(sentAt) && Date.now() - sentAt < 30 * 60 * 1000 && !load.paraRateCon?.error)) return [];
-      const driver = String(load.driver || '').trim();
-      const cell = String(load.driverPhone || '').trim();
-      const tractor = String(load.truck || '').trim();
+      // No driver info on the load: Daniel's own (Daniel 12/17: "just add my name for driver, my phone number, truck 1 trailer 1").
+      const noDriver = !String(load.driver || '').trim() && !String(load.driverPhone || '').trim() && !String(load.truck || '').trim();
+      const driver = noDriver ? 'Daniel Gomez' : String(load.driver || '').trim();
+      const cell = noDriver ? '484-575-6486' : String(load.driverPhone || '').trim();
+      const tractor = noDriver ? '1' : String(load.truck || '').trim();
       const missing = [!driver && 'driver name', !cell && 'driver cell', !tractor && 'truck #'].filter(Boolean);
-      return [{ ...item, customer, loadId: String(load.id), driver, cell, tractor, trailer: String(load.trailer || '').trim(),
+      return [{ ...item, customer, loadId: String(load.id), driver, cell, tractor, trailer: noDriver ? '1' : String(load.trailer || '').trim(),
         lane: `${load.origCity || ''}, ${load.origSt || ''} → ${load.destCity || ''}, ${load.destSt || ''}`,
         rate: load.rateInput ? `$${load.rateInput}` : '', sending: Boolean(paraSending[item.order]),
         problem: missing.length ? `Add the ${missing.join(', ')} on the load first.` : load.paraRateCon?.error ? `Last try: ${load.paraRateCon.error}` : '' }];
@@ -9528,7 +9531,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       // origin region's $/mile (My Settings) x the load's miles. Carrier Amt stays the total.
       const fuelAmount = fuelSurchargeRate > 0 && miles > 0 && rate > 0
         ? Math.round(fuelSurchargeRate * miles * 100) / 100 : 0;
-      const postsFuel = fuelAmount > 0 && rate - fuelAmount >= 1;
+      // AMERI posts its whole amount as the Rate, no fuel (Daniel 12/17: an approved carrier booked on it is paid its own amount
+      // with no fuel, so there is no fuel to take off when he assigns one).
+      const postsFuel = !ameriAccount && fuelAmount > 0 && rate - fuelAmount >= 1;
       const linehaulRate = postsFuel ? Math.round((rate - fuelAmount) * 100) / 100 : rate;
 
       exportEntries.push({ ord, record: {
@@ -13708,6 +13713,12 @@ export default function App({ sharing = null, userId = null } = {}) {
                     <div>
                       <button type="button" onClick={() => copyToClipboard(selectedOrder.carrierMc || '', 'MC #')} title="Click to copy the mc #" className="tms-copy-label">MC #<span aria-hidden="true">⧉</span></button>
                       <input id="assignment-carrier-mc" type="text" inputMode="numeric" autoComplete="off" value={selectedOrder.carrierMc || ''} onChange={(e) => handleCarrierMcChange(e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="MC number, e.g. 547847" className="tms-slim-input w-full" />
+                    </div>
+                    <div>
+                      {/* The carrier's own pay, typed into Landstar's "Pay Capacity" when the bot assigns it (Daniel 12/17: an approved
+                          carrier is paid what he booked it at, with no fuel, not the load's rate). */}
+                      <label htmlFor="assignment-carrier-pay" className="tms-copy-label">Carrier pay $</label>
+                      <input id="assignment-carrier-pay" type="text" inputMode="decimal" autoComplete="off" value={selectedOrder.carrierPay ?? ''} onChange={(e) => saveLoad({ ...selectedOrder, carrierPay: e.target.value.replace(/[^\d.]/g, '') })} placeholder="What you booked the carrier at, e.g. 2200" className="tms-slim-input w-full" />
                     </div>
                     {getCarrierMc(selectedOrder) && (
                       <p className="tms-field-note">Book Load assigns this carrier on Landstar (Capacity type: Carrier) instead of a BCO truck, only when the MC search finds exactly one Qualified carrier.</p>

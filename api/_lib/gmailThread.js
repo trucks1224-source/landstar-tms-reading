@@ -2004,7 +2004,8 @@ export async function runAmeriPodReminders({ store, readPdfText, loadAmeriLoads,
 // from the last 3 days, with the order #, the form link (services.goptls.com/dp/dpeforms?eN=...) and whether the thread already
 // says "has been Accepted". -> { status, body: { items: [{ order, url, threadId, at, accepted, confirmation }] } }
 export const PARA_RATECON_QUERY = 'newer_than:3d subject:("Rate Confirmation for order")';
-const PARA_FORM_LINK = /https:\/\/services\.goptls\.com\/dp\/dpeforms\?eN=[A-Za-z0-9]{4,64}/;
+// Para's form, and AMERI's (12/17: same McLeod eForm on Ameri-Co's own address).
+const PARA_FORM_LINK = /https:\/\/(?:services\.goptls\.com|tms-aioe\.loadtracking\.com:5690)\/dp\/dpeforms\?eN=[A-Za-z0-9]{4,64}/;
 export function paraRateConFromThread(thread) {
   const messages = [...(thread?.messages || [])].sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
   const first = messages[0];

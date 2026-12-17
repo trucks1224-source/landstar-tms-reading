@@ -15,6 +15,7 @@ import * as gmailRetry from './lib/gmailRetry.js';
 import * as hotLanes from './lib/hotLanes.js';
 import * as coolmRateCut from './lib/coolmRateCut.js';
 import * as exportGuard from './lib/exportGuard.js';
+import * as removalLog from './lib/removalLog.js';
 import * as vanRateCut from './lib/vanRateCut.js';
 import * as vanReset from './app/vanReset.js';
 import * as cityZipLookup from './app/cityZipLookup.js';
@@ -171,7 +172,7 @@ const context = {
     if (name === './lib/trackingEmails.js') return trackingEmails;
     if (name === './lib/gmailRetry.js') return gmailRetry;
     if (name === './lib/hotLanes.js') return hotLanes;
-    if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
+    if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/removalLog.js') return removalLog; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
     if (name === './lib/textDelivery.js') return textDelivery;
     if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
     if (name === './lib/teamLogos.js') return teamLogos;
@@ -1754,7 +1755,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/trackingEmails.js') return trackingEmails;
       if (name === './lib/gmailRetry.js') return gmailRetry;
       if (name === './lib/hotLanes.js') return hotLanes;
-      if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
+      if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/removalLog.js') return removalLog; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
       if (name === './lib/textDelivery.js') return textDelivery;
       if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
       if (name === './lib/teamLogos.js') return teamLogos;
@@ -2012,7 +2013,7 @@ function createSyncContext(storage) {
       if (name === './lib/trackingEmails.js') return trackingEmails;
       if (name === './lib/gmailRetry.js') return gmailRetry;
       if (name === './lib/hotLanes.js') return hotLanes;
-      if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
+      if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/removalLog.js') return removalLog; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
       if (name === './lib/textDelivery.js') return textDelivery;
       if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
       if (name === './lib/teamLogos.js') return teamLogos;

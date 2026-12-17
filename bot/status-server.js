@@ -508,6 +508,28 @@ function start() {
         return reply(404, { error: error.message });
       }
     }
+    // 🧾 Loads that left the TMS and what took them out (bot/load-removals.js, Daniel 2026-12-17). Only the TMS
+    // itself may write here; anyone on this computer may read (GET /load-removals?date=YYYY-MM-DD&limit=50).
+    if (route === '/load-removals') {
+      const send = (code, value) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
+      let removals;
+      try { removals = require('./load-removals'); } catch (error) { return send(503, { error: error.message }); }
+      if (req.method === 'GET') {
+        const query = new URL(req.url, 'http://x').searchParams;
+        try { return send(200, removals.readRemovals({ date: query.get('date') || '', limit: query.get('limit') })); } catch (error) { return send(500, { error: error.message }); }
+      }
+      if (req.method === 'POST') {
+        const origin = String(req.headers.origin || '');
+        if (origin && !/^(https:\/\/landstar-tms-reading[\w-]*\.vercel\.app|https?:\/\/(127\.0\.0\.1|localhost|10\.\d+\.\d+\.\d+)(:\d+)?)$/.test(origin)) return send(403, { error: 'Only the TMS can write the removal log.' });
+        let body = '';
+        req.on('data', chunk => { body += chunk; if (body.length > removals.MAX_BODY) req.destroy(); });
+        req.on('end', () => {
+          try { send(200, { saved: removals.appendRemoval(JSON.parse(body || '{}')) }); } catch (error) { send(400, { error: error.message }); }
+        });
+        return;
+      }
+      return send(405, { error: 'GET or POST' });
+    }
     // Bot activity for the TMS's System check (bot/activity.js): each export's step and today's problems.
     if (req.method === 'GET' && route === '/activity') {
       try {

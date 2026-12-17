@@ -50,6 +50,7 @@ import RaiseApprovalsPanel from './app/RaiseApprovalsPanel.jsx';
 import ParaRateConPanel from './app/ParaRateConPanel.jsx';
 import { recallDatRate, rememberDatRate } from './app/datRateMemory.js';
 import { countExport, overExportLimit, boardMismatches, describeMismatches, morningReport, MAX_EXPORTS_PER_DAY } from './lib/exportGuard.js';
+import { createWriterLog, findRemovedLoads, buildRemovalRecord } from './lib/removalLog.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
@@ -2311,6 +2312,47 @@ function ListFocusToggle() {
 // this computer while it runs. No answer means the bot is not running.
 const BOT_STATUS_URL = 'http://127.0.0.1:47615/status';
 
+// 🧾 Load removal log (src/lib/removalLog.js, Daniel 2026-12-17): which code changed the load list lately, and the
+// list as of the last save, to see what each save took out. Records go to this computer's bot
+// (GET 127.0.0.1:47615/load-removals to read them); a bot that is not running just misses them.
+const ordersWriters = createWriterLog();
+let lastComparedOrders = null;
+const removalLogTab = Math.random().toString(36).slice(2, 8);
+const notedSetters = new WeakMap();
+function noteOrdersSetter(setter) {
+  if (typeof setter !== 'function') return setter;
+  if (!notedSetters.has(setter)) {
+    notedSetters.set(setter, next => {
+      ordersWriters.note('set', new Error().stack);
+      return setter(next);
+    });
+  }
+  return notedSetters.get(setter);
+}
+function logLoadRemovals(nextOrders, { saveStack = '', via = 'save', userId = null } = {}) {
+  const previous = lastComparedOrders;
+  lastComparedOrders = nextOrders;
+  if (!previous || previous === nextOrders) return;
+  try {
+    const removed = findRemovedLoads(previous, nextOrders);
+    if (!removed.length) { ordersWriters.take(); return; }
+    const record = buildRemovalRecord({
+      removed,
+      writers: ordersWriters.take(),
+      saveStack,
+      via,
+      session: { host: typeof location !== 'undefined' ? location.host : '', user: String(userId || '').slice(0, 8), tab: removalLogTab }
+    });
+    if (!record) return;
+    console.warn(`🧾 ${record.count} load(s) left the TMS (${record.posted} posted):`, record);
+    fetch('http://127.0.0.1:47615/load-removals', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record), keepalive: JSON.stringify(record).length < 60000
+    }).catch(() => { /* the bot is not running here */ });
+  } catch (error) {
+    console.error('Removal log:', error);
+  }
+}
+
 // More removals than this from one import, and over half the customer's posted loads, needs a yes.
 const LARGE_DROP_MIN = 10;
 
@@ -2960,7 +3002,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
   });
   
-  const [customerOrdersMap, setCustomerOrdersMap] = useState(() => {
+  const [customerOrdersMap, setCustomerOrdersMapState] = useState(() => {
     try {
       return removeExpiredExportedLoads(readSavedOrders(localStorage.getItem('landstar_customerOrdersMap')));
     } catch (error) {
@@ -2968,6 +3010,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       return defaultCustomerDatasets;
     }
   });
+  // 🧾 Every change to the load list notes which code made it (src/lib/removalLog.js, 12/17), so a save that
+  // takes loads out can say what took them out. Same function every render (no extra hook).
+  const setCustomerOrdersMap = noteOrdersSetter(setCustomerOrdersMapState);
+  if (!lastComparedOrders) lastComparedOrders = customerOrdersMap;
   const [laneRates, setLaneRates] = useState(() => {
     try {
       const savedRates = JSON.parse(localStorage.getItem('landstar_laneRates'));
@@ -3113,6 +3159,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     dropPendingSave();
     // How long each save takes on this computer goes in the TMS's speed record (src/app/speedLog.js).
     const saveTimed = speedTimer('save');
+    let staleMerged = false;
     try {
       initSyncGuardFromStorage();
       const versions = readDataVersions();
@@ -3143,7 +3190,10 @@ export default function App({ sharing = null, userId = null } = {}) {
         setCustomerOrdersMap(merged.orders);
         setBrokers(mergedBrokers);
         console.warn(`Saved over newer data from another tab or device: kept this tab's ${merged.changed.join(', ') || 'customer list'}, took the rest from the saved copy.`);
+        staleMerged = true;
       }
+      // 🧾 Loads this save takes out, with the code that saved and the changes since the last save.
+      logLoadRemovals(nextOrders, { saveStack: new Error().stack, via: staleMerged ? 'save after merging another tab/device' : 'save', userId });
       const brokersValue = JSON.stringify(nextBrokers);
       // Saved without what the loads carry for nothing (src/app/slimLoads.js; Daniel 2026-12-10). Shared
       // accounts are left exactly as they are.

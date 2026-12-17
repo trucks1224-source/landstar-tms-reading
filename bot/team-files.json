@@ -26,6 +26,7 @@
     "landstar-login.js",
     "landstar-miles.js",
     "light-browser.js",
+    "load-removals.js",
     "local-bot-control.js",
     "manual-exports.js",
     "mass-unpost.js",

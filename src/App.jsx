@@ -75,7 +75,7 @@ import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTru
 import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBigListLane, danielsRxoOrderIds } from './lib/bigListSplit.js';
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
 import { PANELS_ACCOUNT_KEY, panelListOf, otherListLoads, tagPanelLists } from './lib/panelLists.js';
-import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS, isTeammateAutoExported, holdTeamExport, OWNER_POSTS_FOR, getOwnerPostLoads, ownerAutoExportAccounts, ownerAutoExportLoads, ameriLoadsWithoutRate } from './lib/teamAutoExport.js';
+import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS, isTeammateAutoExported, holdTeamExport, OWNER_POSTS_FOR, getOwnerPostLoads, ownerAutoExportAccounts, ownerAutoExportLoads, ameriLoadsWithoutRate, inNightHold } from './lib/teamAutoExport.js';
 import { isPastPickupLoad, removePastPickupLoads, shouldDeleteLoad } from './lib/pastPickupCleanup.js';
 import { aiRowToLoad, imageForAi } from './lib/aiScreenshot.js';
 import { chOfferToTmsLoad, getTodaysExportedLanes, CH_TMS_ACCOUNT } from './lib/chOffers.js';
@@ -7602,7 +7602,10 @@ export default function App({ sharing = null, userId = null } = {}) {
         // one of their loads shares a Landstar # with a load that may (2026-11-30).
         // RXO lists Daniel exports himself (VAN, UPS, Reefer, Flat) never repost by themselves either
         // (Daniel 2026-12-04: only Panels and Haz auto export).
-        const mayRepost = customer => accountKey(customer) !== SNB_ACCOUNT_KEY && !(rxoPostingLatest.stopped && isDanielsChatAccount(customer))
+        // Not at night (7 PM - 6 AM) except AMERI and Para (Daniel 2026-12-16: the 7 PM removal cancels the postings, and this
+        // check was posting them right back as 'fell off Landstar').
+        const mayRepost = customer => !(inNightHold() && !isAmeriCustomer(customer) && !/^\s*para\b/i.test(String(customer)))
+          && accountKey(customer) !== SNB_ACCOUNT_KEY && !(rxoPostingLatest.stopped && isDanielsChatAccount(customer))
           && !(isDanielsChatAccount(customer) && !isChatAutoExportAccount(customer))
           // AMERI never exports or reposts by itself (Daniel 2026-12-04).
           && !isAmeriCustomer(customer)

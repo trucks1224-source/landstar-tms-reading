@@ -566,7 +566,7 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 
   for (const filePath of files) {
     const fileName = path.basename(filePath);
-    const manualExport = require('./manual-exports').isManualExport(fileName);
+    const manualExport = require('./manual-exports').isManualExport(fileName, { path: filePath });
     // Rows Book Load posts only so the truck can be assigned (bot/booking-posts.js).
     const bookedRows = require('./booking-posts').bookingRows(filePath);
     log(`\nRate check: ${fileName}`);

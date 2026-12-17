@@ -31,7 +31,7 @@ const isExportFile = name => /^Landstar_Bulk_.*\.xlsx?$/i.test(String(name));
 const isAmeriExport = name => /^Landstar_Bulk_(?:AMERI(?:CO)?_18347|Para_)/i.test(String(name));
 const isRxoExport = name => /^Landstar_Bulk_R_X_O_/i.test(String(name)) && /\.xlsx?$/i.test(String(name));
 // Set aside overnight: every export except AMERI and the ones Daniel made by hand.
-function heldOvernight(name, isManual = file => { try { return require('./manual-exports').isManualExport(file); } catch { return false; } }) {
+function heldOvernight(name, isManual = file => false) {
   return isExportFile(name) && !isAmeriExport(name) && !isManual(name);
 }
 
@@ -54,7 +54,8 @@ function markNightlyClear(now = Date.now(), file = STATE_FILE) {
 function holdNightRxoExports(folder, { now = Date.now(), held = HELD_FOLDER, isManual } = {}) {
   if (!inNightHold(now)) return [];
   let names = [];
-  try { names = fs.readdirSync(folder).filter(name => heldOvernight(name, isManual)); } catch { return []; }
+  const manual = isManual || (name => { try { return require('./manual-exports').isManualExport(name, { path: path.join(folder, name) }); } catch { return false; } });
+  try { names = fs.readdirSync(folder).filter(name => heldOvernight(name, manual)); } catch { return []; }
   const moved = [];
   for (const name of names) {
     try {

@@ -25,8 +25,15 @@ function recordManualExport(name, { file = FILE, now = Date.now() } = {}) {
   fs.renameSync(`${file}.tmp`, file);
 }
 
-function isManualExport(name, { file = FILE } = {}) {
-  return Boolean(readManualExports(file)[String(name)]);
+// path (or mtimeMs): the record counts only for the file it was written for, saved within 2 minutes of it (Daniel 2026-12-16:
+// a hand export of 'Landstar_Bulk_R_X_O_2429200___Haz.xlsx' in the day made that evening's automatic files of the same name
+// count as hand exports, so they posted through the 7 PM - 6 AM hold).
+function isManualExport(name, { file = FILE, path: filePath = '', mtimeMs = 0 } = {}) {
+  const at = Number(readManualExports(file)[String(name)]) || 0;
+  if (!at) return false;
+  let saved = Number(mtimeMs) || 0;
+  if (!saved && filePath) { try { saved = fs.statSync(filePath).mtimeMs; } catch { saved = 0; } }
+  return !saved || Math.abs(at - saved) <= 2 * 60 * 1000;
 }
 
 module.exports = { recordManualExport, isManualExport, readManualExports };

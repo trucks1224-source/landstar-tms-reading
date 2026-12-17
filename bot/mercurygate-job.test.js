@@ -145,7 +145,7 @@ test('void job: its own switch, practice by default, only the void', async () =>
 test("the pickup is filled with a matching MercuryGate location while it says TBD, practice first (Daniel's video 12/16)", async () => {
   const { runMercuryGateJob, PICKUP_MODE } = require('./mercurygate-job');
   const { pickLocationRow } = require('./mercurygate');
-  assert.equal(PICKUP_MODE, 'practice', 'practice until Daniel says save');
+  assert.equal(PICKUP_MODE, 'save', 'Daniel said save 12/16 9:10 PM');
   const pickup = { kind: 'pickup', name: 'American Colloid', address: '210 Manchester St', city: 'York', state: 'PA', zip: '17401', early: { date: '01/05/2027', time: '08:00' }, late: { date: '01/05/2027', time: '16:00' }, references: [] };
   // The rows of the "Select Location" window: any row with the same name and address is fine.
   assert.equal(pickLocationRow(['1902871-SC Shipper/Consignee American Colloid 210 Manchester St York PA', '2242926-SC Shipper/Consignee American Colloid 210 Manchester St York PA'], pickup), 0);

@@ -4,5 +4,5 @@
   "rxoReference": "save",
   "rxoDelivery": "save",
   "voidOnRemoveCapacity": "save",
-  "rxoPickup": "practice"
+  "rxoPickup": "save"
 }

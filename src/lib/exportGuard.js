@@ -46,7 +46,9 @@ export function boardMismatches(ordersMap, snapshot, keyOf, { skip = () => false
       if (key && postings[key]) { claimed.add(key); continue; }
       const exportedAt = Date.parse(load.landstarExportedAt || '');
       if (!key || !Number.isFinite(exportedAt) || now - exportedAt < MISSING_AFTER_MS) continue;
-      if (status(load) !== 'OPEN' || load.landstarRemoval || pastPickup(load, now)) continue;
+      // Taken off on purpose (removal bot, 7 PM reset, Leaving office) or already marked off the board after it
+      // left Landstar: the TMS does not show it as up, so it is not a miss (12/17: 2,635 such loads were reported).
+      if (status(load) !== 'OPEN' || load.landstarRemoval || load.landstarOffBoardAt || pastPickup(load, now)) continue;
       (notOnBoard[customer] = notOnBoard[customer] || []).push(String(load.id));
     }
   }

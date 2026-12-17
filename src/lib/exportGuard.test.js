@@ -25,7 +25,9 @@ test('TMS vs Landstar: exported loads the board does not show, and postings no l
       { id: '1', status: 'OPEN', landstarExportedAt: old, landstarPosting: { key: 'A' }, pickupTime: '12/18/2026 0800' },
       { id: '2', status: 'OPEN', landstarExportedAt: old, landstarPosting: { key: 'Z' }, pickupTime: '12/18/2026 0800' },
       { id: '3', status: 'OPEN', landstarExportedAt: new Date(now - 10 * 60000).toISOString(), landstarPosting: { key: 'Y' }, pickupTime: '12/18/2026 0800' },
-      { id: '4', status: 'BOOKED', landstarExportedAt: old, landstarPosting: { key: 'X' }, pickupTime: '12/18/2026 0800' }
+      { id: '4', status: 'BOOKED', landstarExportedAt: old, landstarPosting: { key: 'X' }, pickupTime: '12/18/2026 0800' },
+      { id: '5', status: 'OPEN', landstarExportedAt: old, landstarPosting: { key: 'W' }, landstarOffBoardAt: old, pickupTime: '12/18/2026 0800' },
+      { id: '6', status: 'OPEN', landstarExportedAt: old, landstarPosting: { key: 'V' }, landstarRemoval: { state: 'done', at: old }, pickupTime: '12/18/2026 0800' }
     ],
     'R X O 2429200 - SNB': [{ id: '9', status: 'OPEN', landstarExportedAt: old, landstarPosting: { key: 'B' } }]
   };

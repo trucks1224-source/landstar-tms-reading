@@ -1,9 +1,16 @@
 const LOCK_NAME = 'landstar-driver-broker-email-worker';
+// One check may take this long (a task can set its own timeLimit). Past it, the queue goes on without it
+// (Daniel 2026-12-17: after the 10:22 AM TMS server restart nothing went out, carrier replies included, because
+// one check never came back and every check waits its turn). The late check is not started again until its
+// earlier run is over, so the same check never runs twice at once.
+export const TASK_TIME_LIMIT_MS = 5 * 60 * 1000;
 
 export function createEmailWorker({
-  tasks, locks, onStatus, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout
+  tasks, locks, onStatus, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, timeLimitMs = TASK_TIME_LIMIT_MS
 }) {
   const jobs = tasks.map(task => ({ ...task, due: Infinity }));
+  // Job id -> its run that went past the time limit and has not finished yet.
+  const overdue = new Map();
   const issues = new Map();
   let started = false;
   let stopped = false;
@@ -43,7 +50,7 @@ export function createEmailWorker({
       schedule(() => { void tick(); }, pausedUntil - now());
       return;
     }
-    const next = [...jobs].sort((a, b) => a.due - b.due)[0];
+    const next = jobs.filter(job => !overdue.has(job.id)).sort((a, b) => a.due - b.due)[0];
     if (!next || next.due > now()) {
       publish(issues.size ? 'blocked' : 'idle', issues.size ? 'Some checks need attention' : 'Waiting for next check');
       if (next) schedule(() => { void tick(); }, next.due - now());
@@ -52,12 +59,29 @@ export function createEmailWorker({
     running = next;
     runHadIssue = false;
     publish('working', next.label);
+    const limitMs = Number(next.timeLimit) > 0 ? Number(next.timeLimit) : timeLimitMs;
+    let limitTimer = null;
+    let timedOut = false;
     try {
-      await next.run();
+      const run = Promise.resolve().then(() => next.run());
+      const limit = new Promise(resolve => { limitTimer = setTimer(() => { timedOut = true; resolve(); }, limitMs); });
+      await Promise.race([run, limit]);
+      if (timedOut) {
+        // Left running: the queue goes on; this check comes back once that run is over.
+        overdue.set(next.id, run);
+        run.catch(() => {}).finally(() => {
+          overdue.delete(next.id);
+          if (!stopped && owner && !running) schedule(() => { void tick(); }, 0);
+        });
+        const took = limitMs >= 60000 ? `${Math.round(limitMs / 60000)} minutes` : `${Math.round(limitMs / 1000)} seconds`;
+        console.warn(`Email worker (${next.label}): still running after ${took}; the other checks go on.`);
+        reportIssue(`${next.label} did not finish in ${took} (left running); the other checks go on. Reload the TMS if it stays stuck.`);
+      }
     } catch (error) {
       console.warn(`Email worker (${next.label}): ${error.message}`);
       reportIssue(error.message || String(error));
     } finally {
+      clearTimer(limitTimer);
       if (!runHadIssue) issues.delete(next.id);
       lastCheckedAt = now();
       next.due = now() + next.every;

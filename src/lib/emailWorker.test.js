@@ -63,7 +63,7 @@ test('slow email jobs never overlap and repeated requests coalesce', async () =>
     app.worker.request('broker');
     app.worker.request('broker');
     assert.deepEqual(calls, ['driver']);
-    assert.equal(app.pending, 0, 'no second timer races a running job');
+    assert.equal(app.pending, 1, 'only the running job\'s time limit: no second check races it');
     gate.resolve();
     await flush();
     await app.next();
@@ -197,4 +197,54 @@ test('header distinguishes actual work, blocked sends, approvals and standby', (
     'Email worker: needs attention');
   assert.equal(describeEmailWorker({ state: 'standby', message: 'Another tab owns checks' }, [{ id: 'a' }]),
     'Another tab owns checks');
+});
+
+test('a check that never comes back is left behind after its time limit; the others go on (12/17)', async () => {
+  const stuck = deferred();
+  const calls = [];
+  const app = harness([
+    { id: 'drivers', label: 'Checking driver replies', every: 120000, run: async () => { calls.push('drivers'); await stuck.promise; } },
+    { id: 'carriers', label: 'Checking AMERI carrier emails', every: 120000, run: async () => { calls.push('carriers'); } }
+  ]);
+  try {
+    app.worker.start();
+    await app.next();
+    assert.deepEqual(calls, ['drivers']);
+    await app.next();
+    await flush();
+    assert.equal(app.statuses.at(-1).state, 'blocked');
+    assert.match(app.statuses.at(-1).issues[0].message, /Checking driver replies did not finish in 5 minutes/);
+    await app.next();
+    assert.deepEqual(calls, ['drivers', 'carriers'], 'the carrier check runs although the driver check is stuck');
+    await app.next();
+    await app.next();
+    assert.equal(calls.filter(call => call === 'drivers').length, 1, 'the stuck check is not started a second time');
+    assert.ok(calls.filter(call => call === 'carriers').length >= 2, 'the carrier check keeps its schedule');
+    stuck.resolve();
+    await flush();
+    await flush();
+    await app.next();
+    assert.equal(calls.filter(call => call === 'drivers').length, 2, 'once the late run is over, the check runs again');
+    await app.next();
+    assert.equal(app.statuses.at(-1).issues.filter(issue => /driver replies/.test(issue.task)).length, 0, 'cleared by its own good run');
+  } finally { stuck.resolve(); app.worker.stop(); await flush(); }
+});
+
+test('a task can set its own time limit, and a check that finishes in time leaves no issue', async () => {
+  const slow = deferred();
+  const app = harness([{ id: 'fuel', label: 'Fuel', every: 3600000, timeLimit: 1000, run: async () => { await slow.promise; } }]);
+  try {
+    app.worker.start();
+    await app.next();
+    await app.next();
+    await flush();
+    assert.match(app.statuses.at(-1).issues[0].message, /Fuel did not finish in 1 seconds/);
+  } finally { slow.resolve(); app.worker.stop(); await flush(); }
+  const quick = harness([{ id: 'vip', label: 'VIP', every: 120000, run: async () => {} }]);
+  try {
+    quick.worker.start();
+    await quick.next();
+    await quick.next();
+    assert.equal(quick.statuses.at(-1).issues.length, 0);
+  } finally { quick.worker.stop(); await flush(); }
 });

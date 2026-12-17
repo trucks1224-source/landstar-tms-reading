@@ -688,7 +688,7 @@ test('schedule picker parts round-trip pickup and delivery ranges', () => {
 test('AMERI 18347- ATZ: Colony and York lanes are priced, brokerable, blank Carrier Amt, no carrier alerts', () => {
   const ameri = 'AMERI 18347- ATZ';
   const colony = { ...load, origCity: 'COLONY', origSt: 'WY', destCity: 'RED BLUFF', destSt: 'CA' };
-  assert.equal(policy.getFixedLaneRate(ameri, colony), '4500', 'the Rate column, not the "Got $4,800" note');
+  assert.equal(policy.getFixedLaneRate(ameri, colony), '4000', 'the Rate column, not the "Got $4,800" note');
   assert.equal(policy.getFixedLaneRate(ameri, { ...colony, destCity: 'Mt Pleasant', destSt: 'IA' }), '2600');
   assert.equal(policy.getFixedLaneRate(ameri, { ...colony, destCity: 'MOUNT PLEASANT', destSt: 'IA' }), '2600');
   assert.equal(policy.getFixedLaneRate(ameri, { ...colony, destCity: 'Bentonville', destSt: 'AR' }), '3000');
@@ -5298,7 +5298,7 @@ test('AMERI city/state grid screenshots: garbled OCR rows become real lanes with
   assert.equal(loads[17].id, '1130MEN1');
   assert.equal(loads[18].id, '1130MEN2', 'same lane and day numbered');
   assert.ok(loads.every(load => load.eCode === 'VR' && !load.hazmat && load.status === 'OPEN'));
-  assert.equal(policy.getFixedLaneRate(ameri, loads[1]), '4500', 'Rate column');
+  assert.equal(policy.getFixedLaneRate(ameri, loads[1]), '4000', 'Rate column');
   assert.equal(loads[1].planningComment, 'Got $4,800 approved on 11/19', 'approved amount shown as a note');
   assert.equal(loads[0].planningComment, 'Got $3,500 approved on 11/18');
   assert.equal(loads[2].planningComment, '', 'Buckeye has no approved note');

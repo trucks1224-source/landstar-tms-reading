@@ -26,7 +26,7 @@ function fixedRateCustomerKey(name) {
 
 const ameriColonyRates = [
   ['BENTONVILLE', 'AR', 3000], ['BUCKEYE', 'AZ', 4100], ['APPLE VALLEY', 'CA', 4000],
-  ['RED BLUFF', 'CA', 4500, 'Got $4,800 approved on 11/19'], ['PORTERVILLE', 'CA', 4500], ['LOVELAND', 'CO', 1800],
+  ['RED BLUFF', 'CA', 4000, 'Got $4,800 approved on 11/19'], ['PORTERVILLE', 'CA', 4000 /* both were 4500; Daniel 2026-12-17: "colony Wyoming going to Red Bluff and Porterville California pay 4000" */], ['LOVELAND', 'CO', 1800],
   ['MOUNT PLEASANT', 'IA', 2600], ['SHELL ROCK', 'IA', 1900], ['PLANO', 'IL', 2300],
   ['GRANITE CITY', 'IL', 2150], ['SPRING VALLEY', 'IL', 2800], ['TERRE HAUTE', 'IN', 3000],
   ['HOPKINSVILLE', 'KY', 3200 /* Daniel 2026-12-09: "colony Wyoming to Hopkinsville KY pays 3200" */],

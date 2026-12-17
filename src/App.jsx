@@ -787,7 +787,9 @@ function getLandstarCity(value, location) {
 // spelling its city list uses (the Post Office's short name, as shown on the board).
 const landstarCityAbbreviations = {
   'WASHINGTON COURT HOUSE': 'Washington CH',
-  'HOT SPRINGS NATIONAL PARK': 'Hot Sprs', // ZIP 71901/71913
+  // ZIP 71901/71913. Was 'Hot Sprs' (12/06): Landstar refused it as "Invalid Origin" at least 5 times on 12/16-12/17
+  // (RXO Hot Springs -> Oxford / San Antonio / Calhoun). The town's own name, as the RXO list has it.
+  'HOT SPRINGS NATIONAL PARK': 'Hot Springs',
   'FEASTERVILLE TREVOSE': 'Fstrvl Trvose', // ZIP 19053
   'MC CORDSVILLE': 'McCordsville', // ZIP 46055
   // 12/14-12/15 refused as "Invalid Destination" after being cut at 18 characters ("LUTHERVILLE TIMONI",

@@ -22,3 +22,11 @@ test('one request per order: a second click replaces the first', () => {
   queueParaAccept({ ...good, tractor: '999' }, file);
   assert.deepEqual(readQueue(file).map(item => item.tractor), ['999']);
 });
+
+test('12/17 Para 2296909: the order number is read from the page picture when the page text has none', async () => {
+  const { pageShowsOrder } = require('./para-accept');
+  const page = text => ({ locator: () => ({ innerText: async () => text }), screenshot: async () => Buffer.from('png') });
+  assert.equal(await pageShowsOrder(page('Load Confirmation 2296909'), '2296909', { readPicture: async () => '' }), true);
+  assert.equal(await pageShowsOrder(page('Signature: Driver Name:'), '2296909', { readPicture: async () => 'Load Confirmation 2296 909\nCarrier' }), true);
+  assert.equal(await pageShowsOrder(page('Signature: Driver Name:'), '2296909', { readPicture: async () => 'Load Confirmation 2298548' }), false);
+});

@@ -148,4 +148,4 @@ async function readRateConfirmation(context, orderNumber) {
   return { ...parsed, pdfFile };
 }
 
-module.exports = { parseParamountRateCon, readRateConfirmation, downloadRateCon, renderFirstPage };
+module.exports = { parseParamountRateCon, readRateConfirmation, downloadRateCon, renderFirstPage, ocr };

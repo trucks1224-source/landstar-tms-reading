@@ -42,11 +42,26 @@ const hasParaAccept = (file = QUEUE_FILE) => readQueue(file).length > 0;
 
 // Fills the form like the video. Boxes are found by their labels ("Driver Name:", "Driver Cell:", "Tractor #:", "Trailer #:",
 // "Signature:") and the radio by "Accept". -> { confirmation } or throws (nothing submitted).
-async function acceptOnPage(page, job, { submit = true } = {}) {
+// The order number on the page: in its text, or (12/17, 2296909: Para's form shows the rate confirmation as a picture, so the
+// number is not in the text at all) read from a picture of the page with the PDF reader. -> true when it is there.
+async function pageShowsOrder(page, order, { readPicture = png => require('./ratecon').ocr(png) } = {}) {
+  const body = await page.locator('body').innerText().catch(() => '');
+  if (body.includes(order)) return true;
+  const png = await page.screenshot({ fullPage: true }).catch(() => null);
+  if (!png) return false;
+  const text = await readPicture(png).catch(() => '');
+  return String(text).replace(/\s+/g, '').includes(order);
+}
+
+async function acceptOnPage(page, job, { submit = true, readPicture } = {}) {
   await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForTimeout(2500);
   const body = await page.locator('body').innerText().catch(() => '');
-  if (!body.includes(job.order)) throw new Error(`The page does not show order ${job.order}; nothing was submitted.`);
+  if (!(await pageShowsOrder(page, job.order, readPicture ? { readPicture } : {}))) {
+    fs.mkdirSync(SHOTS_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(SHOTS_DIR, `para-${job.order}-no-order.png`), fullPage: true }).catch(() => {});
+    throw new Error(`The page does not show order ${job.order}; nothing was submitted (picture saved).`);
+  }
   if (/has been submitted|Accepted/i.test(body) && !/Signature/i.test(body)) throw new Error('This rate confirmation was already answered; nothing was submitted.');
   // The input that follows a label's words in the page, marked so it can be filled.
   const mark = await page.evaluate(labels => {
@@ -118,4 +133,4 @@ async function runNextParaAccept(context, { log = console.log, report = require(
   return true;
 }
 
-module.exports = { cleanRequest, queueParaAccept, hasParaAccept, runNextParaAccept, acceptOnPage, readQueue, QUEUE_FILE, LINK, SIGNATURE };
+module.exports = { cleanRequest, queueParaAccept, hasParaAccept, runNextParaAccept, acceptOnPage, pageShowsOrder, readQueue, QUEUE_FILE, LINK, SIGNATURE };

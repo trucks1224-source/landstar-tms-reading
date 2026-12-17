@@ -30,7 +30,9 @@ const pushDelayMs = 800;
 // sign-out saves everything at once.
 const bigValueChars = 256 * 1024;
 const bigFlushIntervalMs = 60 * 1000;
-let lastBigFlushAt = 0;
+// Per key (12/17: one shared clock let the rate history and exported-loads list, both over 256 KB and changed every
+// minute, take the minute in turn; the load list, the biggest and saved last, waited and was not saved from 10:10).
+const lastBigFlushAt = {};
 const pageSize = 1000;
 // The browser's own setItem, even when an earlier copy of this module already patched it.
 const nativeSetItem = Storage.prototype.setItem.__native || Storage.prototype.setItem;
@@ -637,11 +639,11 @@ async function doFlush(force = false) {
     let firstError = null;
     for (const key of keys) {
       const big = String(pending[key]).length > bigValueChars;
-      if (big && !force && Date.now() - lastBigFlushAt < bigFlushIntervalMs) {
+      if (big && !force && Date.now() - (lastBigFlushAt[key] || 0) < bigFlushIntervalMs) {
         deferredBig = true;
         continue;
       }
-      if (big) lastBigFlushAt = Date.now();
+      if (big) lastBigFlushAt[key] = Date.now();
       const waiting = pending[key];
       // The load list goes up with each changed load stamped (ordersMerge.js), so another session can tell
       // a newer version from an older copy.
@@ -684,7 +686,8 @@ async function doFlush(force = false) {
   if (!hasPending()) return;
   if (deferredBig) {
     // Only the big load list is waiting: save it when its minute is up.
-    const wait = Math.max(pushDelayMs, lastBigFlushAt + bigFlushIntervalMs - Date.now());
+    const due = Object.keys(pending).map(key => (lastBigFlushAt[key] || 0) + bigFlushIntervalMs);
+    const wait = Math.max(pushDelayMs, Math.min(...due, Date.now() + bigFlushIntervalMs) - Date.now());
     pushTimer = window.setTimeout(() => enqueue(doFlush), wait);
   } else {
     scheduleFlush();

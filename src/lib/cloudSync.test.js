@@ -332,3 +332,18 @@ test('12/17: an older copy saved by the other session (it never saw the booking)
   await a.sync.flushCloudSyncNow();
   assert.equal(JSON.parse(appData[0].value)[flat][0].status, 'BOOKED', 'the booking goes up again');
 });
+
+test('12/17: two other big items changed every minute no longer keep the load list from saving', async () => {
+  const appData = [{ user_id: 'u1', key: ordersKey, value: '{}' }, { user_id: 'u1', key: 'landstar_rateHistory', value: '{}' }, { user_id: 'u1', key: 'landstar_exportedLoads', value: '[]' }];
+  const { sync, localStorage, timers } = setup(appData);
+  await sync.startCloudSync('u1');
+  const runTimer = async () => { const timer = timers.pop(); timers.length = 0; await timer.fn(); await settle(); };
+  const big = (n, size) => JSON.stringify({ n, pad: 'x'.repeat(size * 1024) });
+  localStorage.setItem('landstar_rateHistory', big(1, 300));
+  localStorage.setItem('landstar_exportedLoads', JSON.stringify([{ n: 1, pad: 'y'.repeat(400 * 1024) }]));
+  localStorage.setItem(ordersKey, JSON.stringify({ Para: [{ id: '2296909', status: 'BOOKED', pad: 'z'.repeat(500 * 1024) }] }));
+  await runTimer();
+  assert.equal(JSON.parse(appData[0].value).Para[0].status, 'BOOKED', 'the load list goes up with the others');
+  assert.equal(JSON.parse(appData[1].value).n, 1);
+  assert.equal(JSON.parse(appData[2].value)[0].n, 1);
+});

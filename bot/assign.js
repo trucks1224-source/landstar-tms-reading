@@ -438,7 +438,11 @@ function pickCarrierOption(texts, carrierName = '') {
   return { index, reason: '' };
 }
 
-async function assignCarrierOnLandstar(context, landstarLoadId, mc, log, loadId, carrierName = '') {
+async function assignCarrierOnLandstar(context, landstarLoadId, mc, log, loadId, carrierName = '', carrierPay = 0) {
+  // The carrier is paid its own amount (Daniel 12/17: "they don't get the same pay that I have on the load ... and they don't get
+  // fuel"): typed into Landstar's "Pay Capacity". Without it nothing is opened or clicked.
+  const pay = Math.round(Number(carrierPay) * 100) / 100;
+  if (!(pay > 0)) return { ok: false, retry: false, message: `MC ${mc}: no carrier pay on the load. Type what you booked the carrier at in the TMS (Carrier pay $) and book it again, or assign it by hand. Nothing was clicked` };
   const page = await context.newPage();
   const label = `carrier MC ${mc}`;
   let clicked = false;
@@ -463,6 +467,20 @@ async function assignCarrierOnLandstar(context, landstarLoadId, mc, log, loadId,
     if (pick.index < 0) return { ok: false, retry: false, message: `MC ${mc}: ${pick.reason}` };
     const choice = clean(texts[pick.index]);
     await options.nth(pick.index).click();
+    // "Pay Capacity (optional)" (Daniel's video 12/17): the carrier's pay, read back before Assign.
+    const payBox = page.locator('input[placeholder*="Pay Capacity" i]').first();
+    if (!(await payBox.isVisible({ timeout: 10000 }).catch(() => false))) {
+      return { ok: false, retry: false, message: `MC ${mc}: Landstar's Pay Capacity box was not found, so the carrier's pay ($${pay}) could not be typed. Assign it by hand. Nothing was clicked` };
+    }
+    await payBox.click();
+    await payBox.fill('');
+    await payBox.pressSequentially(String(pay), { delay: 60 });
+    await payBox.press('Tab').catch(() => {});
+    await page.waitForTimeout(500);
+    const typed = Number(String(await payBox.inputValue().catch(() => '')).replace(/[^\d.]/g, ''));
+    if (Math.abs(typed - pay) > 0.004) {
+      return { ok: false, retry: false, message: `MC ${mc}: Landstar's Pay Capacity shows "${typed || 'nothing'}" instead of $${pay}. Assign it by hand. Nothing was clicked` };
+    }
     const assign = page.locator('button.agp-assgn-cap-assign');
     await page.waitForFunction(() => {
       const button = document.querySelector('button.agp-assgn-cap-assign');
@@ -492,8 +510,8 @@ async function assignCarrierOnLandstar(context, landstarLoadId, mc, log, loadId,
       return { ok: false, retry: false, message: `Landstar refused the assignment (HTTP ${outcome.status}): ${body.slice(0, 300)}` };
     }
     await page.waitForTimeout(3000);
-    log(`  Assigned ${choice} (MC ${mc}) to Landstar load #${landstarLoadId}`);
-    return { ok: true, message: `Assigned ${choice} (MC ${mc}) to Landstar load #${landstarLoadId}` };
+    log(`  Assigned ${choice} (MC ${mc}) to Landstar load #${landstarLoadId}, pay $${pay}`);
+    return { ok: true, message: `Assigned ${choice} (MC ${mc}) to Landstar load #${landstarLoadId}, carrier pay $${pay}` };
   } catch (error) {
     if (clicked) {
       return { ok: false, retry: false, unconfirmed: true, message: `Something went wrong after clicking Assign for ${label} on load #${landstarLoadId} (${error.message}). Check that load on Landstar before assigning it again` };
@@ -545,7 +563,7 @@ async function processClaimedAssignQueue(context, { log }) {
       const capacity = item.carrierMc ? `carrier MC ${item.carrierMc}` : `truck ${item.truck}`;
       setStatus('logged-in', `Assigning ${capacity} to load ${item.loadId}`);
       result = item.carrierMc
-        ? await assignCarrierOnLandstar(context, posting.LoadId, item.carrierMc, log, item.loadId, item.carrierName || '')
+        ? await assignCarrierOnLandstar(context, posting.LoadId, item.carrierMc, log, item.loadId, item.carrierName || '', item.carrierPay)
         : await assignOnLandstar(context, posting.LoadId, item.truck, log, item.loadId);
       if (result.ok) {
         assignedCount += 1;

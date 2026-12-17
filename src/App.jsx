@@ -645,6 +645,8 @@ function getPostingMaintenanceLoads(customerOrders) {
     .filter(load => load.landstarPosting && (load.manualEntry || String(load.needsCapacity || '').trim() || load.status === 'BOOKED'))
     .map(load => ({
       customer, loadId: String(load.id), posting: load.landstarPosting,
+      // Its Landstar # too (12/16): the 7 PM removal keeps it by number even when the posting's details were re-saved.
+      landstarLoadId: String(load.landstarLoadId || ''),
       revision: getPostingRefreshDetails(load),
       refresh: Boolean(String(load.needsCapacity || '').trim()) && ['OPEN', 'ENT'].includes(load.status) && !String(load.truck || '').trim(),
       status: load.status, truck: load.truck || '',

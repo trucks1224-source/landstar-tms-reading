@@ -124,12 +124,16 @@ async function massUnpost(context, customer, log = console.log) {
     const { readSnapshot, isProtectedPosting } = require('./posting-maintenance');
     const snapshot = spec.keepProtected ? readSnapshot() : null;
     const byId = new Map(postings.map(posting => [String(posting.LoadId), posting]));
-    const keptByTms = item => Boolean(snapshot) && byId.has(String(item.id)) && isProtectedPosting(byId.get(String(item.id)), snapshot);
+    // By its details, or by its Landstar # (12/16: load 32352020, marked Needs capacity, came off at 7 PM).
+    const keptNumbers = new Set((snapshot?.loads || []).map(load => String(load.landstarLoadId || '')).filter(Boolean));
+    const keptByTms = item => Boolean(snapshot) && (keptNumbers.has(String(item.id))
+      || (byId.has(String(item.id)) && isProtectedPosting(byId.get(String(item.id)), snapshot)));
+    const keptCount = spec.keepProtected ? details.filter(item => keptByTms(item)).length : 0;
     const matches = details.filter(item => (spec.namePattern.test(String(item.customerName || ''))
       || String(item.customerNumber || '') === spec.number) && !skipped(item) && !keptByTms(item));
     const protectedIds = protectedLoadIds();
     const targets = matches.filter(item => !protectedIds.has(String(item.id))).map(item => item.id);
-    log(`Mass unpost ${spec.label}: ${targets.length} posting(s) under ${OWN_POSTING_CODES.join(', ')}; ${matches.length - targets.length} protected kept; ${held} waiting export file(s) set aside.`);
+    log(`Mass unpost ${spec.label}: ${targets.length} posting(s) under ${OWN_POSTING_CODES.join(', ')}; ${matches.length - targets.length} protected kept${spec.keepProtected ? `, ${keptCount} kept for the TMS (Needs capacity or booked, of ${(snapshot?.loads || []).length} on its list)` : ''}; ${held} waiting export file(s) set aside.`);
     const removed = targets.length ? await cancelPostings(portal, targets, log, { confirmedAllOwnAvailable: true }) : 0;
     const after = await listPostings(await openBoard(context, log), OWN_POSTING_CODES, log);
     const left = new Set(after.map(posting => String(posting.LoadId)));

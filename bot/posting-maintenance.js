@@ -28,7 +28,7 @@ function saveSnapshot(loads, file = SNAPSHOT_FILE, now = Date.now()) {
       throw new Error('Every protected load needs a customer, load number and exported posting details.');
     }
     return {
-      customer: clean(item.customer), loadId: clean(item.loadId), posting: item.posting,
+      customer: clean(item.customer), loadId: clean(item.loadId), posting: item.posting, landstarLoadId: clean(item.landstarLoadId),
       revision: item.revision,
       refresh: item.refresh === true, status: clean(item.status), truck: clean(item.truck),
       pickupTime: clean(item.pickupTime), deliveryTime: clean(item.deliveryTime),

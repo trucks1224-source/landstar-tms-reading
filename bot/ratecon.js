@@ -76,6 +76,23 @@ function parseParamountRateCon(text) {
   return { order, bol, reference, pickup: { ...pickup, comments }, drop: { ...drop, comments: '' } };
 }
 
+// "Carrier Instructions and Requirements" (page 2 of AMERI's rate confirmation, Daniel 12/17: "there is sometimes a delivery number
+// in this part ... if there is a delivery appointment it's 100 percent sure that it will have a delivery number"): the delivery
+// number(s) and the appointment lines, for the delivery stop's Comments. -> [lines]
+function deliveryNotes(text) {
+  const value = String(text || '').replace(/\r/g, '');
+  const start = value.search(/Carrier Instructions/i);
+  if (start < 0) return [];
+  const section = value.slice(start).split(/\n\s*(?:Please Sign|Signature|Attention):/i)[0];
+  const lines = section.split('\n').slice(1).map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const notes = [];
+  for (const line of lines) {
+    for (const match of line.matchAll(/\b(?:deliv(?:ery)?|del|dlv|appt|appointment|delivery appt)\.?\s*(?:number|num|no|#)\.?\s*[:#-]?\s*([A-Z0-9][A-Z0-9/-]{2,})/gi)) notes.push(`Delivery number ${match[1]}`);
+    if (/appoint|appt/i.test(line) && /deliver|del\b|receiv/i.test(line) && !notes.includes(line)) notes.push(line.slice(0, 160));
+  }
+  return [...new Set(notes)];
+}
+
 // The PDF from Gmail (through the local TMS server). Saves it under bot/ratecons/<order>.pdf.
 async function downloadRateCon(orderNumber) {
   const response = await fetch(TMS_EMAIL_URL, {
@@ -92,7 +109,7 @@ async function downloadRateCon(orderNumber) {
 
 // Renders page 1 of a PDF to PNG with pdf.js inside the bot's browser (served from
 // node_modules through a fake address, so no files are opened from disk by the page).
-async function renderFirstPage(context, pdfFile) {
+async function renderFirstPage(context, pdfFile, pageNumber = 1) {
   const page = await context.newPage();
   const pdfjsDir = path.join(__dirname, 'node_modules', 'pdfjs-dist', 'legacy', 'build');
   try {
@@ -102,20 +119,21 @@ async function renderFirstPage(context, pdfFile) {
     });
     await page.route('https://pdfjs.local/', route => route.fulfill({ contentType: 'text/html', body: '<canvas id="c"></canvas>' }));
     await page.goto('https://pdfjs.local/');
-    const dataUrl = await page.evaluate(async b64 => {
+    const dataUrl = await page.evaluate(async ({ b64, pageNo }) => {
       const pdfjs = await import('https://pdfjs.local/pdf.mjs');
       pdfjs.GlobalWorkerOptions.workerSrc = 'https://pdfjs.local/pdf.worker.mjs';
       const data = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
       const doc = await pdfjs.getDocument({ data }).promise;
-      const first = await doc.getPage(1);
+      if (pageNo > doc.numPages) return '';
+      const first = await doc.getPage(pageNo);
       const viewport = first.getViewport({ scale: 3 }) // higher resolution: fewer misread dates and words;
       const canvas = document.getElementById('c');
       canvas.width = viewport.width;
       canvas.height = viewport.height;
       await first.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
       return canvas.toDataURL('image/png');
-    }, fs.readFileSync(pdfFile).toString('base64'));
-    return Buffer.from(dataUrl.split(',')[1], 'base64');
+    }, { b64: fs.readFileSync(pdfFile).toString('base64'), pageNo: pageNumber });
+    return dataUrl ? Buffer.from(dataUrl.split(',')[1], 'base64') : null;
   } finally {
     await page.close().catch(() => {});
   }
@@ -141,6 +159,12 @@ async function readRateConfirmation(context, orderNumber) {
   const pdfFile = await downloadRateCon(orderNumber);
   const text = await ocr(await renderFirstPage(context, pdfFile));
   const parsed = parseParamountRateCon(text);
+  // Page 2's carrier instructions: a delivery number or appointment goes on the delivery stop (12/17, AMERI).
+  if (!parsed.error) {
+    const second = await renderFirstPage(context, pdfFile, 2).catch(() => null);
+    const notes = deliveryNotes(`${text}\n${second ? await ocr(second).catch(() => '') : ''}`);
+    if (notes.length) parsed.drop = { ...parsed.drop, references: notes };
+  }
   // 12/17: the bot PC could not read the delivery that this PC reads from the same PDF: what it read is saved and shown in the log.
   if (parsed.error) {
     try { fs.writeFileSync(path.join(RATECON_DIR, `${orderNumber}.txt`), text); } catch {}
@@ -153,4 +177,4 @@ async function readRateConfirmation(context, orderNumber) {
   return { ...parsed, pdfFile };
 }
 
-module.exports = { parseParamountRateCon, readRateConfirmation, downloadRateCon, renderFirstPage, ocr };
+module.exports = { parseParamountRateCon, readRateConfirmation, downloadRateCon, renderFirstPage, ocr, deliveryNotes };

@@ -74,3 +74,12 @@ test('12/17 AMERI: every BOL and reference number goes on the pickup, slashes an
   assert.equal(none.bol, '');
   assert.equal(none.reference, '');
 });
+
+test('12/17 AMERI: a delivery number or appointment in the carrier instructions goes on the delivery stop', () => {
+  const { deliveryNotes } = require('./ratecon');
+  assert.deepEqual(deliveryNotes('Carrier Instructions and Requirements: This form must be completed\nDelivery # 4587123 appt 12/21 0930\nPlease Sign: Daniel'),
+    ['Delivery number 4587123', 'Delivery # 4587123 appt 12/21 0930']);
+  assert.deepEqual(deliveryNotes('Carrier Instructions and Requirements: x\nAMERICAN COLLOID - Driver must call 24 hrs before delivery 253.627.3767 for appointment, hours are\nPlease Sign: x'),
+    ['AMERICAN COLLOID - Driver must call 24 hrs before delivery 253.627.3767 for appointment, hours are']);
+  assert.deepEqual(deliveryNotes('no instructions here'), []);
+});

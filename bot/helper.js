@@ -210,6 +210,11 @@ const off = () => {
         }
         if (!assigned) assignRetryAt = Date.now() + 60 * 1000;
         lastActivity = Date.now();
+      } else if (require('./para-accept').hasParaAccept()) {
+        // Daniel clicked Accept on a Para rate confirmation in the TMS (bot/para-accept.js): right away, one at a time.
+        setStatus('working', 'Accepting a Para rate confirmation');
+        await require('./para-accept').runNextParaAccept(context, { log: line => console.log(line) });
+        lastActivity = Date.now();
       } else if (hasDueMercuryGateJob()) {
         setStatus('working', 'Filling in MercuryGate');
         console.log(`\n[${timeNow()}] MercuryGate: filling in a booked load's freight bill...`);

@@ -1,0 +1,121 @@
+// Para rate confirmations, accepted with ONE click per load in the TMS (Daniel's video 12/16; he chose "one click each").
+// The TMS lists Para's "Rate Confirmation for order: <order>" emails for booked Para loads; when Daniel clicks Accept on one,
+// it is queued here (POST /para-accept) and the helper bot:
+//   opens the link (only https://services.goptls.com/dp/dpeforms?eN=...), types "Daniel" in Signature, the driver's name and
+//   cell, tractor # and trailer #, chooses Accept, and clicks SUBMIT, as in the video. It reads every box back first: if any
+//   box is missing or did not take its value, nothing is submitted and a picture is saved.
+// The result (Para's confirmation number, or why not) goes back to the TMS as a MercuryGate-style result.
+// Never runs without Daniel's click: there is no automatic path. Tested in para-accept.test.js.
+const fs = require('fs');
+const path = require('path');
+
+const QUEUE_FILE = process.env.PARA_ACCEPT_QUEUE || path.join(__dirname, 'para-accept-queue.json');
+const SHOTS_DIR = path.join(__dirname, 'mercurygate-shots');
+const SIGNATURE = 'Daniel';
+const LINK = /^https:\/\/services\.goptls\.com\/dp\/dpeforms\?eN=[A-Za-z0-9]{4,64}$/;
+
+const readQueue = (file = QUEUE_FILE) => { try { const list = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(list) ? list : []; } catch { return []; } };
+const writeQueue = (list, file = QUEUE_FILE) => { const temp = `${file}.${process.pid}.tmp`; fs.writeFileSync(temp, JSON.stringify(list, null, 1)); fs.renameSync(temp, file); };
+
+// One accept request from the TMS -> the queue entry, or an error. Everything is checked here, so a bad request never opens a page.
+function cleanRequest(input) {
+  const order = String(input?.order || '').trim();
+  const url = String(input?.url || '').trim();
+  const driver = String(input?.driver || '').trim().slice(0, 60);
+  const cell = String(input?.cell || '').replace(/[^\d]/g, '');
+  const tractor = String(input?.tractor || '').trim().slice(0, 20);
+  const trailer = String(input?.trailer || '').trim().slice(0, 20);
+  if (!/^\d{7}$/.test(order)) throw new Error('The Para order number is missing.');
+  if (!LINK.test(url)) throw new Error('That is not a Para rate confirmation link.');
+  if (!driver || cell.length < 10 || !tractor) throw new Error('The load needs the driver name, driver cell and tractor # first.');
+  const phone = cell.length === 11 && cell.startsWith('1') ? cell.slice(1) : cell.slice(0, 10);
+  return { order, url, driver, cell: `${phone.slice(0, 3)}-${phone.slice(3, 6)}-${phone.slice(6, 10)}`, tractor, trailer, customer: String(input?.customer || ''), loadId: String(input?.loadId || order), at: Date.now() };
+}
+function queueParaAccept(input, file = QUEUE_FILE) {
+  const entry = cleanRequest(input);
+  const list = readQueue(file).filter(item => item.order !== entry.order);
+  list.push(entry);
+  writeQueue(list, file);
+  return entry;
+}
+const hasParaAccept = (file = QUEUE_FILE) => readQueue(file).length > 0;
+
+// Fills the form like the video. Boxes are found by their labels ("Driver Name:", "Driver Cell:", "Tractor #:", "Trailer #:",
+// "Signature:") and the radio by "Accept". -> { confirmation } or throws (nothing submitted).
+async function acceptOnPage(page, job, { submit = true } = {}) {
+  await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(2500);
+  const body = await page.locator('body').innerText().catch(() => '');
+  if (!body.includes(job.order)) throw new Error(`The page does not show order ${job.order}; nothing was submitted.`);
+  if (/has been submitted|Accepted/i.test(body) && !/Signature/i.test(body)) throw new Error('This rate confirmation was already answered; nothing was submitted.');
+  // The input that follows a label's words in the page, marked so it can be filled.
+  const mark = await page.evaluate(labels => {
+    const all = [...document.querySelectorAll('input, textarea')].filter(el => el.type !== 'hidden' && el.type !== 'radio' && el.type !== 'submit' && el.type !== 'button');
+    const out = {};
+    const textNodes = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) textNodes.push(walker.currentNode);
+    for (const [key, pattern] of Object.entries(labels)) {
+      const re = new RegExp(pattern, 'i');
+      const node = textNodes.find(n => re.test(n.textContent.trim()));
+      if (!node) continue;
+      const after = all.find(el => node.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (after) { after.setAttribute('data-tms', key); out[key] = true; }
+    }
+    const radios = [...document.querySelectorAll('input[type=radio]')];
+    const accept = radios.find(el => /accept/i.test(`${el.value} ${el.id} ${el.name} ${(el.labels?.[0]?.innerText) || ''} ${el.nextSibling?.textContent || ''} ${el.parentElement?.innerText || ''}`) && !/decline/i.test(`${el.value} ${el.id}`));
+    if (accept) { accept.setAttribute('data-tms', 'accept'); out.accept = true; }
+    const button = [...document.querySelectorAll('input[type=submit], input[type=button], button')].find(el => /submit/i.test(el.value || el.innerText || ''));
+    if (button) { button.setAttribute('data-tms', 'submit'); out.submit = true; }
+    return out;
+  }, { signature: '^Signature:?$', driver: '^Driver Name:?$', cell: '^Driver Cell:?$', tractor: '^Tractor #?:?$', trailer: '^Trailer #?:?$' });
+  const missing = ['signature', 'driver', 'cell', 'tractor', 'accept', 'submit'].filter(key => !mark[key]);
+  const shot = name => { fs.mkdirSync(SHOTS_DIR, { recursive: true }); const file = path.join(SHOTS_DIR, `para-${job.order}-${name}.png`); return page.screenshot({ path: file, fullPage: true }).then(() => file, () => ''); };
+  if (missing.length) { await shot('not-found'); throw new Error(`Could not find ${missing.join(', ')} on Para's form; nothing was submitted (picture saved).`); }
+  const values = { signature: SIGNATURE, driver: job.driver, cell: job.cell, tractor: job.tractor, ...(job.trailer && mark.trailer ? { trailer: job.trailer } : {}) };
+  for (const [key, value] of Object.entries(values)) {
+    const box = page.locator(`[data-tms="${key}"]`).first();
+    await box.click();
+    await box.fill('');
+    await box.pressSequentially(String(value), { delay: 30 });
+  }
+  await page.locator('[data-tms="accept"]').first().check({ force: true });
+  // Read back: every box holds its value and Accept is chosen, or nothing is submitted.
+  for (const [key, value] of Object.entries(values)) {
+    const now = await page.locator(`[data-tms="${key}"]`).first().inputValue().catch(() => '');
+    if (now.trim() !== String(value).trim()) { await shot('not-filled'); throw new Error(`Para's ${key} box did not take "${value}"; nothing was submitted (picture saved).`); }
+  }
+  if (!(await page.locator('[data-tms="accept"]').first().isChecked().catch(() => false))) { await shot('not-accepted'); throw new Error('Accept could not be chosen; nothing was submitted (picture saved).'); }
+  await shot('filled');
+  if (!submit) return { practice: true };
+  await page.locator('[data-tms="submit"]').first().click();
+  await page.waitForLoadState('domcontentloaded').catch(() => {});
+  await page.waitForTimeout(3000);
+  const after = await page.locator('body').innerText().catch(() => '');
+  const confirmation = after.match(/Confirmation:\s*(\d+)\s*Accepted/i)?.[1] || '';
+  if (!confirmation) { await shot('after-submit'); throw new Error('Submitted, but Para\'s page did not show a confirmation number. Check the email from Para (picture saved).'); }
+  return { confirmation };
+}
+
+// The helper bot's turn: the oldest request, once. Its result goes to the TMS.
+async function runNextParaAccept(context, { log = console.log, report = require('./status-server').reportMercuryGateResult, file = QUEUE_FILE } = {}) {
+  const list = readQueue(file);
+  const job = list[0];
+  if (!job) return false;
+  writeQueue(list.slice(1), file); // taken off first: a request is never sent twice
+  const page = await context.newPage();
+  try {
+    log(`  Para rate confirmation ${job.order}: accepting for ${job.driver} (tractor ${job.tractor})...`);
+    const { confirmation } = await acceptOnPage(page, job);
+    log(`  Para rate confirmation ${job.order}: accepted, confirmation ${confirmation}.`);
+    report({ customer: job.customer, loadId: job.loadId, step: 'paraAccept', ok: true, confirmation, message: `Para rate confirmation for order ${job.order} accepted (confirmation ${confirmation}).` });
+  } catch (error) {
+    log(`  ! Para rate confirmation ${job.order}: ${error.message}`);
+    report({ customer: job.customer, loadId: job.loadId, step: 'paraAccept', ok: false, message: `Para rate confirmation for order ${job.order} was not accepted: ${error.message}` });
+  } finally {
+    await page.close().catch(() => {});
+  }
+  return true;
+}
+
+module.exports = { cleanRequest, queueParaAccept, hasParaAccept, runNextParaAccept, acceptOnPage, readQueue, QUEUE_FILE, LINK, SIGNATURE };

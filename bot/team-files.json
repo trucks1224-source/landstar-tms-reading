@@ -74,6 +74,7 @@
     "browser-cache.js",
     "upload-recovery.js",
     "approved-raises.js",
-    "rate-watch-owner.js"
+    "rate-watch-owner.js",
+    "para-accept.js"
   ]
 }

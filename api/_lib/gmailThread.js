@@ -1662,6 +1662,7 @@ export async function handleParamountEmail(request = {}) {
   if (action === 'settlements') return listSettlements(request);
   if (action === 'settlementSend') return sendSettlementToIvan(request);
   if (action === 'truckerToolsStarts') return listTruckerToolsStarts();
+  if (action === 'paraRateCons') return listParaRateCons();
   return handleTrackingOrderEmail(request);
 }
 
@@ -1977,4 +1978,40 @@ export async function runAmeriPodReminders({ store, readPdfText, loadAmeriLoads,
     results.push(result);
   }
   return results;
+}
+
+// Para rate confirmations waiting for Daniel's Accept (12/16, his video): Para's "Rate Confirmation for order: <order>" emails
+// from the last 3 days, with the order #, the form link (services.goptls.com/dp/dpeforms?eN=...) and whether the thread already
+// says "has been Accepted". -> { status, body: { items: [{ order, url, threadId, at, accepted, confirmation }] } }
+export const PARA_RATECON_QUERY = 'newer_than:3d subject:("Rate Confirmation for order")';
+const PARA_FORM_LINK = /https:\/\/services\.goptls\.com\/dp\/dpeforms\?eN=[A-Za-z0-9]{4,64}/;
+export function paraRateConFromThread(thread) {
+  const messages = [...(thread?.messages || [])].sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+  const first = messages[0];
+  if (!first) return null;
+  const headerOf = (message, name) => (message.payload?.headers || []).find(item => item.name.toLowerCase() === name.toLowerCase())?.value || '';
+  const order = headerOf(first, 'Subject').match(/Rate Confirmation for order:?\s*(\d{7})/i)?.[1];
+  if (!order) return null;
+  const texts = [];
+  const walk = part => {
+    if (!part) return;
+    if (part.body?.data && /^text\//i.test(part.mimeType || '')) texts.push(Buffer.from(part.body.data, 'base64url').toString('utf8'));
+    (part.parts || []).forEach(walk);
+  };
+  messages.forEach(message => walk(message.payload));
+  const all = texts.join('\n').replace(/&amp;/g, '&');
+  const url = all.match(PARA_FORM_LINK)?.[0] || '';
+  const confirmation = all.match(/has been Accepted[\s\S]{0,80}?Confirmation Number:?\s*(\d+)/i)?.[1] || '';
+  return { order, url, threadId: thread.id, at: new Date(Number(first.internalDate) || 0).toISOString(), accepted: /has been Accepted/i.test(all), confirmation };
+}
+async function listParaRateCons() {
+  const { accessToken } = await connect();
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(PARA_RATECON_QUERY)}&maxResults=30`);
+  const items = [];
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`);
+    const item = paraRateConFromThread(thread);
+    if (item) items.push(item);
+  }
+  return { status: 200, body: { items } };
 }

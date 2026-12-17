@@ -47,6 +47,7 @@ import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, acc
 import { massPlan, describeMassPlan, customerAccounts, customerShortName, isOnLandstar } from './app/massPost.js';
 import { RAISE_APPROVALS_KEY, approvalFromReport, addApprovals, denyApproval, approvedExportLoad } from './app/raiseApprovals.js';
 import RaiseApprovalsPanel from './app/RaiseApprovalsPanel.jsx';
+import ParaRateConPanel from './app/ParaRateConPanel.jsx';
 import { recallDatRate, rememberDatRate } from './app/datRateMemory.js';
 import { countExport, overExportLimit, boardMismatches, describeMismatches, morningReport, MAX_EXPORTS_PER_DAY } from './lib/exportGuard.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
@@ -3333,6 +3334,9 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [raiseApprovals, setRaiseApprovals] = useState(() => {
     try { const saved = JSON.parse(localStorage.getItem(RAISE_APPROVALS_KEY) || '{}'); return Array.isArray(saved.items) ? saved.items : []; } catch { return []; }
   });
+  // 📝 Para rate confirmations waiting for Daniel's Accept (src/app/ParaRateConPanel.jsx, bot/para-accept.js, 12/16).
+  const [paraRateCons, setParaRateCons] = useState([]);
+  const [paraSending, setParaSending] = useState({});
   const raiseDenied = useRef((() => {
     try { return JSON.parse(localStorage.getItem(RAISE_APPROVALS_KEY) || '{}').denied || {}; } catch { return {}; }
   })());
@@ -4107,6 +4111,58 @@ export default function App({ sharing = null, userId = null } = {}) {
   const handleDenyAllRaises = () => {
     raiseApprovals.forEach(item => { raiseDenied.current = denyApproval(raiseDenied.current, item); });
     setRaiseApprovals([]);
+  };
+
+  // Para's rate confirmation emails, every 3 minutes, on the TMS of the bot computer.
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId)) return undefined;
+    let stopped = false;
+    const read = async () => {
+      try {
+        const { items = [] } = await callParamountEmail({ action: 'paraRateCons' });
+        if (!stopped) setParaRateCons(items);
+      } catch { /* next time */ }
+    };
+    void read();
+    const timer = setInterval(read, 3 * 60 * 1000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [userId]);
+  // One card per booked Para load whose rate confirmation is not accepted yet. The button stays off without the driver,
+  // cell and tractor, or while one is being sent (or was sent in the last 30 minutes).
+  const paraRateConCards = paraRateCons.filter(item => item.url && !item.accepted).flatMap(item => {
+    for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+      if (!/^\s*para\b/i.test(customer)) continue;
+      const load = (loads || []).find(entry => String(entry.id) === item.order && String(entry.status || '').toUpperCase() === 'BOOKED');
+      if (!load) continue;
+      const sentAt = Date.parse(load.paraRateCon?.sentAt || '');
+      if (load.paraRateCon?.confirmation || (Number.isFinite(sentAt) && Date.now() - sentAt < 30 * 60 * 1000 && !load.paraRateCon?.error)) return [];
+      const driver = String(load.driver || '').trim();
+      const cell = String(load.driverPhone || '').trim();
+      const tractor = String(load.truck || '').trim();
+      const missing = [!driver && 'driver name', !cell && 'driver cell', !tractor && 'truck #'].filter(Boolean);
+      return [{ ...item, customer, loadId: String(load.id), driver, cell, tractor, trailer: String(load.trailer || '').trim(),
+        lane: `${load.origCity || ''}, ${load.origSt || ''} → ${load.destCity || ''}, ${load.destSt || ''}`,
+        rate: load.rateInput ? `$${load.rateInput}` : '', sending: Boolean(paraSending[item.order]),
+        problem: missing.length ? `Add the ${missing.join(', ')} on the load first.` : load.paraRateCon?.error ? `Last try: ${load.paraRateCon.error}` : '' }];
+    }
+    return [];
+  });
+  const handleParaAccept = async item => {
+    setParaSending(current => ({ ...current, [item.order]: true }));
+    try {
+      const reply = await fetch('http://127.0.0.1:47615/para-accept', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ order: item.order, url: item.url, driver: item.driver, cell: item.cell, tractor: item.tractor, trailer: item.trailer, customer: item.customer, loadId: item.loadId }),
+        signal: AbortSignal.timeout(10000)
+      });
+      const result = await reply.json().catch(() => ({}));
+      if (!reply.ok) throw new Error(result.error || `HTTP ${reply.status}`);
+      patchParamountLoad(item.customer, item.loadId, load => ({ ...load, paraRateCon: { sentAt: new Date().toISOString() } }));
+    } catch (error) {
+      notify(`Para rate confirmation #${item.order} was not sent to the bot: ${error.message}`);
+    } finally {
+      setParaSending(current => { const next = { ...current }; delete next[item.order]; return next; });
+    }
   };
 
   useEffect(() => { openedLoad.current = ''; }, [loadFilters, filter, laneSort]);
@@ -8492,6 +8548,12 @@ export default function App({ sharing = null, userId = null } = {}) {
         patchParamountLoad(result.customer, result.loadId, current => rxoDeliveryWaiting(current, result.mode));
         return;
       }
+      // 📝 A Para rate confirmation the bot accepted (or could not) after Daniel's click (bot/para-accept.js).
+      if (result.step === 'paraAccept') {
+        patchParamountLoad(result.customer, result.loadId, current => ({ ...current, paraRateCon: { ...(current.paraRateCon || {}), ...(result.ok ? { confirmation: result.confirmation, acceptedAt: new Date().toISOString() } : { error: String(result.message || '').slice(0, 200) }) } }));
+        pushNotice(result.ok ? `📝 ${result.message}` : `📝 ${result.message}`, result.ok ? 'auto' : 'warn');
+        return;
+      }
       patchParamountLoad(result.customer, result.loadId, current => applyMercuryGateResult(current, result));
       // 🧾 A practice run of the RXO reference or delivery stop: what the bot would have typed, and its picture.
       if ((result.step === 'reference' || result.step === 'delivery') && result.mode !== 'save') {
@@ -12416,6 +12478,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                 ))}
               </div>
             )}
+            <ParaRateConPanel items={paraRateConCards} onAccept={handleParaAccept} />
             <RaiseApprovalsPanel items={raiseApprovals} onApprove={handleApproveRaise} onDeny={handleDenyRaise} onApproveAll={handleApproveAllRaises} onDenyAll={handleDenyAllRaises} />
             <CarrierOffersPanel
               drafts={paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability')}

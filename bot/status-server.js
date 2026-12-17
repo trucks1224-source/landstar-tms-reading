@@ -648,6 +648,22 @@ function start() {
     }
     // A teammate's own RXO offer (12/16): their TMS hands it to their own chat bot, which posts it in LANDJA18 from their Google
     // account. Refused (409) while that chat bot is not running, so the TMS falls back to Daniel's chat bot.
+    // Daniel's Accept click on a Para rate confirmation (bot/para-accept.js): the helper bot fills, signs and submits it.
+    if (req.method === 'POST' && route === '/para-accept') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; if (body.length > 4000) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const entry = require('./para-accept').queueParaAccept(JSON.parse(body || '{}'));
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, order: entry.order }));
+        } catch (error) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: error.message }));
+        }
+      });
+      return;
+    }
     if (req.method === 'POST' && route === '/chat-outbox') {
       let body = '';
       req.on('data', chunk => { body += chunk; if (body.length > 4000) req.destroy(); });

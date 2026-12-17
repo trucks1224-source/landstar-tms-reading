@@ -30,3 +30,9 @@ test('12/17 Para 2296909: the order number is read from the page picture when th
   assert.equal(await pageShowsOrder(page('Signature: Driver Name:'), '2296909', { readPicture: async () => 'Load Confirmation 2296 909\nCarrier' }), true);
   assert.equal(await pageShowsOrder(page('Signature: Driver Name:'), '2296909', { readPicture: async () => 'Load Confirmation 2298548' }), false);
 });
+
+test('12/17 AMERI 2556212: a link already accepted is reported as done and nothing is typed', async () => {
+  const { acceptOnPage } = require('./para-accept');
+  const page = { goto: async () => {}, waitForTimeout: async () => {}, locator: () => ({ innerText: async () => 'Your link has been previously accepted on 12/15/2026 08:08a\nPlease Contact Your Provider' }), evaluate: async () => { throw new Error('nothing may be filled'); } };
+  assert.deepEqual(await acceptOnPage(page, { order: '2556212', url: 'x' }), { alreadyAccepted: true, when: '12/15/2026 08:08a' });
+});

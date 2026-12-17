@@ -4224,14 +4224,16 @@ export default function App({ sharing = null, userId = null } = {}) {
   }, [userId]);
   // One card per booked Para load whose rate confirmation is not accepted yet. The button stays off without the driver,
   // cell and tractor, or while one is being sent (or was sent in the last 30 minutes).
-  const paraRateConCards = paraRateCons.filter(item => item.url && !item.accepted).flatMap(item => {
+  // A link older than 4 hours has expired (Para: 1 hour, AMERI: 1.5 hours): no card for it.
+  const paraRateConCards = paraRateCons.filter(item => item.url && !item.accepted && !(Date.now() - Date.parse(item.at) > 4 * 60 * 60 * 1000)).flatMap(item => {
     for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
       // AMERI signs the same way (Daniel 12/17).
       if (!/^\s*(para\b|ameri)/i.test(customer)) continue;
       const load = (loads || []).find(entry => String(entry.id) === item.order && String(entry.status || '').toUpperCase() === 'BOOKED');
       if (!load) continue;
       const sentAt = Date.parse(load.paraRateCon?.sentAt || '');
-      if (load.paraRateCon?.confirmation || (Number.isFinite(sentAt) && Date.now() - sentAt < 30 * 60 * 1000 && !load.paraRateCon?.error)) return [];
+      // Done: accepted here, or found already accepted (12/17: AMERI 2556212 was accepted 12/15; that email is not in this Gmail).
+      if (load.paraRateCon?.confirmation || load.paraRateCon?.acceptedAt || (Number.isFinite(sentAt) && Date.now() - sentAt < 30 * 60 * 1000 && !load.paraRateCon?.error)) return [];
       // No driver info on the load: Daniel's own (Daniel 12/17: "just add my name for driver, my phone number, truck 1 trailer 1").
       const noDriver = !String(load.driver || '').trim() && !String(load.driverPhone || '').trim() && !String(load.truck || '').trim();
       const driver = noDriver ? 'Daniel Gomez' : String(load.driver || '').trim();
@@ -4257,7 +4259,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (!reply.ok) throw new Error(result.error || `HTTP ${reply.status}`);
       patchParamountLoad(item.customer, item.loadId, load => ({ ...load, paraRateCon: { sentAt: new Date().toISOString() } }));
     } catch (error) {
-      notify(`Para rate confirmation #${item.order} was not sent to the bot: ${error.message}`);
+      notify(`Rate confirmation #${item.order} was not sent to the bot: ${error.message}`);
     } finally {
       setParaSending(current => { const next = { ...current }; delete next[item.order]; return next; });
     }

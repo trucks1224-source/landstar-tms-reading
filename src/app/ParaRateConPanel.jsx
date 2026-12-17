@@ -7,8 +7,8 @@ import React from 'react';
 export default function ParaRateConPanel({ items, onAccept }) {
   if (!items?.length) return null;
   return (
-    <div id="para-ratecons" className="fixed right-4 top-24 z-40 w-[30rem] max-w-[calc(100vw-2rem)] max-h-[50vh] overflow-y-auto bg-[#121829] border-2 border-sky-400 rounded-lg shadow-2xl p-3 normal-case tracking-normal text-left text-sm text-white" role="region" aria-label="Para rate confirmations to accept">
-      <h2 className="font-bold text-sky-200 mb-2">📝 Para rate confirmations ({items.length})</h2>
+    <div id="para-ratecons" className="fixed right-4 top-24 z-40 w-[30rem] max-w-[calc(100vw-2rem)] max-h-[50vh] overflow-y-auto bg-[#121829] border-2 border-sky-400 rounded-lg shadow-2xl p-3 normal-case tracking-normal text-left text-sm text-white" role="region" aria-label="Rate confirmations to accept">
+      <h2 className="font-bold text-sky-200 mb-2">📝 Rate confirmations ({items.length})</h2>
       {items.map(item => (
         <div key={item.order} className="border border-sky-500/60 bg-sky-950/30 rounded p-2 mb-2 flex items-center gap-2">
           <div className="flex-1 min-w-0">

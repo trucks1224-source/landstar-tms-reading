@@ -58,6 +58,9 @@ async function acceptOnPage(page, job, { submit = true, readPicture } = {}) {
   await page.goto(job.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForTimeout(2500);
   const body = await page.locator('body').innerText().catch(() => '');
+  // Already answered (12/17, AMERI 2556212: "Your link has been previously accepted on 12/15/2026 08:08a"): done, nothing to sign.
+  const before = body.match(/previously accepted on\s*([^\n]+)/i);
+  if (before) return { alreadyAccepted: true, when: before[1].trim().slice(0, 40) };
   if (!(await pageShowsOrder(page, job.order, readPicture ? { readPicture } : {}))) {
     fs.mkdirSync(SHOTS_DIR, { recursive: true });
     await page.screenshot({ path: path.join(SHOTS_DIR, `para-${job.order}-no-order.png`), fullPage: true }).catch(() => {});
@@ -146,13 +149,21 @@ async function runNextParaAccept(context, { log = console.log, report = require(
   writeQueue(list.slice(1), file); // taken off first: a request is never sent twice
   const page = await context.newPage();
   try {
-    log(`  Para rate confirmation ${job.order}: accepting for ${job.driver} (tractor ${job.tractor})...`);
-    const { confirmation } = await acceptOnPage(page, job);
-    log(`  Para rate confirmation ${job.order}: accepted, confirmation ${confirmation}.`);
-    report({ customer: job.customer, loadId: job.loadId, step: 'paraAccept', ok: true, confirmation, message: `Para rate confirmation for order ${job.order} accepted (confirmation ${confirmation}).` });
+    const who = /^\s*ameri/i.test(String(job.customer || '')) ? 'AMERI' : 'Para';
+    log(`  ${who} rate confirmation ${job.order}: accepting for ${job.driver} (tractor ${job.tractor})...`);
+    const result = await acceptOnPage(page, job);
+    if (result.alreadyAccepted) {
+      log(`  ${who} rate confirmation ${job.order}: already accepted (${result.when}); nothing signed.`);
+      report({ customer: job.customer, loadId: job.loadId, step: 'paraAccept', ok: true, alreadyAccepted: true, confirmation: '', message: `${who} rate confirmation for order ${job.order} was already accepted (${result.when}); nothing was signed.` });
+      return true;
+    }
+    const { confirmation } = result;
+    log(`  ${who} rate confirmation ${job.order}: accepted, confirmation ${confirmation}.`);
+    report({ customer: job.customer, loadId: job.loadId, step: 'paraAccept', ok: true, confirmation, message: `${who} rate confirmation for order ${job.order} accepted (confirmation ${confirmation}).` });
   } catch (error) {
-    log(`  ! Para rate confirmation ${job.order}: ${error.message}`);
-    report({ customer: job.customer, loadId: job.loadId, step: 'paraAccept', ok: false, message: `Para rate confirmation for order ${job.order} was not accepted: ${error.message}` });
+    const who = /^\s*ameri/i.test(String(job.customer || '')) ? 'AMERI' : 'Para';
+    log(`  ! ${who} rate confirmation ${job.order}: ${error.message}`);
+    report({ customer: job.customer, loadId: job.loadId, step: 'paraAccept', ok: false, message: `${who} rate confirmation for order ${job.order} was not accepted: ${error.message}` });
   } finally {
     await page.close().catch(() => {});
   }

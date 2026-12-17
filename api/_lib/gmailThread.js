@@ -2013,17 +2013,22 @@ export function paraRateConFromThread(thread) {
   const headerOf = (message, name) => (message.payload?.headers || []).find(item => item.name.toLowerCase() === name.toLowerCase())?.value || '';
   const order = headerOf(first, 'Subject').match(/Rate Confirmation for order:?\s*(\d{7})/i)?.[1];
   if (!order) return null;
-  const texts = [];
-  const walk = part => {
-    if (!part) return;
-    if (part.body?.data && /^text\//i.test(part.mimeType || '')) texts.push(Buffer.from(part.body.data, 'base64url').toString('utf8'));
-    (part.parts || []).forEach(walk);
+  const textOf = message => {
+    const texts = [];
+    const walk = part => {
+      if (!part) return;
+      if (part.body?.data && /^text\//i.test(part.mimeType || '')) texts.push(Buffer.from(part.body.data, 'base64url').toString('utf8'));
+      (part.parts || []).forEach(walk);
+    };
+    walk(message.payload);
+    return texts.join('\n').replace(/&amp;/g, '&');
   };
-  messages.forEach(message => walk(message.payload));
-  const all = texts.join('\n').replace(/&amp;/g, '&');
-  const url = all.match(PARA_FORM_LINK)?.[0] || '';
+  const all = messages.map(textOf).join('\n');
+  // The newest link and its email's time (12/17: a link sent again in the same conversation replaces the old, expired one).
+  const linked = [...messages].reverse().find(message => PARA_FORM_LINK.test(textOf(message)));
+  const url = linked ? textOf(linked).match(PARA_FORM_LINK)[0] : '';
   const confirmation = all.match(/has been Accepted[\s\S]{0,80}?Confirmation Number:?\s*(\d+)/i)?.[1] || '';
-  return { order, url, threadId: thread.id, at: new Date(Number(first.internalDate) || 0).toISOString(), accepted: /has been Accepted/i.test(all), confirmation };
+  return { order, url, threadId: thread.id, at: new Date(Number((linked || first).internalDate) || 0).toISOString(), accepted: /has been Accepted/i.test(all), confirmation };
 }
 // ---------- AMERI tenders (Daniel 2026-12-17) ----------
 // Ameri-Co's "Rate Confirmation for order: <order> ... has been Accepted" emails (the PDF is on them) of the last

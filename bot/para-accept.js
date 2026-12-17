@@ -65,7 +65,10 @@ async function acceptOnPage(page, job, { submit = true, readPicture } = {}) {
   if (/has been submitted|Accepted/i.test(body) && !/Signature/i.test(body)) throw new Error('This rate confirmation was already answered; nothing was submitted.');
   // The input that follows a label's words in the page, marked so it can be filled.
   const mark = await page.evaluate(labels => {
-    const all = [...document.querySelectorAll('input, textarea')].filter(el => el.type !== 'hidden' && el.type !== 'radio' && el.type !== 'submit' && el.type !== 'button');
+    // Only boxes that are drawn (12/17, 2296909: a click on Para's real form timed out; a box with no size or hidden by CSS
+    // can never be clicked).
+    const drawn = el => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 2 && r.height > 2 && cs.visibility !== 'hidden' && cs.display !== 'none' && !el.disabled && !el.readOnly; };
+    const all = [...document.querySelectorAll('input, textarea')].filter(el => el.type !== 'hidden' && el.type !== 'radio' && el.type !== 'checkbox' && el.type !== 'submit' && el.type !== 'button' && drawn(el));
     const out = {};
     const textNodes = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -88,13 +91,20 @@ async function acceptOnPage(page, job, { submit = true, readPicture } = {}) {
   const shot = name => { fs.mkdirSync(SHOTS_DIR, { recursive: true }); const file = path.join(SHOTS_DIR, `para-${job.order}-${name}.png`); return page.screenshot({ path: file, fullPage: true }).then(() => file, () => ''); };
   if (missing.length) { await shot('not-found'); throw new Error(`Could not find ${missing.join(', ')} on Para's form; nothing was submitted (picture saved).`); }
   const values = { signature: SIGNATURE, driver: job.driver, cell: job.cell, tractor: job.tractor, ...(job.trailer && mark.trailer ? { trailer: job.trailer } : {}) };
-  for (const [key, value] of Object.entries(values)) {
-    const box = page.locator(`[data-tms="${key}"]`).first();
-    await box.click();
-    await box.fill('');
-    await box.pressSequentially(String(value), { delay: 30 });
+  try {
+    for (const [key, value] of Object.entries(values)) {
+      const box = page.locator(`[data-tms="${key}"]`).first();
+      await box.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
+      // Something drawn over the box (the rate confirmation picture) blocks a real click: the box is focused directly then.
+      await box.click({ timeout: 5000 }).catch(() => box.focus());
+      await box.fill('', { timeout: 5000 });
+      await box.pressSequentially(String(value), { delay: 30, timeout: 15000 });
+    }
+    await page.locator('[data-tms="accept"]').first().check({ force: true, timeout: 5000 });
+  } catch (error) {
+    await shot('typing');
+    throw new Error(`Could not type into Para's form (${String(error.message).split('\n')[0]}); nothing was submitted (picture saved).`);
   }
-  await page.locator('[data-tms="accept"]').first().check({ force: true });
   // Read back: every box holds its value and Accept is chosen, or nothing is submitted.
   for (const [key, value] of Object.entries(values)) {
     const now = await page.locator(`[data-tms="${key}"]`).first().inputValue().catch(() => '');

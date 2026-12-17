@@ -2435,6 +2435,16 @@ const paramountLatest = {};
 // A chat list is importing (Daniel 2026-11-30): the next list waits until it is saved. Lists for the
 // same account (lowes and $$ both go to SNB) imported side by side replaced each other's loads.
 const chatImportGuard = { running: false };
+// Daniel at work (12/17: "every time I'm working on a load I get an import or an export, it takes me off the load"): the last
+// key, click or scroll. Automatic imports and exports wait until he has been still for USER_IDLE_MS, and afterwards the TMS goes
+// back to the account, load and screen he was on.
+const userActivity = { at: 0 };
+const USER_IDLE_MS = 20 * 1000;
+// On the document (the window's own listeners are kept to what the TMS cleans up).
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  ['keydown', 'mousedown', 'wheel', 'touchstart', 'input'].forEach(type => document.addEventListener(type, () => { userActivity.at = Date.now(); }, { capture: true, passive: true }));
+}
+const userIsBusy = () => Date.now() - userActivity.at < USER_IDLE_MS;
 // Bots on another computer (Daniel 2026-12-04): the TMS server there says so (/api/server-info,
 // TMS_SERVE_LAN=1), and exports are saved on it instead of downloaded here. Asked on every export
 // (cheap), so switching computers needs no reload. The website has no such server: false.
@@ -3423,6 +3433,12 @@ export default function App({ sharing = null, userId = null } = {}) {
     setLaneSort(saved.laneSort || '');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedBroker]);
+  // Where Daniel was before an automatic import/export opened another account: put back when the automatic work is done.
+  const autoReturnRef = useRef(null);
+  const autoSwitchBroker = brokerName => {
+    if (!autoReturnRef.current && brokerName !== selectedBroker) autoReturnRef.current = { broker: selectedBroker, orderId: selectedOrder ? String(selectedOrder.id) : '', view, filter };
+    handleSelectBroker(brokerName);
+  };
   const handleSelectBroker = (brokerName) => {
     speedUntilDrawn('switch customer');
     setSelectedBroker(brokerName);
@@ -6840,6 +6856,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // in line (autoExportQueue): 2026-11-28 8:16 AM seven lists came within two minutes and each
   // import replaced the one waiting before it, so Flat and Haz were never exported.
   const [autoExportFor, setAutoExportFor] = useState('');
+  const [autoExportNudge, setAutoExportNudge] = useState(0);
   // RXO posting on/off, saved in My Settings (Mass unpost RXO turns it off, Resume RXO on;
   // src/lib/rxoPosting.js). Until it is saved once, the code default applies.
   const rxoPostingStopped = isRxoPausedNow() || (profile.rxoPostingStopped ?? RXO_AUTO_EXPORT_STOPPED);
@@ -6919,7 +6936,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     } catch { /* his price alone */ }
     const order = createManualLoad(load.loadNumber, chatLoadToTmsLoad(load, datRate));
     setCustomerOrdersMap(prev => ({ ...prev, [account]: [order, ...(prev[account] || [])] }));
-    handleSelectBroker(account);
+    autoSwitchBroker(account);
     setSelectedOrder(order);
     pushNotice(`💬 Load ${load.loadNumber} (${load.origin.city}, ${load.origin.state} → ${load.destination.city}, ${load.destination.state}) from Google Chat added to ${account} at $${order.rateInput || '?'} (RXO $${load.price || 'n/a'}, DAT $${Math.round(datRate) || 'n/a'}).`, 'info');
     if (!(Number(order.rateInput) > 0)) return;
@@ -6954,7 +6971,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       setAutoExportFor(autoExportQueue[0] || '');
     };
     if (!brokers.includes(account)) { nextInLine(); return; }
-    if (account !== selectedBroker) { handleSelectBroker(account); return; }
+    // Daniel is working: the export waits until he has been still for a moment (it needs the account on screen).
+    if (account !== selectedBroker && userIsBusy()) { const wait = setTimeout(() => setAutoExportNudge(n => n + 1), 5000); return () => clearTimeout(wait); }
+    if (account !== selectedBroker) { autoSwitchBroker(account); return; }
     // Only some loads of this account (reposts of dropped loads): check exactly those first.
     const onlyIds = autoExportIds.get(account);
     if (onlyIds?.length) {
@@ -6964,7 +6983,25 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     pushNotice(`🚀 Exporting the new ${account} list to Landstar automatically${selectedIds.length ? ` (${selectedIds.length} load${selectedIds.length === 1 ? '' : 's'})` : ''}...`, 'auto');
     Promise.resolve(handleAutoExport()).catch(error => console.error('Auto-export failed:', error)).finally(nextInLine);
-  }, [autoExportFor, selectedBroker, selectedIds, customerOrdersMap, pendingChatSheet]);
+  }, [autoExportFor, selectedBroker, selectedIds, customerOrdersMap, pendingChatSheet, autoExportNudge]);
+  // The automatic work is done (no export waiting or running, no list importing): back to the account, load and screen Daniel
+  // was on (12/17).
+  useEffect(() => {
+    const back = autoReturnRef.current;
+    if (!back || autoExportFor || pendingChatSheet || splitChatQueue.current.length) return undefined;
+    const timer = setTimeout(() => {
+      if (exportGuard.running || chatImportGuard.running || autoExportQueue.length || autoReturnRef.current !== back) return;
+      autoReturnRef.current = null;
+      if (!brokers.includes(back.broker)) return;
+      if (back.broker !== selectedBroker) handleSelectBroker(back.broker);
+      if (back.filter) setFilter(back.filter);
+      const load = ((paramountLatest.map || customerOrdersMap)[back.broker] || []).find(item => String(item.id) === back.orderId);
+      if (load) setSelectedOrder(load);
+      if (back.view) setView(back.view);
+    }, 1500);
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoExportFor, pendingChatSheet, selectedBroker]);
   const bigListBackupRunning = useRef(false);
   // Checks the Google Chat inbox every 30 seconds. A file that needs you (a picture, a list with
   // a new name) opens a question; while one is open, files that run by themselves keep going
@@ -6985,9 +7022,11 @@ export default function App({ sharing = null, userId = null } = {}) {
         // One list at a time: the next one is taken after this one is saved AND exported
         // (Daniel 2026-12-04: "do not let new list come in unless you finish the old import").
         if (chatImportGuard.running || pendingChatSheet || autoExportQueue.length || exportGuard.running) return;
+        // Daniel is working: the next list waits for the next check (every 30 seconds).
+        if (userIsBusy()) return;
         if (splitChatQueue.current.length) {
           const next = splitChatQueue.current.shift();
-          if (next.customer !== selectedBroker) handleSelectBroker(next.customer);
+          if (next.customer !== selectedBroker) autoSwitchBroker(next.customer);
           setPendingChatSheet(next);
           return;
         }
@@ -7068,7 +7107,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             // Para chat list: straight into Para HAZ, no question (Daniel 2026-12-02).
             finishChatItem(item.name);
             pushNotice(`💬 Para list from Google Chat${item.sender ? ` (${item.sender})` : ''} imported into ${paraAccount}.`, 'auto');
-            if (paraAccount !== selectedBroker) handleSelectBroker(paraAccount);
+            if (paraAccount !== selectedBroker) autoSwitchBroker(paraAccount);
             if (item.type === 'spreadsheet') setPendingChatSheet({ file, customer: paraAccount, snbList: snbListOf(''), panelList: panelListOf(''), label: item.label || item.sender || 'Para chat' });
             // Only the chat's small preview: it adds loads but removes none (rows may be unread).
             else await importScreenshotFile(file, 'ai', paraAccount, { addOnly: Boolean(item.preview) });
@@ -7094,7 +7133,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                 .map(([customer, part]) => ({ file: part, customer, snbList: snbListOf(''), panelList: panelListOf(''), label: item.label || '' }));
               pushNotice(`💬 "${item.label}" from Google Chat has two lists in one file: ${parts.reeferCount} reefer load(s) into ${reeferAccount}, ${parts.flatCount} other(s) into ${flatAccount}.`, 'auto');
               splitChatQueue.current.push(...jobs.slice(1));
-              if (jobs[0].customer !== selectedBroker) handleSelectBroker(jobs[0].customer);
+              if (jobs[0].customer !== selectedBroker) autoSwitchBroker(jobs[0].customer);
               setPendingChatSheet(jobs[0]);
               return;
             }
@@ -7102,7 +7141,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           if (item.type === 'spreadsheet' && known) {
             finishChatItem(item.name);
             pushNotice(`💬 "${item.label}" list from Google Chat${item.chat ? ` (${item.chat})` : ''} imported into ${known}.`, 'auto');
-            if (known !== selectedBroker) handleSelectBroker(known);
+            if (known !== selectedBroker) autoSwitchBroker(known);
             setPendingChatSheet({ file, customer: known, snbList: snbListOf(item.label), panelList: panelListOf(item.label), label: item.label || '' });
             return;
           }
@@ -10383,9 +10422,11 @@ export default function App({ sharing = null, userId = null } = {}) {
         timer = setTimeout(attempt, 15000);
         return;
       }
+      // Daniel is working: tried again in 10 seconds.
+      if (account !== selectedBroker && userIsBusy()) { timer = setTimeout(attempt, 10000); return; }
       teamBotSeen.told = false;
       loads.forEach(load => triedIn(account).add(String(load.id)));
-      handleSelectBroker(account);
+      autoSwitchBroker(account);
       setSelectedIds(loads.map(load => selectionKey(account, load.id)));
       pushNotice(`🚀 ${loads.length} new load${loads.length === 1 ? '' : 's'} in ${account}: exporting to Landstar for your bot...`, 'auto');
       queueAutoExport(account);

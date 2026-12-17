@@ -404,7 +404,9 @@ import {
   MERCURYGATE_FROM,
   getMercuryGateSearchNumber,
   getDueMercuryGateStep,
-  applyMercuryGateResult
+  applyMercuryGateResult,
+  tenderTimeMismatches,
+  describeTenderMismatch
 } from './app/mercuryGate.js';
 import {
   pasteImportChoices,
@@ -8792,6 +8794,13 @@ export default function App({ sharing = null, userId = null } = {}) {
         patchParamountLoad(result.customer, result.loadId, current => ({ ...current, paraRateCon: { ...(current.paraRateCon || {}), ...(result.ok ? { confirmation: result.confirmation, acceptedAt: new Date().toISOString() } : { error: String(result.message || '').slice(0, 200) }) } }));
         pushNotice(result.ok ? `📝 ${result.message}` : `📝 ${result.message}`, result.ok ? 'auto' : 'warn');
         return;
+      }
+      // ⏰ The tender's times differ from the load's (12/17): a warning that stays until closed, once per difference.
+      if (result.tender) {
+        const before = (paramountLatest.map?.[result.customer] || []).find(load => String(load?.id) === String(result.loadId));
+        const mismatch = before ? tenderTimeMismatches(before, result.tender) : [];
+        const key = mismatch.map(item => `${item.stop}|${item.tender}`).join(';');
+        if (mismatch.length && before.tenderTimeMismatch?.key !== key) pushNotice(describeTenderMismatch(before, mismatch), 'warn');
       }
       patchParamountLoad(result.customer, result.loadId, current => applyMercuryGateResult(current, result));
       // 🧾 A practice run of the RXO reference or delivery stop: what the bot would have typed, and its picture.

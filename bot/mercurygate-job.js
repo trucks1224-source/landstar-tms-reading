@@ -96,6 +96,13 @@ const PARAMOUNT_NOTES = '***Please use the trucker tools link they will send you
   + 'tool app. Please let me know immediately if the link was not sent to you. The customer also requires POD within 2 '
   + 'hours of delivery. Thank you!';
 
+// The times on the tender (rate confirmation) for the TMS: { pickup: { early, late, city }, drop: {...} }, each
+// early / late { date: 'M/D/YYYY', time: 'HH:MM' } as the readers give them; null when not read.
+function tenderTimes(pickup, drop) {
+  const stop = item => (item?.early ? { early: item.early, late: item.late || item.early, city: item.city || '', state: item.state || '' } : null);
+  return { pickup: stop(pickup), drop: stop(drop) };
+}
+
 // onStepDone(name): a step that saved for real (so a retry doesn't save it twice).
 async function runMercuryGateJob(context, job, { dryRun = true, log = console.log, onStepDone = () => {}, policy = {}, screens: givenScreens = {} } = {}) {
   const screens = { openMercuryGate, openLoadWindow, addCustomerReference, fillStop, fillPickupStop, appendDrop, voidLoad, stopTexts, addAccessorials, readRxoRateConfirmation, readParaRateConfirmation: readRateConfirmation, ...givenScreens };
@@ -119,6 +126,10 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
     // Para stops carry no Reference # list (their rate confirmation has none per stop).
     const drops = (rateCon.drops || [rateCon.drop]).map(stop => ({ references: [], ...stop }));
     const comments = stop => (stop.references || []).join('\n');
+    // The tender's own pickup and delivery times go back to the TMS, which compares them with the load (Daniel 12/17: "when
+    // there's a time discrepancy can you let me know, 90% of the time it goes with the tender"). Sent even when MercuryGate fails.
+    const tender = tenderTimes(rateCon.pickup, drops[drops.length - 1]);
+    const fillStops = async () => {
     const page = await context.newPage();
     try {
       await screens.openMercuryGate(page, log);
@@ -184,6 +195,9 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
     } finally {
       await page.close().catch(() => {});
     }
+    };
+    const outcome = await fillStops().catch(error => ({ ok: false, message: error.message, results: [] }));
+    return { ...outcome, tender };
   }
   if (job.step === 'void') {
     // Nothing but the void (capacity was removed in the TMS).
@@ -323,7 +337,7 @@ async function runNextMercuryGateJob(context, log = console.log) {
   writeMercuryGateQueue(left);
   reportMercuryGateResult({
     customer: job.customer, loadId: job.loadId, freightBill: job.freightBill, step: job.step, mode: job.mode,
-    ok: Boolean(outcome.ok), waiting: Boolean(outcome.waiting), message: outcome.message || '', rateCon: outcome.rateCon || null,
+    ok: Boolean(outcome.ok), waiting: Boolean(outcome.waiting), message: outcome.message || '', rateCon: outcome.rateCon || null, tender: outcome.tender || null,
     retrying: !outcome.ok && left.some(item => `${item.loadId}|${item.step}` === key && item.mode === job.mode),
     results: (outcome.results || []).map(item => ({ message: item.message, skipped: Boolean(item.skipped), shot: item.shot ? require('path').basename(item.shot) : '' }))
   });
@@ -339,7 +353,7 @@ function hasDueMercuryGateJob() {
 
 module.exports = {
   VOID_MODE, ACCESSORIALS_MODE,
-  PICKUP_MODE, planDeliveryStops, runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, jobAllowed, checkDeliveryStop, REFERENCE_MODE, DELIVERY_MODE, PARAMOUNT_NOTES };
+  PICKUP_MODE, planDeliveryStops, tenderTimes, runMercuryGateJob, runNextMercuryGateJob, hasDueMercuryGateJob, jobAllowed, checkDeliveryStop, REFERENCE_MODE, DELIVERY_MODE, PARAMOUNT_NOTES };
 
 if (require.main === module) {
   (async () => {

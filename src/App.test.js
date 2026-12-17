@@ -141,7 +141,7 @@ export {
   getStatusTag, bookLoad, addBookingEntry, removeBookingEntry, summarizeBookings, getBookingWeekStart, buildDriverDirectory, findKnownDriver, getPostingMaintenanceLoads, getPostingRefreshDetails,
   getBookedLoads, getTrackingAlert, logCheckCall, parseScheduleStart, loadMatchesSearch, isExactNumberMatch, isBookedLoadComplete, getPaperworkStatus, getDeliveredAt, buildPaperworkEmail, getPaperworkTarget, getPaperworkSince, checkBeforePodRequest, isDailyCustomerUpdateDue, getLoadedTimeWarning, getNearStopWarning, getTrackingEmailWarning, milesBetween, createStatusStore, emailCheckRow, mergeSystemCheck, toUsPhoneE164, getGoogleVoiceUrl, buildDriverText, rememberLaneRate, fetchDatRateForImport,
   buildInquiryDetails, getInquiryUrl, getLandstarExportComment, getExportPlace, addRateHistoryEntries,
-  getEarliestPickupSerial, adjustPickupWindow, adjustDeliveryEnd, removeCapacity, formatDriverInfo, formatOrderCopy, describeBotProgress, isNolanCustomer, isParaCustomer, createManualLoad, copyLoadDetails, estimateRoadMilesFromZips, getGoogleRoadMiles, getRoadMilesLaneKey, buildAssignRequest, applyAssignResult, getRxoAtzDatVanDiscount, isRxoSameCityLoad, getParamountWatchList, buildParamountEmail, getDueParamountEmails, markParamountEmail, applyParamountTrackingInfo, greetingNameFrom, isParamountTrackingCustomer, formatParamountTime, getRxoWatchList, findRxoLoadForRequest, getTrackingEmailBroker, getCustomerRequestOrders, buildRxoUpdateEmail, getDueDriverEmails, buildDriverEmail, markDriverEmail, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getTrackingWatchList, findDriverEta, buildParamountEtaEmail, getDueMercuryGateStep, applyMercuryGateResult, paramountMaySendItself,
+  getEarliestPickupSerial, adjustPickupWindow, adjustDeliveryEnd, removeCapacity, formatDriverInfo, formatOrderCopy, describeBotProgress, isNolanCustomer, isParaCustomer, createManualLoad, copyLoadDetails, estimateRoadMilesFromZips, getGoogleRoadMiles, getRoadMilesLaneKey, buildAssignRequest, applyAssignResult, getRxoAtzDatVanDiscount, isRxoSameCityLoad, getParamountWatchList, buildParamountEmail, getDueParamountEmails, markParamountEmail, applyParamountTrackingInfo, greetingNameFrom, isParamountTrackingCustomer, formatParamountTime, getRxoWatchList, findRxoLoadForRequest, getTrackingEmailBroker, getCustomerRequestOrders, buildRxoUpdateEmail, getDueDriverEmails, buildDriverEmail, markDriverEmail, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getTrackingWatchList, findDriverEta, buildParamountEtaEmail, getDueMercuryGateStep, applyMercuryGateResult, tenderTimeMismatches, describeTenderMismatch, paramountMaySendItself,
   buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory, mayPostFirst, isLiveOnLandstar, cleanWeightText
 };`, { loader: 'jsx', format: 'cjs', supported: { 'dynamic-import': false } }); // import() -> the harness require (xlsx loads on first use)
 // Test loads are dated October 2026, so "today" inside the TMS code is 10/1/2026:
@@ -5824,4 +5824,21 @@ test('a state-to-state filter shows matching loads from every customer', () => {
   const cards = [];
   app.find(node => { if (node.props?.className?.includes?.('tms-load-card')) cards.push(node.props.id); return false; });
   assert.deepEqual(cards.sort(), ['load-card-A1', 'load-card-B1']);
+});
+
+test('tender times: a load whose pickup or delivery differs from the customer\'s tender is flagged once (Daniel 12/17)', () => {
+  const t = text => ({ date: text.split(' ')[0], time: text.split(' ')[1] });
+  const load = { id: '2298551', pickupTime: '12/18/2026 0600 - 1400', deliveryTime: '12/21/2026 0800 - 1600', notes: '' };
+  const tender = { pickup: { early: t('12/18/2026 08:00'), late: t('12/18/2026 16:00') }, drop: { early: t('12/18/2026 13:00'), late: t('12/18/2026 13:00') } };
+  const found = policy.tenderTimeMismatches(load, tender);
+  assert.equal(found.map(item => item.stop).join(','), 'Pickup,Delivery');
+  assert.match(policy.describeTenderMismatch(load, found), /Pickup: load 12\/18 06:00 - 14:00, tender 12\/18 08:00 - 16:00\. Delivery: load 12\/21 08:00 - 16:00, tender 12\/18 13:00\. The tender is usually right/);
+  assert.equal(policy.tenderTimeMismatches({ pickupTime: '12/18/2026 0800 - 1600', deliveryTime: '12/18/2026 1300' },
+    { pickup: { early: t('12/18/2026 08:01'), late: t('12/18/2026 16:00') }, drop: { early: t('12/18/2026 13:00') } }).length, 0, 'within 5 minutes: the same');
+  assert.equal(policy.tenderTimeMismatches({ pickupTime: '12/18/2026 0800 - 12/19/2026 1600' }, { pickup: { early: t('12/18/2026 08:00'), late: t('12/19/2026 16:00') } }).length, 0, 'a window over two days');
+  const once = policy.applyMercuryGateResult(load, { step: 'delivery', ok: true, at: 1, results: [], tender });
+  assert.match(once.notes, /do not match the customer's tender/);
+  const again = policy.applyMercuryGateResult(once, { step: 'delivery', ok: true, at: 2, results: [], tender });
+  assert.equal(again.notes, once.notes, 'the same difference is not said twice');
+  assert.doesNotMatch(policy.applyMercuryGateResult({ ...load, pickupTime: '12/18/2026 0800 - 1600', deliveryTime: '12/18/2026 1300' }, { step: 'delivery', ok: true, results: [], tender }).notes, /tender/);
 });

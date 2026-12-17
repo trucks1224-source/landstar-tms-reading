@@ -1702,6 +1702,8 @@ async function handleParamountEmailAction(request = {}) {
   if (action === 'truckerToolsStarts') return listTruckerToolsStarts();
   if (action === 'paraRateCons') return listParaRateCons();
   if (action === 'ameriRateCons') return listAmeriRateCons();
+  if (action === 'trafficTechLoads') return listTrafficTechLoads();
+  if (action === 'trafficTechImages') return trafficTechImages(request);
   return handleTrackingOrderEmail(request);
 }
 
@@ -2159,6 +2161,52 @@ export function ameriRateConFromMessage(message) {
   if (!/@mineralstech\.com/i.test(header(message, 'From'))) return null;
   return { orderNumber: order, messageId: message.id, acceptedAt: Number(message.internalDate) || 0 };
 }
+// ---------- Traffic Tech loads (Daniel 2026-12-17) ----------
+// Justin Mesch at Traffic Tech emails each load as two pasted pictures (the stops, the commodity line) with the rate as the
+// whole subject ("$4200"). The TMS on the bot computer reads the pictures (src/app/trafficTech.js) and adds the load.
+export const TRAFFIC_QUERY = 'from:traffictech.com newer_than:2d';
+export function trafficLoadFromMessage(message) {
+  const header = name => (message?.payload?.headers || []).find(item => item.name.toLowerCase() === name.toLowerCase())?.value || '';
+  const subject = header('Subject').trim();
+  // A reply in the conversation ("RE: $4200") is not a new load.
+  if (/^(re|fw|fwd)\s*:/i.test(subject)) return null;
+  const amount = subject.match(/\$\s*([\d,]+(?:\.\d{1,2})?)/);
+  const rate = amount ? Number(amount[1].replace(/,/g, '')) : 0;
+  if (!(rate > 0)) return null;
+  const parts = [];
+  const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+  walk(message.payload);
+  // The pasted pictures, not the small signature logos.
+  const images = parts.filter(part => /^image\//i.test(part.mimeType || '') && part.body?.attachmentId && Number(part.body.size || 0) > 8000)
+    .map(part => ({ attachmentId: part.body.attachmentId, mediaType: part.mimeType, size: Number(part.body.size || 0) }));
+  if (!images.length) return null;
+  return { messageId: message.id, threadId: message.threadId, subject, rate, at: Number(message.internalDate) || 0, images };
+}
+async function listTrafficTechLoads() {
+  const { accessToken } = await connect();
+  const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(TRAFFIC_QUERY)}&maxResults=30`);
+  const items = [];
+  for (const { id } of list.messages || []) {
+    const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
+    const item = trafficLoadFromMessage(message);
+    if (item) items.push(item);
+  }
+  return { status: 200, body: { items } };
+}
+async function trafficTechImages({ messageId } = {}) {
+  if (!/^[A-Za-z0-9]{6,40}$/.test(String(messageId || ''))) return { status: 400, body: { error: 'A Traffic Tech email id is needed.' } };
+  const { accessToken } = await connect();
+  const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(messageId)}?format=full`);
+  const item = trafficLoadFromMessage(message);
+  if (!item) return { status: 404, body: { error: 'That email has no Traffic Tech load (rate in the subject and pictures).' } };
+  const images = [];
+  for (const image of item.images.slice(0, 4)) {
+    const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(image.attachmentId)}`);
+    images.push({ mediaType: image.mediaType, data: Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('base64') });
+  }
+  return { status: 200, body: { ...item, images } };
+}
+
 async function listAmeriRateCons() {
   const { accessToken } = await connect();
   const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(AMERI_RATECON_QUERY)}&maxResults=30`);

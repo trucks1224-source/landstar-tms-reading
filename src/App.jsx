@@ -53,6 +53,7 @@ import { countExport, overExportLimit, boardMismatches, describeMismatches, morn
 import { createWriterLog, findRemovedLoads, buildRemovalRecord } from './lib/removalLog.js';
 import { RATE_CON_INSTRUCTIONS, RATE_CON_FILE_TYPES, isRateConFile, rateConToLoad } from './app/rateConImport.js';
 import { planAmeriTenders, ameriAccountFor, readHandled, HANDLED_KEY } from './app/ameriTenders.js';
+import { TRAFFIC_ACCOUNT, TRAFFIC_INSTRUCTIONS, TRAFFIC_HANDLED_KEY, planTrafficLoads, readTrafficHandled, trafficToLoad } from './app/trafficTech.js';
 import { ACCESSORIAL_NAMES, readAccessorials, addAccessorial, setAccessorialAmount, removeAccessorial, accessorialsTotal, getDueAccessorials } from './app/accessorials.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
@@ -2324,6 +2325,7 @@ const removalLogTab = Math.random().toString(36).slice(2, 8);
 const notedSetters = new WeakMap();
 // The AMERI tender check of the latest render (no hook: the App test harness counts hooks by position).
 const ameriTendersRef = { current: null };
+const trafficTechRef = { current: null };
 function noteOrdersSetter(setter) {
   if (typeof setter !== 'function') return setter;
   if (!notedSetters.has(setter)) {
@@ -4223,6 +4225,42 @@ export default function App({ sharing = null, userId = null } = {}) {
     const run = () => { void ameriTendersRef.current?.().catch(() => { /* next time */ }); };
     const first = setTimeout(run, 60 * 1000);
     const timer = setInterval(run, 5 * 60 * 1000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [userId]);
+  // 📧 Traffic Tech loads (src/app/trafficTech.js, 12/17): every 3 minutes on the TMS of the bot computer, a new email from
+  // Justin (rate in the subject, the load in two pictures) is read by the AI reader and added to Traffic 1831661 at the
+  // subject rate + $200, then exported to Landstar by itself.
+  trafficTechRef.current = async () => {
+    const { items = [] } = await callParamountEmail({ action: 'trafficTechLoads' });
+    const handled = readTrafficHandled(localStorage.getItem(TRAFFIC_HANDLED_KEY));
+    const due = planTrafficLoads(items, paramountLatest.map || customerOrdersMap, { handled });
+    for (const item of due) {
+      handled[item.messageId] = Date.now();
+      localStorage.setItem(TRAFFIC_HANDLED_KEY, JSON.stringify(handled));
+      try {
+        const email = await callParamountEmail({ action: 'trafficTechImages', messageId: item.messageId });
+        const response = await fetch('/api/read-screenshot', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ images: email.images, instructions: TRAFFIC_INSTRUCTIONS, customer: TRAFFIC_ACCOUNT })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `the AI reader answered HTTP ${response.status}`);
+        const read = trafficToLoad(result, item);
+        if (read.error) throw new Error(read.error);
+        if (!brokers.includes(TRAFFIC_ACCOUNT)) setBrokers(prev => (prev.includes(TRAFFIC_ACCOUNT) ? prev : [...prev, TRAFFIC_ACCOUNT]));
+        await importScreenshotFile([], 'ai', TRAFFIC_ACCOUNT, { presetLoads: [read.load], addOnly: true, quiet: true });
+        pushNotice(`📧 Traffic Tech load added to ${TRAFFIC_ACCOUNT}: ${read.load.route}, pickup ${read.load.pickupTime}, $${read.load.rateInput}. Exporting it to Landstar.`, 'auto');
+        queueAutoExport(TRAFFIC_ACCOUNT, { ids: [read.load.id] });
+      } catch (error) {
+        pushNotice(`📧 Traffic Tech email "${item.subject}" could not be added (${error.message || 'unknown error'}). Add that load by hand.`, 'warn');
+      }
+    }
+  };
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId)) return undefined;
+    const run = () => { void trafficTechRef.current?.().catch(() => { /* next time */ }); };
+    const first = setTimeout(run, 45 * 1000);
+    const timer = setInterval(run, 3 * 60 * 1000);
     return () => { clearTimeout(first); clearInterval(timer); };
   }, [userId]);
   // Para's rate confirmation emails, every 3 minutes, on the TMS of the bot computer.

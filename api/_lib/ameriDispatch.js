@@ -17,7 +17,9 @@ export const AMERI_DISPATCH_NOTICE = [
 ].join('\n');
 export const AMERI_DISPATCH_MARK = '$350 FINE';
 
-export const DISPATCH_QUERY = 'from:landstarmail.com (subject:"Carrier Rate Confirmation" OR subject:"BCO Load Detail for") newer_than:2d';
+// "Landstar Revised Load Tender 7785171" too (Daniel 2026-12-17, "Why didn't this get an email": AF Transport's
+// tender for an AMERI load got no notice, because tenders were never searched for, only read).
+export const DISPATCH_QUERY = 'from:landstarmail.com (subject:"Carrier Rate Confirmation" OR subject:"Load Tender" OR subject:"BCO Load Detail for") newer_than:2d';
 
 // "Landstar Carrier Rate Confirmation - 6684862", "Landstar Revised Carrier Rate Confirmation - 6684862",
 // "BCO Load Detail for load: - 6790622".
@@ -63,7 +65,8 @@ export function parseDispatchPdf(text) {
 }
 
 // AMERICO's plants (American Colloid is part of Minerals Technologies).
-const AMERI_SHIPPER = /american colloid|minerals tech|\bamcol\b|specialty minerals|\bameri/i;
+// Landstar's tender PDF font reads every "m" as "r" ("Arerican Colloid", 12/17), so both are taken.
+const AMERI_SHIPPER = /a[mr]erican colloid|[mr]inerals tech|\ba[mr]col\b|specialty [mr]inerals|\ba[mr]eri/i;
 const firstDay = text => String(text || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/);
 const dayKey = match => (match ? `${match[1].padStart(2, '0')}/${match[2].padStart(2, '0')}/${match[3].length === 2 ? `20${match[3]}` : match[3]}` : '');
 const cityKey = city => String(city || '').toUpperCase().replace(/[^A-Z]/g, '');

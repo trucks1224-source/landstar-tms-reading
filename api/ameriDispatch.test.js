@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDispatchSubject, parseDispatchPdf, isAmeriDispatch, dispatchRecipients, buildDispatchNotice, sentKey } from './_lib/ameriDispatch.js';
+import { parseDispatchSubject, parseDispatchPdf, isAmeriDispatch, dispatchRecipients, buildDispatchNotice, sentKey, DISPATCH_QUERY } from './_lib/ameriDispatch.js';
 
 // Text pdf.js reads from the real PDFs (12/09 AMERI rate confirmation, 12/08 Paramount BCO detail).
 const RATE_CON = 'Freight Bill #   6684862   Equipment   VAN   REFR  Total Miles   1,188  Carrier   Southwest Freightlines  Pickup / Stops  Stop #1 Pickup -  Shipper/Facility   Appointment   Appointment #  Target Window   12/10/2026 06:00 - 12/10/2026 06:00  Location   American Colloid  Address   692 Us Hwy 212 W  Address   Colony, WY   82710  Contact   Phone  Notes   50501334  Stop #2 Drop -  Shipper/Facility   Target Window   12/12/2026 10:30 - 12/12/2026 10:30  Location   Walmart 6031 Transportation  Address   23701 W Southern Ave  Address   Buckeye, AZ   85326-4928';
@@ -199,4 +199,11 @@ test("AMERI carrier loads: the carrier's POD goes on AMERICO's rate confirmation
     globalThis.fetch = realFetch;
     delete process.env.GMAIL_REQUEST_SPACING_MS;
   }
+});
+
+test('tenders are searched for, and the tender PDF font\'s "Arerican Colloid" is AMERI (AF Transport, 12/17)', () => {
+  assert.match(DISPATCH_QUERY, /subject:"Load Tender"/);
+  assert.deepEqual(parseDispatchSubject('Landstar Revised Load Tender 7785171 (Freight Bill Number)'), { kind: 'carrier', freightBill: '7785171', tender: true });
+  const tender = 'Freight Bill # 7785171 Load Number: 195102827 Stop # 1 Pickup Target Window 12/17/2026 08:00 Location Arerican Colloid Address 92 Hwy 37 Address LOVELL, WY 82431 Stop # 2 Delivery 12/21/2026';
+  assert.equal(isAmeriDispatch(parseDispatchPdf(tender), []), true);
 });

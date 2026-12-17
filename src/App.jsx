@@ -4294,15 +4294,20 @@ export default function App({ sharing = null, userId = null } = {}) {
   // One card per booked Para load whose rate confirmation is not accepted yet. The button stays off without the driver,
   // cell and tractor, or while one is being sent (or was sent in the last 30 minutes).
   // A link older than 4 hours has expired (Para: 1 hour, AMERI: 1.5 hours): no card for it.
-  const paraRateConCards = paraRateCons.filter(item => item.url && !item.accepted && !(Date.now() - Date.parse(item.at) > 4 * 60 * 60 * 1000)).flatMap(item => {
+  // Only the newest link of each order (Daniel 12/17, 2298551: the first link expired and Para sent a new one).
+  const newestParaLinks = paraRateCons.filter(item => item.url && !item.accepted && !(Date.now() - Date.parse(item.at) > 4 * 60 * 60 * 1000))
+    .filter((item, index, list) => !list.some((other, i) => i !== index && other.order === item.order && (Date.parse(other.at) > Date.parse(item.at) || (other.at === item.at && i < index))));
+  const paraRateConCards = newestParaLinks.flatMap(item => {
     for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
       // AMERI signs the same way (Daniel 12/17).
       if (!/^\s*(para\b|ameri)/i.test(customer)) continue;
       const load = (loads || []).find(entry => String(entry.id) === item.order && String(entry.status || '').toUpperCase() === 'BOOKED');
       if (!load) continue;
       const sentAt = Date.parse(load.paraRateCon?.sentAt || '');
+      // The last try was on this link (its error or "being sent" counts only for it; a new link starts fresh, 12/17).
+      const sameLink = load.paraRateCon?.url ? load.paraRateCon.url === item.url : !(Date.parse(item.at) > sentAt);
       // Done: accepted here, or found already accepted (12/17: AMERI 2556212 was accepted 12/15; that email is not in this Gmail).
-      if (load.paraRateCon?.confirmation || load.paraRateCon?.acceptedAt || (Number.isFinite(sentAt) && Date.now() - sentAt < 30 * 60 * 1000 && !load.paraRateCon?.error)) return [];
+      if (load.paraRateCon?.confirmation || load.paraRateCon?.acceptedAt || (sameLink && Number.isFinite(sentAt) && Date.now() - sentAt < 30 * 60 * 1000 && !load.paraRateCon?.error)) return [];
       // No driver info on the load: Daniel's own (Daniel 12/17: "just add my name for driver, my phone number, truck 1 trailer 1").
       const noDriver = !String(load.driver || '').trim() && !String(load.driverPhone || '').trim() && !String(load.truck || '').trim();
       const driver = noDriver ? 'Daniel Gomez' : String(load.driver || '').trim();
@@ -4312,7 +4317,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       return [{ ...item, customer, loadId: String(load.id), driver, cell, tractor, trailer: noDriver ? '1' : String(load.trailer || '').trim(),
         lane: `${load.origCity || ''}, ${load.origSt || ''} → ${load.destCity || ''}, ${load.destSt || ''}`,
         rate: load.rateInput ? `$${load.rateInput}` : '', sending: Boolean(paraSending[item.order]),
-        problem: missing.length ? `Add the ${missing.join(', ')} on the load first.` : load.paraRateCon?.error ? `Last try: ${load.paraRateCon.error}` : '' }];
+        problem: missing.length ? `Add the ${missing.join(', ')} on the load first.` : sameLink && load.paraRateCon?.error ? `Last try: ${load.paraRateCon.error}` : '' }];
     }
     return [];
   });
@@ -4326,7 +4331,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       });
       const result = await reply.json().catch(() => ({}));
       if (!reply.ok) throw new Error(result.error || `HTTP ${reply.status}`);
-      patchParamountLoad(item.customer, item.loadId, load => ({ ...load, paraRateCon: { sentAt: new Date().toISOString() } }));
+      patchParamountLoad(item.customer, item.loadId, load => ({ ...load, paraRateCon: { sentAt: new Date().toISOString(), url: item.url } }));
     } catch (error) {
       notify(`Rate confirmation #${item.order} was not sent to the bot: ${error.message}`);
     } finally {

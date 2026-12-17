@@ -94,9 +94,18 @@ async function acceptOnPage(page, job, { submit = true, readPicture } = {}) {
       };
       return boxes.filter(el => !used.has(el)).map(el => [el, score(el)]).filter(([, d]) => d < Infinity).sort((a, b) => a[1] - b[1])[0]?.[0] || null;
     };
+    // The first unused box after the label's words in the page (how the signature was found before 12/17 11:31).
+    const afterLabel = re => {
+      const node = textNodes.find(n => re.test(n.textContent.trim()));
+      return node ? boxes.find(el => !used.has(el) && (node.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) || null : null;
+    };
     for (const [key, pattern] of Object.entries(labels)) {
       const named = names[key] ? boxes.find(el => el.name && el.name.toLowerCase() === names[key]) : null;
-      const box = named || nearLabel(new RegExp(pattern, 'i'));
+      const re = new RegExp(pattern, 'i');
+      // The signature (Daniel 12/17, Para 2298551: "Could not find signature" once it was found by position only): by position,
+      // then a box named for it (sign...), then the first box after its label.
+      const box = named || nearLabel(re)
+        || (key === 'signature' ? boxes.find(el => !used.has(el) && /sign/i.test(`${el.name} ${el.id}`)) || afterLabel(re) : null);
       if (box && !used.has(box)) { used.add(box); box.setAttribute('data-tms', key); out[key] = true; }
     }
     const radios = [...document.querySelectorAll('input[type=radio]')].filter(drawn);

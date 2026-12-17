@@ -24,7 +24,7 @@ test('from 7 PM to 6 AM exports are set aside, except AMERI and hand exports', (
   assert.equal(inNightHold(at(6)), false);
   const manual = name => name.includes('HAND');
   assert.equal(heldOvernight('Landstar_Bulk_R_X_O_2429200___PANELS (3).xlsx', manual), true);
-  assert.equal(heldOvernight('Landstar_Bulk_Para_1522166___VAN.xlsx', manual), true);
+  assert.equal(heldOvernight('Landstar_Bulk_Para_1522166___VAN.xlsx', manual), false, 'Para stays up overnight too (12/16)');
   assert.equal(heldOvernight('Landstar_Bulk_AMERI_18347__ATZ.xlsx', manual), false, 'AMERI stays up overnight');
   assert.equal(heldOvernight('Landstar_Bulk_Para_HAND.xlsx', manual), false, 'exported by hand at night');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nrxo-'));

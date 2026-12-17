@@ -10,8 +10,8 @@ import { rateConEquipment } from './rateConImport.js';
 export const TRAFFIC_ACCOUNT = 'Traffic 1831661';
 export const TRAFFIC_MARKUP = 200;
 export const TRAFFIC_MAX_AGE_MS = 48 * 60 * 60 * 1000;
-// Emails from when this started (12/17 1 PM Central): the $4200 load Justin sent at 1:08 PM was already handled by hand.
-export const TRAFFIC_FROM = Date.parse('2026-12-17T19:15:00Z');
+// Emails from when this started (12/17 18:15 UTC): the $4200 load Justin sent at 18:08 UTC was already handled by hand.
+export const TRAFFIC_FROM = Date.parse('2026-12-17T18:15:00Z');
 export const TRAFFIC_HANDLED_KEY = 'landstar_trafficTechHandled';
 const HANDLED_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
 // Daniel: "pick up and delivery times are also flexible from 8 to 3".

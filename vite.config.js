@@ -17,7 +17,7 @@ import { processRoadMilesRequest } from './api/road-miles.js'
 import { processDatRateRequest, getDatConfig, getDatUserToken, forgetDatUserToken, datPartnerHeaders } from './api/dat-rate.js'
 import { searchCompanyLoads, groupDatMatches, datGroupToLoad } from './api/_lib/datSearch.js'
 import { createDatPostingService, createDatRequest, getDatPostingConfig, DAT_REPOST_MINUTES } from './api/_lib/datPosting.js'
-import { handleParamountEmail, runAmeriDispatchNotices, runAmeriPodReminders } from './api/_lib/gmailThread.js'
+import { handleParamountEmail, runAmeriDispatchNotices, runAmeriPodReminders, runTenderReminders } from './api/_lib/gmailThread.js'
 import { readScreenshotLoads } from './api/_lib/readScreenshot.js'
 import { getServiceClient } from './api/_lib/server.js'
 import { processInviteRequest } from './api/invite-user.js'
@@ -913,6 +913,15 @@ export default defineConfig(({ mode }) => {
                   else if (item.forwardError) console.error(`AMERI carrier POD ${item.freightBill}: ${item.forwardError}`)
                   else if (item.podReceived) console.log(`AMERI POD in from the carrier: ${item.freightBill}`)
                   else console.log(`AMERI POD reminder ${item.reminder} ${item.drafted ? 'saved as a Gmail draft' : 'sent'}: ${item.freightBill} to ${item.to.join(', ')}`)
+                }
+                // Carrier load tenders: "please accept" every hour until the carrier answers or accepts (Daniel 12/17).
+                // Checked every 10 minutes (every 5th pass), so Gmail is asked little.
+                globalThis.__tenderPass = ((globalThis.__tenderPass || 0) + 1) % 5
+                if (globalThis.__tenderPass === 1) {
+                  for (const item of await runTenderReminders({ store: ameriDispatchStore, readPdfText })) {
+                    if (item.accepted) console.log(`Load tender ${item.freightBill}: carrier answered (${item.accepted}), no more reminders`)
+                    else console.log(`Load tender reminder ${item.reminder} ${item.drafted ? 'saved as a Gmail draft' : 'sent'}: ${item.freightBill} to ${item.to.join(', ')}`)
+                  }
                 }
               } catch (error) {
                 console.error('AMERI dispatch notice check failed:', error.message)

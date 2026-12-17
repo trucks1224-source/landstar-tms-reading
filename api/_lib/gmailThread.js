@@ -14,6 +14,7 @@ import { createGmailMeter, createThreadCache, runAs } from './gmailUsage.js';
 import { DISPATCH_QUERY, parseDispatchSubject, parseDispatchPdf, isAmeriDispatch, dispatchRecipients, buildDispatchNotice, sentKey, AMERI_DISPATCH_MARK,
   AMERI_POD_MARK, POD_DRAFTS_FIRST, buildPodReminder, findAmeriLoad, podDeliveryDay, podReminderDue,
   POD_FORWARD_DRAFTS_FIRST, buildPodForward, pickCarrierPodFiles } from './ameriDispatch.js';
+import { TENDER_DRAFTS_FIRST, TENDER_REMINDERS_FROM, buildTenderReminder, dayStart, tenderReminderDue } from './tenderReminders.js';
 import { parseCarrierInquiry, isCarrierInquiry, isAmeriLoadNumber, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -2032,6 +2033,81 @@ export async function runAmeriPodReminders({ store, readPdfText, loadAmeriLoads,
         await gmailJson(accessToken, `${GMAIL}/messages/send`, { method: 'POST', body: JSON.stringify({ raw, threadId: thread.id }) });
       }
       store.add(`podReminder|${fb}|${today}`);
+    }
+    results.push(result);
+  }
+  return results;
+}
+
+// ---------- Hourly "please accept the load tender" (Daniel 2026-12-17, api/_lib/tenderReminders.js) ----------
+// Landstar's "Load Tender <freight bill>" emails of the last 3 days (the newest per freight bill). Confirmed,
+// and never reminded again, when the carrier wrote after the tender (on it or in any other email), or the
+// store says Landstar shows it accepted (`tenderAccepted|<freight bill>`, set by a Landstar check).
+// store: { has, add } (the AMERI dispatch store). readPdfText(buffer) -> text (the pickup day).
+export const TENDER_QUERY = `from:landstarmail.com subject:"Load Tender" newer_than:3d`;
+const tenderPickup = new Map();
+export async function runTenderReminders({ store, readPdfText, now = Date.now(), dryRun = false }, { connectGmail = connect } = {}) {
+  const { accessToken, myEmail } = await connectGmail();
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(TENDER_QUERY)}&maxResults=20`);
+  const results = [];
+  const seen = new Set();
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=metadata`
+      + '&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=References');
+    const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+    const first = messages[0];
+    const dispatch = parseDispatchSubject(header(first, 'Subject'));
+    if (!first || !dispatch?.tender || !/@landstarmail\.com$/i.test(emailOf(header(first, 'From')))) continue;
+    const fb = dispatch.freightBill;
+    // Threads come newest first: a revised tender replaces the earlier one for the same freight bill.
+    if (seen.has(fb)) continue;
+    seen.add(fb);
+    const tenderAt = Number(first.internalDate);
+    if (tenderAt < TENDER_REMINDERS_FROM || store.has(`tenderDone|${fb}`)) continue;
+    if (store.has(`tenderAccepted|${fb}`)) { store.add(`tenderDone|${fb}`); results.push({ freightBill: fb, accepted: 'landstar' }); continue; }
+    const mine = message => emailOf(header(message, 'From')) === myEmail;
+    const recipients = dispatchRecipients({ to: header(first, 'To'), cc: header(first, 'Cc'), from: header(first, 'From') }, myEmail, LANDSTAR_CC);
+    if (!recipients.to.length) continue;
+    const carrierWrote = messages.some(message => Number(message.internalDate) > tenderAt && !mine(message)
+      && !/@landstarmail\.com$/i.test(emailOf(header(message, 'From'))));
+    if (carrierWrote) { store.add(`tenderDone|${fb}`); results.push({ freightBill: fb, accepted: 'reply' }); continue; }
+    const lastAt = Math.max(0, ...messages.filter(mine).map(message => Number(message.internalDate) || 0));
+    if (!tenderPickup.has(fb)) {
+      let pickupDay = null;
+      try {
+        const full = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(first.id)}?format=full`);
+        const parts = [];
+        const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+        walk(full.payload);
+        const pdf = parts.find(part => part.body?.attachmentId && /\.pdf$/i.test(part.filename || ''));
+        if (pdf) {
+          const file = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(first.id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+          pickupDay = dayStart(parseDispatchPdf(await readPdfText(Buffer.from(String(file.data || ''), 'base64url'))).pickupDate);
+        }
+      } catch { pickupDay = null; }
+      tenderPickup.set(fb, pickupDay);
+    }
+    const pickupDay = tenderPickup.get(fb);
+    if (!tenderReminderDue({ tenderAt, lastAt, pickupDay, now })) continue;
+    // Any email from the carrier since the tender counts as their answer (AF Transport's "Yes, I got it"
+    // came on the load-question email, 12/17). Asked only when a reminder is due, so it costs one search an hour.
+    const carrierQuery = `from:(${recipients.to.map(emailOf).join(' OR ')}) after:${Math.floor(tenderAt / 1000)}`;
+    const answered = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(carrierQuery)}&maxResults=1`);
+    if ((answered.messages || []).length) { store.add(`tenderDone|${fb}`); results.push({ freightBill: fb, accepted: 'email' }); continue; }
+    const sent = messages.filter(mine).length;
+    const slot = Array.from({ length: TENDER_DRAFTS_FIRST }, (_, index) => `tenderDraft|${index + 1}`).find(key => !store.has(key));
+    const result = { freightBill: fb, to: recipients.to, drafted: Boolean(slot), reminder: sent + 1 };
+    if (!dryRun) {
+      const raw = Buffer.from(buildReplyMessage({
+        to: recipients.to, cc: recipients.cc, subject: header(first, 'Subject'),
+        inReplyTo: header(first, 'Message-ID'), references: header(first, 'References'), text: buildTenderReminder(fb)
+      }), 'utf8').toString('base64url');
+      if (slot) {
+        await gmailJson(accessToken, `${GMAIL}/drafts`, { method: 'POST', body: JSON.stringify({ message: { raw, threadId: thread.id } }) });
+        store.add(slot);
+      } else {
+        await gmailJson(accessToken, `${GMAIL}/messages/send`, { method: 'POST', body: JSON.stringify({ raw, threadId: thread.id }) });
+      }
     }
     results.push(result);
   }

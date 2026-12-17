@@ -639,7 +639,7 @@ function removeCapacity(load) {
     trackingStartedByHand, paperworkReceivedAt, paperworkFiles, paperworkSince, paperworkDone,
     paperworkSentAt, driverReplyIds, driverRepliesSeenAt, etaReplyIds, customerStatusReplyIds,
     customerStatusReportedAt, landstarPostFirst, ...rest } = load || {};
-  return { ...rest, manualEntry: true, needsCapacity: 'true', status: 'OPEN', tag: 'OPEN', driver: '', driverPhone: '', truck: '', trailer: '', pickupEta: '', deliveryEta: '', deliveryEtaAt: '', emptyLocation: '' };
+  return { ...rest, manualEntry: true, needsCapacity: 'true', status: 'OPEN', tag: 'OPEN', driver: '', driverPhone: '', truck: '', trailer: '', pickupEta: '', pickupEtaAt: '', deliveryEta: '', deliveryEtaAt: '', emptyLocation: '' };
 }
 
 function getPostingRefreshDetails(load) {
@@ -3477,6 +3477,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (field === 'miles') updatedOrder.milesSource = 'manual';
     // The Delivery ETA is the driver's: typed here after talking to him, it counts from now (12/14).
     if (field === 'deliveryEta') updatedOrder.deliveryEtaAt = String(value || '').trim() ? new Date().toISOString() : '';
+    // The Pickup ETA too: it reaches a customer only for PICKUP_ETA_GOOD_HOURS after it is typed (12/17).
+    if (field === 'pickupEta') updatedOrder.pickupEtaAt = String(value || '').trim() ? new Date().toISOString() : '';
     if (field === 'driverPhone') updatedOrder = moveToOfferWithDriverPhone(updatedOrder);
     if (field === 'eCode' && isTeamEquipment(selectedOrder.eCode)) {
       updatedOrder.team = 'true';
@@ -8577,13 +8579,15 @@ export default function App({ sharing = null, userId = null } = {}) {
           // RXO too since 12/13 (never AMERI: getsDriverEtaEmail).
           if (getsDriverEtaEmail(customer)) {
             for (const reply of etaReplies) {
-              const eta = findDriverEta(reply.snippet);
-              if (!eta) continue;
+              const found = findDriverEta(reply.snippet);
+              if (!found) continue;
+              const etaPatch = driverEtaPatch(load, load.paramountTracking || {}, found, Date.now(), reply.snippet);
+              const eta = etaPatch.deliveryEta || etaPatch.pickupEta || found;
               const id = `eta|${reply.id}`;
               if (paramountBusy.has(id)) continue;
               paramountBusy.add(id);
               // The driver's ETA is kept on the load (Pickup ETA, or Delivery ETA once loaded): the only ETA a customer email uses.
-              patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, eta), etaReplyIds: [...(current.etaReplyIds || []), reply.id].slice(-30) }));
+              patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, found, Date.now(), reply.snippet), etaReplyIds: [...(current.etaReplyIds || []), reply.id].slice(-30) }));
               try {
                 const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) });
                 const draft = {
@@ -11026,7 +11030,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (etaEmail) {
           const { customer, load } = found;
           const id = `eta|text|${call.call_sid}`;
-          patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, textEta) }));
+          patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, textEta, Date.now(), call.summary) }));
           try {
             const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) });
             const draft = {

@@ -116,7 +116,12 @@ async function renderFirstPage(context, pdfFile) {
 
 async function ocr(png) {
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker('eng', 1, { langPath: ROOT, gzip: false, cachePath: path.join(__dirname, '.tesseract-cache') });
+  // The English file sits in the project folder on Daniel's PC only (not in git): elsewhere (the bot PC, 12/16) tesseract fetches
+  // it once into .tesseract-cache. A worker error is passed back instead of crashing the whole bot (12/16 the helper crash-looped).
+  const local = fs.existsSync(path.join(ROOT, 'eng.traineddata'));
+  let workerError = null;
+  const worker = await createWorker('eng', 1, { ...(local ? { langPath: ROOT, gzip: false } : {}), cachePath: path.join(__dirname, '.tesseract-cache'), errorHandler: error => { workerError = error; } });
+  if (workerError) { await worker.terminate().catch(() => {}); throw new Error(`Could not read the PDF text: ${workerError.message || workerError}`); }
   try {
     return (await worker.recognize(png)).data.text;
   } finally {

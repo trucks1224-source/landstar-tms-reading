@@ -1677,6 +1677,25 @@ export async function handleTrackingOrderEmail(request = {}, { connectGmail = co
   const laneBroker = LANE_THREAD_DOMAINS[request.broker] ? request.broker : '';
   if (laneBroker ? !order || order.length > 60 : !/^\d{4,}$/.test(order)) return { status: 400, body: { error: 'A Paramount order number is needed.' } };
   const { accessToken, myEmail } = await connectGmail();
+  // Paramount's PDF comes on its "has been Accepted" email, which can be in another email conversation than the one the
+  // tracking emails use (12/16: 2298548/2298550 had an "Expiration -" conversation without it): every email of the order
+  // with a PDF is looked at, newest first.
+  if (action === 'rateConPdf' && !laneBroker && request.broker !== 'rxo') {
+    const query = `subject:("Rate Confirmation for order" ${order}) has:attachment filename:pdf`;
+    const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(query)}&maxResults=10`);
+    for (const { id } of list.messages || []) {
+      const full = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
+      if (!new RegExp(`Rate Confirmation for order:?\\s*${order}\\b`, 'i').test(header(full, 'Subject'))) continue;
+      const parts = [];
+      const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+      walk(full.payload);
+      const pdf = parts.find(part => /\.pdf$/i.test(part.filename || '') && part.body?.attachmentId);
+      if (!pdf) continue;
+      const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+      const data = Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('base64');
+      return { status: 200, body: { filename: pdf.filename, messageId: id, data } };
+    }
+  }
   // RXO loads: the tracking emails go on RXO's "RXO - Rate Confirmation - Load <order>" email.
   const rxo = request.broker === 'rxo';
   const found = laneBroker

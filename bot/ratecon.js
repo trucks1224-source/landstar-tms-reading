@@ -88,6 +88,9 @@ function deliveryNotes(text) {
   const notes = [];
   for (const line of lines) {
     for (const match of line.matchAll(/\b(?:deliv(?:ery)?|del|dlv|appt|appointment|delivery appt)\.?\s*(?:number|num|no|#)\.?\s*[:#-]?\s*([A-Z0-9][A-Z0-9/-]{2,})/gi)) notes.push(`Delivery number ${match[1]}`);
+    // "WALMART 6026R REG - give to DC 13541599" (Daniel 12/17: the receiver's line with the delivery number says "give to DC",
+    // "give to Walmart" or the like).
+    for (const match of line.matchAll(/\bgive\s+(?:it\s+)?to\s+(?:[A-Za-z]+\s+){0,2}#?\s*([A-Z0-9-]*\d[A-Z0-9-]{3,})/gi)) notes.push(`Delivery number ${match[1]}`);
     if (/appoint|appt/i.test(line) && /deliver|del\b|receiv/i.test(line) && !notes.includes(line)) notes.push(line.slice(0, 160));
   }
   return [...new Set(notes)];

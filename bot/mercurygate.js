@@ -331,6 +331,32 @@ async function markLookupTrigger(frame, labelPattern = '^\\s*Location Code:?\\s*
   }, labelPattern);
 }
 
+// The "Select Location" window's own Location Code box (in its Location Filter, not the edit window's box behind it): the input
+// on the "Location Code:" row nearest the "Location Filter" heading. Marks it with data-tms-code="1"; false when not found.
+async function markFilterCodeBox(frame) {
+  return frame.evaluate(() => {
+    const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+    document.querySelectorAll('[data-tms-code]').forEach(el => el.removeAttribute('data-tms-code'));
+    const heading = [...document.querySelectorAll('div, span, label, td')].find(el => shown(el) && /^\s*Location Filter\s*$/i.test(el.textContent || ''));
+    if (!heading) return false;
+    const hr = heading.getBoundingClientRect();
+    const labels = [...document.querySelectorAll('label, td, div, span')]
+      .filter(el => shown(el) && /^\s*Location Code:?\s*$/i.test(el.textContent || '') && ![...el.children].some(child => /Location Code/i.test(child.textContent || '')))
+      .filter(el => el.getBoundingClientRect().top > hr.top)
+      .sort((a, b) => Math.hypot(a.getBoundingClientRect().left - hr.left, a.getBoundingClientRect().top - hr.top) - Math.hypot(b.getBoundingClientRect().left - hr.left, b.getBoundingClientRect().top - hr.top));
+    const label = labels[0];
+    if (!label) return false;
+    const lr = label.getBoundingClientRect();
+    const middle = lr.top + lr.height / 2;
+    const box = [...document.querySelectorAll('input')]
+      .filter(el => shown(el) && el.type !== 'hidden' && el.getBoundingClientRect().left >= lr.left && Math.abs(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2 - middle) < 12)
+      .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0];
+    if (!box) return false;
+    box.setAttribute('data-tms-code', '1');
+    return true;
+  });
+}
+
 async function fillPickupStop(loadPage, stop, { dryRun = true, shotName = 'pickup' } = {}) {
   await closeLeftoverWindow(loadPage);
   const plan = loadPage.locator('.details-menu-item').filter({ hasText: /^\s*Plan\s*$/ }).first();
@@ -373,6 +399,20 @@ async function fillPickupStop(loadPage, stop, { dryRun = true, shotName = 'picku
   for (let i = 0, n = Math.min(await filterInputs.count().catch(() => 0), 20); i < n; i += 1) {
     const input = filterInputs.nth(i);
     if (/^\s*TBD\s*$/i.test(await input.inputValue().catch(() => ''))) { await input.fill('').catch(() => {}); await input.press('Tab').catch(() => {}); }
+  }
+  // A known location (bot/known-pickups.js; Daniel's video 12/17): Clear the filter (it carries the load's city, Aladdin, and
+  // finds nothing), type the Location Code's number in the filter's Location Code box, then Search: one row.
+  if (stop.locationCode) {
+    await clickExtButton(loadPage, /^\s*Clear\s*$/);
+    if (!(await markFilterCodeBox(lookupFrame).catch(() => false))) {
+      await saveDebug(loadPage, `${shotName}-no-code-box`);
+      await closeLeftoverWindow(loadPage);
+      throw new Error('Could not find the Location Code box in the "Select Location" window (nothing saved; picture saved for Claude).');
+    }
+    const codeBox = lookupFrame.locator('[data-tms-code="1"]').first();
+    await codeBox.click();
+    await codeBox.fill('');
+    await codeBox.pressSequentially(String(stop.locationCode).split('-')[0], { delay: 60 });
   }
   await clickExtButton(loadPage, /^\s*Search\s*$/);
   await loadPage.waitForTimeout(3000);

@@ -83,3 +83,13 @@ test('12/17 AMERI: a delivery number or appointment in the carrier instructions 
     ['AMERICAN COLLOID - Driver must call 24 hrs before delivery 253.627.3767 for appointment, hours are']);
   assert.deepEqual(deliveryNotes('no instructions here'), []);
 });
+
+test('12/17 AMERI 2555744: "give to DC 13541599" is the delivery number; two BOLs and references with ; all go on the pickup', () => {
+  const { deliveryNotes } = require('./ratecon');
+  const page2 = 'Carrier Instructions and Requirements: This form must be completed and returned before driver can be loaded.\nAMERICAN COLLOID WEST - SHIPS WITH 50501037\nAMERICAN COLLOID WEST - Loading Hours: Monday-Friday 0600 to 2300. Saturday loading hours 0600 to\n1200.\nAMERICAN COLLOID WEST - SHIPS WITH 50500981\nWALMART 6026R REG - WALMRECA: *You must pick up and deliver as scheduled so as to avoid an early/late\nfee of $325.00*\nWALMART 6026R REG - give to DC 13541599';
+  assert.deepEqual(deliveryNotes(page2), ['Delivery number 13541599']);
+  assert.deepEqual(deliveryNotes('Carrier Instructions and Requirements: x\nACME - give to Walmart 778899'), ['Delivery number 778899']);
+  const stops = '\nPU1 Name: AMERICAN COLLOID Date: 12/18/2026 0600\nAddress: 692 US HWY 212 W 12/18/2026 2300\nCOLONY WY 82710 Contact:\nSO2 Name: WALMART 6026R REG Date: 12/19/2026 0800\nAddress: 1 MAIN ST\nRED BLUFF CA 96080 Contact:\nPayment Carrier Freight Pay: $1.00';
+  const r = parseParamountRateCon(`Order: 2555744\nBOL: 50500981;50501037 Reference: 1235503073;1835570787${stops}`);
+  assert.match(r.pickup.comments, /^BOL number 50500981;50501037\nreference number 1235503073;1835570787$/);
+});

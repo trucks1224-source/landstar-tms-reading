@@ -25,3 +25,9 @@ test('a known location picks the row with its Location Code', () => {
   assert.equal(pickLocationRow(rows, stop), 1);
   assert.equal(pickLocationRow([rows[0]], stop), 0, 'code not listed: name and address still match');
 });
+
+test('the rate confirmation saying Colony WY 82710 gets the same location', () => {
+  assert.equal(knownPickup('AMERI', { ...aladdin, city: 'COLONY' }).locationCode, '1350002-SC');
+  assert.equal(knownPickup('AMERI', { ...aladdin, city: 'Belle Fourche', zip: '82710' }).locationCode, '1350002-SC', 'by ZIP');
+  assert.equal(knownPickup('AMERI', { ...aladdin, city: 'Lovell', zip: '82431' }).locationCode, undefined);
+});

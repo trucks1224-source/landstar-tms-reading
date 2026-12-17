@@ -1,15 +1,21 @@
 // Paramount tracking emails: find the "Rate Confirmation for order: <order#>" thread in
 // the connected Gmail account, reply-all inside it, and list replies from other people.
 // Used by the local TMS server (vite.config.js -> /api/paramount-email).
+import { pdfText, pdfTextFull, readTurvoRateCon } from './pdfText.js';
 import { getAccessToken, getMessageText, getServiceClient } from './server.js';
+import { findPaperworkLink, listUploadedPaperwork, downloadUploadedPaperwork } from './paperworkUpload.js';
 import { isBlockedProspect, isProspectFollowUpExcluded } from '../../src/lib/prospects.js';
 import JSZip from 'jszip';
 import { odtXmlToText, parseSettlementText, mergeUnbilledText, IVAN_EMAIL as IVAN_SETTLEMENT_EMAIL } from '../../src/lib/settlement.js';
 import { buildAlertHtml } from './alertEmailHtml.js';
 import { checkCarrierMc } from './fmcsa.js';
 import { pushTeamFuel } from './teamFuel.js';
-import { DISPATCH_QUERY, parseDispatchSubject, parseDispatchPdf, isAmeriDispatch, dispatchRecipients, buildDispatchNotice, sentKey, AMERI_DISPATCH_MARK } from './ameriDispatch.js';
-import { parseLaneSubject, isCarrierInquiry, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
+import { createGmailMeter, createThreadCache, runAs } from './gmailUsage.js';
+import { DISPATCH_QUERY, parseDispatchSubject, parseDispatchPdf, isAmeriDispatch, dispatchRecipients, buildDispatchNotice, sentKey, AMERI_DISPATCH_MARK,
+  AMERI_POD_MARK, POD_DRAFTS_FIRST, buildPodReminder, findAmeriLoad, podDeliveryDay, podReminderDue,
+  POD_FORWARD_DRAFTS_FIRST, buildPodForward, pickCarrierPodFiles } from './ameriDispatch.js';
+import { TENDER_DRAFTS_FIRST, TENDER_REMINDERS_FROM, buildTenderReminder, dayStart, tenderReminderDue } from './tenderReminders.js';
+import { parseCarrierInquiry, isCarrierInquiry, isAmeriLoadNumber, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const oneLine = value => String(value || '').replace(/[\r\n]+/g, ' ').trim();
@@ -119,6 +125,10 @@ export function buildReplyMessage(message) {
 
 let gmailRetryAt = 0;
 let gmailNextRequestAt = 0;
+// What each check costs Gmail (action 'gmailUsage'), and unchanged threads served from their last copy.
+const gmailMeter = createGmailMeter();
+let threadCache = createThreadCache();
+let threadCacheToken = '';
 const gmailReads = new Map();
 async function gmailJson(accessToken, url, options = {}) {
   if (Date.now() < gmailRetryAt) {
@@ -127,8 +137,19 @@ async function gmailJson(accessToken, url, options = {}) {
   const isRead = !options.method || options.method === 'GET';
   if (!isRead) gmailReads.clear();
   const cached = gmailReads.get(url);
-  if (isRead && cached?.accessToken === accessToken && cached.at + 30000 > Date.now()) return cached.promise;
-  const promise = requestGmailJson(accessToken, url, options);
+  if (isRead && cached?.accessToken === accessToken && cached.at + 30000 > Date.now()) { gmailMeter.cached(url); return cached.promise; }
+  // A thread that has not changed since it was downloaded (its historyId in a list moments ago): the copy.
+  const unchanged = isRead && accessToken === threadCacheToken ? threadCache.get(url) : null;
+  if (unchanged) { gmailMeter.cached(url); return unchanged; }
+  const promise = requestGmailJson(accessToken, url, options).then(result => {
+    if (isRead) {
+      // One account's threads only (the website serves teammates' own Gmail through this code too).
+      if (accessToken !== threadCacheToken) { threadCacheToken = accessToken; threadCache = createThreadCache(); }
+      threadCache.noteList(url, result);
+      threadCache.noteThread(url, result);
+    }
+    return result;
+  });
   if (isRead) {
     gmailReads.set(url, { at: Date.now(), accessToken, promise });
     for (const [key, item] of gmailReads) {
@@ -155,11 +176,14 @@ async function requestGmailJson(accessToken, url, options = {}) {
   if (Date.now() < gmailRetryAt) {
     throw new Error('Gmail quota limit reached. Email checks are paused briefly and will retry on the next poll.');
   }
+  gmailMeter.request(url, options.method || 'GET');
   const response = await fetch(url, { ...options, headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json', ...(options.headers || {}) } });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
     const reason = result.error?.message || `Gmail request failed (HTTP ${response.status})`;
+    if (response.status === 401 && savedToken.token === accessToken) savedToken = { refreshToken: '', token: '', until: 0 };
     if (response.status === 429 || /quota exceeded|rate limit|userRateLimitExceeded/i.test(reason)) {
+      gmailMeter.quota();
       const retrySeconds = Number(response.headers.get('Retry-After'));
       gmailRetryAt = Date.now() + Math.max(60, Number.isFinite(retrySeconds) ? retrySeconds : 60) * 1000;
       gmailNextRequestAt = gmailRetryAt;
@@ -172,6 +196,17 @@ async function requestGmailJson(accessToken, url, options = {}) {
   return result;
 }
 
+// Google's access token lasts an hour: kept 45 minutes instead of asking for a new one on every check (12/17: with a
+// new token each time, the 30-second read cache and the thread copies never matched and every check re-read Gmail).
+const TOKEN_KEEP_MS = 45 * 60 * 1000;
+let savedToken = { refreshToken: '', token: '', until: 0 };
+async function cachedAccessToken(refreshToken) {
+  if (savedToken.refreshToken === refreshToken && savedToken.token && Date.now() < savedToken.until) return savedToken.token;
+  const token = await getAccessToken(refreshToken);
+  savedToken = { refreshToken, token, until: Date.now() + TOKEN_KEEP_MS };
+  return token;
+}
+
 async function connect() {
   const supabase = getServiceClient();
   if (!supabase || !process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
@@ -180,7 +215,7 @@ async function connect() {
   const { data, error } = await supabase.from('gmail_connection').select('refresh_token, email').eq('id', 1).maybeSingle();
   if (error) throw error;
   if (!data?.refresh_token) throw new Error('Gmail is not connected yet.');
-  const accessToken = await getAccessToken(data.refresh_token);
+  const accessToken = await cachedAccessToken(data.refresh_token);
   let email = data.email;
   if (!email) email = (await gmailJson(accessToken, `${GMAIL}/profile`)).emailAddress;
   return { accessToken, myEmail: String(email || '').toLowerCase() };
@@ -352,6 +387,13 @@ export const LANDSTAR_CC = 'daniel.gomez@landstarmail.com';
 const CARRIER_INQUIRY_QUERY = 'newer_than:3d -from:me -from:mineralstech.com -from:landstarmail.com -from:landstar.com -from:rxo.com -from:rlglobal.com'
   + ' ("posted on DAT" OR subject:(WY OR SD OR TX OR PA OR WA OR CO))';
 
+// ...plus emails whose subject holds one of the TMS's AMERI load numbers (12/10: Habeck Trucking's
+// "1214BEA1" has no state in its subject and was never found).
+export function carrierInquiryQuery(loadIds = []) {
+  const ids = [...new Set((Array.isArray(loadIds) ? loadIds : []).map(id => String(id || '').toUpperCase().trim()).filter(isAmeriLoadNumber))].slice(0, 150);
+  return ids.length ? CARRIER_INQUIRY_QUERY.replace(/\)$/, ' OR subject:(' + ids.join(' OR ') + '))') : CARRIER_INQUIRY_QUERY;
+}
+
 export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_CC) {
   const me = String(myEmail || '').toLowerCase();
   return (threads || []).flatMap(({ id, messages }) => {
@@ -370,8 +412,11 @@ export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_
     const recipients = buildReplyAll(list, me);
     if (landstarCc && ![...recipients.to, ...recipients.cc].map(emailOf).includes(landstarCc)) recipients.cc.push(landstarCc);
     return [{
-      threadId: id, subject, inquiry: parseLaneSubject(subject), carrier: header(first, 'From'),
+      threadId: id, subject, inquiry: parseCarrierInquiry(subject, getMessageText(first.payload || {})), carrier: header(first, 'From'),
       firstMessageId: first.id, latestMessageId: latest.id, replied: mine.length > 0,
+      askedAt: new Date(Number(first.internalDate) || 0).toISOString(),
+      // When Daniel last answered in this email: a second email the carrier sent before that needs no answer.
+      repliedAt: lastMine ? new Date(Number(lastMine.internalDate) || 0).toISOString() : '',
       mc: carrierTexts.map(findMcNumber).find(Boolean) || '',
       inquiryText: carrierTexts[0]?.slice(0, 400) || '',
       answers: answers.map(message => {
@@ -387,15 +432,30 @@ export function summarizeCarrierThreads(threads, myEmail, landstarCc = LANDSTAR_
 }
 
 // connectGmail / landstarCc: Daniel's by default; a teammate's own through api/prospect-email.js.
-export async function handleCarrierOffers({ action, threadId, text }, { connectGmail = connect, landstarCc = LANDSTAR_CC } = {}) {
+export async function handleCarrierOffers({ action, threadId, text, loadIds }, { connectGmail = connect, landstarCc = LANDSTAR_CC } = {}) {
   const { accessToken, myEmail } = await connectGmail();
   if (action === 'carrierInquiries') {
-    const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(CARRIER_INQUIRY_QUERY)}&maxResults=40`);
+    const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(carrierInquiryQuery(loadIds))}&maxResults=40`);
     const threads = [];
     for (const { id } of list.threads || []) {
       threads.push(await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`));
     }
-    return { status: 200, body: { threads: summarizeCarrierThreads(threads, myEmail, landstarCc) } };
+    const summaries = summarizeCarrierThreads(threads, myEmail, landstarCc);
+    // A carrier's load question filed under Promotions or archived (Daniel 2026-12-11: "Any email that
+    // they're asking for load information should not be going in my promotions folder"): back to the
+    // inbox, Primary. Labels only. Needs the gmail.modify permission (reconnect Gmail once); without it
+    // nothing happens.
+    // Only questions not answered yet and filed under Promotions: an email Daniel archived himself stays archived.
+    const asked = new Set(summaries.filter(item => !item.replied).map(item => item.threadId));
+    for (const thread of threads) {
+      if (!asked.has(thread.id)) continue;
+      const labels = new Set((thread.messages || []).flatMap(message => message.labelIds || []));
+      if (!labels.has('CATEGORY_PROMOTIONS')) continue;
+      await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(thread.id)}/modify`, {
+        method: 'POST', body: JSON.stringify({ addLabelIds: ['INBOX', 'CATEGORY_PERSONAL'], removeLabelIds: ['CATEGORY_PROMOTIONS'] })
+      }).catch(() => null);
+    }
+    return { status: 200, body: { threads: summaries } };
   }
   // carrierOfferSend: reply in a carrier's DAT inquiry thread (checked again before sending).
   const body = String(text || '').trim();
@@ -750,14 +810,100 @@ async function findRxoRateConThread(accessToken, orderNumber) {
   return null;
 }
 
+// 🧾 RXO's page with the load's full rate confirmation (Daniel 2026-12-15: the delivery stop in MercuryGate).
+// RXO's first email ("... - Tracking Required for Full Load Details") links to a PDF without street
+// addresses; once tracking is accepted a second email comes, the same subject without those words, and
+// its PDF has them. The page address is written out in the email ("https://carrier.rxoconnect.rxo.com/
+// rate-confirmation?id=..."), so no tracking link is clicked.
+// emails: [{ subject, from, internalDate, html }] -> { link } | { waiting, message } | null (no email).
+const RXO_RATECON_LINK = /https:\/\/carrier\.rxoconnect\.rxo\.com\/rate-confirmation\?id=[\w-]+/;
+export function pickRxoRateConLink(emails, orderNumber) {
+  const own = (emails || [])
+    .filter(email => isRxoRateConSubject(email.subject, orderNumber) && isRxoAddress(email.from) && RXO_RATECON_LINK.test(String(email.html || '')))
+    .sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
+  if (!own.length) return null;
+  const full = own.find(email => !/Tracking Required/i.test(email.subject));
+  if (!full) return { waiting: true, message: `RXO has only sent the "Tracking Required for Full Load Details" rate confirmation for load ${orderNumber} so far.` };
+  return { link: String(full.html).match(RXO_RATECON_LINK)[0] };
+}
+
+async function handleRxoRateConLink(request = {}, { connectGmail = connect } = {}) {
+  const order = String(request.orderNumber || '').trim();
+  if (!/^\d{5,}$/.test(order)) return { status: 400, body: { error: 'An RXO load number is needed.' } };
+  const { accessToken } = await connectGmail();
+  const query = `from:rxo.com subject:"Rate Confirmation" "${order}" newer_than:45d`;
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(query)}&maxResults=10`);
+  const emails = [];
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`);
+    for (const message of thread.messages || []) {
+      const texts = [];
+      const walk = part => {
+        if (!part) return;
+        if (/^text\//i.test(part.mimeType || '') && part.body?.data) texts.push(Buffer.from(part.body.data, 'base64url').toString('utf8'));
+        (part.parts || []).forEach(walk);
+      };
+      walk(message.payload);
+      emails.push({ subject: header(message, 'Subject'), from: header(message, 'From'), internalDate: message.internalDate, html: texts.join('\n') });
+    }
+  }
+  const found = pickRxoRateConLink(emails, order);
+  if (!found) return { status: 404, body: { error: `No "RXO - Rate Confirmation - Load ${order}" email found in Gmail.` } };
+  return { status: 200, body: found };
+}
+
+// 💬 A driver offer by email (Daniel 2026-12-15: Coolmore's Kevin gets offers by email, not chat;
+// src/lib/offers.js buildOfferEmail). Only to the addresses in OFFER_EMAIL_ALLOWED. When Daniel already
+// emailed that person about this lane and day (same subject), it goes as a reply there; otherwise a new
+// email, like the ones he writes by hand.
+const OFFER_EMAIL_ALLOWED = new Set(['kevin@coolmorelogistics.com']);
+export function pickOfferThread(threads, subject, to, myEmail) {
+  const want = oneLine(subject).toLowerCase();
+  const me = String(myEmail || '').toLowerCase();
+  return (threads || []).find(thread => {
+    const messages = thread.messages || [];
+    const first = messages[0];
+    const same = oneLine(header(first, 'Subject')).replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '').toLowerCase() === want;
+    const people = messages.flatMap(message => [header(message, 'From'), header(message, 'To'), header(message, 'Cc')].flatMap(splitAddresses)).map(emailOf);
+    return same && people.includes(to) && people.includes(me);
+  }) || null;
+}
+async function sendOfferEmail({ to, subject, text } = {}, { connectGmail = connect } = {}) {
+  const address = String(to || '').trim().toLowerCase();
+  if (!OFFER_EMAIL_ALLOWED.has(address)) return { status: 400, body: { error: 'Offer emails go only to the customer contacts set in the TMS.' } };
+  const body = String(text || '').trim();
+  const title = oneLine(subject).slice(0, 250);
+  if (!title || !body || body.length > 5000) return { status: 400, body: { error: 'The offer email is empty or too long.' } };
+  const { accessToken, myEmail } = await connectGmail();
+  const query = `to:${address} subject:"${title.replace(/"/g, '')}" newer_than:14d`;
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(query)}&maxResults=5`);
+  const threads = [];
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=metadata${THREAD_HEADERS}`);
+    threads.push({ ...thread, messages: (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate)) });
+  }
+  const thread = pickOfferThread(threads, title, address, myEmail);
+  let raw;
+  if (thread) {
+    const latest = thread.messages[thread.messages.length - 1];
+    raw = buildReplyMessage({ to: [address], cc: [], subject: header(thread.messages[0], 'Subject'), inReplyTo: header(latest, 'Message-ID'), references: header(latest, 'References'), text: body });
+  } else {
+    raw = buildSettlementMime({ to: address, subject: title, text: body });
+  }
+  const sent = await gmailJson(accessToken, `${GMAIL}/messages/send`, {
+    method: 'POST', body: JSON.stringify({ raw: Buffer.from(raw, 'utf8').toString('base64url'), ...(thread ? { threadId: thread.id } : {}) })
+  });
+  return { status: 200, body: { ok: true, id: sent.id, threadId: sent.threadId || thread?.id || '', to: address, reply: Boolean(thread) } };
+}
+
 // ---------- Customers tracked on the load's own email conversation (Coolmore) ----------
 // Daniel 2026-12-10: "COOLM tracked just like Paramount and RXO". Coolmore (coolmorelogistics.com)
 // sends no rate confirmation with a load number, and its loads have short numbers ("45") or DAT
 // ones, so its tracking emails go on the email conversation about the load: the newest thread with
 // a Coolmore address whose subject names the load's two cities, e.g.
 // "45 BLYTHEVILLE, AR → GRAPELAND, TX | PU: 12/11/2026 0800 - 1600 | DEL: 12/14/2026 0800 - 1600".
-export const LANE_THREAD_DOMAINS = { coolm: 'coolmorelogistics.com' };
-const LANE_THREAD_NAMES = { coolm: 'Coolmore' };
+export const LANE_THREAD_DOMAINS = { coolm: 'coolmorelogistics.com', ntg: 'ntgfreight.com' };
+const LANE_THREAD_NAMES = { coolm: 'Coolmore', ntg: 'Nolan' };
 const laneWords = text => ` ${String(text || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()} `;
 const monthDay = (month, day) => `${Number(month)}/${Number(day)}`;
 
@@ -796,11 +942,15 @@ export function laneThreadScore(subject, { order = '', origCity = '', destCity =
 const isNoReply = address => /^(?:do[._-]?not[._-]?reply|no[._-]?reply)@/i.test(emailOf(address));
 
 // Reply-all on a lane thread: only when the customer is on it and nobody is a no-reply address.
-export function laneRecipients(messages, myEmail, domain) {
+// dropNoReply (Nolan, 12/11): NTG's rate confirmation comes from no-reply@ntgfreight.com with their
+// rep and tracking desks on it; the no-reply address is left out and everyone else gets the email.
+export function laneRecipients(messages, myEmail, domain, { dropNoReply = false } = {}) {
   const replyAll = buildReplyAll(messages, myEmail);
-  const all = [...replyAll.to, ...replyAll.cc];
+  const keep = dropNoReply ? { to: replyAll.to.filter(address => !isNoReply(address)), cc: replyAll.cc.filter(address => !isNoReply(address)) } : replyAll;
+  if (dropNoReply && !keep.to.length && keep.cc.length) { keep.to = [keep.cc[0]]; keep.cc = keep.cc.slice(1); }
+  const all = [...keep.to, ...keep.cc];
   if (!all.some(address => emailOf(address).endsWith(`@${domain}`)) || all.some(isNoReply)) return { to: [], cc: [] };
-  return replyAll;
+  return keep;
 }
 
 // The newest email conversation with the customer (broker 'coolm') that names this load.
@@ -809,7 +959,8 @@ async function findLaneThread(accessToken, broker, orderNumber, lane = {}) {
   const domain = LANE_THREAD_DOMAINS[broker];
   const wanted = {
     order: String(orderNumber || '').trim(), origCity: String(lane?.origCity || '').trim(),
-    destCity: String(lane?.destCity || '').trim(), pickupDay: String(lane?.pickupDay || '').trim()
+    destCity: String(lane?.destCity || '').trim(), pickupDay: String(lane?.pickupDay || '').trim(),
+    reference: String(lane?.reference || '').trim()
   };
   if (!domain || !wanted.origCity || !wanted.destCity) return null;
   const quote = text => `"${text.replace(/"/g, '')}"`;
@@ -825,8 +976,71 @@ async function findLaneThread(accessToken, broker, orderNumber, lane = {}) {
     const score = withCustomer ? laneThreadScore(header(messages[0], 'Subject'), wanted) : 0;
     if (score) found.push({ threadId: thread.id, messages, score, at: Number(messages[messages.length - 1].internalDate) || 0 });
   }
+  // Nolan: NTG's rate confirmation names the load # ("NTG Rate confirmation: Load # 9901774 ..."), the
+  // load's DAT reference or its own number. Its cities can be spelled differently (RANCHO DOMINGZ).
+  if (broker === 'ntg') {
+    const numbers = [...new Set([wanted.reference, wanted.order].map(value => String(value || '').replace(/\D/g, '')).filter(value => value.length >= 6))];
+    for (const number of numbers) {
+      const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(`from:${domain} subject:("Load # ${number}") newer_than:30d`)}&maxResults=5`);
+      for (const { id } of list.threads || []) {
+        const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=metadata${THREAD_HEADERS}`);
+        const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+        if (messages.length && new RegExp(`Load\\s*#\\s*${number}\\b`, 'i').test(header(messages[0], 'Subject'))) {
+          found.push({ threadId: id, messages, score: 12, at: Number(messages[messages.length - 1].internalDate) || 0 });
+        }
+      }
+    }
+  }
+  // Coolmore's own rate confirmation for this lane and pickup day comes first (score 10).
+  if (broker === 'coolm' && wanted.pickupDay) {
+    const rateCons = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(`from:${domain} subject:"Rate confirmation" newer_than:21d`)}&maxResults=15`);
+    for (const { id } of rateCons.threads || []) {
+      const read = await readRateConThread(accessToken, id);
+      if (!read || !rateConMatches(read.info, wanted)) continue;
+      const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=metadata${THREAD_HEADERS}`);
+      const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+      if (messages.length) found.push({ threadId: id, messages, score: 10, at: Number(messages[messages.length - 1].internalDate) || 0 });
+    }
+  }
   found.sort((a, b) => b.score - a.score || b.at - a.at);
   return found[0] ? { threadId: found[0].threadId, messages: found[0].messages } : null;
+}
+
+// Coolmore's rate confirmations (Daniel 2026-12-11: "Why wasn't there an email reply back with the
+// driver's information and the tracking link"): the subject is "Rate confirmation for Reference # :
+// 66077106" and the lane is only in the attached PDF. The PDF is read once per email (cached) and
+// the thread counts when its pickup city, delivery city and pickup day are the load's.
+const rateConCache = new Map();
+export function rateConMatches(info, { origCity = '', destCity = '', pickupDay = '' } = {}) {
+  if (!info?.text) return false;
+  const words = laneWords(info.text);
+  const from = laneWords(origCity);
+  const to = laneWords(destCity);
+  if (from.trim().length < 3 || to.trim().length < 3 || !words.includes(from) || !words.includes(to)) return false;
+  const wanted = String(pickupDay || '').match(/^(\d{1,2})\/(\d{1,2})/);
+  return Boolean(wanted && info.pickupDay && monthDay(wanted[1], wanted[2]) === info.pickupDay);
+}
+async function readRateConThread(accessToken, id) {
+  if (rateConCache.has(id)) return rateConCache.get(id);
+  let result = null;
+  try {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`);
+    const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+    const first = messages[0];
+    const parts = [];
+    const walk = part => { if (!part) return; parts.push(part); (part.parts || []).forEach(walk); };
+    walk(first?.payload);
+    const pdf = parts.find(part => /\.pdf$/i.test(part.filename || '') && part.body?.attachmentId);
+    if (pdf) {
+      const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(first.id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+      const data = Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+      const info = readTurvoRateCon(pdfText(data));
+      if (info) result = { info, messages };
+    }
+  } catch { result = null; }
+  if (rateConCache.size > 200) rateConCache.clear();
+  rateConCache.set(id, result);
+  return result;
 }
 
 const laneThreadMissing = (broker, lane = {}) => `No email conversation with ${LANE_THREAD_NAMES[broker]} about `
@@ -997,7 +1211,7 @@ async function handleDailyCustomerUpdate({ orderNumber, customer, day, text, pos
     const replyAll = buildReplyAll(thread.messages, myEmail);
     const baseRecipients = withLoadIvanCopy(replyAll, postingCode);
     const recipients = laneBroker
-      ? laneRecipients(thread.messages, myEmail, LANE_THREAD_DOMAINS[laneBroker])
+      ? laneRecipients(thread.messages, myEmail, LANE_THREAD_DOMAINS[laneBroker], { dropNoReply: laneBroker === 'ntg' })
       : /^(para|paramount)\b/i.test(customer) ? withParamountCopies(baseRecipients) : baseRecipients;
     if (!recipients.to.length || [...recipients.to, ...recipients.cc].some(address =>
       /^(?:do[._-]?not[._-]?reply|no[._-]?reply)@/i.test(emailOf(address)))) {
@@ -1048,6 +1262,7 @@ export function buildUploadBody(raw, threadId, boundary = `up_${Date.now().toStr
 }
 async function sendLargeMessage(accessToken, raw, threadId) {
   const { body, contentType } = buildUploadBody(raw, threadId);
+  gmailMeter.request('/messages/send', 'POST');
   const response = await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart', {
     method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': contentType }, body
   });
@@ -1056,11 +1271,29 @@ async function sendLargeMessage(accessToken, raw, threadId) {
   return result;
 }
 
-async function handlePaperwork({ action, freightBill, since, orderNumber, target, text, postingCode, lane }) {
+// Files the driver sent through the load's paperwork link (api/_lib/paperworkUpload.js), for that freight
+// bill only. Nothing when the link or the storage cannot be read: emailed paperwork still works.
+async function uploadedPaperwork(uploadToken, bill) {
+  if (!uploadToken) return [];
+  try {
+    const db = getServiceClient();
+    if (!db) return [];
+    const link = await findPaperworkLink(db, uploadToken);
+    if (!link || String(link.freight_bill) !== bill) return [];
+    return await listUploadedPaperwork(db, link.token);
+  } catch (error) {
+    console.error('Uploaded paperwork could not be read:', error.message);
+    return [];
+  }
+}
+
+async function handlePaperwork({ action, freightBill, since, orderNumber, target, text, postingCode, lane, uploadToken }) {
   const bill = String(freightBill || '').trim();
   if (!/^\d{5,}$/.test(bill)) return { status: 400, body: { error: 'A Landstar freight bill number is needed.' } };
   const { accessToken, myEmail } = await connect();
-  const { files, saidSent } = await findDriverPaperwork(accessToken, myEmail, bill, since);
+  const emailed = await findDriverPaperwork(accessToken, myEmail, bill, since);
+  const { saidSent } = emailed;
+  const files = [...emailed.files, ...await uploadedPaperwork(String(uploadToken || ''), bill)];
   if (action === 'driverPaperwork') return { status: 200, body: { files, saidSent } };
   // sendPaperwork: reply-all on the customer's tracking thread with the driver's files.
   const order = String(orderNumber || '').trim();
@@ -1079,14 +1312,19 @@ async function handlePaperwork({ action, freightBill, since, orderNumber, target
   const replyAll = buildReplyAll(thread.messages, myEmail);
   const baseRecipients = withLoadIvanCopy(replyAll, postingCode);
   const recipients = laneTarget
-    ? laneRecipients(thread.messages, myEmail, LANE_THREAD_DOMAINS[laneTarget])
+    ? laneRecipients(thread.messages, myEmail, LANE_THREAD_DOMAINS[laneTarget], { dropNoReply: laneTarget === 'ntg' })
     : target === 'paramount' ? withParamountCopies(baseRecipients) : baseRecipients;
   if (!recipients.to.length) return { status: 409, body: { error: 'Nobody to reply to on the customer email thread.' } };
   let total = 0;
   const attachments = [];
   for (const file of files) {
-    const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(file.messageId)}/attachments/${encodeURIComponent(file.attachmentId)}`);
-    const data = Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    let data;
+    if (file.uploadPath) {
+      data = await downloadUploadedPaperwork(getServiceClient(), file.uploadPath);
+    } else {
+      const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(file.messageId)}/attachments/${encodeURIComponent(file.attachmentId)}`);
+      data = Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+    }
     total += data.length;
     if (total > MAX_PAPERWORK_BYTES) return { status: 413, body: { error: 'The paperwork files are too big for one email (over 20 MB): send them by hand.' } };
     attachments.push({ filename: file.filename, mimeType: file.mimeType, data: data.toString('base64') });
@@ -1126,6 +1364,39 @@ async function handlePaperwork({ action, freightBill, since, orderNumber, target
 // Freight bills Daniel dispatched in the last few days (from "BCO Load Detail" subjects),
 // newest first. The bot looks these up in Clarity when a booked load's truck isn't in
 // Clarity's freight list yet.
+// Approved carriers' loads (Daniel 2026-12-12: "their truck numbers can be single digit ... These will
+// have to be tracked by the freight bill number"): Landstar's "Carrier Rate Confirmation - <freight
+// bill>" emails of the last 10 days, with the Landstar load number from the PDF, so the TMS can put the
+// freight bill on its load and Clarity follows it without a truck number.
+const carrierBillCache = new Map();
+async function listCarrierBills() {
+  const { accessToken } = await connect();
+  const query = 'from:landstarmail.com (subject:"Carrier Rate Confirmation" OR subject:"Load Tender") newer_than:10d';
+  const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(query)}&maxResults=40`);
+  const bills = [];
+  for (const { id } of list.messages || []) {
+    if (carrierBillCache.has(id)) { const known = carrierBillCache.get(id); if (known) bills.push(known); continue; }
+    const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
+    const dispatch = parseDispatchSubject(header(message, 'Subject'));
+    if (!dispatch || dispatch.kind !== 'carrier') { carrierBillCache.set(id, null); continue; }
+    const parts = [];
+    const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+    walk(message.payload);
+    const pdf = parts.find(part => part.body?.attachmentId && /\.pdf$/i.test(part.filename || ''));
+    let info = {};
+    if (pdf) {
+      try {
+        const file = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+        info = parseDispatchPdf(await pdfTextFull(Buffer.from(String(file.data || ''), 'base64url')));
+      } catch { info = {}; }
+    }
+    const bill = { freightBill: dispatch.freightBill, loadNumber: info.loadNumber || '', city: info.city || '', state: info.state || '', pickupDate: info.pickupDate || '', deliveryDate: info.deliveryDate || '' };
+    carrierBillCache.set(id, bill);
+    bills.push(bill);
+  }
+  return { status: 200, body: { bills } };
+}
+
 async function listBcoBills() {
   const { accessToken } = await connect();
   const query = 'subject:"BCO Load Detail for" newer_than:5d';
@@ -1147,7 +1418,7 @@ export const SETTLEMENT_QUERY = 'from:(trucks0221@live.com OR jorge.farinhas@lan
 // days/max: how far back and how many (the weekly check reads the newest 4; the paid history
 // looks back further so loads paid on older settlements are marked paid too).
 async function listSettlements({ days = 60, max = 4 } = {}, { connectGmail = connect } = {}) {
-  const { accessToken } = await connectGmail();
+  const { accessToken, myEmail } = await connectGmail();
   const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(`${SETTLEMENT_QUERY} newer_than:${Math.min(Math.max(Number(days) || 60, 7), 400)}d`)}&maxResults=${Math.min(Math.max(Number(max) || 4, 1), 30)}`);
   const settlements = [];
   for (const { id } of list.messages || []) {
@@ -1173,6 +1444,13 @@ async function listSettlements({ days = 60, max = 4 } = {}, { connectGmail = con
         if (/Unbilled Trips Report/i.test(replyText)) settlement = mergeUnbilledText(settlement, replyText);
       }
     } catch { /* the attachment alone is still good */ }
+    // Only Daniel's own settlement (Daniel 2026-12-13: "why didn't my settlement come in"): Jorge's copy to
+    // another agent (12/13: Zaden's ATC/ATK settlement, same day, same thread) is not his, and the same
+    // settlement sent twice counts once.
+    const to = `${header(message, 'To')} ${header(message, 'Cc')}`.toLowerCase();
+    if (myEmail && to.trim() && !to.includes(String(myEmail).toLowerCase())) continue;
+    const same = settlements.find(item => item.date === settlement.date && JSON.stringify(item.totals) === JSON.stringify(settlement.totals));
+    if (same) continue;
     if (settlement.paid.length || settlement.unbilled.length) settlements.push({ messageId: id, filename: file.filename, ...settlement });
   }
   return { status: 200, body: { settlements } };
@@ -1389,8 +1667,16 @@ async function handleRxoCounters({ action, to, subject, text }) {
 }
 
 export async function handleParamountEmail(request = {}) {
+  // What Gmail was asked for, by check, over the last minutes (Daniel 2026-12-17: the Gmail limit).
+  if (request.action === 'gmailUsage') return { status: 200, body: { ...gmailMeter.report({ last: request.minutes }), threadsKept: threadCache.size() } };
+  return runAs(request.action || 'tracking', () => handleParamountEmailAction(request));
+}
+
+async function handleParamountEmailAction(request = {}) {
   const { action, orderNumber, since, text } = request;
   if (action === 'alertSelf') return sendAlertToSelf(request);
+  if (action === 'rxoRateConLink') return handleRxoRateConLink(request);
+  if (action === 'offerEmailSend') return sendOfferEmail(request);
   if (action === 'rxoCounters' || action === 'rxoCounterForward') return handleRxoCounters(request);
   if (action === 'checkCallSend') {
     if (!request.checkCallAt) return { status: 400, body: { error: 'The logged check call timestamp is required.' } };
@@ -1410,9 +1696,14 @@ export async function handleParamountEmail(request = {}) {
   // Daniel's TMS computer only (this handler is not on the website): the week's fuel to every teammate.
   if (action === 'teamFuel') return pushTeamFuel(request);
   if (action === 'bcoBills') return listBcoBills();
+  if (action === 'carrierBills') return listCarrierBills();
   if (action === 'settlements') return listSettlements(request);
   if (action === 'settlementSend') return sendSettlementToIvan(request);
   if (action === 'truckerToolsStarts') return listTruckerToolsStarts();
+  if (action === 'paraRateCons') return listParaRateCons();
+  if (action === 'ameriRateCons') return listAmeriRateCons();
+  if (action === 'trafficTechLoads') return listTrafficTechLoads();
+  if (action === 'trafficTechImages') return trafficTechImages(request);
   return handleTrackingOrderEmail(request);
 }
 
@@ -1427,6 +1718,25 @@ export async function handleTrackingOrderEmail(request = {}, { connectGmail = co
   const laneBroker = LANE_THREAD_DOMAINS[request.broker] ? request.broker : '';
   if (laneBroker ? !order || order.length > 60 : !/^\d{4,}$/.test(order)) return { status: 400, body: { error: 'A Paramount order number is needed.' } };
   const { accessToken, myEmail } = await connectGmail();
+  // Paramount's PDF comes on its "has been Accepted" email, which can be in another email conversation than the one the
+  // tracking emails use (12/16: 2298548/2298550 had an "Expiration -" conversation without it): every email of the order
+  // with a PDF is looked at, newest first.
+  if (action === 'rateConPdf' && !laneBroker && request.broker !== 'rxo') {
+    const query = `subject:("Rate Confirmation for order" ${order}) has:attachment filename:pdf`;
+    const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(query)}&maxResults=10`);
+    for (const { id } of list.messages || []) {
+      const full = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
+      if (!new RegExp(`Rate Confirmation for order:?\\s*${order}\\b`, 'i').test(header(full, 'Subject'))) continue;
+      const parts = [];
+      const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+      walk(full.payload);
+      const pdf = parts.find(part => /\.pdf$/i.test(part.filename || '') && part.body?.attachmentId);
+      if (!pdf) continue;
+      const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+      const data = Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('base64');
+      return { status: 200, body: { filename: pdf.filename, messageId: id, data } };
+    }
+  }
   // RXO loads: the tracking emails go on RXO's "RXO - Rate Confirmation - Load <order>" email.
   const rxo = request.broker === 'rxo';
   const found = laneBroker
@@ -1444,7 +1754,7 @@ export async function handleTrackingOrderEmail(request = {}, { connectGmail = co
   const { threadId, messages } = found;
   const replyAll = withLoadIvanCopy(buildReplyAll(messages, myEmail), request.postingCode);
   const recipients = laneBroker
-    ? laneRecipients(messages, myEmail, LANE_THREAD_DOMAINS[laneBroker])
+    ? laneRecipients(messages, myEmail, LANE_THREAD_DOMAINS[laneBroker], { dropNoReply: laneBroker === 'ntg' })
     : withRxoTrackingCopy(rxo ? replyAll : withParamountCopies(replyAll));
   const subject = header(messages[0], 'Subject');
   if (action === 'rateConPdf') {
@@ -1537,4 +1847,386 @@ export async function runAmeriDispatchNotices({ store, readPdfText, loadAmeriLoa
     results.push(result);
   }
   return results;
+}
+
+// ---------- AMERI carrier POD follow-up (Daniel 2026-12-11) ----------
+// Landstar's "Carrier Rate Confirmation" threads of the last 2 weeks that got the AMERI dispatch notice:
+// from the morning after delivery, a daily POD reminder to the carrier in that thread (api/_lib/
+// ameriDispatch.js) until the carrier sends an attachment. The first POD_DRAFTS_FIRST ever are saved as
+// Gmail drafts for Daniel to send; after that they send. Run with the dispatch notices (vite.config.js).
+// The delivery day and the AMERI load of a carrier's freight bill, from Landstar's rate confirmation PDF
+// (read once per freight bill). null: no PDF, or it could not be read.
+// exact: the load is known for sure, by the freight bill the TMS has on it or by Landstar's load number.
+// Without that the load is a guess by pickup place and day (12/15 dry run: freight bill 6684862, order
+// 2555805, was taken for 2555768, another Colony load picked up that day): good enough for when to remind
+// the carrier, never for sending a POD to the customer.
+const podInfo = new Map();
+async function carrierDispatchInfo(accessToken, first, fb, readPdfText, getAmeriLoads) {
+  if (!podInfo.has(fb)) {
+    const parts = [];
+    const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+    walk(first.payload);
+    const pdf = parts.find(part => part.body?.attachmentId && /\.pdf$/i.test(part.filename || ''));
+    if (!pdf) return null;
+    const file = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(first.id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+    try { podInfo.set(fb, parseDispatchPdf(await readPdfText(Buffer.from(String(file.data || ''), 'base64url')))); } catch { return null; }
+  }
+  const info = podInfo.get(fb);
+  const loads = await getAmeriLoads();
+  const exact = loads.find(load => String(load?.paramountTracking?.freightBill || '') === String(fb))
+    || (info.loadNumber && loads.find(load => String(load?.landstarLoadId || load?.landstarAssignment?.landstarLoadId || '') === info.loadNumber))
+    || null;
+  const load = exact || findAmeriLoad(info, loads);
+  return { deliveryDay: podDeliveryDay(info, load), load, exact: Boolean(exact) };
+}
+
+// 📎 The carrier's POD goes on to the customer (Daniel 2026-12-15, api/_lib/ameriDispatch.js): the files
+// the carrier sent on Landstar's rate confirmation email from the delivery day on, as a reply on AMERICO's
+// own "Rate Confirmation for order: <order#>" email. Never to anyone but that email's people, and only
+// when AMERICO (mineralstech.com) is on it. The first POD_FORWARD_DRAFTS_FIRST are Gmail drafts and an
+// alert email to Daniel; a POD he already sent there by hand counts as sent.
+// -> null (nothing to send yet) or { freightBill, order, forwarded | forwardAlready | forwardNoThread, ... }.
+// AMERICO's own email for the order: "Ameri-Co Logistics, Inc. Rate Confirmation for order: 2555805",
+// sent from mineralstech.com (the Paramount finder above wants "Paramount" in the subject).
+export function isAmeriOrderSubject(subject, orderNumber) {
+  const order = String(orderNumber || '').trim();
+  const match = String(subject || '').match(/Rate Confirmation for order:?\s*#?\s*(\d+)/i);
+  return /^\d{7}$/.test(order) && Boolean(match && match[1] === order && /ameri-?\s?co\b/i.test(subject));
+}
+async function findAmeriOrderThread(accessToken, orderNumber) {
+  const query = `subject:"Rate Confirmation for order" "${orderNumber}" newer_than:45d`;
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(query)}&maxResults=10`);
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=metadata${THREAD_HEADERS}`);
+    const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+    if (messages.length && isAmeriOrderSubject(header(messages[0], 'Subject'), orderNumber)
+      && /@mineralstech\.com$/i.test(emailOf(header(messages[0], 'From')))) return { threadId: thread.id, messages };
+  }
+  return null;
+}
+
+const podForwardTried = new Map();
+const POD_FORWARD_RETRY_MS = 30 * 60 * 1000;
+async function forwardCarrierPod({ accessToken, myEmail, messages, fb, info, store, dryRun }) {
+  const order = String(info?.load?.id || '');
+  if (!info?.exact || !/^\d{7}$/.test(order) || !Number.isFinite(info.deliveryDay)) return null;
+  const from = message => emailOf(header(message, 'From'));
+  const files = pickCarrierPodFiles(messages
+    .filter(message => from(message) !== myEmail && !/@landstarmail\.com$/i.test(from(message)) && Number(message.internalDate) >= info.deliveryDay)
+    .flatMap(message => findPaperworkParts(message.payload).map(part => ({ messageId: message.id, part }))));
+  if (!files.length) return null;
+  // The customer's email is looked for at most every half hour.
+  if (Date.now() - (podForwardTried.get(fb) || 0) < POD_FORWARD_RETRY_MS) return null;
+  podForwardTried.set(fb, Date.now());
+  const found = await findAmeriOrderThread(accessToken, order);
+  const people = found ? found.messages.flatMap(message => [header(message, 'From'), header(message, 'To'), header(message, 'Cc')].flatMap(splitAddresses)).map(emailOf) : [];
+  const recipients = found ? buildReplyAll(found.messages, myEmail) : { to: [], cc: [] };
+  if (!found || !people.some(email => /@mineralstech\.com$/i.test(email)) || !recipients.to.length) return { freightBill: fb, order, forwardNoThread: true };
+  const full = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(found.threadId)}?format=full`);
+  if ((full.messages || []).some(message => from(message) === myEmail && findPaperworkParts(message.payload).length)) {
+    if (!dryRun) store.add(`podForward|${fb}`);
+    return { freightBill: fb, order, forwardAlready: true };
+  }
+  const attachments = [];
+  let total = 0;
+  for (const file of files) {
+    const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(file.messageId)}/attachments/${encodeURIComponent(file.attachmentId)}`);
+    const data = Buffer.from(String(attachment.data || ''), 'base64url');
+    total += data.length;
+    if (total > MAX_PAPERWORK_BYTES) return { freightBill: fb, order, forwardTooBig: true };
+    attachments.push({ filename: file.filename, mimeType: file.mimeType, data: data.toString('base64') });
+  }
+  const latest = found.messages[found.messages.length - 1];
+  const subject = header(found.messages[0], 'Subject');
+  const raw = buildReplyWithAttachments({
+    to: recipients.to, cc: recipients.cc, subject,
+    inReplyTo: header(latest, 'Message-ID'), references: header(latest, 'References'), text: buildPodForward(info.load), files: attachments
+  });
+  const slot = Array.from({ length: POD_FORWARD_DRAFTS_FIRST }, (_, index) => `podForwardDraft|${index + 1}`).find(key => !store.has(key));
+  const result = { freightBill: fb, order, forwarded: true, drafted: Boolean(slot), to: recipients.to, files: attachments.map(file => file.filename) };
+  if (dryRun) return result;
+  if (slot) {
+    const { body, contentType } = buildUploadBody(raw, found.threadId);
+    gmailMeter.request('/drafts', 'POST');
+    const response = await fetch('https://gmail.googleapis.com/upload/gmail/v1/users/me/drafts?uploadType=multipart', {
+      method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': contentType },
+      // A draft's thread is named inside its message ({ message: { threadId } }).
+      body: body.replace(JSON.stringify({ threadId: found.threadId }), JSON.stringify({ message: { threadId: found.threadId } }))
+    });
+    const saved = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(saved.error?.message || `Gmail could not save the POD draft for order ${order} (HTTP ${response.status})`);
+    store.add(slot);
+    const alert = buildSettlementMime({
+      to: myEmail, subject: `POD ready to send to the customer: order ${order}`,
+      text: `The carrier sent the paperwork for order ${order} (freight bill ${fb}): ${result.files.join(', ')}.\n\nA reply with it attached is saved as a draft on "${subject}", to ${recipients.to.join(', ')}. Open that email in Gmail, check the attachment is the signed POD, and press Send.\n\nThe first ${POD_FORWARD_DRAFTS_FIRST} wait for you like this; after that they are sent by themselves.`
+    });
+    await gmailJson(accessToken, `${GMAIL}/messages/send`, { method: 'POST', body: JSON.stringify({ raw: Buffer.from(alert, 'utf8').toString('base64url') }) }).catch(() => null);
+  } else {
+    await sendLargeMessage(accessToken, raw, found.threadId);
+  }
+  store.add(`podForward|${fb}`);
+  return result;
+}
+
+export async function runAmeriPodReminders({ store, readPdfText, loadAmeriLoads, now = Date.now(), dryRun = false }, { connectGmail = connect } = {}) {
+  const { accessToken, myEmail } = await connectGmail();
+  const query = 'from:landstarmail.com (subject:"Carrier Rate Confirmation" OR subject:"Load Tender") newer_than:14d';
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(query)}&maxResults=40`);
+  const today = new Date(now).toISOString().slice(0, 10);
+  const results = [];
+  let ameriLoads = null;
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`);
+    const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+    const first = messages[0];
+    const dispatch = parseDispatchSubject(header(first, 'Subject'));
+    if (!dispatch || dispatch.kind !== 'carrier') continue;
+    const fb = dispatch.freightBill;
+    const getAmeriLoads = async () => { if (ameriLoads === null) ameriLoads = await loadAmeriLoads(); return ameriLoads; };
+    const mine = message => emailOf(header(message, 'From')) === myEmail;
+    // 📎 The carrier's paperwork goes on to the customer (also for a load whose POD came in earlier).
+    if (!store.has(`podForward|${fb}`) && messages.some(message => !mine(message)
+      && !/@landstarmail\.com$/i.test(emailOf(header(message, 'From'))) && findPaperworkParts(message.payload).length)) {
+      try {
+        const info = await carrierDispatchInfo(accessToken, first, fb, readPdfText, getAmeriLoads);
+        const forward = info ? await forwardCarrierPod({ accessToken, myEmail, messages, fb, info, store, dryRun }) : null;
+        if (forward) results.push(forward);
+      } catch (error) {
+        results.push({ freightBill: fb, forwardError: error.message });
+      }
+    }
+    if (store.has(`pod|${fb}`)) continue;
+    const notice = messages.find(message => mine(message) && getMessageText(message.payload || {}).includes(AMERI_DISPATCH_MARK));
+    // Every approved carrier's load, not only AMERI's (Daniel 2026-12-12: "we have to stay on top of
+    // approved carriers drivers and make sure that they are sending the POD"): with no AMERI notice the
+    // count starts at Landstar's rate confirmation itself.
+    const since = notice || first;
+    // The carrier answered with a file after the notice: the POD (or paperwork) is in.
+    const hasFile = message => {
+      const parts = [];
+      const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+      walk(message.payload);
+      return parts.some(part => part.body?.attachmentId && /\.(pdf|jpe?g|png|heic|tiff?)$/i.test(part.filename || ''));
+    };
+    if (messages.some(message => Number(message.internalDate) > Number(since.internalDate) && !mine(message)
+      && !/@landstarmail\.com$/i.test(emailOf(header(message, 'From'))) && hasFile(message))) {
+      store.add(`pod|${fb}`);
+      results.push({ freightBill: fb, podReceived: true });
+      continue;
+    }
+    if (store.has(`podReminder|${fb}|${today}`)) continue;
+    const dispatchInfo = await carrierDispatchInfo(accessToken, first, fb, readPdfText, getAmeriLoads);
+    if (!dispatchInfo) continue;
+    const sent = messages.filter(message => mine(message) && getMessageText(message.payload || {}).includes(AMERI_POD_MARK)).length;
+    if (!podReminderDue({ deliveryDay: dispatchInfo.deliveryDay, sent, now })) continue;
+    const recipients = dispatchRecipients({ to: header(first, 'To'), cc: header(first, 'Cc'), from: header(first, 'From') }, myEmail, LANDSTAR_CC);
+    if (!recipients.to.length) continue;
+    const slot = Array.from({ length: POD_DRAFTS_FIRST }, (_, index) => `podDraft|${index + 1}`).find(key => !store.has(key));
+    const result = { freightBill: fb, to: recipients.to, drafted: Boolean(slot), reminder: sent + 1 };
+    if (!dryRun) {
+      const raw = Buffer.from(buildReplyMessage({
+        to: recipients.to, cc: recipients.cc, subject: header(first, 'Subject'),
+        inReplyTo: header(first, 'Message-ID'), references: header(first, 'References'), text: buildPodReminder(fb)
+      }), 'utf8').toString('base64url');
+      if (slot) {
+        await gmailJson(accessToken, `${GMAIL}/drafts`, { method: 'POST', body: JSON.stringify({ message: { raw, threadId: thread.id } }) });
+        store.add(slot);
+      } else {
+        await gmailJson(accessToken, `${GMAIL}/messages/send`, { method: 'POST', body: JSON.stringify({ raw, threadId: thread.id }) });
+      }
+      store.add(`podReminder|${fb}|${today}`);
+    }
+    results.push(result);
+  }
+  return results;
+}
+
+// ---------- Hourly "please accept the load tender" (Daniel 2026-12-17, api/_lib/tenderReminders.js) ----------
+// Landstar's "Load Tender <freight bill>" emails of the last 3 days (the newest per freight bill). Confirmed,
+// and never reminded again, when the carrier wrote after the tender (on it or in any other email), or the
+// store says Landstar shows it accepted (`tenderAccepted|<freight bill>`, set by a Landstar check).
+// store: { has, add } (the AMERI dispatch store). readPdfText(buffer) -> text (the pickup day).
+const DAY_MS = 86400000;
+export const TENDER_QUERY = `from:landstarmail.com subject:"Load Tender" newer_than:3d`;
+const tenderPickup = new Map();
+// waiting: an array that gets the freight bills still waiting on the carrier (the helper bot looks them up in MercuryGate).
+export async function runTenderReminders({ store, readPdfText, now = Date.now(), dryRun = false, waiting = [] }, { connectGmail = connect } = {}) {
+  const { accessToken, myEmail } = await connectGmail();
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(TENDER_QUERY)}&maxResults=20`);
+  const results = [];
+  const seen = new Set();
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=metadata`
+      + '&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=References');
+    const messages = (thread.messages || []).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+    const first = messages[0];
+    const dispatch = parseDispatchSubject(header(first, 'Subject'));
+    if (!first || !dispatch?.tender || !/@landstarmail\.com$/i.test(emailOf(header(first, 'From')))) continue;
+    const fb = dispatch.freightBill;
+    // Threads come newest first: a revised tender replaces the earlier one for the same freight bill.
+    if (seen.has(fb)) continue;
+    seen.add(fb);
+    const tenderAt = Number(first.internalDate);
+    if (tenderAt < TENDER_REMINDERS_FROM || store.has(`tenderDone|${fb}`)) continue;
+    if (store.has(`tenderAccepted|${fb}`)) { store.add(`tenderDone|${fb}`); results.push({ freightBill: fb, accepted: 'landstar' }); continue; }
+    const mine = message => emailOf(header(message, 'From')) === myEmail;
+    const recipients = dispatchRecipients({ to: header(first, 'To'), cc: header(first, 'Cc'), from: header(first, 'From') }, myEmail, LANDSTAR_CC);
+    if (!recipients.to.length) continue;
+    const carrierWrote = messages.some(message => Number(message.internalDate) > tenderAt && !mine(message)
+      && !/@landstarmail\.com$/i.test(emailOf(header(message, 'From'))));
+    if (carrierWrote) { store.add(`tenderDone|${fb}`); results.push({ freightBill: fb, accepted: 'reply' }); continue; }
+    const lastAt = Math.max(0, ...messages.filter(mine).map(message => Number(message.internalDate) || 0));
+    if (!tenderPickup.has(fb)) {
+      let pickupDay = null;
+      try {
+        const full = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(first.id)}?format=full`);
+        const parts = [];
+        const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+        walk(full.payload);
+        const pdf = parts.find(part => part.body?.attachmentId && /\.pdf$/i.test(part.filename || ''));
+        if (pdf) {
+          const file = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(first.id)}/attachments/${encodeURIComponent(pdf.body.attachmentId)}`);
+          pickupDay = dayStart(parseDispatchPdf(await readPdfText(Buffer.from(String(file.data || ''), 'base64url'))).pickupDate);
+        }
+      } catch { pickupDay = null; }
+      tenderPickup.set(fb, pickupDay);
+    }
+    const pickupDay = tenderPickup.get(fb);
+    if (now < (pickupDay ?? tenderAt + DAY_MS) + DAY_MS) waiting.push(fb);
+    if (!tenderReminderDue({ tenderAt, lastAt, pickupDay, now })) continue;
+    // Any email from the carrier since the tender counts as their answer (AF Transport's "Yes, I got it"
+    // came on the load-question email, 12/17). Asked only when a reminder is due, so it costs one search an hour.
+    const carrierQuery = `from:(${recipients.to.map(emailOf).join(' OR ')}) after:${Math.floor(tenderAt / 1000)}`;
+    const answered = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(carrierQuery)}&maxResults=1`);
+    if ((answered.messages || []).length) { store.add(`tenderDone|${fb}`); results.push({ freightBill: fb, accepted: 'email' }); continue; }
+    const sent = messages.filter(mine).length;
+    const slot = Array.from({ length: TENDER_DRAFTS_FIRST }, (_, index) => `tenderDraft|${index + 1}`).find(key => !store.has(key));
+    const result = { freightBill: fb, to: recipients.to, drafted: Boolean(slot), reminder: sent + 1 };
+    if (!dryRun) {
+      const raw = Buffer.from(buildReplyMessage({
+        to: recipients.to, cc: recipients.cc, subject: header(first, 'Subject'),
+        inReplyTo: header(first, 'Message-ID'), references: header(first, 'References'), text: buildTenderReminder(fb)
+      }), 'utf8').toString('base64url');
+      if (slot) {
+        await gmailJson(accessToken, `${GMAIL}/drafts`, { method: 'POST', body: JSON.stringify({ message: { raw, threadId: thread.id } }) });
+        store.add(slot);
+      } else {
+        await gmailJson(accessToken, `${GMAIL}/messages/send`, { method: 'POST', body: JSON.stringify({ raw, threadId: thread.id }) });
+      }
+    }
+    results.push(result);
+  }
+  return results;
+}
+
+// Para rate confirmations waiting for Daniel's Accept (12/16, his video): Para's "Rate Confirmation for order: <order>" emails
+// from the last 3 days, with the order #, the form link (services.goptls.com/dp/dpeforms?eN=...) and whether the thread already
+// says "has been Accepted". -> { status, body: { items: [{ order, url, threadId, at, accepted, confirmation }] } }
+export const PARA_RATECON_QUERY = 'newer_than:3d subject:("Rate Confirmation for order")';
+// Para's form, and AMERI's (12/17: same McLeod eForm on Ameri-Co's own address).
+const PARA_FORM_LINK = /https:\/\/(?:services\.goptls\.com|tms-aioe\.loadtracking\.com:5690)\/dp\/dpeforms\?eN=[A-Za-z0-9]{4,64}/;
+export function paraRateConFromThread(thread) {
+  const messages = [...(thread?.messages || [])].sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+  const first = messages[0];
+  if (!first) return null;
+  const headerOf = (message, name) => (message.payload?.headers || []).find(item => item.name.toLowerCase() === name.toLowerCase())?.value || '';
+  const order = headerOf(first, 'Subject').match(/Rate Confirmation for order:?\s*(\d{7})/i)?.[1];
+  if (!order) return null;
+  const textOf = message => {
+    const texts = [];
+    const walk = part => {
+      if (!part) return;
+      if (part.body?.data && /^text\//i.test(part.mimeType || '')) texts.push(Buffer.from(part.body.data, 'base64url').toString('utf8'));
+      (part.parts || []).forEach(walk);
+    };
+    walk(message.payload);
+    return texts.join('\n').replace(/&amp;/g, '&');
+  };
+  const all = messages.map(textOf).join('\n');
+  // The newest link and its email's time (12/17: a link sent again in the same conversation replaces the old, expired one).
+  const linked = [...messages].reverse().find(message => PARA_FORM_LINK.test(textOf(message)));
+  const url = linked ? textOf(linked).match(PARA_FORM_LINK)[0] : '';
+  const confirmation = all.match(/has been Accepted[\s\S]{0,80}?Confirmation Number:?\s*(\d+)/i)?.[1] || '';
+  return { order, url, threadId: thread.id, at: new Date(Number((linked || first).internalDate) || 0).toISOString(), accepted: /has been Accepted/i.test(all), confirmation };
+}
+// ---------- AMERI tenders (Daniel 2026-12-17) ----------
+// Ameri-Co's "Rate Confirmation for order: <order> ... has been Accepted" emails (the PDF is on them) of the last
+// 2 days. The TMS adds an order no AMERI account has yet as a Needs capacity load (src/app/ameriTenders.js); the
+// PDF itself comes with the 'rateConPdf' action.
+export const AMERI_RATECON_QUERY = 'newer_than:2d from:mineralstech.com subject:("Rate Confirmation for order") "has been Accepted" has:attachment filename:pdf';
+export function ameriRateConFromMessage(message) {
+  const subject = header(message, 'Subject');
+  const order = (subject.match(/Rate Confirmation for order:?\s*(\d{6,8})\b/i) || [])[1];
+  if (!order || /^(re|fwd?):/i.test(subject.trim())) return null;
+  if (!/@mineralstech\.com/i.test(header(message, 'From'))) return null;
+  return { orderNumber: order, messageId: message.id, acceptedAt: Number(message.internalDate) || 0 };
+}
+// ---------- Traffic Tech loads (Daniel 2026-12-17) ----------
+// Justin Mesch at Traffic Tech emails each load as two pasted pictures (the stops, the commodity line) with the rate as the
+// whole subject ("$4200"). The TMS on the bot computer reads the pictures (src/app/trafficTech.js) and adds the load.
+export const TRAFFIC_QUERY = 'from:traffictech.com newer_than:2d';
+export function trafficLoadFromMessage(message) {
+  const header = name => (message?.payload?.headers || []).find(item => item.name.toLowerCase() === name.toLowerCase())?.value || '';
+  const subject = header('Subject').trim();
+  // A reply in the conversation ("RE: $4200") is not a new load.
+  if (/^(re|fw|fwd)\s*:/i.test(subject)) return null;
+  const amount = subject.match(/\$\s*([\d,]+(?:\.\d{1,2})?)/);
+  const rate = amount ? Number(amount[1].replace(/,/g, '')) : 0;
+  if (!(rate > 0)) return null;
+  const parts = [];
+  const walk = part => { if (part) { parts.push(part); (part.parts || []).forEach(walk); } };
+  walk(message.payload);
+  // The pasted pictures, not the small signature logos.
+  const images = parts.filter(part => /^image\//i.test(part.mimeType || '') && part.body?.attachmentId && Number(part.body.size || 0) > 8000)
+    .map(part => ({ attachmentId: part.body.attachmentId, mediaType: part.mimeType, size: Number(part.body.size || 0) }));
+  if (!images.length) return null;
+  return { messageId: message.id, threadId: message.threadId, subject, rate, at: Number(message.internalDate) || 0, images };
+}
+async function listTrafficTechLoads() {
+  const { accessToken } = await connect();
+  const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(TRAFFIC_QUERY)}&maxResults=30`);
+  const items = [];
+  for (const { id } of list.messages || []) {
+    const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=full`);
+    const item = trafficLoadFromMessage(message);
+    if (item) items.push(item);
+  }
+  return { status: 200, body: { items } };
+}
+async function trafficTechImages({ messageId } = {}) {
+  if (!/^[A-Za-z0-9]{6,40}$/.test(String(messageId || ''))) return { status: 400, body: { error: 'A Traffic Tech email id is needed.' } };
+  const { accessToken } = await connect();
+  const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(messageId)}?format=full`);
+  const item = trafficLoadFromMessage(message);
+  if (!item) return { status: 404, body: { error: 'That email has no Traffic Tech load (rate in the subject and pictures).' } };
+  const images = [];
+  for (const image of item.images.slice(0, 4)) {
+    const attachment = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(image.attachmentId)}`);
+    images.push({ mediaType: image.mediaType, data: Buffer.from(String(attachment.data || '').replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('base64') });
+  }
+  return { status: 200, body: { ...item, images } };
+}
+
+async function listAmeriRateCons() {
+  const { accessToken } = await connect();
+  const list = await gmailJson(accessToken, `${GMAIL}/messages?q=${encodeURIComponent(AMERI_RATECON_QUERY)}&maxResults=30`);
+  const items = [];
+  for (const { id } of list.messages || []) {
+    const message = await gmailJson(accessToken, `${GMAIL}/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject&metadataHeaders=From`);
+    const item = ameriRateConFromMessage(message);
+    if (item && !items.some(other => other.orderNumber === item.orderNumber)) items.push(item);
+  }
+  return { status: 200, body: { items } };
+}
+
+async function listParaRateCons() {
+  const { accessToken } = await connect();
+  const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(PARA_RATECON_QUERY)}&maxResults=30`);
+  const items = [];
+  for (const { id } of list.threads || []) {
+    const thread = await gmailJson(accessToken, `${GMAIL}/threads/${encodeURIComponent(id)}?format=full`);
+    const item = paraRateConFromThread(thread);
+    if (item) items.push(item);
+  }
+  return { status: 200, body: { items } };
 }

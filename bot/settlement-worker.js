@@ -60,13 +60,28 @@ async function shareWithTeammates({ db, ownerId, lib, settlements, weeks, now = 
 
 // One pass. deps: { db, ownerId, lib (src/lib/settlement.js), gmail (handleParamountEmail),
 // sendOnce (bot/email-record.js), now, log }. Returns a one-line summary.
+// Settlements are only read from Gmail on Saturday and Sunday (Daniel 2026-12-14: "the settlement only comes
+// in on Saturdays or Sundays so you can just leave those checks for those two days"; on weekdays the read only
+// used up Gmail's limit, about 30 failures that day). Every CHECK_MS on those two days; and once on a weekday
+// when the whole last weekend was missed (the computer was off). Ivan's approved email is still sent any day.
+function isSettlementReadDue(checkedAt, now = Date.now()) {
+  const last = Date.parse(checkedAt || '') || 0;
+  if (now - last < CHECK_MS) return false;
+  const today = new Date(now);
+  const day = today.getDay();
+  if (day === 0 || day === 6) return true;
+  // The last Saturday, at its start: nothing read since then means the weekend was missed.
+  const saturday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (day + 1));
+  return last < saturday.getTime();
+}
+
 async function runSettlementWork({ db, ownerId, lib, gmail, sendOnce, now = Date.now(), log = () => {} }) {
   const { data: stateRow } = await db.from('app_data').select('value').eq('user_id', ownerId).eq('key', STATE_KEY).maybeSingle();
   const state = parse(stateRow?.value, {}) || {};
   let changed = false;
   const notes = [];
 
-  if (now - (Date.parse(state.checkedAt || '') || 0) >= CHECK_MS) {
+  if (isSettlementReadDue(state.checkedAt, now)) {
     const wantHistory = now - (Date.parse(state.historyAt || '') || 0) >= HISTORY_MS;
     const result = await gmail(wantHistory ? { action: 'settlements', days: 130, max: 20 } : { action: 'settlements' });
     if (result.status !== 200) throw new Error(result.body?.error || `Settlement read failed (${result.status})`);
@@ -129,4 +144,4 @@ async function runSettlementWork({ db, ownerId, lib, gmail, sendOnce, now = Date
   return notes.length ? `Settlements: ${notes.join('; ')}` : '';
 }
 
-module.exports = { runSettlementWork, shareWithTeammates, paidIndex, weeklyPay, STATE_KEY, SHARED_KEY, CHECK_MS, HISTORY_MS };
+module.exports = { runSettlementWork, isSettlementReadDue, shareWithTeammates, paidIndex, weeklyPay, STATE_KEY, SHARED_KEY, CHECK_MS, HISTORY_MS };

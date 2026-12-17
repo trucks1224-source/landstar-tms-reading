@@ -76,6 +76,8 @@ function removalHarness(afterCancellation) {
   let queue = [{ customer: 'Para', loadId: '1', posting: request }];
   let scans = 0;
   const cancellations = [];
+  const calls = [];
+  let failCancel = '';
   const trusted = [];
   const reports = [];
   const module = { exports: {} };
@@ -92,12 +94,17 @@ function removalHarness(afterCancellation) {
       if (name === './dedupe') return {
         STATES: ['IL'],
         listPostings: async () => ++scans === 1 ? [board(101), board(102)] : afterCancellation,
-        cancelPostings: async (_page, ids, _log, options = {}) => { cancellations.push(Array.from(ids)); trusted.push(Array.from(options.trustedIds || [])); return ids.length; }
+        cancelPostings: async (_page, ids, _log, options = {}) => {
+          calls.push({ ids: Array.from(ids), batchSize: options.batchSize });
+          Array.from(ids).forEach(id => { cancellations.push([id]); trusted.push(Array.from(options.trustedIds || [])); });
+          if (failCancel) throw new Error(failCancel);
+          return ids.length;
+        }
       };
       return realRequire(name);
     }
   });
-  return { run: () => module.exports.processUnpostQueue(null, { log: () => {} }), cancellations, trusted, queue: () => queue, reports, setQueue: next => { queue = next; } };
+  return { run: () => module.exports.processUnpostQueue(null, { log: () => {} }), cancellations, calls, trusted, queue: () => queue, reports, setQueue: next => { queue = next; }, failCancelWith: text => { failCancel = text; } };
 }
 
 test('removals cancel individually and clear requests only after board verification', async () => {
@@ -128,9 +135,37 @@ test('a posting the TMS confirmed as its own (same Landstar # and details) is tr
   const worker = removalHarness([]);
   worker.setQueue([{ customer: 'Para', loadId: '1', posting: request, landstarLoadId: '102' }]);
   await worker.run();
-  assert.deepEqual(worker.trusted, [['102'], ['102']], 'only #102: its Landstar # and details both match');
+  assert.deepEqual(worker.trusted, [['102'], ['102']], 'only #102: its Landstar # and details both match (once per posting)');
   const other = removalHarness([]);
   other.setQueue([{ customer: 'Para', loadId: '1', posting: request, landstarLoadId: '999' }]);
   await other.run();
   assert.deepEqual(other.trusted, [[], []], 'a Landstar # that does not match the details trusts nothing');
+});
+
+// Daniel 2026-12-15 ("1 through 5"): the portal was opened again for every posting (~6 s each); 849 postings
+// a new big list dropped kept the removal bot busy for over an hour.
+test('one pass opens the portal once for every posting, still removing them one per request', async () => {
+  const worker = removalHarness([]);
+  await worker.run();
+  assert.equal(worker.calls.length, 1, 'one removal call for the whole pass');
+  assert.deepEqual(worker.calls[0], { ids: [101, 102], batchSize: 1 });
+});
+
+test('a removal that stops early still checks the board: what went is done, the rest is tried again', async () => {
+  const worker = removalHarness([board(102)]);
+  worker.setQueue([
+    { customer: 'Para', loadId: '1', posting: request },
+    { customer: 'Para', loadId: '2', posting: { ...request, weight: 1 } }
+  ]);
+  worker.failCancelWith('Landstar refused the removal (HTTP 503): down');
+  await assert.rejects(worker.run(), /HTTP 503/);
+  // #1 matched 101 and 102; 102 is still up -> retried. #2 had no posting -> one try used.
+  assert.deepEqual(worker.queue().map(item => [item.loadId, item.attempts]), [['1', 1], ['2', 1]]);
+});
+
+test('a load with no posting is looked for again in 5 minutes, not 10 seconds (Daniel 12/16)', () => {
+  const { dueQueue, MISSING_RETRY_MS } = require('./unpost');
+  assert.equal(MISSING_RETRY_MS, 5 * 60 * 1000);
+  const queue = [{ loadId: '1' }, { loadId: '2', retryAt: 2000 }, { loadId: '3', retryAt: 500 }];
+  assert.deepEqual(dueQueue(queue, 1000).map(item => item.loadId), ['1', '3']);
 });

@@ -144,6 +144,59 @@ test("carriers' own emails: a lane subject without DAT's format, matched to the 
   assert.equal(findAmeriLoadForInquiry(map, parseLaneSubject('Alvin, TX to Lovell, WY for 12/16'), new Date(2026, 11, 9)).load.id, 'later');
 });
 
+test("DAT's miles to the pickup between the two places: 'Aladdin, WY (77) Plainview, TX' (12/14, NFOX Trucking got no answer)", async () => {
+  const { parseLaneSubject, parseCarrierInquiry, isCarrierInquiry, findAmeriLoadForInquiry, findMcNumber } = await import('./carrierOffers.js');
+  const lane = { origCity: 'Aladdin', origSt: 'WY', destCity: 'Plainview', destSt: 'TX', month: null, day: null, loadId: '' };
+  assert.deepEqual(parseLaneSubject('Aladdin, WY (77) Plainview, TX'), lane);
+  assert.deepEqual(parseLaneSubject('Re: Aladdin, WY (77) Plainview, TX'), lane);
+  assert.deepEqual(parseLaneSubject('Aladdin, WY (77 mi) to Plainview, TX'), lane);
+  assert.deepEqual(parseLaneSubject('Aladdin, WY - (77) Plainview, TX'), lane);
+  assert.equal(parseLaneSubject('Aladdin, WY (77) Plainview, TX 12/16').day, 16);
+  assert.deepEqual(parseCarrierInquiry('Aladdin, WY (77) Plainview, TX', 'MC 1502940'), lane);
+  assert.equal(isCarrierInquiry('Aladdin, WY (77) Plainview, TX', 'MC 1502940', 'NFOX TRUCKING <dispatch@nfoxtrucking.com>'), true);
+  assert.equal(findMcNumber('MC 1502940'), '1502940');
+  // Words in brackets, a ZIP or a load number are still not a lane.
+  assert.equal(parseLaneSubject('Aladdin, WY (see notes) Plainview, TX'), null);
+  assert.equal(parseLaneSubject('Aladdin, WY (82710) Plainview, TX'), null);
+  assert.equal(parseLaneSubject('Colonial Heights, VA 23834 to Orlando, FL 32809'), null);
+  // Aladdin is the Colony, WY pickup: the soonest open load on the lane from today on.
+  const map = { 'AMERI 18347- ATZ': [
+    { id: '2555145', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'PLAINVIEW', destSt: 'TX', pickupTime: '12/16/2026 0800 - 1600' },
+    { id: '2555931', status: 'OFFER', origCity: 'COLONY', origSt: 'WY', destCity: 'PLAINVIEW', destSt: 'TX', pickupTime: '12/14/2026 0800 - 1600' },
+    { id: '2555000', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'SANGER', destSt: 'TX', pickupTime: '12/14/2026 0800 - 1600' }
+  ] };
+  assert.equal(findAmeriLoadForInquiry(map, parseLaneSubject('Aladdin, WY (77) Plainview, TX'), new Date(2026, 11, 14, 16)).load.id, '2555931');
+  assert.equal(findAmeriLoadForInquiry(map, parseLaneSubject('Aladdin, WY (77) Plainview, TX'), new Date(2026, 11, 15, 9)).load.id, '2555145');
+});
+
+test('one answer per carrier per load: the newest question, and not the ones sent before the answer', async () => {
+  const { repeatedInquiryThreads } = await import('./carrierOffers.js');
+  const nfox = 'NFOX TRUCKING <dispatch@nfoxtrucking.com>';
+  const first = { threadId: 'a', carrier: nfox, loadKey: 'AMERI 18347- ATZ|2555931', replied: false, askedAt: '2026-12-14T19:58:28.000Z', repliedAt: '' };
+  const second = { threadId: 'b', carrier: 'Nfox Trucking <Dispatch@NfoxTrucking.com>', loadKey: 'AMERI 18347- ATZ|2555931', replied: false, askedAt: '2026-12-14T20:49:00.000Z', repliedAt: '' };
+  assert.deepEqual([...repeatedInquiryThreads([first, second])], [['a', 'older']], 'the newest question gets the answer');
+  assert.deepEqual([...repeatedInquiryThreads([second, first])], [['a', 'older']], 'whatever the order');
+  // Answered (by the TMS or by hand) in the other email after both were sent: the first needs no answer.
+  const answered = { ...second, replied: true, repliedAt: '2026-12-14T21:40:00.000Z' };
+  assert.deepEqual([...repeatedInquiryThreads([first, answered])], [['a', 'answered']]);
+  // Mike Wilson: three emails in two minutes, one answer.
+  const mike = (threadId, askedAt, repliedAt = '') => ({ threadId, carrier: 'Mike Wilson <mike@truckingservicesinc.net>', loadKey: 'AMERI 18347- ATZ - REEFER|1214LOV1', replied: Boolean(repliedAt), askedAt, repliedAt });
+  assert.deepEqual([...repeatedInquiryThreads([mike('m1', '2026-12-14T20:31:30.000Z'), mike('m2', '2026-12-14T20:32:09.000Z'), mike('m3', '2026-12-14T20:32:40.000Z')])].sort(), [['m1', 'older'], ['m2', 'older']]);
+  assert.deepEqual([...repeatedInquiryThreads([mike('m1', '2026-12-14T20:31:30.000Z'), mike('m2', '2026-12-14T20:32:09.000Z'), mike('m3', '2026-12-14T20:32:40.000Z', '2026-12-14T20:37:30.000Z')])].sort(), [['m1', 'answered'], ['m2', 'answered']]);
+  // Transport Cargo: asked again 38 minutes after the answer. A new question: answered as before.
+  const cargo = (threadId, askedAt, repliedAt = '') => ({ threadId, carrier: 'Dispatch team <transportcargoinc@gmail.com>', loadKey: 'AMERI 18347- ATZ|1215SEA1', replied: Boolean(repliedAt), askedAt, repliedAt });
+  assert.deepEqual([...repeatedInquiryThreads([cargo('c1', '2026-12-14T20:31:00.000Z', '2026-12-14T20:37:44.000Z'), cargo('c2', '2026-12-14T21:15:48.000Z')])], []);
+  // ...and of two new questions after the answer, the newest one.
+  assert.deepEqual([...repeatedInquiryThreads([cargo('c1', '2026-12-14T20:31:00.000Z', '2026-12-14T20:37:44.000Z'), cargo('c2', '2026-12-14T21:15:48.000Z'), cargo('c3', '2026-12-14T21:20:00.000Z')])], [['c2', 'older']]);
+  // An answered email whose time is not known (an older server) never stops an answer.
+  assert.deepEqual([...repeatedInquiryThreads([first, { ...second, replied: true, repliedAt: '' }])], []);
+  assert.deepEqual([...repeatedInquiryThreads([{ ...first, replied: true, repliedAt: '2026-12-14T20:00:00.000Z' }, answered])], []);
+  assert.deepEqual([...repeatedInquiryThreads([first])], [], 'one email: answered as before');
+  assert.deepEqual([...repeatedInquiryThreads([first, { ...second, loadKey: 'AMERI 18347- ATZ|2555145' }])], [], 'another load: both answered');
+  assert.deepEqual([...repeatedInquiryThreads([first, { ...second, carrier: 'Other Carrier <dispatch@other.com>' }])], [], 'another carrier: both answered');
+  assert.deepEqual([...repeatedInquiryThreads(null)], []);
+});
+
 test('lane subjects with a load # or extra words in front (12/09 inbox)', async () => {
   const { parseLaneSubject, findLoadIdInSubject } = await import('./carrierOffers.js');
   const ben = parseLaneSubject('1209BEN1 - Colony, WY to Bentonville, AR load');
@@ -168,4 +221,73 @@ test('MC numbers inside brackets or braces (12/09 Reznik "MC {{ 836389 }}")', as
   assert.equal(findMcNumber('MC *{{* 836389 *}}*'), '836389');
   assert.equal(findMcNumber('MC# (441786)'), '441786');
   assert.equal(findMcNumber('Mc-1696729'), '1696729');
+});
+
+// Daniel 2026-12-10 ("Why haven't the bots responded to this"): Habeck Trucking's subjects were only the
+// AMERI load number ("1214BEA1", "Ref ID: 1214HER1"); the lane was in the email.
+test('an email whose subject is only the load number is a carrier inquiry about that load', async () => {
+  const { parseCarrierInquiry, isCarrierInquiry, isAmeriLoadNumber } = await import('./carrierOffers.js');
+  const body = 'Colony, WY to Beaver Dam, WI\n\nStill available for Monday? Details?\n\nMC #318168\n\nThanks,\nSamantha Habeck\n10689 SD Hwy 34\nBelle Fourche, SD 57717';
+  const from = 'Sam <Sam@habecktrucking.com>';
+  assert.equal(isCarrierInquiry('1214BEA1', body, from), true);
+  assert.equal(isCarrierInquiry('Ref ID: 1214HER1', body, from), true);
+  assert.deepEqual(parseCarrierInquiry('1214BEA1', body), { origCity: 'Colony', origSt: 'WY', destCity: 'Beaver Dam', destSt: 'WI', month: null, day: null, loadId: '1214BEA1' });
+  assert.deepEqual(parseCarrierInquiry('Ref ID: 1214HER1', 'Still available?\nMC 318168'),
+    { origCity: '', origSt: '', destCity: '', destSt: '', month: null, day: null, loadId: '1214HER1' }, 'no lane written: the load number alone');
+  assert.equal(isCarrierInquiry('1214BEA1', body, 'Tego <tego.grimes@mineralstech.com>'), false, 'never AMERICO or Landstar');
+  assert.equal(isCarrierInquiry('Invoice 2026', 'pay', from), false);
+  assert.equal(isAmeriLoadNumber('1214bea1'), true);
+  assert.equal(isAmeriLoadNumber('2555768'), true, '7-digit AMERI orders too (12/11)');
+  assert.equal(isAmeriLoadNumber('12345'), false);
+  // The load number names the load, also when the lane in the email is a nearby city.
+  const map = { 'AMERI 18347- ATZ': [
+    { id: '1214BEA1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BEAVER DAM', destSt: 'WI', pickupTime: '12/14/2026 0700 - 1500' },
+    { id: '1215BEA1', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BEAVER DAM', destSt: 'WI', pickupTime: '12/15/2026 0700 - 1500' }
+  ] };
+  assert.equal(findAmeriLoadForInquiry(map, parseCarrierInquiry('1214BEA1', body), new Date(2026, 11, 10)).load.id, '1214BEA1');
+  assert.equal(findAmeriLoadForInquiry(map, parseCarrierInquiry('Re: 1215BEA1', 'Belle Fourche, SD to Beaver Dam, WI'), new Date(2026, 11, 10)).load.id, '1215BEA1');
+  assert.equal(findAmeriLoadForInquiry(map, parseCarrierInquiry('Ref ID: 1299ZZZ1', 'Still available?'), new Date(2026, 11, 10)), null, 'a load number the TMS does not have finds nothing');
+});
+
+test('a subject with one place, the lane and a weekday in the email (12/11 Sapphire Transport "Colony, WY")', async () => {
+  const { parseCarrierInquiry, isCarrierInquiry } = await import('./carrierOffers.js');
+  const body = 'Hello\nWhat are the details on your Colony, WY to Sanger, TX load on Monday?\n\nMC 707710';
+  const inquiry = parseCarrierInquiry('Colony, WY', body, new Date(2026, 11, 11));
+  assert.deepEqual(inquiry, { origCity: 'Colony', origSt: 'WY', destCity: 'Sanger', destSt: 'TX', month: 12, day: 14, dayGuessed: true, loadId: '' });
+  assert.equal(isCarrierInquiry('Colony, WY', body, 'Manuel Penner <manuel@sapphiretransport.com>'), true);
+  assert.equal(parseCarrierInquiry('Colony, WY', 'Do you have trucks out of there?'), null, 'no lane in the email: not an inquiry');
+  assert.equal(parseCarrierInquiry('Colony, WY', 'Need a load from Denver, CO to Dallas, TX'), null, 'a lane that does not start at the subject place');
+  const map = { 'AMERI 18347- ATZ': [{ id: '2555749', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'SANGER', destSt: 'TX', pickupTime: '12/15/2026 0800 - 1600' }] };
+  assert.equal(findAmeriLoadForInquiry(map, inquiry, new Date(2026, 11, 11)).load.id, '2555749', 'no Monday load: the soonest one (Tuesday)');
+});
+
+test('a subject that is only a 7-digit AMERI order number, the lane in the email (12/11 Larry Williams "2555983")', async () => {
+  const { parseCarrierInquiry, isCarrierInquiry, isAmeriLoadNumber } = await import('./carrierOffers.js');
+  const body = 'Can I get info on your Aladdin, WY to Bentonville, AR for Tuesday?\n\nJoshua Case\nMC#454291';
+  const inquiry = parseCarrierInquiry('2555983', body, new Date(2026, 11, 11));
+  assert.equal(inquiry.loadId, '2555983');
+  assert.equal(inquiry.origCity, 'Aladdin');
+  assert.equal(isCarrierInquiry('2555983', body, 'Joshua Case <dispatch3@williamstrucking.net>'), true);
+  assert.equal(parseCarrierInquiry('BCO Load Detail for load: - 7059601', 'x'), null, 'a number inside a longer subject is not an AMERI order');
+  assert.equal(isAmeriLoadNumber('2555983'), true);
+  const map = { 'AMERI 18347- ATZ': [{ id: '2555983', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'BENTONVILLE', destSt: 'AR', pickupTime: '12/15/2026 0800' }] };
+  assert.equal(findAmeriLoadForInquiry(map, inquiry, new Date(2026, 11, 11)).load.id, '2555983');
+});
+
+test("DAT's subject with the reference in front: 'Ref # 2555145 - Aladdin, WY to Plainview, TX for 12/16' (12/15, bluemoon carrier got no answer)", async () => {
+  const { parseCarrierInquiry, parseDatInquirySubject, isCarrierInquiry, findAmeriLoadForInquiry, findLoadIdInSubject } = await import('./carrierOffers.js');
+  const subject = 'Ref # 2555145 - Aladdin, WY to Plainview, TX for 12/16';
+  const body = 'Pick Up: Aladdin, WY\nDrop Off: Plainview, TX\nTrip Miles: 911 mi\nRef #: 2555145\nFrom load posted on DAT\n\nDetails please\n\nMc1115641';
+  assert.deepEqual(parseDatInquirySubject(subject), { origCity: 'Aladdin', origSt: 'WY', destCity: 'Plainview', destSt: 'TX', month: 12, day: 16 });
+  assert.deepEqual(parseDatInquirySubject(`Re: ${subject}`).origCity, 'Aladdin');
+  assert.equal(parseDatInquirySubject('Ref ID: 1214HER1 - Colony, WY to Hereford, TX for 12/14').origCity, 'Colony');
+  assert.equal(findLoadIdInSubject(subject), '2555145');
+  assert.equal(isCarrierInquiry(subject, body, 'bluemoon carrier llc <carrier@example.com>'), true);
+  const inquiry = parseCarrierInquiry(subject, body, new Date(2026, 11, 15));
+  assert.deepEqual(inquiry, { origCity: 'Aladdin', origSt: 'WY', destCity: 'Plainview', destSt: 'TX', month: 12, day: 16, loadId: '2555145' });
+  const load = { id: '2555145', status: 'OPEN', origCity: 'COLONY', origSt: 'WY', destCity: 'PLAINVIEW', destSt: 'TX', pickupTime: '12/16/2026 0800 - 1600' };
+  const other = { ...load, id: '2555146' };
+  assert.equal(findAmeriLoadForInquiry({ 'AMERI 18347- ATZ': [other, load] }, inquiry, new Date(2026, 11, 15)).load.id, '2555145', 'the reference names the exact load');
+  // Without the load in the TMS under that number, the lane and day still find it.
+  assert.equal(findAmeriLoadForInquiry({ 'AMERI 18347- ATZ': [{ ...load, id: '1216PLA1' }] }, inquiry, new Date(2026, 11, 15)).load.id, '1216PLA1');
 });

@@ -209,7 +209,9 @@ function filterRemovable(requestedIds, { protectedIds, postings, confirmedAllOwn
 // still posted: neither the TMS protection nor the hand-posted check keeps it (protected-loads.json still does).
 // codes: with confirmedAllOwnAvailable, the agency codes whose postings may go (default: your own codes;
 // mass-unpost.js passes another agency, e.g. ANP, when Daniel asks to clear that agency).
-async function cancelPostings(page, requestedIds, log = console.log, { refreshLoad, confirmedAllOwnAvailable = false, olderCopies = false, codes = OWN_POSTING_CODES, trustedIds = new Set() } = {}) {
+// batchSize: postings per request (the removal queue sends 1: Landstar can accept a batch without removing
+// its postings). Either way the portal is opened once for the whole call.
+async function cancelPostings(page, requestedIds, log = console.log, { refreshLoad, confirmedAllOwnAvailable = false, olderCopies = false, codes = OWN_POSTING_CODES, trustedIds = new Set(), batchSize = CANCEL_BATCH } = {}) {
   const { readSnapshot, isProtectedPosting, refreshIsCurrent, postingKey } = require('./posting-maintenance');
   const snapshot = readSnapshot();
   const refreshAllowed = refreshLoad && refreshIsCurrent(refreshLoad, snapshot);
@@ -243,42 +245,89 @@ async function cancelPostings(page, requestedIds, log = console.log, { refreshLo
   if (loadIds.length < unprotected.length) {
     log(`  Kept ${unprotected.length - loadIds.length} posting(s) not uploaded by the bot (posted by hand): ${unprotected.filter(id => !isOwn(id)).join(', ')}`);
   }
-  if (!loadIds.length) return 0;
+  // Older copies Landstar itself said were off the board a little while ago are not asked about again
+  // (12/15: the same 17 copies were refused after every upload, "status is no longer Available").
+  const known = olderCopies ? loadIds.filter(id => isKnownOffBoard(id)) : [];
+  if (known.length) log(`  ${known.length} older cop${known.length === 1 ? 'y' : 'ies'} Landstar already took off the board (paused, canceled or booked) left alone.`);
+  const toSend = known.length ? loadIds.filter(id => !known.includes(id)) : loadIds;
+  if (!toSend.length) return 0;
   let { token, userId } = await portalSession(page);
   let cancelled = 0;
   const failed = {};
-  for (let i = 0; i < loadIds.length; i += CANCEL_BATCH) {
-    const batch = loadIds.slice(i, i + CANCEL_BATCH);
-    // The portal sometimes reloads itself mid-run; wait for it and send the batch again.
-    const sendBatch = async attempt => page.evaluate(async ({ batch, token, userId }) => {
-      const response = await fetch('/loadboards/v1/availableLoadsCancel', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, loadIdsToCancel: batch })
-      });
-      const text = await response.text();
-      let body = {};
-      try { body = JSON.parse(text); } catch { /* not JSON */ }
-      return { ok: response.ok, status: response.status, errors: body.cancelErrors || {}, text: text.slice(0, 200) };
-    }, { batch, token, userId }).catch(async error => {
-      if (attempt >= 3 || !/context was destroyed|navigation/i.test(error.message)) throw error;
-      await page.waitForLoadState('domcontentloaded').catch(() => {});
-      await page.waitForTimeout(3000);
-      return sendBatch(attempt + 1);
+  const offBoard = [];
+  // The portal sometimes reloads itself mid-run; wait for it and send the batch again. (The first send may
+  // have reached Landstar all the same: the second is then answered "no longer Available", see below.)
+  const sendBatch = async (batch, attempt = 1) => page.evaluate(async ({ batch, token, userId }) => {
+    const response = await fetch('/loadboards/v1/availableLoadsCancel', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, loadIdsToCancel: batch })
     });
-    let result = await sendBatch(1);
+    const text = await response.text();
+    let body = {};
+    try { body = JSON.parse(text); } catch { /* not JSON */ }
+    return { ok: response.ok, status: response.status, errors: body.cancelErrors || {}, text: text.slice(0, 200) };
+  }, { batch, token, userId }).catch(async error => {
+    if (attempt >= 3 || !/context was destroyed|navigation/i.test(error.message)) throw error;
+    await page.waitForLoadState('domcontentloaded').catch(() => {});
+    await page.waitForTimeout(3000);
+    return sendBatch(batch, attempt + 1);
+  });
+  const send = async batch => {
+    let result = await sendBatch(batch);
     // The sign-in token expired mid-run (long removal lists): get a fresh one and resend once.
     if (result.status === 401) {
       log('  Landstar sign-in expired during removal; refreshing it and retrying...');
       ({ token, userId } = await portalSession(page));
-      result = await sendBatch(1);
+      result = await sendBatch(batch);
     }
-    if (!result.ok) throw new Error(`Landstar refused the removal (HTTP ${result.status}): ${result.text}`);
-    Object.assign(failed, result.errors);
+    return result;
+  };
+  // "Unable to cancel Load #N because its status is no longer Available": paused, canceled or booked, so
+  // not on the board. That is what a removal wants, not a failure.
+  const take = (batch, result) => {
+    for (const [id, reason] of Object.entries(result.errors)) {
+      if (NOT_AVAILABLE.test(String(reason))) { offBoard.push(String(id)); rememberOffBoard(id); } else failed[id] = reason;
+    }
     cancelled += batch.length - Object.keys(result.errors).length;
+  };
+  // Refusals in a row end the pass: Landstar is not taking removals right now.
+  let refusals = 0;
+  const refused = (batch, result) => {
+    refusals += 1;
+    for (const id of batch) failed[id] = `HTTP ${result.status}`;
+    if (refusals >= MAX_REFUSALS_IN_A_ROW) throw new Error(`Landstar refused the removal (HTTP ${result.status}): ${result.text}`);
+  };
+  for (let i = 0; i < toSend.length; i += batchSize) {
+    const batch = toSend.slice(i, i + batchSize);
+    const result = await send(batch);
+    if (result.ok) { refusals = 0; take(batch, result); continue; }
+    if (batch.length === 1) { refused(batch, result); continue; }
+    // The whole batch refused (12/15: HTTP 500 on 100 older copies, so none of them went): one posting at a
+    // time, so one posting Landstar chokes on does not keep the others on the board.
+    log(`  Landstar refused a batch of ${batch.length} (HTTP ${result.status}); sending them one at a time...`);
+    for (const id of batch) {
+      const single = await send([id]);
+      if (single.ok) { refusals = 0; take([id], single); } else refused([id], single);
+    }
   }
-  if (Object.keys(failed).length) log(`  ! ${Object.keys(failed).length} older copies could not be removed: ${JSON.stringify(failed).slice(0, 300)}`);
+  if (offBoard.length) log(`  ${offBoard.length} posting(s) were already off the board (Landstar: no longer Available): ${offBoard.slice(0, 6).join(', ')}${offBoard.length > 6 ? '...' : ''}`);
+  if (Object.keys(failed).length) log(`  ! ${Object.keys(failed).length} posting(s) could not be removed: ${JSON.stringify(failed).slice(0, 300)}`);
   return cancelled;
+}
+
+const NOT_AVAILABLE = /no longer\s*\W?Available/i;
+const MAX_REFUSALS_IN_A_ROW = 5;
+// Postings Landstar said were off the board, for OFF_BOARD_MEMORY_MS (a posting paused for a moment by the
+// AMERI refresh is asked about again after that).
+const OFF_BOARD_MEMORY_MS = 30 * 60 * 1000;
+const offBoardUntil = new Map();
+function rememberOffBoard(id, now = Date.now()) {
+  offBoardUntil.set(String(id), now + OFF_BOARD_MEMORY_MS);
+  if (offBoardUntil.size > 5000) for (const [key, until] of offBoardUntil) if (until < now) offBoardUntil.delete(key);
+}
+function isKnownOffBoard(id, now = Date.now()) {
+  return (offBoardUntil.get(String(id)) || 0) > now;
 }
 
 // Full pass: find duplicates and (with apply) remove the older copies.
@@ -306,7 +355,7 @@ async function removeDuplicatePostings(context, { apply = true, log = console.lo
   return cancelled;
 }
 
-module.exports = { removeDuplicatePostings, planDuplicateRemoval, bulkUploadedIds, postingKey, listPostings, cancelPostings, protectedLoadIds, filterRemovable, STATES };
+module.exports = { removeDuplicatePostings, planDuplicateRemoval, bulkUploadedIds, postingKey, listPostings, cancelPostings, protectedLoadIds, filterRemovable, STATES, rememberOffBoard, isKnownOffBoard, OFF_BOARD_MEMORY_MS };
 
 if (require.main === module) {
   const apply = process.argv.includes('--apply');

@@ -55,7 +55,7 @@ function readLoads(filePath) {
   const c = {
     originCity: col('origin city'), originZip: col('origin zipcode'), originCountry: col('origin country'),
     destCity: col('destination city'), destZip: col('destination zipcode'), destCountry: col('destination country'),
-    pickupFrom: col('pickup date (from)'), postingCode: col('load posting code'),
+    pickupFrom: col('pickup date (from)'), pickupThru: header.indexOf('pickup date (thru)'), postingCode: col('load posting code'),
     equipment: col('equipment 1'), rate: col('rate'), carrierAmt: header.indexOf('carrier amt'),
     attributes: header.indexOf('load attributes'),
     weight: header.indexOf('weight'),
@@ -78,6 +78,8 @@ function readLoads(filePath) {
       destState: zipcodes.lookup(destZip)?.state || '',
       destCountry: String(row[c.destCountry] || '').trim(),
       pickupDate: excelSerialToDate(row[c.pickupFrom]),
+      // Landstar's own pickup-end text ("12/16/26 16:00"): with the ZIPs and weight, how the TMS finds its load.
+      pickupThru: c.pickupThru >= 0 ? require('./bot-postings').serialToBoardTime(row[c.pickupThru]) : '',
       postingCode: String(row[c.postingCode] || '').trim().toUpperCase(),
       equipment: String(row[c.equipment] || '').trim().toUpperCase(),
       // Rate is the linehaul and the fuel is its own flat amount (Daniel 2026-12-05); the board
@@ -91,6 +93,47 @@ function readLoads(filePath) {
   return { loads, rateColumn: c.rate, carrierAmtColumn: c.carrierAmt };
 }
 
+// A rate the export check changed in the file is the rate that goes on Landstar: the TMS is told, like a raise of
+// the board rate watch (hazmat-watch.js), so the load shows the posted rate and the ⬆ RAISED badge (Daniel
+// 2026-12-16: #32335314 Cartersville -> Statesville was posted at $2,325 while the TMS still showed $1,144, for him
+// and his team). A rate is the total (linehaul + fuel), as on the board.
+function rateChangeReports(loads, changes) {
+  const byRow = new Map(loads.map(load => [load.rowNumber, load]));
+  return changes.map(change => {
+    const load = byRow.get(change.rowNumber);
+    if (!load || !load.originZip || !load.destZip || !load.pickupThru || Number(change.newRate) === Number(load.rate)) return null;
+    return {
+      landstarLoadId: '',
+      posting: { originZip: load.originZip, destZip: load.destZip, pickupThru: load.pickupThru, weight: Number(load.weight) || 0 },
+      lane: `${load.originCity}, ${load.originState} -> ${load.destCity}, ${load.destState}`,
+      from: Number(load.rate) || 0,
+      to: Number(change.newRate) || 0,
+      competitor: String(change.top?.Agency || '').trim(),
+      competitorRate: Number(change.top?.TotalRevenue) || 0,
+      hazmat: Boolean(load.hazmat)
+    };
+  }).filter(Boolean);
+}
+// Loads left out because another agent is over $1,500 above them: the TMS shows a warning for each.
+const MAX_EXPORT_RAISE = 1500;
+const isRxoExportFile = name => /^Landstar_Bulk_R_X_O_2429200/i.test(require('path').basename(String(name)));
+function reportHeldRaises(holds) {
+  try {
+    const { reportRateRaise } = require('./status-server');
+    rateChangeReports(holds.map(hold => hold.load), holds.map(hold => ({ rowNumber: hold.load.rowNumber, newRate: hold.newRate, top: hold.top })))
+      .forEach(report => reportRateRaise({ ...report, held: true }));
+  } catch (error) {
+    console.error('Could not tell the TMS about the loads left out:', error.message);
+  }
+}
+function reportFileRateChanges(loads, changes) {
+  try {
+    const { reportRateRaise } = require('./status-server');
+    rateChangeReports(loads, changes).forEach(report => reportRateRaise(report));
+  } catch (error) {
+    console.error('Could not tell the TMS about the new rates:', error.message);
+  }
+}
 function excelSerialToDate(serial) {
   if (typeof serial !== 'number') return '';
   const d = new Date(Math.round((serial - 25569) * 86400000));
@@ -197,6 +240,17 @@ const MATCH_AGENCY_FOR_NOLAN = 'RPP';
 
 function isNolanFile(fileName) {
   return NOLAN_FILE.test(fileName);
+}
+
+// Daniel 2026-12-14: "For customer NOLAN we can not jack up other agent rates, we must post at the rate
+// that is posted on DAT, except for agent RPP we can match the agent's rate" and "do not drop the rate if
+// RPP's load is lower than what's posted on DAT, stay with the DAT". So the DAT rate is the floor, never
+// raised to beat anyone; only RPP posting the same load higher moves it, to exactly RPP's rate.
+// -> the new rate, or null to keep the posted (DAT) rate.
+function nolanRate(load, competitors) {
+  const rpp = (competitors || []).find(b => String(b.Agency || '').trim().toUpperCase() === MATCH_AGENCY_FOR_NOLAN);
+  const theirs = Number(rpp?.TotalRevenue);
+  return Number.isFinite(theirs) && theirs > Number(load.rate) ? theirs : null;
 }
 
 function getChPostingRate(fileName, load, topCompetitor, now = new Date()) {
@@ -370,14 +424,14 @@ async function openBoard(context, log = console.log, { reuse = false } = {}) {
     // Landstar sometimes bounces the sign-in to "Sorry, you're not authorized to use this
     // application" (portal.../unauthorized), a page with no login form, or leaves it on
     // "Logging you in..." (signin-callback) for good. Opening the portal home again signs in
-    // normally; after 3 tries the login page is left for Daniel.
+    // normally; after 6 tries (3 until 12/15) the login page is left for Daniel.
     const onCallback = /portal\.landstaronline\.com\/signin-callback/i.test(page.url());
     callbackSince = onCallback ? (callbackSince || Date.now()) : 0;
-    const stuckOnCallback = onCallback && Date.now() - callbackSince > 20000;
-    if ((/portal\.landstaronline\.com\/unauthorized/i.test(page.url()) || stuckOnCallback) && unauthorizedTries < 3) {
+    const stuckOnCallback = onCallback && Date.now() - callbackSince > 15000; // 12/15: was 20 s
+    if ((/portal\.landstaronline\.com\/unauthorized/i.test(page.url()) || stuckOnCallback) && unauthorizedTries < 6) { // 12/15: 6 tries (was 3) before a person is asked
       unauthorizedTries += 1;
       callbackSince = 0;
-      log(`  Landstar showed "not authorized"; opening the portal again (try ${unauthorizedTries} of 3)...`);
+      log(`  Landstar showed "not authorized"; opening the portal again (try ${unauthorizedTries} of 6)...`);
       await page.waitForTimeout(3000);
       await page.goto('https://portal.landstaronline.com/agent', { waitUntil: 'domcontentloaded' }).catch(() => {});
       await page.waitForURL(/portal\.landstaronline\.com\/agent|www\.landstaronline\.com\/Loads|login|signin|oauth/i, { timeout: 20000 }).catch(() => {});
@@ -512,7 +566,7 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 
   for (const filePath of files) {
     const fileName = path.basename(filePath);
-    const manualExport = require('./manual-exports').isManualExport(fileName);
+    const manualExport = require('./manual-exports').isManualExport(fileName, { path: filePath });
     // Rows Book Load posts only so the truck can be assigned (bot/booking-posts.js).
     const bookedRows = require('./booking-posts').bookingRows(filePath);
     log(`\nRate check: ${fileName}`);
@@ -521,9 +575,17 @@ async function checkFiles(page, files, { apply, log = console.log }) {
     const changes = [];
     const warnings = [];
     const skips = [];
+    const holds = [];
+    const topByRow = new Map(); // row -> the posting it was raised over (for the TMS note)
 
     for (const load of loads) {
       const lane = `${load.originCity}, ${load.originState} -> ${load.destCity}, ${load.destState} on ${load.pickupDate}`;
+      // Hazmat never posts from a blocked place (bot/blocked-origins.js, Daniel 2026-12-15: New Philadelphia, OH).
+      if (require('./blocked-origins').isBlockedHazmatOrigin({ ...load, hazmat: load.hazmat || /(^|_)HAZ(_|\.|$)/i.test(fileName.replace(/^Landstar_Bulk_/, '')) })) {
+        skips.push(load.rowNumber);
+        log(`  row ${load.rowNumber}: ${lane}  SKIPPED - hazmat out of ${load.originCity}: Landstar does not allow posting it`);
+        continue;
+      }
       if (!load.originState || !load.destState || !load.pickupDate || load.originCountry !== 'US' || load.destCountry !== 'US') {
         warnings.push(`row ${load.rowNumber}: skipped (${lane}) - only US loads with a known ZIP and pickup date are checked`);
         continue;
@@ -577,14 +639,15 @@ async function checkFiles(page, files, { apply, log = console.log }) {
         Number(b.TotalRevenue) > 0
       );
       if (isNolanFile(fileName)) {
-        // Nolan: only RPP's posting of the same load changes the rate (to exactly theirs), and never up:
-        // Nolan's posted rate is the most (Daniel 2026-12-09: "even if other agents have it posted higher").
+        // Nolan: the DAT rate, never raised to beat other agents; only RPP posting the same load higher
+        // moves it, to exactly RPP's rate, and RPP lower never drops it (nolanRate, Daniel 2026-12-14).
         const rpp = competitors.find(b => String(b.Agency || '').trim().toUpperCase() === MATCH_AGENCY_FOR_NOLAN);
-        if (rpp && Number(rpp.TotalRevenue) < load.rate) {
-          changes.push({ rowNumber: load.rowNumber, newRate: Number(rpp.TotalRevenue) });
-          log(`  row ${load.rowNumber}: ${lane}  ${load.rate} -> ${rpp.TotalRevenue}  (Nolan: matching RPP)`);
+        const matched = nolanRate(load, competitors);
+        if (matched !== null) {
+          changes.push({ rowNumber: load.rowNumber, newRate: matched });
+          log(`  row ${load.rowNumber}: ${lane}  ${load.rate} -> ${matched}  (Nolan: matching RPP's higher rate)`);
         } else {
-          log(`  row ${load.rowNumber}: ${lane}  ${load.rate}  (Nolan: posting rate${rpp ? ', same as RPP' : ''})`);
+          log(`  row ${load.rowNumber}: ${lane}  ${load.rate}  (Nolan: DAT rate${rpp ? `; RPP has $${rpp.TotalRevenue}, not higher` : ''})`);
         }
         continue;
       }
@@ -602,7 +665,17 @@ async function checkFiles(page, files, { apply, log = console.log }) {
       } else if (Number(top.TotalRevenue) >= load.rate
         || (matchesTopCompetitor(fileName, load) && Number(top.TotalRevenue) + OUTBID_BY !== load.rate)) {
         const newRate = Number(top.TotalRevenue) + OUTBID_BY;
+        // More than $1,500 over the rate it was exported at: not posted, and Daniel is told (Daniel 2026-12-16: "If another
+        // agent jacks you up more than $1500 in which you originally posted do not post the load. Let me know").
+        // RXO loads only (Daniel 2026-12-16: "this rule only applies to RXO loads").
+        if (isRxoExportFile(fileName) && newRate - Number(load.rate) > MAX_EXPORT_RAISE) {
+          skips.push(load.rowNumber);
+          holds.push({ load, newRate, top });
+          log(`  row ${load.rowNumber}: ${lane}  SKIPPED - ${String(top.Agency).trim()} is at $${top.TotalRevenue}, $${Math.round(newRate - load.rate)} over your $${load.rate} (more than $${MAX_EXPORT_RAISE}): not posted`);
+          continue;
+        }
         changes.push({ rowNumber: load.rowNumber, newRate });
+        topByRow.set(load.rowNumber, top);
         log(`  row ${load.rowNumber}: ${lane}  $${load.rate} -> $${newRate}  (top: ${top.Agency} $${top.TotalRevenue})`);
       } else {
         log(`  row ${load.rowNumber}: ${lane}  $${load.rate}  (already highest; next ${top.Agency} $${top.TotalRevenue})`);
@@ -614,13 +687,15 @@ async function checkFiles(page, files, { apply, log = console.log }) {
       const fuelOf = new Map(loads.map(load => [load.rowNumber, load.fuel]));
       await writeRates(filePath, rateColumn, carrierAmtColumn, changes.map(change => ({ ...change, fuel: fuelOf.get(change.rowNumber) || 0 })));
       log(`  Updated ${changes.length} rate(s) in ${fileName}`);
+      reportFileRateChanges(loads, changes.map(change => ({ ...change, top: topByRow.get(change.rowNumber) })));
     } else if (changes.length) {
       log(`  ${changes.length} rate(s) would change (report only; nothing written)`);
     }
     // Rate changes are written first (they use the original row numbers).
+    if (holds.length && apply) reportHeldRaises(holds);
     if (skips.length && apply) {
       await removeRows(filePath, skips);
-      log(`  Removed ${skips.length} load(s) already posted by ATZ from ${fileName}`);
+      log(`  Removed ${skips.length} load(s) from ${fileName} (already posted by ATZ, or hazmat from a blocked place)`);
     } else if (skips.length) {
       log(`  ${skips.length} load(s) already posted by ATZ would be removed (report only)`);
     }
@@ -630,10 +705,12 @@ async function checkFiles(page, files, { apply, log = console.log }) {
 }
 
 module.exports = {
+  MAX_EXPORT_RAISE, isRxoExportFile,
+  rateChangeReports,
   getWorkPage, openBoard, showLoggedIn, searchBoard, boardForLoad, checkFiles, sameCity, abbreviates, OWN_POSTING_CODES, isSameLoadNearby,
   getTrailerGroups, boardPickupDate, OUTBID_BY, isSkipAgencyPosting, removeRowsFromSheetXml, SKIP_IF_POSTED_BY,
   isContractRateFile, POSTS_OVER_ATZ_CUSTOMER_NUMBERS,
-  matchesTopCompetitor, isNolanFile, MATCH_AGENCY_FOR_NOLAN, getChPostingRate, readLoads, writeRates, removeRows
+  matchesTopCompetitor, isNolanFile, nolanRate, MATCH_AGENCY_FOR_NOLAN, getChPostingRate, readLoads, writeRates, removeRows
 };
 
 // ---------- standalone report ----------

@@ -103,7 +103,7 @@ test('back on DAT = live again; a customer list load on the same lane and day re
   const plan = planDatSync({ existing, datLoads, complete: true, now });
   assert.deepEqual(plan.restore, ['DAT-BACK']);
   assert.deepEqual(plan.superseded, ['DAT-TWIN']);
-  assert.deepEqual(plan.adopt, ['IMG-1796851985691-4'], 'not the copy added by hand');
+  assert.deepEqual(plan.adopt, [], 'a screenshot load is never taken over by DAT (12/10)');
   assert.deepEqual(plan.fresh, []);
   const applied = applyDatSync(existing, plan, { now });
   const back = applied.loads.find(load => load.id === 'DAT-BACK');
@@ -111,7 +111,7 @@ test('back on DAT = live again; a customer list load on the same lane and day re
   assert.equal(back.datGoneAt, undefined);
   assert.equal(back.landstarRemoval, undefined);
   assert.equal(applied.loads.some(load => load.id === 'DAT-TWIN'), false);
-  assert.equal(applied.loads.find(load => load.id === 'IMG-1796851985691-4').fromDat, true);
+  assert.equal(applied.loads.find(load => load.id === 'IMG-1796851985691-4').fromDat, undefined, 'stays a screenshot load (12/10)');
 });
 
 test('each account takes its own equipment: by ⚙ Rules, else by its name; a plain account takes the rest', async () => {
@@ -153,7 +153,18 @@ test('a load of another account\'s equipment: never posted = removed, posted = l
   assert.deepEqual(applyDatSync(existing, plan, { now }).loads.map(load => load.id), ['DAT-VP', 'DAT-H']);
 });
 
-test('RXO loads from DAT split like the big list: 450-900 miles to SNB, Texas and the rest stay', async () => {
+test('RXO loads from DAT all stay with Daniel (12/14: "this is only on the big list")', async () => {
+  const { splitRxoDatLoads } = await import('./datSync.js');
+  const loads = [
+    { id: 'a', origSt: 'AR', destSt: 'GA', miles: '600' },
+    { id: 'c', origSt: 'AR', destSt: 'GA', miles: '300' }
+  ];
+  const split = splitRxoDatLoads('R X O 2429200 - VAN', loads, { snbAccount: 'R X O 2429200 - SNB', hasSnb: true, ahpAccount: 'R X O 2429200 - AHP', hasAhp: true });
+  assert.deepEqual(split.mine.map(load => load.id), ['a', 'c']);
+  assert.deepEqual([split.snb, split.ahp, split.forSnb, split.forAhp], [[], [], false, false]);
+});
+
+test.skip('(until 12/14) RXO loads from DAT split like the big list: 450-900 miles to SNB, Texas and the rest stay', async () => {
   const { splitRxoDatLoads } = await import('./datSync.js');
   const loads = [
     { id: 'a', origSt: 'AR', destSt: 'GA', miles: '600' },
@@ -250,7 +261,7 @@ test('sections of one customer number are sisters (RXO Panels and SNB lists coun
 
 // Daniel 2026-12-10: "The only loads I want ... into the RXO account are the hazmat loads from DAT the
 // other ones I don't need them anymore I get the list and it's a huge list".
-test('RXO takes only hazmat from DAT; its other sections take nothing and no new section is made', async () => {
+test('RXO sections each take their own equipment from DAT again (12/10, after hazmat only)', async () => {
   const { datGroupsFor, datGroupsOfCompany, missingDatAccounts } = await import('./datSync.js');
   const rxo = 'RXO/Coyote Logistics';
   const customers = [
@@ -259,13 +270,98 @@ test('RXO takes only hazmat from DAT; its other sections take nothing and no new
     { name: 'Nolan 965974 - VAN', datCompany: 'Nolan Transportation Group Inc' }, { name: 'Nolan 965974 - HAZ', datCompany: 'Nolan Transportation Group Inc' }
   ];
   assert.deepEqual(datGroupsFor('R X O 2429200 - Haz', customers), ['hazmat']);
-  assert.deepEqual(datGroupsFor('R X O 2429200 - VAN', customers), []);
-  assert.deepEqual(datGroupsFor('R X O 2429200 - REEFER', customers), []);
-  assert.deepEqual(datGroupsFor('R X O 2429200 - Flat', customers), [], 'also when its Rules pick flatbeds and vans');
-  // What the server asks DAT for: RXO hazmat only; Nolan what its sections take.
-  assert.deepEqual(datGroupsOfCompany(rxo, customers), ['hazmat']);
+  assert.deepEqual(datGroupsFor('R X O 2429200 - VAN', customers), ['van']);
+  assert.deepEqual(datGroupsFor('R X O 2429200 - REEFER', customers), ['reefer']);
+  assert.deepEqual(datGroupsFor('R X O 2429200 - Flat', customers), ['van', 'flatbed'], 'its Rules picks');
+  assert.deepEqual(datGroupsOfCompany(rxo, customers), ['van', 'reefer', 'flatbed', 'hazmat']);
   assert.deepEqual(datGroupsOfCompany('nolan transportation group inc', customers), ['van', 'hazmat']);
   assert.deepEqual(missingDatAccounts(customers.slice(0, 4), customers.map(item => item.name)), [], 'the sections are all there: none is made again');
   // Other customers are as before.
   assert.deepEqual(datGroupsFor('Nolan 965974 - VAN', customers), ['van']);
+});
+
+test('RXO export: a DAT load needs a reference ID (12/10)', async () => {
+  const { isDatLoadWithoutReference } = await import('./datSync.js');
+  assert.equal(isDatLoadWithoutReference({ id: 'DAT-1TVI5JK', fromDat: true }), true);
+  assert.equal(isDatLoadWithoutReference({ id: '32309099', fromDat: true, datReference: '32309099' }), false);
+  assert.equal(isDatLoadWithoutReference({ id: 'DAT-1TVI5JK', fromDat: true, datReference: '32309099' }), false, 'posted under its old number, reference in the notes');
+  assert.equal(isDatLoadWithoutReference({ id: '24951577', status: 'OPEN' }), false, 'list loads always have their order number');
+});
+
+test.skip('(until 12/14) AHP: RXO DAT loads of 0-450 miles outside Texas go to AHP once his list is here', async () => {
+  const { splitRxoDatLoads } = await import('./datSync.js');
+  const loads = [
+    { id: 'a', origSt: 'TN', destSt: 'GA', miles: '380' },
+    { id: 'b', origSt: 'TN', destSt: 'NY', miles: '700' },
+    { id: 'c', origSt: 'TX', destSt: 'OK', miles: '200' },
+    { id: 'd', origSt: 'TN', destSt: 'CA', miles: '1900' }
+  ];
+  const ids = list => list.map(load => load.id);
+  const both = splitRxoDatLoads('R X O 2429200 - VAN', loads, { snbAccount: 'R X O 2429200 - SNB', hasSnb: true, ahpAccount: 'R X O 2429200 - AHP', hasAhp: true });
+  assert.deepEqual([ids(both.mine), ids(both.snb), ids(both.ahp)], [['c', 'd'], ['b'], ['a']]);
+  const noAhp = splitRxoDatLoads('R X O 2429200 - VAN', loads, { snbAccount: 'R X O 2429200 - SNB', hasSnb: true, ahpAccount: 'R X O 2429200 - AHP', hasAhp: false });
+  assert.deepEqual([ids(noAhp.mine), ids(noAhp.snb), ids(noAhp.ahp)], [['a', 'c', 'd'], ['b'], []], 'no AHP list yet: his share stays with Daniel');
+  assert.deepEqual(ids(splitRxoDatLoads('R X O 2429200 - AHP', loads, { ahpAccount: 'R X O 2429200 - AHP', hasAhp: true }).mine), ['a', 'b', 'c', 'd'], 'AHP\'s own list is not split');
+});
+
+test('a load DAT dropped that was booked afterwards is never opened again when DAT shows the lane again (12/11 Coolmore Blytheville -> Arlington)', () => {
+  const now = Date.parse('2026-12-11T19:40:00Z');
+  const existing = [
+    lane('IMG-1796851797685-7', 'BLYTHEVILLE', 'ARLINGTON', '12/14/2026', { fromDat: true, status: 'BOOKED', datGoneAt: '2026-12-11T15:30:00.000Z', coveredAt: '2026-12-11T15:30:00.000Z', driver: 'Carlos', truck: '580948', bookedAt: '2026-12-11T16:06:38.730Z', landstarLoadId: '194113575', landstarExportedAt: '2026-12-11T16:07:00.000Z' }),
+    lane('DAT-GONE', 'OSCEOLA', 'DALLAS', '12/14/2026', { fromDat: true, status: 'ENT', datGoneAt: 'x', coveredAt: 'x', landstarLoadId: '2' })
+  ];
+  const datLoads = [lane('DAT-9', 'BLYTHEVILLE', 'ARLINGTON', '12/14/2026'), lane('DAT-8', 'OSCEOLA', 'DALLAS', '12/14/2026')];
+  const plan = planDatSync({ existing, datLoads, complete: true, now });
+  assert.deepEqual(plan.restore, ['DAT-GONE'], 'only the load nobody is on');
+  assert.deepEqual(plan.fresh, []);
+  const applied = applyDatSync(existing, plan, { now });
+  const booked = applied.loads.find(load => load.id === 'IMG-1796851797685-7');
+  assert.equal(booked.status, 'BOOKED');
+  assert.equal(booked.landstarLoadId, '194113575', 'its Landstar load stays');
+  assert.equal(applied.loads.find(load => load.id === 'DAT-GONE').status, 'OPEN');
+  // Even a plan that names it (made before the booking) leaves a booked load alone.
+  const forced = applyDatSync(existing, { ...plan, restore: ['IMG-1796851797685-7'] }, { now });
+  assert.equal(forced.loads.find(load => load.id === 'IMG-1796851797685-7').status, 'BOOKED');
+  assert.equal(forced.restored, 0);
+});
+
+test('the DAT check stays fast at Nolan VAN size (12/14: about 2 seconds of frozen screen every 15 minutes)', () => {
+  const make = (i, extra = {}) => ({
+    id: `DAT-${i}`, origCity: `CITY${(i * 7) % 400}`, origSt: 'TX', origZip: String(10000 + ((i * 7) % 400) * 37),
+    destCity: `CITY${(i * 13 + 5) % 400}`, destSt: 'OH', destZip: String(10000 + ((i * 13 + 5) % 400) * 37),
+    pickupTime: `12/1${4 + (i % 3)}/2026 0800 - 1600`, status: 'OPEN', fromDat: 'true', eCode: 'V', ...extra
+  });
+  const existing = Array.from({ length: 1150 }, (_, i) => make(i));
+  const datLoads = Array.from({ length: 1100 }, (_, i) => make(i + 60, { datReference: `REF${i}` }));
+  const started = Date.now();
+  const plan = planDatSync({ existing, datLoads, allDatLoads: datLoads, groups: ['van'], answered: ['van'], complete: true, now: 1 });
+  assert.equal(plan.fresh.length, 10);
+  // About 80 ms alone; well under the old 1.9 s even when every test file runs at once.
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+});
+
+test('RXO loads from DAT come in only with a load number as their reference ID; other customers all (12/14)', async () => {
+  const { keepRxoDatLoads } = await import('./datSync.js');
+  const loads = [{ id: '24950817', datReference: '24950817' }, { id: 'DAT-7FIM78' }, { id: 'ABC12', datReference: 'LANDJA' }, { id: '32331234' }];
+  assert.deepEqual(keepRxoDatLoads('R X O 2429200 - VAN', loads).map(load => load.id), ['24950817', '32331234']);
+  assert.equal(keepRxoDatLoads('Nolan 965974 - VAN', loads).length, 4);
+});
+
+test('RXO DAT loads without a load number already in a list are found for removal, untouched ones only (12/14)', async () => {
+  const { rxoLoadsWithoutNumber } = await import('./datSync.js');
+  const loads = [
+    { id: 'DAT-101DTAA', fromDat: true, status: 'OPEN' },
+    { id: '4STOPS', fromDat: true, datReference: '4DROPS', status: 'OPEN' },
+    { id: '24978908', fromDat: true, datReference: '24978908', status: 'OPEN' },
+    { id: 'DAT-2', fromDat: true, datReference: 'load 24978999', status: 'OPEN' },
+    { id: 'DAT-3', fromDat: true, status: 'BOOKED' },
+    { id: 'DAT-4', fromDat: true, status: 'OPEN', truck: '583737' },
+    { id: 'DAT-5', fromDat: true, status: 'OPEN', landstarLoadId: '194000001' },
+    { id: 'DAT-6', fromDat: true, status: 'OFFER', offer: { rate: 2000 } },
+    { id: 'IMG-7', status: 'OPEN' }
+  ];
+  assert.deepEqual(rxoLoadsWithoutNumber('R X O 2429200 - VAN', loads), ['DAT-101DTAA', '4STOPS']);
+  assert.deepEqual(rxoLoadsWithoutNumber('R X O 2429200 - SNB', loads), ['DAT-101DTAA', '4STOPS']);
+  assert.deepEqual(rxoLoadsWithoutNumber('Nolan 965974 - VAN', loads), [], 'any other customer: nothing');
+  assert.deepEqual(rxoLoadsWithoutNumber('R X O 2429200 - VAN', null), []);
 });

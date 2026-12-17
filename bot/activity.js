@@ -118,4 +118,12 @@ function buildActivity({ now = Date.now(), downloads = DOWNLOADS, logDir = LOG_D
   return { at: now, exports, problems };
 }
 
-module.exports = { buildActivity, describeFile };
+// One bot's latest log lines today (GET /activity?log=chatbot), to see what a bot did without going to the
+// bot computer (2026-12-14: the 12:56 PM RXO lists were missed and nothing said why).
+function botLogLines(bot, { now = Date.now(), logDir = LOG_DIR, limit = 200 } = {}) {
+  const name = String(bot || '').replace(/[^a-z0-9-]/gi, '');
+  if (!name) return [];
+  return readTodayLines(now, logDir).filter(line => line.bot === name).slice(-Math.min(Math.max(Number(limit) || 200, 1), 1000));
+}
+
+module.exports = { buildActivity, describeFile, botLogLines };

@@ -35,3 +35,15 @@ test('an AMERI table copied out of an email imports, with its flatbed and HAZMAT
   assert.equal(byRoute['VANCOUVER, WA → LOVELL, WY'].commodity, undefined);
   assert.notEqual(byRoute['VANCOUVER, WA → LOVELL, WY'].eCode, 'F');
 });
+
+// Daniel 2026-12-11 ("Why am I getting this when I import this"): the picture of Teresa's table read the
+// table line in front of the state as a letter ("LOVELL MWY") and the year one back ("121412025").
+test('a state with a table line read in front of it ("MWY") and a year read one back still import', () => {
+  const { loads, skippedRows } = parseCityGridScreenshotText([
+    'RANCHESTER WY LOVELL MWY 121120260700 121412025 0700',
+    'ALVIN TX LOVELL WY 12/11/2026 0730 12/14/2026 0900'
+  ], zipcodes, 'AMERI 18347- ATZ');
+  assert.deepEqual(skippedRows, []);
+  assert.deepEqual(loads.map(load => load.route), ['RANCHESTER, WY → LOVELL, WY', 'ALVIN, TX → LOVELL, WY']);
+  assert.match(loads[0].deliveryTime, /^12\/14\/2026/);
+});

@@ -7,7 +7,8 @@ import { createRequire } from 'node:module'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import * as XLSX from 'xlsx'
-import { presplitBigList, snbChanges, BIG_LIST_ACCOUNT, SNB_ACCOUNT } from './api/_lib/bigListPresplit.js'
+import { presplitBigList, snbChanges, BIG_LIST_ACCOUNT, SNB_ACCOUNT, AHP_ACCOUNT } from './api/_lib/bigListPresplit.js'
+import { danielsRxoOrderIds } from './src/lib/bigListSplit.js'
 import { getChatSheetAccount } from './src/app/chatAccounts.js'
 import { findListedAccount, accountKey } from './src/lib/accountAliases.js'
 import { TMS_OWNER_ID } from './src/lib/teamAdmin.js'
@@ -16,7 +17,7 @@ import { processRoadMilesRequest } from './api/road-miles.js'
 import { processDatRateRequest, getDatConfig, getDatUserToken, forgetDatUserToken, datPartnerHeaders } from './api/dat-rate.js'
 import { searchCompanyLoads, groupDatMatches, datGroupToLoad } from './api/_lib/datSearch.js'
 import { createDatPostingService, createDatRequest, getDatPostingConfig, DAT_REPOST_MINUTES } from './api/_lib/datPosting.js'
-import { handleParamountEmail, runAmeriDispatchNotices } from './api/_lib/gmailThread.js'
+import { handleParamountEmail, runAmeriDispatchNotices, runAmeriPodReminders, runTenderReminders } from './api/_lib/gmailThread.js'
 import { readScreenshotLoads } from './api/_lib/readScreenshot.js'
 import { getServiceClient } from './api/_lib/server.js'
 import { processInviteRequest } from './api/invite-user.js'
@@ -267,6 +268,8 @@ export default defineConfig(({ mode }) => {
               }
               res.setHeader('Content-Type', 'application/json')
               if (req.method === 'GET') return res.end(JSON.stringify({ items: chatInbox.listInbox(), bot: chatInbox.readChatStatus() }))
+              // The van reset (src/app/vanReset.js): this morning's big list back in the inbox.
+              if (req.method === 'POST' && url.pathname === '/redo-big-list') return res.end(JSON.stringify({ name: chatInbox.redoNewestBigList() }))
               if (req.method === 'POST' && url.pathname === '/done') {
                 let body = ''
                 req.on('data', chunk => {
@@ -901,6 +904,33 @@ export default defineConfig(({ mode }) => {
                   if (item.sent) console.log(`AMERI dispatch notice sent: ${item.freightBill} to ${item.to.join(', ')} (${item.pickup})`)
                   else if (item.error) console.error(`AMERI dispatch notice ${item.freightBill}: ${item.error}`)
                 }
+                // AMERI carrier loads: daily POD reminder after delivery (first 3 as Gmail drafts), 12/11.
+                for (const item of await runAmeriPodReminders({ store: ameriDispatchStore, readPdfText, loadAmeriLoads })) {
+                  if (item.forwarded) console.log(`AMERI carrier POD for order ${item.order} (freight bill ${item.freightBill}) ${item.drafted ? 'saved as a Gmail draft' : 'sent'} to the customer: ${item.to.join(', ')} (${item.files.join(', ')})`)
+                  else if (item.forwardAlready) console.log(`AMERI carrier POD for order ${item.order}: already sent to the customer by hand`)
+                  else if (item.forwardNoThread) console.log(`AMERI carrier POD for order ${item.order} (freight bill ${item.freightBill}): no AMERICO "Rate Confirmation for order" email to reply on; forward it by hand`)
+                  else if (item.forwardTooBig) console.log(`AMERI carrier POD for order ${item.order}: the files are over 20 MB; forward them by hand`)
+                  else if (item.forwardError) console.error(`AMERI carrier POD ${item.freightBill}: ${item.forwardError}`)
+                  else if (item.podReceived) console.log(`AMERI POD in from the carrier: ${item.freightBill}`)
+                  else console.log(`AMERI POD reminder ${item.reminder} ${item.drafted ? 'saved as a Gmail draft' : 'sent'}: ${item.freightBill} to ${item.to.join(', ')}`)
+                }
+                // Carrier load tenders: "please accept" every hour until the carrier answers or accepts (Daniel 12/17).
+                // Checked every 10 minutes (every 5th pass), so Gmail is asked little.
+                globalThis.__tenderPass = ((globalThis.__tenderPass || 0) + 1) % 5
+                if (globalThis.__tenderPass === 1) {
+                  // Accepted on Landstar, as the helper bot read it in MercuryGate (bot/tender-status.js).
+                  const tenderFiles = path.resolve(process.cwd(), 'bot')
+                  let acceptedTenders = {}
+                  try { acceptedTenders = JSON.parse(readFileSync(path.join(tenderFiles, 'tender-accepted.json'), 'utf8')) || {} } catch { /* none yet */ }
+                  for (const bill of Object.keys(acceptedTenders)) if (!ameriDispatchStore.has(`tenderAccepted|${bill}`)) ameriDispatchStore.add(`tenderAccepted|${bill}`)
+                  const waitingTenders = []
+                  const tenderResults = await runTenderReminders({ store: ameriDispatchStore, readPdfText, waiting: waitingTenders })
+                  try { writeFileSync(path.join(tenderFiles, 'tender-pending.json'), JSON.stringify({ at: Date.now(), bills: waitingTenders }, null, 2)) } catch { /* the helper reads it next time */ }
+                  for (const item of tenderResults) {
+                    if (item.accepted) console.log(`Load tender ${item.freightBill}: carrier answered (${item.accepted}), no more reminders`)
+                    else console.log(`Load tender reminder ${item.reminder} ${item.drafted ? 'saved as a Gmail draft' : 'sent'}: ${item.freightBill} to ${item.to.join(', ')}`)
+                  }
+                }
               } catch (error) {
                 console.error('AMERI dispatch notice check failed:', error.message)
               } finally {
@@ -939,24 +969,29 @@ export default defineConfig(({ mode }) => {
               const { data: shared } = await client.from('shared_customers').select('name').eq('name', SNB_ACCOUNT).maybeSingle()
               if (!shared) { console.log('Big list split: R X O 2429200 - SNB is not shared, nothing sent ahead'); continue }
               const laneRates = await ownerValue(client, 'landstar_laneRates', {})
-              const readSnb = async () => {
-                const { data } = await client.from('shared_loads').select('load_id, data').eq('customer_name', SNB_ACCOUNT)
-                const { data: order } = await client.from('shared_customers').select('load_order').eq('name', SNB_ACCOUNT).maybeSingle()
+              // Orders already on Daniel's own RXO lists stay his (12/14: "I keep the panels loads").
+              const keepIds = danielsRxoOrderIds(await ownerValue(client, 'landstar_customerOrdersMap', {}), [SNB_ACCOUNT, AHP_ACCOUNT])
+              const { data: ahpShared } = await client.from('shared_customers').select('name').eq('name', AHP_ACCOUNT).maybeSingle()
+              const readList = account => async () => {
+                const { data } = await client.from('shared_loads').select('load_id, data').eq('customer_name', account)
+                const { data: order } = await client.from('shared_customers').select('load_order').eq('name', account).maybeSingle()
                 const byId = new Map((data || []).map(row => { try { return [row.load_id, JSON.parse(row.data)] } catch { return [row.load_id, null] } }).filter(([, load]) => load))
                 let ids = []
                 try { ids = JSON.parse(order?.load_order || '[]') } catch { ids = [] }
                 return [...ids.filter(id => byId.has(id)).map(id => byId.get(id)), ...[...byId.keys()].filter(id => !ids.includes(id)).map(id => byId.get(id))]
               }
-              const writeSnb = async (next, before) => {
+              const writeList = account => async (next, before) => {
                 const { upsert, remove, order } = snbChanges(next, before)
                 const at = new Date().toISOString()
                 if (upsert.length) {
-                  const { error } = await client.from('shared_loads').upsert(upsert.map(load => ({ customer_name: SNB_ACCOUNT, load_id: String(load.id), data: JSON.stringify(load), updated_at: at, updated_by: TMS_OWNER_ID })), { onConflict: 'customer_name,load_id' })
+                  const { error } = await client.from('shared_loads').upsert(upsert.map(load => ({ customer_name: account, load_id: String(load.id), data: JSON.stringify(load), updated_at: at, updated_by: TMS_OWNER_ID })), { onConflict: 'customer_name,load_id' })
                   if (error) throw error
                 }
-                if (remove.length) await client.from('shared_loads').delete().eq('customer_name', SNB_ACCOUNT).in('load_id', remove)
-                await client.from('shared_customers').update({ load_order: JSON.stringify(order) }).eq('name', SNB_ACCOUNT)
+                if (remove.length) await client.from('shared_loads').delete().eq('customer_name', account).in('load_id', remove)
+                await client.from('shared_customers').update({ load_order: JSON.stringify(order) }).eq('name', account)
               }
+              const readSnb = readList(SNB_ACCOUNT)
+              const writeSnb = writeList(SNB_ACCOUNT)
               const result = await presplitBigList({
                 buffer: readFileSync(chatInbox.inboxFilePath(item.name)), XLSX, profile, laneRates,
                 getMiles: async load => {
@@ -968,7 +1003,9 @@ export default defineConfig(({ mode }) => {
                   return response.body.miles
                 },
                 getDatRate: async load => (await processDatRateRequest({ method: 'POST', body: JSON.stringify({ origin: { city: load.origCity, state: load.origSt, zip: load.origZip }, destination: { city: load.destCity, state: load.destSt, zip: load.destZip }, equipment: load.eCode }) }, getDatConfig())).body,
-                readSnb, writeSnb
+                readSnb, writeSnb, keepIds,
+                // AHP's share goes to his list once that list is shared (Daniel 2026-12-11).
+                ...(ahpShared ? { readAhp: readList(AHP_ACCOUNT), writeAhp: writeList(AHP_ACCOUNT) } : {})
               })
               try { writeFileSync(milesCacheFile, JSON.stringify(milesCache)) } catch { /* next time */ }
               console.log(`Big list split on arrival (${item.label || item.fileName}): ${result.snb} of ${result.rows} for SNB, ${result.added} new${result.milesError ? `; miles: ${result.milesError}` : ''}${result.datError ? `; DAT: ${result.datError}` : ''}`)

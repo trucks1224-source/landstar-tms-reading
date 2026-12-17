@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import { transform } from 'esbuild';
+import * as ordersJson from './ordersJson.js';
+import * as sharedLoadsCache from './sharedLoadsCache.js';
+import * as ordersMerge from './ordersMerge.js';
 
 const source = await readFile(new URL('./cloudSync.js', import.meta.url), 'utf8');
 const { code: moduleCode } = await transform(source, { loader: 'js', format: 'cjs' });
@@ -12,7 +15,7 @@ ${moduleCode}
 })(module, module.exports);`;
 
 // Loads cloudSync.js against an in-memory browser and app_data table.
-function setup(appData, { maxValueLength = Infinity, tables = {} } = {}) {
+function setup(appData, { maxValueLength = Infinity, tables = {}, clock = () => 1000 } = {}) {
   const store = new Map();
   class Storage {
     getItem(key) { return store.has(key) ? store.get(key) : null; }
@@ -31,6 +34,7 @@ function setup(appData, { maxValueLength = Infinity, tables = {} } = {}) {
   const handlers = [];
   const timers = [];
   const window = {
+    __tmsSyncClock: clock,
     localStorage,
     dispatchEvent: event => events.push(event.type),
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
@@ -72,6 +76,9 @@ function setup(appData, { maxValueLength = Infinity, tables = {} } = {}) {
     console,
     require(name) {
       if (name === './supabase.js') return { supabase };
+      if (name === './ordersJson.js') return ordersJson;
+      if (name === './sharedLoadsCache.js') return sharedLoadsCache;
+      if (name === './ordersMerge.js') return ordersMerge;
       throw new Error(`Unexpected dependency: ${name}`);
     }
   };
@@ -109,10 +116,11 @@ test('echoes of this browser\'s own saves never roll back a newer local list', a
   await sync.startCloudSync('u1');
   localStorage.setItem(ordersKey, '{"RXO":[{"id":"1"}]}');
   await sync.flushCloudSyncNow();
+  const firstSave = appData[0].value;
   localStorage.setItem(ordersKey, '{"RXO":[{"id":"1"},{"id":"2"}]}');
   await sync.flushCloudSyncNow();
   // The echo of the first save arrives late.
-  assert.equal(sync.applyRemoteValue(ordersKey, '{"RXO":[{"id":"1"}]}'), false);
+  assert.equal(sync.applyRemoteValue(ordersKey, firstSave), false);
   assert.equal(sync.applyRemoteValue(ordersKey, undefined), false);
   assert.equal(localStorage.getItem(ordersKey), '{"RXO":[{"id":"1"},{"id":"2"}]}');
   // A different list from another browser is still taken.
@@ -131,7 +139,7 @@ test('after the sync code is reloaded in place, saves still reach the cloud', as
   await fresh.startCloudSync('u1');
   localStorage.setItem(ordersKey, '{"RXO":[{"id":"1"}]}');
   await fresh.flushCloudSyncNow();
-  assert.equal(appData[0].value, '{"RXO":[{"id":"1"}]}');
+  assert.equal(appData[0].value, '{"RXO":[{"id":"1","syncAt":1000,"syncBase":0}]}');
 });
 
 test('phone storage full (about 5 MB): the workspace still loads, the app reads it, and saves still reach the cloud', async () => {
@@ -144,7 +152,7 @@ test('phone storage full (about 5 MB): the workspace still loads, the app reads 
   localStorage.setItem(ordersKey, bigger);
   assert.equal(localStorage.getItem(ordersKey), bigger);
   await sync.flushCloudSyncNow();
-  assert.equal(appData[0].value, bigger, 'saved to the cloud');
+  assert.equal(appData[0].value, big.replace('{"id":"2"}', '{"id":"2"},{"id":"3","syncAt":1000,"syncBase":0}'), 'saved to the cloud (the new load stamped)');
   localStorage.setItem(ordersKey, '{"RXO":[]}');
   assert.equal(localStorage.getItem(ordersKey), '{"RXO":[]}', 'small again: back in browser storage');
   localStorage.removeItem(ordersKey);
@@ -266,4 +274,76 @@ test('a list the browser refused once is kept in memory straight away, without t
   assert.equal(store.get(ordersKey), '{"Para":[]}');
   assert.equal(localStorage.getItem(ordersKey), '{"Para":[]}');
   assert.equal(tries, 1, 'only the short list reached the browser store');
+});
+
+test('12/17 RXO 25021572: two sessions on one account - the session with the old copy keeps the booking', async () => {
+  const flat = 'R X O 2429200 - Flat';
+  const appData = [{ user_id: 'u1', key: ordersKey, value: JSON.stringify({ [flat]: [{ id: '25021572', status: 'OFFER', driver: 'Greg' }] }) }];
+  const a = setup(appData);
+  const b = setup(appData);
+  await a.sync.startCloudSync('u1');
+  await b.sync.startCloudSync('u1');
+  // Session A books the load and saves.
+  a.localStorage.setItem(ordersKey, JSON.stringify({ [flat]: [{ id: '25021572', status: 'BOOKED', driver: 'Greg', truck: '581822' }] }));
+  await a.sync.flushCloudSyncNow();
+  const bookedSave = appData[0].value;
+  // Session B, still on the OFFER, has its own unsaved change when A's save reaches it.
+  b.localStorage.setItem(ordersKey, JSON.stringify({ [flat]: [{ id: '25021572', status: 'OFFER', driver: 'Greg', landstarOffBoardAt: 'x' }] }));
+  b.sync.applyRemoteValue(ordersKey, bookedSave);
+  const shownInB = JSON.parse(b.localStorage.getItem(ordersKey))[flat][0];
+  assert.equal(shownInB.status, 'BOOKED');
+  assert.equal(shownInB.landstarOffBoardAt, 'x');
+  await b.sync.flushCloudSyncNow();
+  const saved = JSON.parse(appData[0].value)[flat][0];
+  assert.equal(saved.status, 'BOOKED', 'B\'s save keeps the booking');
+  assert.equal(saved.truck, '581822');
+  assert.equal(saved.landstarOffBoardAt, 'x');
+  // A takes B's save in: still booked, with B's change.
+  a.sync.applyRemoteValue(ordersKey, appData[0].value);
+  const shownInA = JSON.parse(a.localStorage.getItem(ordersKey))[flat][0];
+  assert.equal(shownInA.status, 'BOOKED');
+  assert.equal(shownInA.landstarOffBoardAt, 'x');
+});
+
+test('12/17: an older copy saved by the other session (it never saw the booking) does not un-book it', async () => {
+  const flat = 'R X O 2429200 - Flat';
+  const appData = [{ user_id: 'u1', key: ordersKey, value: JSON.stringify({ [flat]: [{ id: '25021572', status: 'OFFER' }] }) }];
+  let now = 1000;
+  const clock = () => (now += 100);
+  const a = setup(appData, { clock });
+  const b = setup(appData, { clock });
+  await a.sync.startCloudSync('u1');
+  await b.sync.startCloudSync('u1');
+  // B saves first, so both start from a stamped OFFER.
+  b.localStorage.setItem(ordersKey, JSON.stringify({ [flat]: [{ id: '25021572', status: 'OFFER', driver: 'Greg' }] }));
+  await b.sync.flushCloudSyncNow();
+  a.sync.applyRemoteValue(ordersKey, appData[0].value);
+  // A books and saves; B never gets that save and saves its own change on the OFFER.
+  a.localStorage.setItem(ordersKey, JSON.stringify({ [flat]: [{ id: '25021572', status: 'BOOKED', driver: 'Greg', truck: '581822' }] }));
+  await a.sync.flushCloudSyncNow();
+  b.localStorage.setItem(ordersKey, JSON.stringify({ [flat]: [{ id: '25021572', status: 'OFFER', driver: 'Greg', landstarOffBoardAt: 'x' }] }));
+  await b.sync.flushCloudSyncNow();
+  // B's save reaches A.
+  a.sync.applyRemoteValue(ordersKey, appData[0].value);
+  const shownInA = JSON.parse(a.localStorage.getItem(ordersKey))[flat][0];
+  assert.equal(shownInA.status, 'BOOKED');
+  assert.equal(shownInA.truck, '581822');
+  assert.equal(shownInA.landstarOffBoardAt, 'x');
+  await a.sync.flushCloudSyncNow();
+  assert.equal(JSON.parse(appData[0].value)[flat][0].status, 'BOOKED', 'the booking goes up again');
+});
+
+test('12/17: two other big items changed every minute no longer keep the load list from saving', async () => {
+  const appData = [{ user_id: 'u1', key: ordersKey, value: '{}' }, { user_id: 'u1', key: 'landstar_rateHistory', value: '{}' }, { user_id: 'u1', key: 'landstar_exportedLoads', value: '[]' }];
+  const { sync, localStorage, timers } = setup(appData);
+  await sync.startCloudSync('u1');
+  const runTimer = async () => { const timer = timers.pop(); timers.length = 0; await timer.fn(); await settle(); };
+  const big = (n, size) => JSON.stringify({ n, pad: 'x'.repeat(size * 1024) });
+  localStorage.setItem('landstar_rateHistory', big(1, 300));
+  localStorage.setItem('landstar_exportedLoads', JSON.stringify([{ n: 1, pad: 'y'.repeat(400 * 1024) }]));
+  localStorage.setItem(ordersKey, JSON.stringify({ Para: [{ id: '2296909', status: 'BOOKED', pad: 'z'.repeat(500 * 1024) }] }));
+  await runTimer();
+  assert.equal(JSON.parse(appData[0].value).Para[0].status, 'BOOKED', 'the load list goes up with the others');
+  assert.equal(JSON.parse(appData[1].value).n, 1);
+  assert.equal(JSON.parse(appData[2].value)[0].n, 1);
 });

@@ -222,14 +222,25 @@ async function fillStop(loadPage, index, stop, { dryRun = true, shotName = `stop
   await panel.scrollIntoViewIfNeeded();
   await panel.locator('.column-location i.icon-edit-pencil').first().click();
   const frame = await waitForFrameWith(loadPage, '[name="locationEventName"]');
-  await setField(frame, 'locationEventName', stop.name);
-  await setField(frame, 'locationEventAddress1', stop.address);
+  return fillStopForm(loadPage, frame, stop, { dryRun, shotName, label: index === 0 ? 'pickup' : 'delivery' });
+}
+
+// The stop window's form, the same in "edit stop" and "Append New Drop" (Daniel's video 12/16): Name, Address 1, the ZIP
+// in Search By Zip (City / State / Postal fill in), Comments (the rate confirmation's Reference # box), Early / Late date
+// and time, then Save (practice: Cancel).
+// Box names: the "Edit Stop Location And Dates" window, and the "Append New Drop" window (read from it in practice, 12/16).
+const EDIT_STOP_FIELDS = { name: 'locationEventName', address1: 'locationEventAddress1', citySearch: 'locationEventCitySearch', postalSearch: 'locationEventPostalSearch', city: 'locationEventCity', postal: 'locationEventPostal', comments: 'locationEventComments', earlyDate: 'targetEarlyDate', earlyTime: 'targetEarlyTime', lateDate: 'targetLateDate', lateTime: 'targetLateTime' };
+const APPEND_STOP_FIELDS = { name: 'locationName', address1: 'locationAddress1', citySearch: 'locationCitySearch', postalSearch: 'locationPostalSearch', city: 'locationCity', postal: 'locationPostal', comments: 'locationComments', earlyDate: 'locationStartDateDate', earlyTime: 'locationStartDateTime', lateDate: 'locationEndDateDate', lateTime: 'locationEndDateTime' };
+async function fillStopForm(loadPage, frame, stop, { dryRun = true, shotName = 'stop', label = 'delivery', fields = EDIT_STOP_FIELDS } = {}) {
+  const F = fields;
+  await setField(frame, F.name, stop.name);
+  await setField(frame, F.address1, stop.address);
   // City / State / Postal are filled by the zip lookup: pick the entry for the stop's city.
   const cityPattern = new RegExp(String(stop.city || '').replace(/[^A-Za-z ]/g, '').trim().split(/\s+/).join('\\s+'), 'i');
   // Only the field you can see counts (MercuryGate keeps hidden copies with other values),
   // and the stop needs both City and Postal Code or MercuryGate refuses the Save.
   const visibleValue = name => frame.locator(`[name="${name}"] >> visible=true`).first().inputValue().catch(() => '');
-  const cityValue = async () => ((await visibleValue('locationEventCity')).trim() && (await visibleValue('locationEventPostal')).trim()) || '';
+  const cityValue = async () => ((await visibleValue(F.city)).trim() && (await visibleValue(F.postal)).trim()) || '';
   // Types into a lookup box and picks the list entry for the stop's city (or the first one).
   const lookUp = async (fieldName, text) => {
     const box = frame.locator(`[name="${fieldName}"]`).first();
@@ -243,31 +254,240 @@ async function fillStop(loadPage, index, stop, { dryRun = true, shotName = `stop
     else if (await visible(items.first())) await items.first().click();
     await loadPage.waitForTimeout(1500);
   };
-  await lookUp('locationEventPostalSearch', String(stop.zip).slice(0, 5));
-  if (!(await cityValue())) await lookUp('locationEventCitySearch', stop.city);
+  await lookUp(F.postalSearch, String(stop.zip).slice(0, 5));
+  if (!(await cityValue())) await lookUp(F.citySearch, stop.city);
   if (!(await cityValue())) {
     await screenshot(loadPage, `${shotName}-no-city`);
     await clickExtButton(loadPage, /^\s*Cancel\s*$/);
-    throw new Error(`MercuryGate's address lookup didn't find ${stop.city}, ${stop.state} ${stop.zip} for the ${index === 0 ? 'pickup' : 'delivery'} (nothing saved for that stop)`);
+    throw new Error(`MercuryGate's address lookup didn't find ${stop.city}, ${stop.state} ${stop.zip} for the ${label} (nothing saved for that stop)`);
   }
   if (stop.comments) {
-    const comments = frame.locator('[name="locationEventComments"]').first();
+    const comments = frame.locator(`[name="${F.comments}"]`).first();
     await comments.fill(stop.comments);
   }
-  await setField(frame, 'targetEarlyDate', stop.early.date);
-  await setField(frame, 'targetEarlyTime', stop.early.time);
-  await setField(frame, 'targetLateDate', stop.late.date);
-  await setField(frame, 'targetLateTime', stop.late.time);
+  await setField(frame, F.earlyDate, stop.early.date);
+  await setField(frame, F.earlyTime, stop.early.time);
+  await setField(frame, F.lateDate, stop.late.date);
+  await setField(frame, F.lateTime, stop.late.time);
   const filled = {
-    city: await visibleValue('locationEventCity'),
-    postal: await visibleValue('locationEventPostal')
+    city: await visibleValue(F.city),
+    postal: await visibleValue(F.postal)
   };
   const shot = await screenshot(loadPage, shotName);
   await clickExtButton(loadPage, dryRun ? /^\s*Cancel\s*$/ : /^\s*Save\s*$/);
   await loadPage.waitForTimeout(1000);
-  if (!dryRun) await expectSaved(loadPage, '[name="locationEventName"]', index === 0 ? 'pickup stop' : 'delivery stop', shotName);
+  if (!dryRun) await expectSaved(loadPage, `[name="${F.name}"]`, `${label} stop`, shotName);
   await closeLeftoverWindow(loadPage);
-  return { shot, filled, message: `${dryRun ? 'Filled (practice)' : 'Saved'} ${index === 0 ? 'pickup' : 'drop'}: ${stop.name}, ${filled.city} ${filled.postal}` };
+  return { shot, filled, message: `${dryRun ? 'Filled (practice)' : 'Saved'} ${label}: ${stop.name}, ${filled.city} ${filled.postal}` };
+}
+
+// The pickup stop (Daniel's video 12/16, "add the pickup address to the dispatch ... the same way you add the delivery address,
+// but you have to find a location code; you can pick any as long as they match the name and the address"):
+//   the pickup's edit window -> Address 1 (the street number) -> the magnifier next to Location Code -> "Select Location"
+//   (address, city, state and ZIP filled in) -> Search -> a row whose Name and Address 1 match the shipper -> its Location Code,
+//   Type, Name and Address fill in -> dates -> Save (practice: Cancel).
+// Picks a row only when it matches; otherwise nothing is saved and the window is pictured.
+const words = text => String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+function pickLocationRow(rows, stop) {
+  const number = words(stop.address).find(word => /^\d+$/.test(word)) || '';
+  const street = words(stop.address).filter(word => !/^\d+$/.test(word))[0] || '';
+  const nameWords = words(stop.name).filter(word => word.length > 2 && !['THE', 'INC', 'LLC', 'CORP', 'CO'].includes(word));
+  return rows.findIndex(text => {
+    const row = ` ${words(text).join(' ')} `;
+    const addressOk = number && row.includes(` ${number} `) && (!street || row.includes(` ${street.slice(0, 4)}`));
+    const nameOk = nameWords.length && nameWords.slice(0, 2).every(word => row.includes(` ${word}`));
+    return addressOk && nameOk;
+  });
+}
+// The Location Code magnifier found by where it sits (12/17, RXO 25021572: it shows as a plain blue box with no icon, and the
+// class/image search missed it): the box on the "Location Code:" label's row, then whatever is drawn just right of that box.
+// Marks it with data-tms-lookup="1" and returns true, or false when there is no such box.
+async function markLookupTrigger(frame, labelPattern = '^\\s*Location Code:?\\s*$') {
+  return frame.evaluate(pattern => {
+    const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+    document.querySelectorAll('[data-tms-lookup]').forEach(el => el.removeAttribute('data-tms-lookup'));
+    const re = new RegExp(pattern, 'i');
+    const label = [...document.querySelectorAll('label, td, div, span')].find(el => shown(el) && re.test(el.textContent || '') && ![...el.children].some(child => re.test(child.textContent || '')));
+    if (!label) return false;
+    const lr = label.getBoundingClientRect();
+    const middle = lr.top + lr.height / 2;
+    const box = [...document.querySelectorAll('input')]
+      .filter(el => shown(el) && el.type !== 'hidden' && el.getBoundingClientRect().left >= lr.left && Math.abs(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2 - middle) < 12)
+      .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)[0];
+    if (!box) return false;
+    const br = box.getBoundingClientRect();
+    const y = br.top + br.height / 2;
+    for (let dx = 3; dx <= 30; dx += 3) {
+      const hit = document.elementsFromPoint(br.right + dx, y).find(el => el !== box && !el.contains(box) && el.tagName !== 'INPUT' && shown(el));
+      if (hit) { hit.setAttribute('data-tms-lookup', '1'); return true; }
+    }
+    return false;
+  }, labelPattern);
+}
+
+async function fillPickupStop(loadPage, stop, { dryRun = true, shotName = 'pickup' } = {}) {
+  await closeLeftoverWindow(loadPage);
+  const plan = loadPage.locator('.details-menu-item').filter({ hasText: /^\s*Plan\s*$/ }).first();
+  if (await visible(plan)) { await plan.click(); await loadPage.waitForTimeout(3000); }
+  const panel = loadPage.locator('.event-details-panel').nth(0);
+  await panel.scrollIntoViewIfNeeded();
+  await panel.locator('.column-location i.icon-edit-pencil').first().click();
+  const frame = await waitForFrameWith(loadPage, '[name="locationEventName"]');
+  const F = EDIT_STOP_FIELDS;
+  const number = words(stop.address).find(word => /^\d+$/.test(word));
+  await setField(frame, F.address1, number || stop.address);
+  // Name "TBD" goes into MercuryGate's location search too and finds nothing (12/17, 2296909: 0 results; Daniel's video: he
+  // cleared it, typed only the street number, and the magnifier listed the 5 locations at 2801 State Road, Bartow).
+  const nameBox = frame.locator(`[name="${F.name}"] >> visible=true`).first();
+  if (/^\s*TBD\s*$/i.test(await nameBox.inputValue().catch(() => ''))) await setField(frame, F.name, '').catch(() => {});
+  // The magnifier next to Location Code.
+  const codeField = frame.locator('.x-field, .x-form-item, tr').filter({ has: frame.getByText(/^\s*Location Code:?\s*$/) }).last();
+  let trigger = codeField.locator('.x-form-trigger, .x-form-search-trigger, [class*="trigger"], img, i').last();
+  if (!(await visible(trigger)) && await markLookupTrigger(frame).catch(() => false)) trigger = frame.locator('[data-tms-lookup="1"]').first();
+  if (!(await visible(trigger))) {
+    await saveDebug(loadPage, `${shotName}-no-lookup`);
+    await clickExtButton(loadPage, /^\s*Cancel\s*$/);
+    throw new Error('Could not find the magnifier next to Location Code on the pickup (nothing saved; picture saved for Claude).');
+  }
+  await trigger.click({ force: true });
+  await loadPage.waitForTimeout(2500);
+  // The "Select Location" window: fill what is empty, then Search.
+  let lookupFrame = null;
+  for (let i = 0; i < 20 && !lookupFrame; i += 1) {
+    for (const f of loadPage.frames()) if (await visible(f.getByText(/^\s*Select Location\s*$/).first())) { lookupFrame = f; break; }
+    if (!lookupFrame) await loadPage.waitForTimeout(500);
+  }
+  if (!lookupFrame) {
+    await saveDebug(loadPage, `${shotName}-no-select-window`);
+    await closeLeftoverWindow(loadPage);
+    throw new Error('MercuryGate did not open its "Select Location" window for the pickup (nothing saved).');
+  }
+  // The search's own Name box, if "TBD" still came over: emptied before Search (typed like a person, so MercuryGate sees it).
+  const filterInputs = lookupFrame.locator('input[type="text"] >> visible=true, input:not([type]) >> visible=true');
+  for (let i = 0, n = Math.min(await filterInputs.count().catch(() => 0), 20); i < n; i += 1) {
+    const input = filterInputs.nth(i);
+    if (/^\s*TBD\s*$/i.test(await input.inputValue().catch(() => ''))) { await input.fill('').catch(() => {}); await input.press('Tab').catch(() => {}); }
+  }
+  await clickExtButton(loadPage, /^\s*Search\s*$/);
+  await loadPage.waitForTimeout(3000);
+  const rowLocator = lookupFrame.locator('.x-grid-row >> visible=true, .x-grid-item >> visible=true, tr.x-grid-data-row >> visible=true');
+  const rows = await rowLocator.allInnerTexts().catch(() => []);
+  const index = pickLocationRow(rows, stop);
+  const resultsShot = await screenshot(loadPage, `${shotName}-locations`);
+  if (index < 0) {
+    await clickExtButton(loadPage, /^\s*Cancel\s*$/);
+    await closeLeftoverWindow(loadPage);
+    throw new Error(`No location in MercuryGate matches ${stop.name}, ${stop.address} (${rows.length} found${rows.length ? `: ${rows.slice(0, 3).map(row => row.replace(/\s+/g, ' ').trim().slice(0, 60)).join(' | ')}` : ''}). Nothing saved; pick it by hand.`);
+  }
+  const row = rowLocator.nth(index);
+  const radio = row.locator('input[type="radio"], .x-grid-checkcolumn, .x-form-radio, td').first();
+  await radio.click({ force: true }).catch(() => {});
+  await loadPage.waitForTimeout(1500);
+  if (await visible(lookupFrame.getByText(/^\s*Select Location\s*$/).first())) {
+    await row.dblclick({ force: true }).catch(() => {});
+    await loadPage.waitForTimeout(1500);
+  }
+  if (await visible(lookupFrame.getByText(/^\s*Select Location\s*$/).first())) await clickExtButton(loadPage, /^\s*(OK|Select)\s*$/);
+  const editFrame = await waitForFrameWith(loadPage, '[name="locationEventName"]', 8000);
+  const nameNow = await editFrame.locator(`[name="${F.name}"] >> visible=true`).first().inputValue().catch(() => '');
+  if (!String(nameNow).trim()) {
+    await saveDebug(loadPage, `${shotName}-not-picked`);
+    await closeLeftoverWindow(loadPage);
+    throw new Error('The location was not filled in after picking it (nothing saved; picture saved for Claude).');
+  }
+  if (stop.comments) await editFrame.locator(`[name="${F.comments}"]`).first().fill(stop.comments).catch(() => {});
+  await setField(editFrame, F.earlyDate, stop.early.date);
+  await setField(editFrame, F.earlyTime, stop.early.time);
+  await setField(editFrame, F.lateDate, stop.late.date);
+  await setField(editFrame, F.lateTime, stop.late.time);
+  const shot = await screenshot(loadPage, shotName);
+  await clickExtButton(loadPage, dryRun ? /^\s*Cancel\s*$/ : /^\s*Save\s*$/);
+  await loadPage.waitForTimeout(1000);
+  if (!dryRun) await expectSaved(loadPage, `[name="${F.name}"]`, 'pickup stop', shotName);
+  await closeLeftoverWindow(loadPage);
+  return { shot, resultsShot, message: `${dryRun ? 'Filled (practice)' : 'Saved'} pickup: ${nameNow} (location picked from ${rows.length} found)` };
+}
+
+// Adds a delivery stop after the last one (Daniel's video 12/16, "how to add a stop": the stop's Stop menu -> Append New
+// Drop). The menu is looked for by its words, in every frame; if it is not found the window is pictured and nothing is typed.
+async function appendDrop(loadPage, stop, { dryRun = true, shotName = 'append-drop' } = {}) {
+  await closeLeftoverWindow(loadPage);
+  const plan = loadPage.locator('.details-menu-item').filter({ hasText: /^\s*Plan\s*$/ }).first();
+  if (await visible(plan)) { await plan.click(); await loadPage.waitForTimeout(3000); }
+  const findInFrames = async pattern => {
+    for (const frame of loadPage.frames()) {
+      const hit = frame.locator('a, button, span, div, li').filter({ hasText: pattern }).last();
+      if (await visible(hit)) return hit;
+    }
+    return null;
+  };
+  const APPEND = /^\s*Append New Drop\s*$/;
+  let item = await findInFrames(APPEND);
+  if (!item) {
+    // The last stop's menu, then the Stop menu, as in the video.
+    const last = loadPage.locator('.event-details-panel').last();
+    await last.scrollIntoViewIfNeeded().catch(() => {});
+    // 12/16 practice: in the load window each stop has a ≡ menu at the right of its "Drop • Pending" bar (the first try looked
+    // for a "Stop" button, which is only in the dashboard's pop-up). Its class names are not known, so: anything "menu"-like in
+    // the last stop's bar, then a click on the spot where the ≡ sits.
+    const openers = [
+      last.locator('[class*="menu" i], [class*="hamburger" i], [class*="bars" i], [class*="list-ul" i]').first(),
+      last.locator('a, button, span').filter({ hasText: /^\s*Stop\s*▾?\s*$/ }).first(),
+      'spot',
+      loadPage.locator('a, button, span').filter({ hasText: /^\s*Stop\s*▾?\s*$/ }).last()
+    ];
+    for (const opener of openers) {
+      if (opener === 'spot') {
+        const box = await last.boundingBox().catch(() => null);
+        if (!box) continue;
+        await loadPage.mouse.click(box.x + box.width - 30, box.y + 18).catch(() => {});
+        await loadPage.waitForTimeout(1000);
+        item = await findInFrames(APPEND);
+        if (item) break;
+        continue;
+      }
+      if (!(await visible(opener))) continue;
+      await opener.click().catch(() => {});
+      await loadPage.waitForTimeout(1000);
+      item = await findInFrames(APPEND);
+      if (item) break;
+    }
+  }
+  if (!item) {
+    const shot = await screenshot(loadPage, `${shotName}-no-append-menu`);
+    throw new Error(`Could not find MercuryGate's "Append New Drop" for ${stop.name}, ${stop.city} (nothing typed; picture ${shot || 'not saved'}).`);
+  }
+  await item.click();
+  let frame;
+  try {
+    frame = await waitForFrameWith(loadPage, '[name="locationName"]', 12000);
+  } catch {
+    // The Append New Drop window names its boxes differently: picture it and list its box names so the bot can learn them.
+    const shot = await screenshot(loadPage, `${shotName}-append-window`);
+    const names = [];
+    for (const one of loadPage.frames()) {
+      const found = await one.evaluate(() => Array.from(document.querySelectorAll('input[name], textarea[name]')).filter(el => el.offsetParent).map(el => el.name)).catch(() => []);
+      names.push(...found);
+    }
+    await clickExtButton(loadPage, /^\s*Cancel\s*$/).catch(() => {});
+    throw new Error(`The Append New Drop window opened but its boxes are named differently (nothing typed; picture ${shot || 'not saved'}; boxes: ${[...new Set(names)].slice(0, 40).join(', ')}).`);
+  }
+  return fillStopForm(loadPage, frame, stop, { dryRun, shotName, label: 'extra delivery', fields: APPEND_STOP_FIELDS });
+}
+
+// What each stop shows in its location column on the load window's Plan (name, street, city/state/ZIP),
+// in stop order: the RXO delivery step checks it is the right stop and still "TBD" before typing.
+async function stopTexts(loadPage) {
+  await closeLeftoverWindow(loadPage);
+  const plan = loadPage.locator('.details-menu-item').filter({ hasText: /^\s*Plan\s*$/ }).first();
+  if (await visible(plan)) { await plan.click(); await loadPage.waitForTimeout(3000); }
+  const panels = loadPage.locator('.event-details-panel');
+  const texts = [];
+  for (let i = 0, count = await panels.count(); i < count; i += 1) {
+    const location = panels.nth(i).locator('.column-location').first();
+    texts.push(await ((await visible(location)) ? location : panels.nth(i)).innerText().catch(() => ''));
+  }
+  return texts;
 }
 
 async function waitForFrameWith(page, selector, timeout = 20000) {
@@ -332,6 +552,209 @@ async function uploadConfirmation(page, pdfPath, { dryRun = true, shotName = 'up
 
 // Every MercuryGate route matching the freight bill. More than one means the bill was
 // duplicated (two routes tendering the same BCO) - the helper bot reports those.
+// Voids the load in MercuryGate (Daniel's video 12/16, "here is how you void loads": the row's ≡ Other Actions -> Void -> Void;
+// the load drops off the list). Run when capacity is removed in the TMS. Practice: the menu is opened and pictured, nothing voided.
+async function voidLoad(page, freightBill, { dryRun = true, shotName = 'void' } = {}) {
+  await page.bringToFront().catch(() => {});
+  // Only when the search finds exactly this one load: a search that fails shows the whole list, and the first row there is
+  // somebody else's load.
+  const search = page.locator(SEARCH_BOX).first();
+  const answer = page.waitForResponse(response => /\/rest\/routes\/?$/.test(new URL(response.url()).pathname)
+    && response.request().method() === 'POST' && /anyRef/.test(response.request().postData() || ''), { timeout: 45000 }).catch(() => null);
+  await search.click({ clickCount: 3 });
+  await search.fill(String(freightBill));
+  await search.press('Enter');
+  const response = await answer;
+  const found = response ? (await response.json().catch(() => [])) : [];
+  const routes = (Array.isArray(found) ? found : []).filter(item => item?.oid > 0);
+  if (routes.length !== 1) {
+    const shot = await screenshot(page, `${shotName}-search`);
+    throw new Error(`MercuryGate found ${routes.length} loads for ${freightBill}; only exactly one is voided (nothing voided; picture ${shot || 'not saved'}).`);
+  }
+  await page.waitForTimeout(4000);
+  const findInFrames = async (pattern, scope = 'a, button, span, div, li, td') => {
+    const hits = [];
+    for (const frame of page.frames()) {
+      const list = frame.locator(scope).filter({ hasText: pattern });
+      for (let i = 0, n = Math.min(await list.count().catch(() => 0), 20); i < n; i += 1) {
+        const one = list.nth(i);
+        if (await visible(one)) hits.push(one);
+      }
+    }
+    return hits;
+  };
+  // The row of this freight bill (its number shows in the row), then its ≡ at the right of the row.
+  const rowText = new RegExp(`\\b${String(freightBill).replace(/\D/g, '')}\\b`);
+  const rows = page.locator('tr, .x-grid-row, [role="row"]').filter({ hasText: rowText });
+  const anyRow = page.locator('tr, .x-grid-row, [role="row"]').filter({ hasText: /Freight Bill/i });
+  // 12/16 practice: the search answer is a "Search Results" panel with one card per load (EL- and CL-), not a list row.
+  // The execution load's card (header "EL- EL...") is used; its cards take a few seconds to fill in.
+  await page.waitForTimeout(5000);
+  const elHeader = page.locator('div, span').filter({ hasText: /^\s*EL-\s*EL\d+\s*$/ }).last();
+  const elCard = elHeader.locator('xpath=ancestor::*[contains(@class, "card") or contains(@class, "result") or contains(@class, "panel")][1]');
+  const row = (await visible(rows.first())) ? rows.first() : (await visible(elCard)) ? elCard : (await visible(elHeader)) ? elHeader.locator('xpath=..') : anyRow.first();
+  if (!(await visible(row))) {
+    const shot = await screenshot(page, `${shotName}-no-row`);
+    throw new Error(`Freight bill ${freightBill} was not found in MercuryGate's list (nothing voided; picture ${shot || 'not saved'}).`);
+  }
+  const OTHER = /OTHER ACTIONS/i;
+  const opened = async () => (await findInFrames(OTHER)).length > 0;
+  const menuIcon = row.locator('[class*="menu" i], [class*="actions" i], [class*="list" i]').last();
+  if (await visible(menuIcon)) { await menuIcon.click().catch(() => {}); await page.waitForTimeout(1500); }
+  if (!(await opened())) {
+    const box = await row.boundingBox().catch(() => null);
+    if (box) { await page.mouse.click(box.x + box.width - 25, box.y + 14).catch(() => {}); await page.waitForTimeout(1500); }
+  }
+  if (!(await opened())) {
+    const shot = await screenshot(page, `${shotName}-no-menu`);
+    throw new Error(`MercuryGate's Other Actions menu did not open for ${freightBill} (nothing voided; picture ${shot || 'not saved'}).`);
+  }
+  // The "Void" group on the right, then the "Void" action it lists on the left.
+  const VOID = /^\s*Void\s*$/;
+  const groups = await findInFrames(VOID);
+  if (!groups.length) {
+    const shot = await screenshot(page, `${shotName}-no-void`);
+    throw new Error(`MercuryGate's Other Actions has no Void for ${freightBill} (nothing voided; picture ${shot || 'not saved'}).`);
+  }
+  await groups[groups.length - 1].click().catch(() => {});
+  await page.waitForTimeout(1200);
+  const both = await findInFrames(VOID);
+  // The action is the left-most "Void" now on screen.
+  let action = null;
+  let leftX = Infinity;
+  for (const one of both) {
+    const box = await one.boundingBox().catch(() => null);
+    if (box && box.x < leftX) { leftX = box.x; action = one; }
+  }
+  const shot = await screenshot(page, shotName);
+  if (dryRun || !action) {
+    await page.keyboard.press('Escape').catch(() => {});
+    if (!action && !dryRun) throw new Error(`MercuryGate showed no Void action for ${freightBill} (nothing voided; picture ${shot || 'not saved'}).`);
+    return { shot, message: `Practice: Void is ready for freight bill ${freightBill} (not clicked)` };
+  }
+  await action.click();
+  await page.waitForTimeout(1500);
+  // A yes/OK question, if MercuryGate asks one.
+  for (const label of [/^\s*Yes\s*$/, /^\s*OK\s*$/]) {
+    const confirm = (await findInFrames(label, 'a, button, span'))[0];
+    if (confirm) { await confirm.click().catch(() => {}); await page.waitForTimeout(1500); break; }
+  }
+  await page.waitForTimeout(4000);
+  const after = await screenshot(page, `${shotName}-after`);
+  return { shot: after || shot, message: `Voided freight bill ${freightBill} in MercuryGate` };
+}
+
+// 💲 Accessorial charges on the Customer Rate (Daniel's videos 12/17): route list -> search the freight bill -> the load's
+// Financials amount -> "Customer Loads" -> its amount -> "CUSTOMER LOAD" -> the pencil by the customer's name -> Edit Customer
+// Rate -> "Select Charge to Add" -> the charge -> its Rate -> SAVE RATE. A charge the rate already lists is left as it is.
+// charges: [{ name, amount }] with MercuryGate's own names. Practice (dryRun): everything is typed, photographed, CANCEL.
+const MONEY = /^\s*✓?\s*\$\s?[\d,]+\.\d{2}\s*(USD)?\s*$/;
+async function visibleAll(page, locatorFor, limit = 40) {
+  const hits = [];
+  for (const frame of page.frames()) {
+    const list = locatorFor(frame);
+    for (let i = 0, n = Math.min(await list.count().catch(() => 0), limit); i < n; i += 1) {
+      const one = list.nth(i);
+      if (await visible(one)) hits.push(one);
+    }
+  }
+  return hits;
+}
+async function addAccessorials(page, freightBill, charges, { dryRun = true, shotName = 'accessorials' } = {}) {
+  const wanted = (charges || []).filter(item => item && item.name && Number(item.amount) > 0);
+  if (!wanted.length) return { skipped: true, message: 'No charges with an amount to add.' };
+  const fail = async (what, name) => {
+    await saveDebug(page, `${shotName}-${name}`);
+    const shot = await screenshot(page, `${shotName}-${name}`);
+    throw new Error(`${what} (nothing was saved; picture ${path.basename(shot)}).`);
+  };
+  // Only when the search finds exactly this one load.
+  const routes = await (async () => {
+    await page.bringToFront().catch(() => {});
+    const search = page.locator(SEARCH_BOX).first();
+    const answer = page.waitForResponse(response => /\/rest\/routes\/?$/.test(new URL(response.url()).pathname)
+      && response.request().method() === 'POST' && /anyRef/.test(response.request().postData() || ''), { timeout: 45000 }).catch(() => null);
+    await search.click({ clickCount: 3 });
+    await search.fill(String(freightBill));
+    await search.press('Enter');
+    const response = await answer;
+    const found = response ? await response.json().catch(() => []) : [];
+    return (Array.isArray(found) ? found : []).filter(item => item?.oid > 0);
+  })();
+  if (routes.length !== 1) await fail(`MercuryGate found ${routes.length} loads for freight bill ${freightBill}; charges are added only when it finds exactly one`, 'search');
+  await page.waitForTimeout(6000);
+  // 1. The load's Financials amount ("✓ $2200.00").
+  const amounts = await visibleAll(page, frame => frame.locator('a, span, div, td').filter({ hasText: MONEY }));
+  const first = amounts.find(Boolean);
+  if (!first) await fail(`No Financials amount showed for freight bill ${freightBill}`, 'no-financials');
+  await first.click().catch(() => {});
+  await page.waitForTimeout(2500);
+  // 2. "Customer Loads (1)": its amount.
+  const customerLoads = (await visibleAll(page, frame => frame.locator('div, section').filter({ hasText: /Customer Loads\s*\(\d+\)/ }))).pop();
+  if (!customerLoads) await fail('The Customer Loads box did not open', 'no-customer-loads');
+  const clAmount = customerLoads.locator('a, span, div').filter({ hasText: MONEY }).last();
+  if (!(await visible(clAmount))) await fail('The Customer Loads box shows no amount', 'no-customer-amount');
+  await clAmount.click().catch(() => {});
+  await page.waitForTimeout(2500);
+  // 3. "CUSTOMER LOAD": the pencil at the right of the customer's name row.
+  const panel = (await visibleAll(page, frame => frame.locator('div, section').filter({ hasText: /CUSTOMER LOAD/ }).filter({ hasText: /CUSTOMER\s*Rate|Rated/i }))).pop();
+  if (!panel) await fail('The Customer Load box did not open', 'no-customer-load');
+  const pencil = panel.locator('[class*="edit" i], [class*="pencil" i], [title*="Edit" i], [aria-label*="Edit" i]').first();
+  const opened = async () => (await visibleAll(page, frame => frame.getByText(/Edit Customer Rate/))).length > 0;
+  if (await visible(pencil)) await pencil.click().catch(() => {});
+  if (!(await opened())) {
+    // The pencil has no name: it is the icon at the right end of the customer's name row (12/17 video).
+    const nameRow = panel.locator('div, span').filter({ hasText: /\d{4,}\s*-\s*[A-Z]{2,4}\s*$/ }).first();
+    const box = await nameRow.boundingBox().catch(() => null);
+    if (box) await page.mouse.click(box.x + box.width - 12, box.y + box.height / 2).catch(() => {});
+    await page.waitForTimeout(3000);
+  }
+  if (!(await opened())) await fail('Edit Customer Rate did not open from the Customer Load box', 'no-edit-rate');
+  await page.waitForTimeout(2000);
+  // 4. Each charge not on the rate yet: Select Charge to Add -> the charge -> its Rate.
+  const editor = (await visibleAll(page, frame => frame.locator('div, section, form').filter({ hasText: /Edit Customer Rate/ }).filter({ hasText: /SAVE RATE/i }))).pop();
+  if (!editor) await fail('Edit Customer Rate opened without its SAVE RATE button', 'no-editor');
+  const lines = async () => {
+    const values = await editor.locator('input').evaluateAll(nodes => nodes.map(node => node.value)).catch(() => []);
+    return `${await editor.innerText().catch(() => '')}\n${values.join('\n')}`;
+  };
+  const added = [];
+  const kept = [];
+  for (const charge of wanted) {
+    const text = await lines();
+    const name = String(charge.name);
+    if (new RegExp(`(^|\\n)\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(\\n|$)`, 'i').test(text)) { kept.push(name); continue; }
+    const picker = editor.locator('select').filter({ has: page.locator('option', { hasText: /Select Charge to Add/i }) }).last();
+    if (!(await visible(picker))) await fail('The "Select Charge to Add" list was not found', 'no-picker');
+    const picked = await picker.selectOption({ label: name }).catch(() => null);
+    if (!picked || !picked.length) await fail(`MercuryGate has no charge named "${name}"`, 'no-charge');
+    await page.waitForTimeout(1500);
+    // The new line's Rate box: the first box of the row that shows the charge's name.
+    const row = editor.getByText(name, { exact: true }).last().locator('xpath=ancestor::*[.//input][1]');
+    const rate = row.locator('input:not([type="hidden"])').first();
+    if (!(await visible(rate))) await fail(`The Rate box for ${name} was not found`, 'no-rate-box');
+    await rate.click({ clickCount: 3 });
+    await rate.fill(Number(charge.amount).toFixed(2));
+    await rate.press('Tab').catch(() => {});
+    await page.waitForTimeout(800);
+    added.push(`${name} $${Number(charge.amount).toFixed(2)}`);
+  }
+  const shot = await screenshot(page, shotName);
+  const button = async label => (await visibleAll(page, frame => frame.locator('button, a, span').filter({ hasText: label }))).pop();
+  if (dryRun || !added.length) {
+    await (await button(/^\s*CANCEL\s*$/i))?.click().catch(() => {});
+    await page.waitForTimeout(1500);
+    if (!added.length) return { skipped: true, shot, message: `Charges already on the Customer Rate: ${kept.join(', ')}` };
+    return { shot, message: `Practice: ${added.join(', ')} typed on the Customer Rate (cancelled)${kept.length ? `; already there: ${kept.join(', ')}` : ''}` };
+  }
+  const save = await button(/^\s*SAVE RATE\s*$/i);
+  if (!save) await fail('SAVE RATE was not found', 'no-save');
+  await save.click();
+  await page.waitForTimeout(4000);
+  if (await opened()) await fail('Edit Customer Rate is still open after SAVE RATE (MercuryGate may have refused it)', 'not-saved');
+  return { shot, message: `Added to the Customer Rate: ${added.join(', ')}${kept.length ? `; already there: ${kept.join(', ')}` : ''}` };
+}
+
 async function findRoutes(page, freightBill) {
   await page.bringToFront().catch(() => {});
   const search = page.locator(SEARCH_BOX).first();
@@ -347,6 +770,7 @@ async function findRoutes(page, freightBill) {
 }
 
 module.exports = {
+  markLookupTrigger,
   MG_HOME, SHOTS_DIR, openMercuryGate, findRouteOid, findRoutes, openLoadWindow, closeLeftoverWindow,
-  addCustomerReference, fillStop, addSpecialInstructions, uploadConfirmation
+  addCustomerReference, fillStop, fillPickupStop, pickLocationRow, appendDrop, voidLoad, stopTexts, addSpecialInstructions, uploadConfirmation, addAccessorials
 };

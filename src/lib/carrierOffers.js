@@ -38,8 +38,12 @@ const cityKey = value => String(value || '').toUpperCase()
   .replace(/[^A-Z0-9]/g, '');
 
 // "Belle Fourche, SD to Bentonville, AR for 12/12" (DAT's subject; "Re:" allowed).
+// DAT also puts the posting's reference in front (Daniel 2026-12-15, "This email was not replied as well":
+// "Ref # 2555145 - Aladdin, WY to Plainview, TX for 12/16" was read as the city "Ref # 2555145 - Aladdin",
+// so no load matched and bluemoon carrier got no answer): the reference is not part of the city.
 export function parseDatInquirySubject(subject) {
   const match = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '')
+    .replace(/^\s*ref(?:erence)?\b\s*(?:id\b|#)?\s*:?\s*[A-Za-z0-9]+\s*[-–:]\s*/i, '')
     .match(/^\s*(.+?),\s*([A-Za-z]{2})\s+to\s+(.+?),\s*([A-Za-z]{2})\s+for\s+(\d{1,2})\/(\d{1,2})\b/i);
   if (!match) return null;
   return {
@@ -59,9 +63,14 @@ export function parseLaneSubject(subject) {
   const text = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '');
   // Anywhere in the subject (12/09: "1209BEN1 - Colony, WY to Bentonville, AR load",
   // "Load from Belle Fourche, SD to Saginaw, MI", "Vancouver, WA to Lovell, WY 948 1 12/8").
-  const match = text.match(/([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b\s*(?:to\b|->|→|-|–|\/)?\s*([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b(?:.*?\b(\d{1,2})\/(\d{1,2})\b)?/i);
+  // A number in brackets between the two places is the truck's miles to the pickup, as DAT's search
+  // shows it (Daniel 2026-12-14, "Why hasn't there been any reply to this email": NFOX Trucking's
+  // "Aladdin, WY (77) Plainview, TX" was not read as a lane and got no answer).
+  const match = text.match(/([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b\s*(?:\(\s*\d{1,4}\s*(?:mi|miles)?\.?\s*\)\s*)?(?:to\b|->|→|-|–|\/)?\s*(?:\(\s*\d{1,4}\s*(?:mi|miles)?\.?\s*\)\s*)?([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b(?:.*?\b(\d{1,2})\/(\d{1,2})\b)?/i);
   if (!match) return null;
-  const city = value => value.replace(/^(?:(?:load|loads|from|the|for|to|pick\s*up|pu|lane)\s+)+/i, '').trim();
+  // Words in front of a city ("Can I get info on your Aladdin, WY ...") are not the city.
+  const city = value => value.replace(/^.*\b(?:your|the|from|on|for|about|load|loads|lane|pick\s*up|pu)\s+(?=\S)/i, '')
+    .replace(/^(?:(?:load|loads|from|the|for|to|pick\s*up|pu|lane)\s+)+/i, '').trim();
   const month = match[5] ? Number(match[5]) : null;
   const day = match[6] ? Number(match[6]) : null;
   const dated = month >= 1 && month <= 12 && day >= 1 && day <= 31;
@@ -76,23 +85,110 @@ export function parseLaneSubject(subject) {
 // An AMERI load number in the subject ("1209BEN1 - Colony, WY to ..."): DAT shows the TMS load # as
 // the posting's reference, so a carrier's email can name the exact load.
 export function findLoadIdInSubject(subject) {
-  return String(subject || '').toUpperCase().match(/\b(\d{4}[A-Z]{3}\d{1,2})\b/)?.[1] || '';
+  const text = String(subject || '').toUpperCase();
+  const lettered = text.match(/\b(\d{4}[A-Z]{3}\d{1,2})\b/)?.[1];
+  if (lettered) return lettered;
+  // "Ref # 2555145 - Aladdin, WY to Plainview, TX for 12/16": the 7-digit order number right after "Ref #".
+  const referenced = text.match(/\bREF(?:ERENCE)?\b\s*(?:ID\b|#)?\s*:?\s*(\d{7})\b/)?.[1];
+  if (referenced) return referenced;
+  // A subject that is only a 7-digit AMERI order number (Daniel 2026-12-11: Larry Williams Trucking's
+  // "2555983", the lane in the email: "Aladdin, WY to Bentonville, AR for Tuesday").
+  return text.match(/^\s*(?:(?:RE|FW|FWD)\s*:\s*)*(?:REF(?:ERENCE)?\s*(?:ID|#)?\s*:?\s*|LOAD\s*#?\s*)?(\d{7})\s*$/)?.[1] || '';
 }
 
 // People who are never carriers asking about a load: AMERICO (lists), Landstar, brokers, DAT itself,
 // teammates. Their emails can name a lane too ("Fw: Colony, WY to Loveland, CO") and must never get an offer.
 const NOT_CARRIER_DOMAINS = /@(?:mineralstech\.com|landstar\.com|landstarmail\.com|landstaronline\.com|rxo\.com|rlglobal\.com|dat\.com)$/i;
 const NOT_CARRIER_ADDRESSES = new Set(['trucks0221@live.com', 'trucks1224@gmail.com', 'keepontrucking@live.com', 'freightmover05@gmail.com', 'keeptrucking1@outlook.com']);
+const senderEmail = from => (String(from || '').match(/<([^>]+)>/)?.[1] || String(from || '')).trim().toLowerCase();
 export function isNotCarrierSender(from) {
-  const email = (String(from || '').match(/<([^>]+)>/)?.[1] || String(from || '')).trim().toLowerCase();
+  const email = senderEmail(from);
   return !email || NOT_CARRIER_DOMAINS.test(email) || NOT_CARRIER_ADDRESSES.has(email);
 }
 
-// A carrier asking about a load: DAT's own inquiry, or a carrier's email whose subject names a lane.
+// One answer per carrier per load. 12/14 inbox: NFOX Trucking wrote two emails about one load 50 minutes
+// apart, and Mike Wilson three in two minutes, which all three got the same answer.
+// Of several emails from one carrier about one load, the ones that get no answer of their own:
+// items: [{ threadId, carrier, loadKey, replied, askedAt, repliedAt }] -> Map threadId -> 'answered'
+// (asked before Daniel's answer to them about that load in another email) or 'older' (a newer question
+// from them is waiting: that one gets the answer). A question asked after the answer is a new question
+// and is answered as before, so a carrier who writes again is never left without a reply.
+export function repeatedInquiryThreads(items) {
+  const groups = new Map();
+  for (const item of items || []) {
+    const email = senderEmail(item?.carrier);
+    if (!email || !item.loadKey || !item.threadId) continue;
+    const key = email + '|' + item.loadKey;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  const skip = new Map();
+  const asked = item => Date.parse(item.askedAt || '') || 0;
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const lastAnswer = Math.max(0, ...group.filter(item => item.replied).map(item => Date.parse(item.repliedAt || '') || 0));
+    const fresh = [];
+    for (const item of group) {
+      if (item.replied) continue;
+      if (lastAnswer && asked(item) && asked(item) <= lastAnswer) skip.set(item.threadId, 'answered');
+      else fresh.push(item);
+    }
+    if (fresh.length < 2) continue;
+    const newest = fresh.reduce((best, item) => (asked(item) > asked(best) ? item : best), fresh[0]);
+    fresh.forEach(item => { if (item !== newest) skip.set(item.threadId, 'older'); });
+  }
+  return skip;
+}
+
+// What a carrier's email is about. The lane in the subject; or, when the subject names no lane, the AMERI
+// load number in it (Daniel 2026-12-10, "Why haven't the bots responded to this": Habeck Trucking wrote
+// "1214BEA1" and "Ref ID: 1214HER1" as the subject, the lane in the email itself, and got no answer).
+// The load number decides the load; the lane is read from the first lines of the email when it is there.
+// A weekday named in the email ("on Monday") -> the next such day from `now` (today counts).
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+export function weekdayDate(text, now = new Date()) {
+  const said = String(text || '').toLowerCase().match(/\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/);
+  if (!said) return null;
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  date.setDate(date.getDate() + ((WEEKDAYS.indexOf(said[1]) - date.getDay() + 7) % 7));
+  return { month: date.getMonth() + 1, day: date.getDate() };
+}
+
+export function parseCarrierInquiry(subject, body, now = new Date()) {
+  const lane = parseLaneSubject(subject);
+  if (lane) return lane;
+  const loadId = findLoadIdInSubject(subject);
+  // Only one place in the subject (Daniel 2026-12-11: "Colony, WY", the email: "What are the details on
+  // your Colony, WY to Sanger, TX load on Monday?"): the lane from the email, when it starts at that place.
+  const place = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '').match(/([A-Za-z][A-Za-z .'-]*?),\s*([A-Za-z]{2})\b/);
+  if (!loadId && place) {
+    const firstLines = authoredText(body).split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 5);
+    const fromBody = firstLines.map(line => parseLaneSubject(line)).find(Boolean);
+    const cityKeyOf = value => String(value || '').toUpperCase().replace(/[^A-Z]/g, '');
+    if (fromBody && cityKeyOf(fromBody.origCity).endsWith(cityKeyOf(place[1])) && fromBody.origSt === place[2].toUpperCase()) {
+      const weekday = fromBody.month ? null : weekdayDate(firstLines.join(' '), now);
+      return { ...fromBody, origCity: place[1].trim(), ...(weekday ? { ...weekday, dayGuessed: true } : {}), loadId: '' };
+    }
+  }
+  if (!loadId) return null;
+  const written = authoredText(body).split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 4)
+    .map(line => parseLaneSubject(line)).find(Boolean) || null;
+  return {
+    origCity: written?.origCity || '', origSt: written?.origSt || '', destCity: written?.destCity || '', destSt: written?.destSt || '',
+    month: written?.month ?? null, day: written?.day ?? null, loadId
+  };
+}
+
+// A carrier asking about a load: DAT's own inquiry, or a carrier's email whose subject names a lane or
+// an AMERI load number.
 export function isCarrierInquiry(subject, body, from) {
   if (isNotCarrierSender(from)) return false;
-  return isDatInquiry(subject, body) || Boolean(parseLaneSubject(subject));
+  return isDatInquiry(subject, body) || Boolean(parseCarrierInquiry(subject, body));
 }
+
+// AMERI load numbers as they stand in a subject ("1214BEA1"): what the email search is given, so an
+// email with only the load number as its subject is found.
+export const isAmeriLoadNumber = id => /^(?:\d{4}[A-Z]{3}\d{1,2}|\d{7})$/.test(String(id || '').toUpperCase().trim());
 
 // A carrier's DAT inquiry: DAT's subject plus "From load posted on DAT" (or Pick Up / Drop Off) in the body.
 export function isDatInquiry(subject, body) {
@@ -175,6 +271,8 @@ export function findAmeriLoadForInquiry(customerOrdersMap, inquiry, now = new Da
       candidates.push({ customer, load });
     }
   }
+  // A day worked out from a weekday ("on Monday") with no load that day: the soonest load on the lane.
+  if (!candidates.length && dated && inquiry.dayGuessed) return findAmeriLoadForInquiry(customerOrdersMap, { ...inquiry, month: null, day: null, dayGuessed: false }, now);
   const exact = candidates.filter(({ load }) => cityKey(load.destCity) === cityKey(inquiry.destCity));
   const sameState = new Set(candidates.map(({ load }) => cityKey(load.destCity)));
   const matches = (exact.length ? exact : sameState.size === 1 ? candidates : [])

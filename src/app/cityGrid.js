@@ -66,7 +66,8 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
   };
   const stateCandidates = raw => {
     let code = String(raw || '').toUpperCase().replace(/[^A-Z|1]/g, '');
-    if (code.length === 3 && /^[LIJ|]/.test(code)) code = code.slice(1);
+    // A table line read in front of the state ("|WY" -> "MWY", Daniel 2026-12-11: "LOVELL MWY").
+    if (code.length === 3 && (/^[LIJ|]/.test(code) || (!stateCodes.has(code) && stateCodes.has(code.slice(1))))) code = code.slice(1);
     const out = new Map();
     if (stateCodes.has(code)) out.set(code, 0);
     const lookalike = code.split('').map(char => [char, ...(ocrStateLookalikes[char] || '')]);
@@ -130,6 +131,8 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
     dates = windows ? [dates[0], dates[2]] : dates.slice(0, 2);
     // A lost leading "1" (2/02 for 12/02) shows up as a month far before the other date's.
     const [pickup, delivery] = dates;
+    // A year misread a year back ("121412025" = 12/14/2026, 12/11): the delivery is never before the pickup's year.
+    if (delivery.year < pickup.year && delivery.month >= pickup.month) delivery.year = pickup.year;
     [[pickup, delivery], [delivery, pickup]].forEach(([date, other]) => {
       if (date.month <= 2 && other.month >= 11 && date.month + 10 <= 12) date.month += 10;
     });
@@ -156,7 +159,10 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
     if (originStateIndex > 0) {
       origin = matchCity(words.slice(0, originStateIndex).join(' '), stateCandidates(words[originStateIndex]));
       const rest = words.slice(originStateIndex + 1);
-      if (rest.length > 1 && isStateToken(rest[rest.length - 1])) {
+      // The last token is the delivery state, also when a table line was read in front of it ("MWY").
+      const lastLetters = letters(rest[rest.length - 1]);
+      const borderedState = lastLetters.length === 3 && stateCodes.has(lastLetters.slice(1)) && !/\.\./.test(rest[rest.length - 1]);
+      if (rest.length > 1 && (isStateToken(rest[rest.length - 1]) || borderedState)) {
         destStateRaw = rest[rest.length - 1];
         destWords = rest.slice(0, -1);
       } else {
@@ -168,9 +174,13 @@ function parseCityGridScreenshotText(lineTexts, zipData, customer) {
       destWords = words.slice(1);
       if (destWords.length > 1 && isStateToken(destWords[destWords.length - 1])) destStateRaw = destWords.pop();
     }
+    // A state read cleanly (a real 2-letter code) is trusted: no city in another state is taken for it
+    // (Daniel 2026-12-14: "WEST HAZLET..., PA" became West Pawlet, VT, 382 miles instead of 106). Such a row
+    // is listed as not readable, to add by hand.
+    const clearState = stateCodes.has(letters(destStateRaw)) && letters(destStateRaw).length === 2;
     let destination = destWords.length
       ? matchCity(destWords.join(' '), destStateRaw ? stateCandidates(destStateRaw) : allStates)
-        || (destStateRaw ? matchCity(destWords.join(' '), allStates) : null)
+        || (destStateRaw && !clearState ? matchCity(destWords.join(' '), allStates) : null)
       : null;
     // A city the rate sheet has in exactly one state wins over a misread state (Daniel 2026-12-04:
     // 1209MOU1 went out as Mount Pleasant, AR: "IA" read as "|A"). Only a state read clearly as

@@ -59,3 +59,17 @@ test('an offer the chat bot is still typing keeps waiting; a confirmed one is se
   assert.equal(offerSendState({ state: 'sent', detail: '' }), 'sent');
   assert.equal(offerSendState({ state: 'check', detail: 'Sent, but it did not show in the chat; check the chat before sending again.' }), 'check');
 });
+
+test('Coolmore offers go to Kevin by email, written the way Daniel writes them (12/15)', async () => {
+  const { offerEmailTarget, buildOfferEmail, offerChatKind } = await import('./offers.js');
+  assert.deepEqual(offerEmailTarget('COOLM 2698845 - FLAT'), { to: 'kevin@coolmorelogistics.com', name: 'Kevin' });
+  assert.deepEqual(offerEmailTarget('COOLM 2698845 - VAN'), { to: 'kevin@coolmorelogistics.com', name: 'Kevin' });
+  assert.equal(offerEmailTarget('R X O 2429200 - VAN'), null);
+  assert.equal(offerChatKind('COOLM 2698845 - FLAT'), '', 'no chat for Coolmore');
+  const load = { id: 'DAT-GV9OYO', origCity: 'Houston', origSt: 'tx', destCity: 'BALLINGER', destSt: 'TX', pickupTime: '12/16/2026 0800 - 1600', deliveryTime: '12/17/2026 0800 - 1600' };
+  const email = buildOfferEmail(load, { rate: 2118, name: 'Kevin', signature: 'Thank you\n\nDaniel Urdaneta' });
+  assert.equal(email.subject, 'HOUSTON, TX → BALLINGER, TX | PU: 12/16/2026 0800 - 1600 | DEL: 12/17/2026 0800 - 1600');
+  assert.equal(email.text, 'Hi Kevin,\n\nI have a driver asking for $2,118 on this load.\n\nThank you\n\nDaniel Urdaneta');
+  const more = buildOfferEmail(load, { rate: 1900, eta: '12/16 9:00 AM', empty: 'Katy, TX', name: 'Kevin', signature: 'Thanks' });
+  assert.equal(more.text, 'Hi Kevin,\n\nI have a driver asking for $1,900 on this load.\nThe driver is empty in Katy, TX.\nCan pick up 12/16 9:00 AM.\n\nThanks');
+});

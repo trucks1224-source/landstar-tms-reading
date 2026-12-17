@@ -343,7 +343,7 @@ test('Coolmore (COOLM) is tracked like Paramount and RXO, on the conversation fo
     assert.equal(getPaperworkTarget(account), 'coolm');
   }
   assert.equal(isCoolmAccount('Nolan 965974 - VAN'), false);
-  assert.equal(getTrackingEmailBroker('Nolan 965974 - VAN'), '');
+  assert.equal(getTrackingEmailBroker('Nolan 965974 - VAN'), 'ntg', 'Nolan is tracked too since 12/11');
   assert.deepEqual(trackingThreadParams('COOLM 2698845 - FLAT', coolmLoad), {
     broker: 'coolm', lane: { origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX', pickupDay: '12/11/2026' }
   });
@@ -412,4 +412,198 @@ test('"arrived at the shipper" goes by itself only when the truck\'s GPS confirm
   assert.equal(mustAskBeforeSending('arrived', { ...info, truckPoint: null }), true, 'then it waits for Send, as before');
   assert.equal(mustAskBeforeSending('ameriAvailability', info), true, 'AMERICO\'s question always waits');
   assert.equal(mustAskBeforeSending('departed', info), false);
+});
+
+test('AMERI: never a tracking email to the customer; its drivers are still emailed and asked for the POD (12/11)', async () => {
+  const { sendsCustomerEmail, countsAsDeliveredWithoutCustomerEmail, confirmDelivered } = await import('./trackingEmails.js');
+  for (const kind of ['dailyCustomer', 'checkCall', 'driverStatus', 'customer', 'rxo', 'paperwork', undefined]) {
+    assert.equal(sendsCustomerEmail({ kind, customer: 'AMERI 18347- ATZ' }), false, String(kind));
+    assert.equal(sendsCustomerEmail({ kind, customer: 'AMERI 18347- ATZ - HAZ' }), false);
+    assert.equal(sendsCustomerEmail({ kind, customer: 'Para 1522166 - HAZ' }), true);
+    assert.equal(sendsCustomerEmail({ kind, customer: 'COOLM 2698845 - FLAT' }), true);
+  }
+  assert.equal(sendsCustomerEmail({ kind: 'driver', driverKind: 'pod', customer: 'AMERI 18347- ATZ' }), true, 'the driver of an AMERI load is still emailed');
+  // At the receiver 3 hours with nobody to ask "is the truck unloaded?": it counts as delivered.
+  const atReceiver = applyParamountTrackingInfo(rollingLoad, { ...checkedInAtReceiver, at: local(7, 10, 5) });
+  assert.equal(countsAsDeliveredWithoutCustomerEmail('AMERI 18347- ATZ', atReceiver, checkedInAtReceiver, local(7, 12, 50)), false, 'under 3 hours');
+  assert.equal(countsAsDeliveredWithoutCustomerEmail('AMERI 18347- ATZ', atReceiver, checkedInAtReceiver, local(7, 13, 10)), true);
+  assert.equal(countsAsDeliveredWithoutCustomerEmail('Para 1522166 - HAZ', atReceiver, checkedInAtReceiver, local(7, 13, 10)), false, 'a customer with tracking emails is asked instead');
+  assert.equal(countsAsDeliveredWithoutCustomerEmail('R X O 2429200 - Flat', atReceiver, checkedInAtReceiver, local(7, 13, 10)), false);
+  const delivered = confirmDelivered(atReceiver, new Date(local(7, 13, 10)).toISOString());
+  assert.equal(delivered.trackingStage, 'Delivered');
+  assert.equal(countsAsDeliveredWithoutCustomerEmail('AMERI 18347- ATZ', delivered, checkedInAtReceiver, local(7, 14)), false, 'once only');
+});
+
+test('at the shipper by GPS with no check-in: the "arrived" email is drafted and waits for Send (12/11 Coolmore #45)', async () => {
+  const lib = await import('./trackingEmails.js');
+  const at = (hour, minute = 0) => new Date(2026, 11, 11, hour, minute).getTime();
+  const load = {
+    id: '45', status: 'BOOKED', driver: 'LAZERICK', truck: '433225', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX',
+    pickupTime: '12/11/2026 0800 - 1600', deliveryTime: '12/14/2026 0800 - 1600',
+    paramountTracking: { emails: { initial: { at: '2026-12-10T21:55:56.036Z', skipped: true } } }
+  };
+  // What Clarity had: no check-in, the truck 0.8 mi from the shipper's address.
+  const info = {
+    ok: true, customer: 'COOLM 2698845 - FLAT', loadId: '45', freightBill: '6803993', trackingLink: 'https://clarity.example/x',
+    pickupCity: 'Blytheville, AR', deliveryCity: 'Grapeland, TX', pickupTimezone: 'America/Chicago', deliveryTimezone: 'America/Chicago',
+    pickupScheduled: new Date(at(14)).toISOString(), arrivedShipperAt: null, leftShipperAt: null, deliveredAt: null, arrivedReceiverAt: null,
+    lastLocation: 'Blytheville, AR', lastLocationAt: new Date(at(15, 45)).toISOString(),
+    truckPoint: { lat: 35.93251, lng: -89.730531 }, pickupPoint: { lat: 35.941330012, lng: -89.721267726 }, deliveryPoint: { lat: 31.50366, lng: -95.480598 }, at: at(15, 50)
+  };
+  const now = at(15, 50);
+  assert.equal(lib.isAtShipperByGps(load, info, now), true);
+  assert.deepEqual(lib.getDueParamountEmails(load, info, now), ['arrived']);
+  assert.match(lib.getTrackingEmailWarning('arrived', info, load), /^No check-in from the driver in Clarity\. The truck's GPS is 0\.8 mi from the shipper in Blytheville, AR \(as of .+\)\. Send if the driver is there\.$/);
+  assert.equal(lib.mustAskBeforeSending('arrived', info), true, 'never by itself: there is no check-in to confirm');
+  // Remembered on the load, with its time in the email.
+  const seen = lib.applyParamountTrackingInfo(load, info);
+  assert.equal(seen.paramountTracking.gpsArrivedAt, info.lastLocationAt);
+  assert.match(lib.buildParamountEmail('arrived', seen, info, {}), /has arrived at the shipper in Blytheville, AR \(.+\)\. We'll let you know/);
+  // Later, the ping is old but the truck is still there: the draft stays. Miles away: it has moved on.
+  assert.deepEqual(lib.getDueParamountEmails(seen, info, at(17, 30)), ['arrived']);
+  const gone = { ...info, truckPoint: { lat: 35.80, lng: -89.90 }, lastLocationAt: new Date(at(17, 20)).toISOString() };
+  assert.deepEqual(lib.getDueParamountEmails(seen, gone, at(17, 30)), ['departed'], 'no late "arrived"; it has left (by GPS, waits for Send)');
+  // Not from the GPS: an old ping, a truck 3 miles out, a load that picks up another day, a load with a check-in.
+  assert.equal(lib.isAtShipperByGps(load, info, at(17, 30)), false, 'ping older than 45 minutes');
+  assert.equal(lib.isAtShipperByGps(load, { ...info, truckPoint: { lat: 35.90, lng: -89.74 } }, now), false, 'almost 3 miles away');
+  assert.equal(lib.isAtShipperByGps({ ...load, pickupTime: '12/12/2026 0800 - 1600' }, info, now), false, 'pickup is tomorrow');
+  const checkedIn = { ...info, arrivedShipperAt: new Date(at(15, 40)).toISOString() };
+  assert.equal(lib.isAtShipperByGps(load, checkedIn, now), false);
+  assert.equal(lib.getTrackingEmailWarning('arrived', checkedIn, load), '', 'a real check-in near the shipper has no note');
+  assert.equal(lib.mustAskBeforeSending('arrived', checkedIn), false, 'and still sends itself, as before');
+  // Sent or skipped once: not drafted again.
+  const sent = lib.markParamountEmail(seen, 'arrived');
+  assert.deepEqual(lib.getDueParamountEmails(sent, info, now), []);
+});
+
+test('left the shipper and arrived at the receiver from the GPS when the driver never checks in or out (12/11 "All")', async () => {
+  const lib = await import('./trackingEmails.js');
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+  const load = {
+    id: '45', status: 'BOOKED', driver: 'LAZERICK', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX',
+    pickupTime: '12/11/2026 0800 - 1600', deliveryTime: '12/14/2026 0800 - 1600',
+    paramountTracking: { gpsArrivedAt: new Date(at(11, 15, 45)).toISOString(), emails: { initial: { at: 'x' }, arrived: { at: 'x' } } }
+  };
+  const base = { ok: true, customer: 'COOLM 2698845 - FLAT', loadId: '45', pickupTimezone: 'America/Chicago', deliveryTimezone: 'America/Chicago',
+    pickupPoint: { lat: 35.94133, lng: -89.72127 }, deliveryPoint: { lat: 31.50366, lng: -95.4806 }, arrivedShipperAt: null, leftShipperAt: null, deliveredAt: null, arrivedReceiverAt: null };
+  const rolling = { ...base, truckPoint: { lat: 35.2, lng: -90.5 }, lastLocationAt: new Date(at(11, 19)).toISOString() };
+  assert.deepEqual(lib.getDueParamountEmails(load, rolling, at(11, 19, 10)), ['departed']);
+  assert.match(lib.getTrackingEmailWarning('departed', rolling, load), /No check-out from the driver in Clarity.*Send if it is loaded/);
+  const there = { ...base, truckPoint: { lat: 31.505, lng: -95.481 }, lastLocationAt: new Date(at(14, 9)).toISOString() };
+  const sentDeparted = lib.markParamountEmail(load, 'departed');
+  assert.deepEqual(lib.getDueParamountEmails(sentDeparted, there, at(14, 9, 5)), ['arrivedDelivery']);
+  assert.match(lib.getTrackingEmailWarning('arrivedDelivery', there, load), /No check-in from the driver at the receiver/);
+  // A real check-out / check-in has no note (sends as before); an old ping says nothing.
+  assert.equal(lib.getGpsStopNote('departed', { ...rolling, leftShipperAt: 'done' }), '');
+  assert.equal(lib.getGpsStopNote('arrivedDelivery', { ...there, arrivedReceiverAt: 'x' }), '');
+  assert.equal(lib.isAtReceiverByGps(load, there, at(14, 12)), false, 'ping older than 45 minutes');
+  assert.equal(lib.hasLeftShipperByGps({ ...load, paramountTracking: {} }, rolling, at(11, 19, 10)), false, 'never seen at the shipper');
+});
+
+test('approved carriers are followed by their freight bill, whatever their truck # (12/12 AMERI #2555768 truck "520")', async () => {
+  const lib = await import('./trackingEmails.js');
+  const now = new Date(2026, 11, 12, 15).getTime();
+  const load = { id: '2555768', status: 'BOOKED', capacityType: 'carrier', carrierMc: '905347', carrier: 'Ags Trans Inc', truck: '520', driver: 'Daniel',
+    pickupTime: '12/10/2026 0600 - 2300', deliveryTime: '12/11/2026 0530', landstarLoadId: '193999001', origCity: 'COLONY', origSt: 'WY' };
+  assert.equal(lib.isCarrierCapacity(load), true);
+  assert.equal(lib.isTrackedBookedLoad({ ...load, truck: '' }, now), false, 'no freight bill yet: nothing to follow');
+  const bills = [{ freightBill: '6938111', loadNumber: '193999001' }, { freightBill: '6938222', loadNumber: '193999555' }];
+  assert.equal(lib.carrierFreightBill(load, bills), '6938111');
+  assert.equal(lib.carrierFreightBill({ ...load, capacityType: 'bco', carrierMc: '' }, bills), '', 'a BCO truck is found by its truck');
+  const withBill = { ...load, truck: '', paramountTracking: { freightBill: '6938111' } };
+  assert.equal(lib.carrierFreightBill(withBill, bills), '', 'already has one');
+  assert.equal(lib.isTrackedBookedLoad(withBill, now), true);
+  const entry = lib.getTrackingWatchList({ 'AMERI 18347- ATZ': [{ ...load, paramountTracking: { freightBill: '6938111' } }] }, now)[0];
+  assert.deepEqual([entry.truck, entry.freightBill], ['', '6938111'], 'watched by the bill, not the truck "520"');
+  assert.deepEqual(lib.getDueDriverEmails({ ...load, paramountTracking: { freightBill: '6938111' } }, { freightBill: '6938111' }, now), [], 'the carrier is chased on its rate confirmation thread instead');
+});
+
+test('carrier freight bills: by the Landstar # in the PDF, else by pickup city and day when only one load fits (12/12)', async () => {
+  const { matchCarrierBills } = await import('./trackingEmails.js');
+  const carrier = (id, ls, day) => ({ customer: 'AMERI 18347- ATZ', load: { id, status: 'BOOKED', capacityType: 'carrier', carrierMc: '1', landstarLoadId: ls, origCity: 'COLONY', origSt: 'WY', pickupTime: `${day} 0600` } });
+  const entries = [carrier('2555768', '193782244', '12/10/2026'), carrier('1210BUC1', '193533917', '12/10/2026'), carrier('DAT-W51K7P', '194109526', '12/11/2026')];
+  const bills = [
+    { freightBill: '7020508', loadNumber: '193782244', city: 'COLONY', state: 'WY', pickupDate: '12/10/2026' },
+    { freightBill: '6684862', loadNumber: '', city: 'COLONY', state: 'WY', pickupDate: '12/10/2026' },
+    { freightBill: '7260319', loadNumber: '194109526', city: 'COLONY', state: 'WY', pickupDate: '12/11/2026' }
+  ];
+  assert.deepEqual(matchCarrierBills(entries, bills).map(item => `${item.loadId}=${item.freightBill}`).sort(), ['1210BUC1=6684862', '2555768=7020508', 'DAT-W51K7P=7260319']);
+  // Two loads fit the city and day: no guess.
+  assert.deepEqual(matchCarrierBills([carrier('A', '1', '12/10/2026'), carrier('B', '2', '12/10/2026')], [bills[1]]), []);
+});
+
+test('a driver ETA goes to every customer with tracking emails, RXO too, never AMERI (12/13)', async () => {
+  const { getsDriverEtaEmail } = await import('./trackingEmails.js');
+  for (const customer of ['Para 1522166 - HAZ', 'R X O 2429200 - Flat', 'R X O 2429200 - VAN', 'COOLM 2698845 - FLAT', 'Nolan 965974 - VAN']) assert.equal(getsDriverEtaEmail(customer), true, customer);
+  for (const customer of ['AMERI 18347- ATZ', 'AMERI 18347- ATZ - HAZ', 'Square 2570577- ATZ', '']) assert.equal(getsDriverEtaEmail(customer), false, customer);
+});
+
+import { hasLeftReceiver, isDeliveryConfirmed as confirmedDelivery, applyParamountTrackingInfo as applyInfo, getDueParamountEmails as dueEmails } from './trackingEmails.js';
+test('checked in, stop done and the truck gone from the receiver: delivered without anyone pressing Send (12/14)', () => {
+  const receiver = { lat: 36.66, lng: -87.44 };
+  const base = { deliveredAt: 'done', arrivedReceiverAt: '2026-12-12T01:46:00Z', deliveryPoint: receiver };
+  const gone = { ...base, lastLocationAt: '2026-12-12T09:00:00Z', truckPoint: { lat: 37.2, lng: -86.9 } };
+  assert.equal(hasLeftReceiver(gone), true);
+  assert.equal(hasLeftReceiver({ ...base, lastLocationAt: '2026-12-12T02:30:00Z', truckPoint: receiver }), false, 'still at the dock');
+  assert.equal(hasLeftReceiver({ ...gone, lastLocationAt: '2026-12-12T01:50:00Z' }), false, 'a ping minutes after check-in is not enough');
+  assert.equal(hasLeftReceiver({ ...gone, arrivedReceiverAt: '' }), false, 'no check-in time: marked done on the way does not count');
+  assert.equal(hasLeftReceiver({ ...gone, deliveredAt: '' }), false);
+  const load = { id: '24938490', status: 'BOOKED', trackingStage: 'At Delivery', pickupTime: '12/09/2026 1830', deliveryTime: '12/10/2026 1200', paramountTracking: { freightBill: '6938814', emails: { initial: { at: 1 }, arrivedDelivery: { at: 2 } } } };
+  assert.equal(confirmedDelivery(load, gone), true);
+  const info = { ok: true, ...gone, pickupScheduled: '2026-12-09T23:30:00Z' };
+  assert.equal(applyInfo(load, info).trackingStage, 'Delivered');
+  assert.deepEqual(dueEmails(load, info, Date.parse('2026-12-12T10:00:00Z')), ['delivered']);
+});
+
+test('carrier offers and the "still available?" email on an AMERI load are not tracking emails: they go (12/14)', async () => {
+  const { sendsCustomerEmail } = await import('./trackingEmails.js');
+  assert.equal(sendsCustomerEmail({ kind: 'carrierOffer', customer: 'AMERI 18347- ATZ' }), true);
+  assert.equal(sendsCustomerEmail({ kind: 'ameriAvailability', customer: 'AMERI 18347- ATZ' }), true);
+  assert.equal(sendsCustomerEmail({ kind: 'dailyCustomer', customer: 'AMERI 18347- ATZ' }), false, 'tracking emails to AMERI still never go');
+  assert.equal(sendsCustomerEmail({ kind: 'driverStatus', customer: 'AMERI 18347- ATZ' }), false);
+});
+
+test('RXO reference: due once per mode for his RXO loads booked from 12/15 on, with a freight bill (12/14)', async () => {
+  const { getDueRxoReference, RXO_REFERENCE_FROM } = await import('./trackingEmails.js');
+  const load = { id: '24996487', status: 'BOOKED', bookedAt: new Date(RXO_REFERENCE_FROM + 60000).toISOString() };
+  const tracking = { freightBill: '7457212' };
+  assert.deepEqual(getDueRxoReference(load, tracking, { isRxo: true, mode: 'practice' }), { mode: 'practice', key: 'referencePractice' });
+  assert.deepEqual(getDueRxoReference({ ...load, mercurygate: { referencePractice: 'x' } }, tracking, { isRxo: true, mode: 'save' }), { mode: 'save', key: 'reference' }, 'a practice run does not count as saved');
+  assert.equal(getDueRxoReference({ ...load, mercurygate: { referencePractice: 'x' } }, tracking, { isRxo: true, mode: 'practice' }), null, 'once');
+  assert.equal(getDueRxoReference(load, tracking, { isRxo: false, mode: 'practice' }), null, 'RXO only');
+  assert.equal(getDueRxoReference(load, tracking, { isRxo: true }), null, 'no switch given: off');
+  assert.equal(getDueRxoReference(load, {}, { isRxo: true, mode: 'practice' }), null, 'no freight bill yet');
+  assert.equal(getDueRxoReference({ ...load, bookedAt: '2026-12-14T12:00:00Z' }, tracking, { isRxo: true, mode: 'practice' }), null, 'booked before: done by hand');
+  assert.equal(getDueRxoReference({ ...load, status: 'OPEN' }, tracking, { isRxo: true, mode: 'practice' }), null);
+  assert.equal(getDueRxoReference({ ...load, id: 'DAT-101DTAA' }, tracking, { isRxo: true, mode: 'practice' }), null, 'a load without a number has no reference');
+});
+
+test('RXO delivery stop: due like the reference, its own marks, asked again an hour after "not out yet" (12/15)', async () => {
+  const { getDueRxoDelivery, rxoDeliveryWaiting, RXO_REFERENCE_FROM, RXO_DELIVERY_RETRY_MS } = await import('./trackingEmails.js');
+  const load = { id: '24996487', status: 'BOOKED', bookedAt: new Date(RXO_REFERENCE_FROM + 60000).toISOString() };
+  const tracking = { freightBill: '7459900' };
+  const now = Date.parse('2026-12-15T15:00:00Z');
+  const on = { isRxo: true, mode: 'practice', now };
+  assert.deepEqual(getDueRxoDelivery(load, tracking, on), { mode: 'practice', key: 'deliveryPractice' });
+  assert.deepEqual(getDueRxoDelivery({ ...load, mercurygate: { referencePractice: 'x', reference: 'y' } }, tracking, on), { mode: 'practice', key: 'deliveryPractice' }, 'the reference being done does not count for the delivery');
+  assert.equal(getDueRxoDelivery({ ...load, mercurygate: { deliveryPractice: 'x' } }, tracking, on), null, 'once');
+  assert.deepEqual(getDueRxoDelivery({ ...load, mercurygate: { deliveryPractice: 'x' } }, tracking, { ...on, mode: 'save' }), { mode: 'save', key: 'delivery' }, 'a practice run does not count as saved');
+  assert.equal(getDueRxoDelivery(load, tracking, { ...on, isRxo: false }), null, 'RXO only');
+  assert.equal(getDueRxoDelivery(load, tracking, { isRxo: true, now }), null, 'no switch given: off');
+  assert.equal(getDueRxoDelivery(load, {}, on), null, 'no freight bill yet');
+  assert.equal(getDueRxoDelivery({ ...load, status: 'DELIVERED' }, tracking, on), null);
+  // The bot answered "waiting": the mark is taken back and the load rests for an hour.
+  const waiting = rxoDeliveryWaiting({ ...load, mercurygate: { deliveryPractice: 'x', referencePractice: 'r' } }, 'practice', now);
+  assert.deepEqual(waiting.mercurygate, { referencePractice: 'r', deliveryWaitUntil: now + RXO_DELIVERY_RETRY_MS });
+  assert.equal(getDueRxoDelivery(waiting, tracking, on), null);
+  assert.deepEqual(getDueRxoDelivery(waiting, tracking, { ...on, now: now + RXO_DELIVERY_RETRY_MS + 1 }), { mode: 'practice', key: 'deliveryPractice' });
+});
+
+test('Para loads booked from 12/17 get the reference number and delivery too (Daniel 12/16)', async () => {
+  const { getDueRxoReference, getDueRxoDelivery, PARA_MERCURYGATE_FROM } = await import('./trackingEmails.js');
+  const booked = at => ({ id: '2283600', status: 'BOOKED', bookedAt: new Date(at).toISOString() });
+  const tracking = { freightBill: '7368843' };
+  assert.deepEqual(getDueRxoReference(booked(PARA_MERCURYGATE_FROM + 3600000), tracking, { isRxo: true, mode: 'save', from: PARA_MERCURYGATE_FROM }), { mode: 'save', key: 'reference' });
+  assert.equal(getDueRxoReference(booked(PARA_MERCURYGATE_FROM - 3600000), tracking, { isRxo: true, mode: 'save', from: PARA_MERCURYGATE_FROM }), null, 'booked before: done by hand');
+  assert.deepEqual(getDueRxoDelivery(booked(PARA_MERCURYGATE_FROM + 3600000), tracking, { isRxo: true, mode: 'save', from: PARA_MERCURYGATE_FROM }), { mode: 'save', key: 'delivery' });
 });

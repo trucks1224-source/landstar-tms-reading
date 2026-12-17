@@ -13,7 +13,20 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { automaticDispatchEnabled } = require('./automation-policy.json');
+// Read once at start: a change to the switches takes effect when the bots restart (new-pc/update.ps1 restarts them
+// for it since 12/15; until then a switch to save stayed in practice).
+const { automaticDispatchEnabled, rxoReference, rxoDelivery, voidOnRemoveCapacity, accessorials: accessorialsSwitch } = require('./automation-policy.json');
+// 💲 12/17: accessorial charges on MercuryGate's Customer Rate (Daniel's videos): "accessorials": off | practice | save.
+const accessorialsMode = ['practice', 'save'].includes(accessorialsSwitch) ? accessorialsSwitch : 'off';
+const voidSwitchMode = ['practice', 'save'].includes(voidOnRemoveCapacity) ? voidOnRemoveCapacity : 'off';
+// 🧾 12/15: the RXO delivery stop (name, street, appointment from RXO's full rate confirmation) has its own
+// switch the same way: "rxoDelivery": "off" | "practice" | "save".
+const rxoDeliveryMode = ['practice', 'save'].includes(rxoDelivery) ? rxoDelivery : 'off';
+// 🧾 RXO freight bills get their Customer Reference Number (the RXO load number) by themselves (Daniel
+// 2026-12-14: "add more stuff to my freight bills once you add the driver ... the customer reference
+// number" -> "Yes, RXO first"). Its own switch in automation-policy.json, apart from automatic dispatch
+// (which stays off): "rxoReference": "off" | "practice" (fills the form, takes a picture, cancels) | "save".
+const rxoReferenceMode = ['practice', 'save'].includes(rxoReference) ? rxoReference : 'off';
 
 const PORT = 47615;
 // Tests point this at a temporary file.
@@ -210,6 +223,10 @@ function enqueueAssign(bookings) {
     const entry = {
       customer: String(item.customer || ''), loadId: String(item.loadId || ''), truck: carrierMc ? '' : truck,
       ...(carrierMc ? { carrierMc } : {}),
+      ...(carrierMc && String(item.carrierName || '').trim() ? { carrierName: String(item.carrierName).trim().slice(0, 120) } : {}),
+      // The carrier's own pay for Landstar's Pay Capacity (bot/assign.js). Dropped here before 12/17 2 PM, so every carrier
+      // booking reached the bot with none and was refused "no carrier pay on the load" (2555744, B C Freight).
+      ...(carrierMc && Number(item.carrierPay) > 0 ? { carrierPay: Math.round(Number(item.carrierPay) * 100) / 100 } : {}),
       driver: String(item.driver || ''), attempts: 0, recoverPosting: item.recoverPosting === true,
       // Book Load posts a load that is not on Landstar first (Daniel 2026-12-10; bot/assign.js
       // judgeMissingPosting). askToPost: say so at once when the load has no posting, so the TMS posts
@@ -291,11 +308,11 @@ function readTrackingWatch() {
 
 function setTrackingWatch(loads) {
   const list = (loads || [])
-    .filter(item => item && String(item.truck || '').trim() && String(item.loadId || '').trim())
+    .filter(item => item && (String(item.truck || '').trim() || /^\d{5,}$/.test(String(item.freightBill || ''))) && String(item.loadId || '').trim())
     .slice(0, 50)
     .map(item => ({
       key: String(item.key || `${item.customer}|${item.loadId}`), customer: String(item.customer || ''),
-      loadId: String(item.loadId), truck: String(item.truck).trim(),
+      loadId: String(item.loadId), truck: String(item.truck || '').trim(),
       pickupCity: String(item.pickupCity || ''), pickupState: String(item.pickupState || ''),
       billTo: ['rxo', 'any'].includes(item.billTo) ? item.billTo : 'paramount',
       ...(/^\d{5,}$/.test(String(item.freightBill || '')) ? { freightBill: String(item.freightBill) } : {})
@@ -337,15 +354,26 @@ function writeMercuryGateQueue(queue) {
 }
 
 // One entry per load + step; a newer request (e.g. practice -> save) replaces it.
-function enqueueMercuryGate(jobs) {
-  if (!automaticDispatchEnabled) throw new Error('Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.');
+function enqueueMercuryGate(jobs, { dispatch = automaticDispatchEnabled, referenceMode = rxoReferenceMode, deliveryMode = rxoDeliveryMode, voidMode = voidSwitchMode, chargesMode = accessorialsMode } = {}) {
+  if (!dispatch && referenceMode === 'off' && deliveryMode === 'off' && voidMode === 'off' && chargesMode === 'off') throw new Error('Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.');
   const queue = readMercuryGateQueue();
   (jobs || []).forEach(job => {
     const loadId = String(job?.loadId || '').trim();
     const freightBill = String(job?.freightBill || '').trim();
     if (!/^\d{5,}$/.test(loadId) || !/^\d{5,}$/.test(freightBill)) return;
-    const step = job.step === 'pickedUp' ? 'pickedUp' : 'booked';
-    const entry = { customer: String(job.customer || ''), loadId, freightBill, step, mode: job.mode === 'save' ? 'save' : 'practice', attempts: 0 };
+    // The RXO jobs (reference, delivery stop) run in the mode their own switch says, whatever was asked;
+    // the dispatch jobs (stops, notes, PDF) only with automatic dispatch on.
+    const ownMode = job.step === 'reference' ? referenceMode : job.step === 'delivery' ? deliveryMode : job.step === 'void' ? voidMode : job.step === 'accessorials' ? chargesMode : '';
+    if (ownMode ? ownMode === 'off' : !dispatch) return;
+    const step = ownMode ? job.step : job.step === 'pickedUp' ? 'pickedUp' : 'booked';
+    const entry = { customer: String(job.customer || ''), loadId, freightBill, step, mode: ownMode || (job.mode === 'save' ? 'save' : 'practice'), attempts: 0 };
+    // The charges to add: MercuryGate's names and amounts (src/app/accessorials.js), at most 20.
+    if (step === 'accessorials') {
+      entry.charges = (Array.isArray(job.charges) ? job.charges : []).slice(0, 20)
+        .map(item => ({ name: String(item?.name || '').slice(0, 60), amount: Number(item?.amount) }))
+        .filter(item => item.name && Number.isFinite(item.amount) && item.amount > 0);
+      if (!entry.charges.length) return;
+    }
     const index = queue.findIndex(item => item.loadId === loadId && item.step === step);
     if (index >= 0) queue[index] = entry; else queue.push(entry);
   });
@@ -492,11 +520,36 @@ function start() {
         return reply(404, { error: error.message });
       }
     }
+    // 🧾 Loads that left the TMS and what took them out (bot/load-removals.js, Daniel 2026-12-17). Only the TMS
+    // itself may write here; anyone on this computer may read (GET /load-removals?date=YYYY-MM-DD&limit=50).
+    if (route === '/load-removals') {
+      const send = (code, value) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
+      let removals;
+      try { removals = require('./load-removals'); } catch (error) { return send(503, { error: error.message }); }
+      if (req.method === 'GET') {
+        const query = new URL(req.url, 'http://x').searchParams;
+        try { return send(200, removals.readRemovals({ date: query.get('date') || '', limit: query.get('limit') })); } catch (error) { return send(500, { error: error.message }); }
+      }
+      if (req.method === 'POST') {
+        const origin = String(req.headers.origin || '');
+        if (origin && !/^(https:\/\/landstar-tms-reading[\w-]*\.vercel\.app|https?:\/\/(127\.0\.0\.1|localhost|10\.\d+\.\d+\.\d+)(:\d+)?)$/.test(origin)) return send(403, { error: 'Only the TMS can write the removal log.' });
+        let body = '';
+        req.on('data', chunk => { body += chunk; if (body.length > removals.MAX_BODY) req.destroy(); });
+        req.on('end', () => {
+          try { send(200, { saved: removals.appendRemoval(JSON.parse(body || '{}')) }); } catch (error) { send(400, { error: error.message }); }
+        });
+        return;
+      }
+      return send(405, { error: 'GET or POST' });
+    }
     // Bot activity for the TMS's System check (bot/activity.js): each export's step and today's problems.
     if (req.method === 'GET' && route === '/activity') {
       try {
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify(require('./activity').buildActivity()));
+        const logOf = new URL(req.url, 'http://x').searchParams;
+        res.end(JSON.stringify(logOf.get('log')
+          ? { lines: require('./activity').botLogLines(logOf.get('log'), { limit: logOf.get('limit') }) }
+          : require('./activity').buildActivity()));
       } catch (error) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: error.message }));
@@ -556,6 +609,18 @@ function start() {
       return;
     }
     // TMS "Mass unpost RXO" button: saved here, run by the removal bot (bot/mass-unpost.js).
+    // 🧹 Clear export files (TMS button, 12/16): bot/clear-exports.js.
+    if (req.method === 'POST' && route === '/clear-exports') {
+      try {
+        const result = require('./clear-exports').clearExports();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, ...result }));
+      } catch (error) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: error.message }));
+      }
+      return;
+    }
     if (req.method === 'POST' && route === '/mass-unpost') {
       let body = '';
       req.on('data', chunk => { body += chunk; if (body.length > 2000) req.destroy(); });
@@ -615,8 +680,63 @@ function start() {
       fs.createReadStream(file).pipe(res);
       return;
     }
+    // A teammate's own RXO offer (12/16): their TMS hands it to their own chat bot, which posts it in LANDJA18 from their Google
+    // account. Refused (409) while that chat bot is not running, so the TMS falls back to Daniel's chat bot.
+    // Daniel's Accept click on a Para rate confirmation (bot/para-accept.js): the helper bot fills, signs and submits it.
+    if (req.method === 'POST' && route === '/para-accept') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; if (body.length > 4000) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const entry = require('./para-accept').queueParaAccept(JSON.parse(body || '{}'));
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, order: entry.order }));
+        } catch (error) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: error.message }));
+        }
+      });
+      return;
+    }
+    if (req.method === 'POST' && route === '/chat-outbox') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; if (body.length > 4000) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const request = JSON.parse(body || '{}');
+          const inbox = require('./chat-inbox');
+          const ready = inbox.readChatConfig().chats.some(chat => chat.kind === request.kind) && inbox.readChatStatus().state !== 'off';
+          if (!ready) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Your chat bot is not running.' })); return; }
+          const result = require('./chat-outbox').addToOutbox(request);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...result }));
+        } catch (error) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: error.message }));
+        }
+      });
+      return;
+    }
+    // "Over $1,500: your call" Approve on a posted load (src/app/raiseApprovals.js, 12/16): the rate worker raises it
+    // on its next pass (bot/approved-raises.js).
+    if (req.method === 'POST' && route === '/approve-raise') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; if (body.length > 10000) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const request = JSON.parse(body || '{}');
+          const saved = require('./approved-raises').approveRaise(request.landstarLoadId, request.rate);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...saved }));
+        } catch (error) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: error.message }));
+        }
+      });
+      return;
+    }
     if (req.method === 'POST' && route === '/mercurygate') {
-      if (!automaticDispatchEnabled) {
+      if (!automaticDispatchEnabled && rxoReferenceMode === 'off' && rxoDeliveryMode === 'off' && voidSwitchMode === 'off' && accessorialsMode === 'off') {
         res.writeHead(409, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Automatic dispatch is disabled. Finish dispatch manually after Assign Capacity.' }));
         return;

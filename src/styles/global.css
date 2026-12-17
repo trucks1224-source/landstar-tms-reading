@@ -1489,17 +1489,55 @@ body.tms-drawer-open .tms-sidebar {
 }
 .tms-day-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
 .tms-shell .tms-filters-toggle { margin-left: auto; }
-.tms-date-pick { position: relative; display: inline-flex; }
-.tms-shell .tms-date-input {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-  color-scheme: dark;
+/* 📅 Pickup-day calendar (src/app/PickupCalendar.jsx): big days and month arrows, easy to click
+   (Daniel 2026-12-14); the small green number is the loads picking up that day. */
+.tms-cal {
+  max-width: 420px;
+  margin-bottom: 8px;
+  padding: 10px;
+  background: var(--pro-panel);
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  border-radius: 10px;
 }
+.tms-cal-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.tms-shell .tms-cal-title { flex: 1 1 auto; text-align: center; font-size: 14px; font-weight: 700; letter-spacing: 0.02em; color: #fff; }
+.tms-shell .tms-cal-close { margin-left: 4px; }
+.tms-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.tms-shell .tms-cal-weekday { padding: 2px 0; text-align: center; font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--pro-dim); }
+.tms-shell .tms-cal-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  min-height: 42px;
+  padding: 2px 0;
+  color: var(--pro-dim);
+  background: rgba(30, 41, 59, 0.45);
+  border: 1px solid var(--pro-line);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.tms-shell .tms-cal-day[data-loads='true'] { color: #f8fafc; background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.5); }
+.tms-shell .tms-cal-day[data-out='true'] { opacity: 0.5; }
+.tms-shell .tms-cal-day[data-today='true'] { box-shadow: inset 0 0 0 2px var(--pro-accent); }
+.tms-shell .tms-cal-day:hover { color: #fff; background: rgba(167, 139, 250, 0.3); border-color: rgb(167, 139, 250); opacity: 1; }
+.tms-shell .tms-cal-day:focus-visible { outline: 2px solid var(--pro-accent); outline-offset: 1px; }
+.tms-shell .tms-cal-day[aria-pressed='true'] {
+  color: #fff;
+  background: linear-gradient(180deg, rgba(167, 139, 250, 0.8), rgba(167, 139, 250, 0.55));
+  border-color: rgb(167, 139, 250);
+  opacity: 1;
+}
+.tms-shell .tms-cal-num { font-size: 15px; font-weight: 700; line-height: 1.1; }
+.tms-shell .tms-cal-count { min-height: 12px; font-size: 10.5px; font-weight: 600; line-height: 1.1; color: #6ee7b7; }
+.tms-shell .tms-cal-day[aria-pressed='true'] .tms-cal-count { color: #fff; }
+.tms-cal-type { display: flex; gap: 6px; margin-top: 8px; }
+.tms-shell .tms-cal-type .tms-slim-input { flex: 1 1 auto; min-width: 0; }
+.tms-shell .tms-cal-note,
+.tms-shell .tms-cal-hint { margin-top: 6px; font-size: 11.5px; color: var(--pro-dim); }
+.tms-shell .tms-cal-hint { color: #fcd34d; }
 .tms-filter-panel {
   display: flex;
   flex-direction: column;
@@ -2216,3 +2254,183 @@ body.tms-drawer-open .tms-sidebar {
 .tms-shell.tms-shell .tms-brand-actions .tms-menu-panel [class*='bg-amber-'] { --tone: 251, 191, 36; }
 .tms-shell.tms-shell .tms-brand-actions .tms-menu-panel [class*='bg-sky-'] { --tone: 56, 189, 248; }
 .tms-shell.tms-shell .tms-brand-actions .tms-menu-panel [class*='bg-purple-'] { --tone: 167, 139, 250; }
+
+/* A short or zoomed-in window (Daniel 2026-12-16: AHP could not scroll down to the loads or open the customer
+   list): when the filters and customer tools are taller than the window, the whole left panel scrolls, and the
+   load list keeps room for a few loads instead of shrinking to nothing. */
+@media (min-width: 768px) {
+  .tms-sidebar {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .tms-sidebar > .tms-sidebar-header {
+    flex-shrink: 0;
+  }
+
+  .tms-sidebar > .tms-load-list {
+    min-height: 260px;
+  }
+}
+
+/* ---- 🎛 Left panel, 12/16 (Daniel: "easier for our workflow ... more professional and corporate"): one slim
+   filter bar of lists, a jump-to-customer box, and calmer colors (one blue accent; color only on what is on).
+   Controls stay ~38px tall (his rule: big enough to hit, never tiny). ---- */
+.tms-filter-bar {
+  display: grid;
+  /* Two by two: each list reads in full on a 384px panel (three in a row cut "Landstar" to "Landsta"). */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.tms-shell .tms-bar-select {
+  height: 38px;
+  font-family: Inter, system-ui, sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.tms-shell .tms-bar-select:hover {
+  border-color: #64748b;
+}
+
+.tms-shell .tms-bar-select:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 1px;
+}
+
+/* A filter that is on: the one accent color. */
+.tms-shell .tms-bar-select[data-active="true"] {
+  color: #fff;
+  background: #1e3a8a;
+  border-color: #3b82f6;
+}
+
+.tms-shell .tms-filter-bar .tms-filters-toggle {
+  height: 38px;
+  white-space: nowrap;
+}
+
+.tms-shell .tms-clear-all-tag {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+.tms-customer-jump {
+  position: relative;
+  margin-bottom: 8px;
+}
+
+.tms-shell .tms-customer-jump input {
+  height: 38px;
+}
+
+.tms-customer-jump-list {
+  position: absolute;
+  z-index: 30;
+  left: 0;
+  right: 0;
+  top: 42px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+}
+
+.tms-shell .tms-customer-jump-item {
+  min-height: 38px;
+  padding: 0 10px;
+  text-align: left;
+  font-size: 13px;
+  color: #e2e8f0;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.tms-shell .tms-customer-jump-item:hover,
+.tms-shell .tms-customer-jump-item[aria-selected="true"] {
+  background: #1e3a8a;
+}
+
+/* Calmer panel: plain flat surface, no glow, grey counts. */
+.tms-sidebar {
+  background: #0b1220;
+  box-shadow: inset -1px 0 0 #1e293b;
+  backdrop-filter: none;
+}
+
+.tms-sidebar-header {
+  border-color: #1e293b;
+}
+
+.tms-shell .tms-sidebar .tms-status-tab {
+  text-shadow: none;
+  box-shadow: none;
+}
+
+/* 12/16: the day buttons are one click again (All days, Today, Tomorrow, Date) on their own row of the bar. */
+.tms-day-buttons {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 6px;
+}
+
+.tms-shell .tms-day-buttons .tms-slim-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tms-states-line {
+  margin-bottom: 8px;
+}
+
+.tms-tag-row-with-clear {
+  align-items: center;
+}
+
+.tms-shell .tms-tag-row-with-clear .tms-clear-filters {
+  margin-left: auto;
+}
+
+.tms-shell .tms-clear-filters {
+  height: 38px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+/* 12/16: whose load it is, easy to see after a search or the Assistant. */
+.tms-card-customer {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #5eead4;
+}
+
+.tms-order-customer {
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #e2e8f0;
+  background: #1e3a8a;
+  border: 1px solid #3b82f6;
+  border-radius: 8px;
+}

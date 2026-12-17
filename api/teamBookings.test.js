@@ -29,3 +29,15 @@ test('only the signed-in owner gets teammates\' bookings', async () => {
   assert.equal((await call('olga')).status, 403);
   assert.equal((await processTeamBookingsRequest({}, { getClient: () => client, isOwner: () => true })).status, 401);
 });
+
+test("Ivan's (SNB) own bookings go to his tab under the customer's SNB name (12/10: his CH booking was in no report)", async () => {
+  const { bookedTeamLoads, snbReportName, REPORT_TEAM_CODES } = await import('./_lib/teamBookings.js');
+  assert.ok(REPORT_TEAM_CODES.includes('SNB'));
+  assert.equal(snbReportName('CH 593772- Atz H'), 'CH 593772 - SNB');
+  assert.equal(snbReportName('R X O 2429200 - VAN'), 'R X O 2429200 - SNB');
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const loads = bookedTeamLoads([{ customer: 'CH 593772- Atz H', load_id: '577865358', data: { id: '577865358', status: 'BOOKED', rateInput: '1510', bookedAt: '2026-12-08T15:00:00Z' } },
+    { customer: 'R X O 2429200 - SNB', load_id: '1', data: { id: '1', status: 'BOOKED', bookedAt: '2026-12-08T15:00:00Z' } }], 'SNB', ['R X O 2429200 - SNB'], now);
+  assert.equal(loads.length, 1, 'shared SNB loads are already in the log');
+  assert.equal(loads[0].customer, 'CH 593772 - SNB');
+});

@@ -33,3 +33,53 @@ test('a misread date ("1170972026") and an empty Reference are handled', () => {
   assert.deepEqual(r.drop.late, { date: '11/09/2026', time: '17:00' });
   assert.deepEqual([r.drop.city, r.drop.state, r.drop.zip], ['ESTILL', 'SC', '29918']);
 });
+
+test('a misread "Date:" and stop label still give the stops (Para 2298548 / 2298550, 12/16)', () => {
+  const { parseParamountRateCon } = require('./ratecon');
+  const text = `Order: 2298550\nPU1 Name: BIRDSONG Sate: 12/18/2026 0800\nAddress: 608 East Main Street 12/18/2026 0800\nCOLQUITT GA 39837 Driver Load: No\nS502 Name: CARDINAL PROFESSIONAL PRODUCT ate: 12/18/2026 0800\nAddress: 160 TRADD ST 12/18/2026 1700\nSPARTANBURG SC 29301 Driver Load: No\nPayment Carrier Freight Pay: $1.00`;
+  const parsed = parseParamountRateCon(text);
+  assert.equal(parsed.error, undefined);
+  assert.equal(parsed.pickup.name, 'BIRDSONG');
+  assert.deepEqual(parsed.pickup.early, { date: '12/18/2026', time: '08:00' });
+  assert.equal(parsed.drop.name, 'CARDINAL PROFESSIONAL PRODUCT');
+  assert.deepEqual(parsed.drop.late, { date: '12/18/2026', time: '17:00' });
+});
+
+test('an empty BOL box does not take the next word as the BOL (2298550, 12/16)', () => {
+  const { parseParamountRateCon } = require('./ratecon');
+  assert.equal(parseParamountRateCon('Order: 2298550\nBOL: Reference: \n').bol, '');
+  assert.equal(parseParamountRateCon('Order: 2298548\nBOL: 259664 Reference:\n').bol, '259664');
+});
+
+test('Para rate confirmation: the bot PC reads the SO2 stop label as 802 (2298550, 12/17)', () => {
+  const text = `Order: 2298550\nPU1 Name: BIRDSONG Date: 12/18/2026 0800\nAddress: 808 East Main Street 12/18/2026 0800\nCOLQUITT GA 39837 Driver Load: No driver loading or unload\n802 Name: CARDINAL PROFESSIONAL PRODUCT Date: 12/18/2026 0800\nAddress: 160 TRADD ST 12/18/2026 1700\nSPARTANBURG SC 29301 Driver Load: No driver loading or unload\nPayment Carrier Freight Pay: $1.00`;
+  const parsed = parseParamountRateCon(text);
+  assert.equal(parsed.error, undefined);
+  assert.equal(parsed.pickup.city, 'COLQUITT');
+  assert.equal(parsed.drop.name, 'CARDINAL PROFESSIONAL PRODUCT');
+  assert.equal(parsed.drop.zip, '29301');
+  assert.equal(parsed.drop.late.time, '17:00');
+});
+
+test('12/17 AMERI: every BOL and reference number goes on the pickup, slashes and two values included', () => {
+  const stops = '\nPU1 Name: AMERICAN COLLOID Date: 12/18/2026 0800\nAddress: 92 HWY 37\nLOVELL WY 82431 Contact:\nS02 Name: SHIPPER TWO Date: 12/21/2026 0800\nAddress: 1 MAIN ST\nTACOMA WA 98421 Contact:\nPayment Carrier Freight Pay: $1.00';
+  const one = parseParamountRateCon(`Load Confirmation 2556294\nOrder: 2556294 Commodity: BENTONITE\nBOL: 60031101 Reference: 003/2569${stops}`);
+  assert.equal(one.bol, '60031101');
+  assert.equal(one.reference, '003/2569');
+  assert.match(one.pickup.comments, /^BOL number 60031101\nreference number 003\/2569$/);
+  const two = parseParamountRateCon(`Order: 2556295\nBOL: 60031101, 60031102 Reference: 003/2569, 004/2570${stops}`);
+  assert.equal(two.bol, '60031101, 60031102');
+  assert.equal(two.reference, '003/2569, 004/2570');
+  const none = parseParamountRateCon(`Order: 2298550\nBOL: Reference:${stops}`);
+  assert.equal(none.bol, '');
+  assert.equal(none.reference, '');
+});
+
+test('12/17 AMERI: a delivery number or appointment in the carrier instructions goes on the delivery stop', () => {
+  const { deliveryNotes } = require('./ratecon');
+  assert.deepEqual(deliveryNotes('Carrier Instructions and Requirements: This form must be completed\nDelivery # 4587123 appt 12/21 0930\nPlease Sign: Daniel'),
+    ['Delivery number 4587123', 'Delivery # 4587123 appt 12/21 0930']);
+  assert.deepEqual(deliveryNotes('Carrier Instructions and Requirements: x\nAMERICAN COLLOID - Driver must call 24 hrs before delivery 253.627.3767 for appointment, hours are\nPlease Sign: x'),
+    ['AMERICAN COLLOID - Driver must call 24 hrs before delivery 253.627.3767 for appointment, hours are']);
+  assert.deepEqual(deliveryNotes('no instructions here'), []);
+});

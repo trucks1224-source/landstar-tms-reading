@@ -144,6 +144,14 @@ test('approved carrier (MC #): only one Qualified carrier in the search is ever 
   assert.match(pickCarrierOption(['CP*1 - A - Qualified', 'CP*2 - B - Qualified']).reason, /2 carriers matched.*by hand/);
   assert.match(pickCarrierOption(['CP*1 - X, NC\nY LLC - Not Qualified']).reason, /not Qualified/);
   assert.match(pickCarrierOption(['CP*1 - X, NC\nY LLC']).reason, /not Qualified/, 'no Qualified label');
+  // 12/10 MC 318168: two carriers; the load's carrier name picks one.
+  const two = ['CP*5781 - Bethalto, IL\nFerando Trucking & Produce - Disqualified', 'CP*1790 - Belle Fourche, SD\nHabeck Trucking Inc - Qualified'];
+  assert.equal(pickCarrierOption(two, 'Habeck Trucking Inc').index, 1);
+  assert.equal(pickCarrierOption(two, 'HABECK TRUCKING').index, 1, 'case and LLC/Inc do not matter');
+  assert.match(pickCarrierOption(two, 'Ferando Trucking & Produce').reason, /not Qualified/, 'the named one must be Qualified');
+  assert.match(pickCarrierOption(two, 'Smith Trucking').reason, /none is named Smith Trucking.*by hand/);
+  assert.match(pickCarrierOption(two).reason, /no carrier name on the load.*by hand/);
+  assert.match(pickCarrierOption(['CP*1 - A, TX\nHabeck Trucking - Qualified', 'CP*2 - B, SD\nHabeck Trucking Inc - Qualified'], 'Habeck Trucking').reason, /2 of them are named/);
 });
 
 // Daniel 2026-12-08: Ivan's truck 570736 on #193253442 got a 504 on Assign and the one check 20
@@ -153,9 +161,17 @@ test('an unconfirmed Assign keeps checking while Landstar cannot answer, then as
   let reads = 0;
   const page = { waitForTimeout: async () => {}, evaluate: async () => answers[Math.min(reads++, answers.length - 1)] };
   const result = await checkUnconfirmedAssign(page, '193253442', '570736', '', () => {}, 'fallback', [0, 0, 0, 0, 0]);
-  assert.equal(reads, 3, 'stops checking once Landstar answers');
+  // 12/14: "still Available" is believed only at the last check (the board can be minutes behind).
+  assert.equal(reads, 5, 'keeps looking until the last check');
   assert.equal(result.tryAgainOnce, true);
   assert.equal(result.ok, false);
+  // 12/14 6:52 PM, #194473980: Active 90 seconds after the click, Promoted a minute later. No second click.
+  const late = [{ httpStatus: 200, body: JSON.stringify({ status: 'Active' }) }, { httpStatus: 200, body: JSON.stringify({ status: 'Active' }) }, { httpStatus: 200, body: JSON.stringify({ status: 'Promoted', carrierLoadAlerts: false }) }];
+  let lateReads = 0;
+  const latePage = { waitForTimeout: async () => {}, evaluate: async () => late[Math.min(lateReads++, late.length - 1)] };
+  const caughtUp = await checkUnconfirmedAssign(latePage, '193253442', '433754', '', () => {}, 'fallback', [0, 0, 0, 0, 0]);
+  assert.equal(lateReads, 3, 'stops as soon as Landstar shows the truck took it');
+  assert.equal(caughtUp.tryAgainOnce, undefined, 'never assigned a second time');
   const stillDown = await checkUnconfirmedAssign({ waitForTimeout: async () => {}, evaluate: async () => ({ httpStatus: 504, body: '' }) },
     '193253442', '570736', '', () => {}, 'fallback', [0, 0]);
   assert.equal(stillDown.tryAgainOnce, undefined, 'no answer at all: never a second click');
@@ -187,4 +203,35 @@ test('the extra Assign happens once per Landstar load, and only when Landstar st
   calls.length = 0;
   result = await assignOnLandstar({}, '900000003', '570736', () => {}, 'X3', { assignOnce: once([{ ok: false, retry: false, unconfirmed: true, message: 'probably assigned' }]) });
   assert.deepEqual(calls, ['first']);
+});
+
+test('"Active" on Landstar is a posting still on the board, not an assigned load (12/11 #194017365)', () => {
+  const { judgeAssignCheck } = require('./assign');
+  if (!judgeAssignCheck) return;
+  const verdict = judgeAssignCheck({ httpStatus: 200, body: JSON.stringify({ loadStatus: 'Active', tractor: '' }) }, '581311');
+  assert.equal(verdict.state, 'available');
+  assert.equal(judgeAssignCheck({ httpStatus: 200, body: JSON.stringify({ loadStatus: 'Promoted' }) }, '581311').state, 'assigned');
+});
+
+test('a refused second assignment says when the bot tried before, that nothing was clicked, and what to do (12/14)', () => {
+  const { alreadyAttemptedMessage, reserveAssignment } = require('./assign');
+  const order = `TEST-${Date.now()}`;
+  assert.equal(reserveAssignment('990000001', '433754', order), true);
+  assert.equal(reserveAssignment('990000002', '433754', order), false, 'the same order on another posting is still refused');
+  const message = alreadyAttemptedMessage('990000002', '433754', order);
+  assert.match(message, /The bot already tried this order on \d+\/\d+, .* on Landstar load #990000001, so it did NOT click Assign on #990000002 now\./);
+  assert.match(message, /If you deleted it, assign truck 433754 by hand on #990000002, once\./);
+  assert.match(alreadyAttemptedMessage('990000009', 'MC 215020', 'never-seen'), /nothing was clicked now.*assign MC 215020 by hand/);
+});
+
+test('12/17 RXO 25021572: a refused order whose first try assigned the truck reports the new posting as a duplicate', () => {
+  const { reserveAssignment, markAssignmentOk, duplicatePostingFor } = require('./assign');
+  const order = 'dup-25021572';
+  assert.equal(reserveAssignment('990000101', '581822', order), true);
+  // First try not known to have worked: no duplicate claimed (the person may have to assign by hand).
+  assert.equal(duplicatePostingFor('990000102', order), null);
+  markAssignmentOk('990000101', order);
+  assert.deepEqual(duplicatePostingFor('990000102', order), { kept: '990000101', duplicate: '990000102' });
+  // The same posting refused again is not a duplicate of itself.
+  assert.equal(duplicatePostingFor('990000101', order), null);
 });

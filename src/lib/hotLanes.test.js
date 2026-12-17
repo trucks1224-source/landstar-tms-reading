@@ -38,3 +38,21 @@ test('builds lanes from the export and matches our loads', () => {
   assert.equal(hotLaneRate({ avgPay: 0 }), '');
   assert.match(describeHotLane(lane), /McDonough, GA → Miami, FL: booked 2× by other agents \(AUSTIN TAYLOR, SWP AGENCY\)\. Booked at avg \$2,500 \(range \$2,000–\$3,000\)\. Last pickup 11\/22\/2026 at \$3,000/);
 });
+
+test("placeholder rates ($0.01, $1) still count the booking but not the rate (12/15 hot list)", () => {
+  // The 12/15 export has no Carrier Name column and writes some pickups as "12/14/2026 07:00-19:00".
+  const plain = (extra) => { const item = row('Warrendale', 'PA', 'Irving', 'TX', extra); delete item['Carrier Name']; return item; };
+  const hot = buildHotLanes([
+    plain({ 'Carrier Line Haul Pay Current': '5100', 'Pickup Time': '12/14/2026 07:00-19:00' }),
+    plain({ 'Carrier Line Haul Pay Current': '1', 'Pickup Time': '12/15/26 08:00' }),
+    plain({ 'Carrier Line Haul Pay Current': '0.01', 'Pickup Time': '12/13/26 08:00' }),
+    plain({ 'Carrier Line Haul Pay Current': '4,900', 'Pickup Time': '12/10/26 08:00' })
+  ]);
+  const lane = hot.lanes['WARRENDALE, PA>IRVING, TX'];
+  assert.equal(lane.count, 4, 'every booking counts');
+  assert.deepEqual([lane.avgPay, lane.minPay, lane.maxPay], [5000, 4900, 5100]);
+  assert.deepEqual(lane.agents, []);
+  assert.equal(new Date(lane.lastPickup).getDate(), 15);
+  assert.equal(lane.lastPay, 0, 'the newest pickup had no real rate');
+  assert.equal(describeHotLane(lane), `Warrendale, PA → Irving, TX: booked 4× by other agents. Booked at avg $5,000 (range $4,900–$5,100). Last pickup ${new Date(lane.lastPickup).toLocaleDateString('en-US')}`);
+});

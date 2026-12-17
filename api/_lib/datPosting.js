@@ -23,7 +23,9 @@ import {
 // Every 15 minutes (Daniel 2026-12-08: "DAT every 15 minutes"; was 5).
 export const DAT_REPOST_MINUTES = 15;
 const defaultFreightBase = 'https://freight.api.dat.com';
-const datEquipmentTypes = new Set(['V', 'R', 'F', 'SD', 'VR']);
+// DAT's own codes too (VF van or flatbed, FT flatbed with tarps, FD flatbed or step deck): the TMS builds them
+// since 12/09, and on 12/11 two AMERI FD loads were refused here.
+const datEquipmentTypes = new Set(['V', 'R', 'F', 'SD', 'VR', 'VF', 'FT', 'FD']);
 
 export function getDatPostingConfig(env = process.env) {
   return { ...getDatConfig(env), freightBase: (env.DAT_FREIGHT_BASE || defaultFreightBase).replace(/\/+$/, '') };

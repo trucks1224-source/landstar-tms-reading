@@ -60,12 +60,24 @@ async function main() {
           await sleep(10000);
           continue;
         }
+        // Nightly reset (bot/nightly-rxo.js, Daniel 12/16): at 7 PM, once a day, every posting comes off except AMERI and ⭐ Needs capacity loads.
+        try {
+          const nightly = require('./nightly-rxo');
+          if (nightly.nightlyClearDue()) {
+            const asked = require('./mass-unpost').requestMassUnpost('NIGHTLY');
+            if (asked.queued) {
+              nightly.markNightlyClear();
+              console.log('Nightly reset: every load except AMERI and Needs-capacity loads comes off Landstar now; the morning lists post fresh.');
+            }
+          }
+        } catch (error) { console.error('Nightly RXO reset could not start:', error.message); }
         // TMS "Mass unpost" button (bot/mass-unpost.js).
         if (require('./mass-unpost').readMassUnpost().pending) {
           setStatus('working', 'Mass unpost: taking the loads off the board');
           await require('./mass-unpost').runPendingMassUnpost(context, console.log);
         }
-        const count = readQueue().length;
+        // Only loads whose turn it is (a load not found waits 5 minutes before the next look, bot/unpost.js).
+        const count = require('./unpost').dueQueue(readQueue()).length;
         if (count) {
           setStatus('working', `Removing ${count} queued load(s)`);
           await processUnpostQueue(context);

@@ -1,4 +1,9 @@
 {
   "automaticDispatchEnabled": false,
-  "automaticPostingEnabled": true
+  "automaticPostingEnabled": true,
+  "rxoReference": "save",
+  "rxoDelivery": "save",
+  "voidOnRemoveCapacity": "save",
+  "rxoPickup": "save",
+  "accessorials": "practice"
 }

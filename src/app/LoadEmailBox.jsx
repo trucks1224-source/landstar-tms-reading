@@ -1,7 +1,7 @@
 // Moved out of App.jsx (Daniel 2026-11-27: splitting the TMS's main file). App.jsx imports
 // everything here, so it is used exactly as before.
 import { useState, useEffect } from 'react';
-import { formatCheckTime, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, driverEmailLabels, isRxoAccount, isCoolmAccount, manualUpdateKinds } from '../lib/trackingEmails.js';
+import { formatCheckTime, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, driverEmailLabels, isRxoAccount, isCoolmAccount, isNtgAccount, manualUpdateKinds } from '../lib/trackingEmails.js';
 
 function InquiriesPanel({ inquiries, onOpen, onSeen, onClose }) {
   return (
@@ -50,8 +50,8 @@ function LoadEmailBox({ drafts = [], replies = [], onChangeText, onChangeManual,
   if (!drafts.length && !replies.length) return null;
   const kindLabel = { manualUpdate: 'Your update', customerUpdate: 'Reply to customer update request', initial: 'Tracking link + pickup ETA', pickupEta: 'Morning pickup ETA', arrived: 'Arrived at shipper', departed: 'Loaded, left shipper', arrivedDelivery: 'Arrived at receiver', delivered: 'Delivered', rxo: 'Reply to update request', rxoForward: 'Forward RXO request to Ivan', driverEta: 'Driver ETA update', driverStatus: 'Driver status update', paperwork: 'POD / paperwork (files attached)', location: 'Daily location update', dailyCustomer: 'Daily customer update', checkCall: 'Logged check call update', carrierOffer: 'AMERI carrier: load info + 78% offer', ameriAvailability: 'AMERICO: is the load still available?' };
   const approvalsLeft = draft => Math.max(0, PARAMOUNT_AUTO_SEND_AFTER
-    - readApprovedCount(draft.kind === 'carrierOffer' ? carrierOfferApprovedKey : draft.kind === 'paperwork' ? paperworkApprovedKey : draft.kind === 'driver' ? driverApprovedKey : ['rxo', 'customerUpdate'].includes(draft.kind) ? rxoApprovedKey : isCoolmAccount(draft.customer) ? coolmApprovedKey : paramountApprovedKey));
-  const who = draft => (draft.kind === 'driver' ? 'Driver' : ['checkCall', 'manualUpdate'].includes(draft.kind) ? draft.customer : draft.kind === 'rxoForward' ? 'Ivan' : draft.kind === 'customerUpdate' ? draft.customer : draft.kind === 'rxo' || draft.target === 'rxo' || isRxoAccount(draft.customer) ? 'RXO' : draft.target === 'coolm' || isCoolmAccount(draft.customer) ? 'Coolmore' : 'Paramount');
+    - readApprovedCount(draft.kind === 'carrierOffer' ? carrierOfferApprovedKey : draft.kind === 'paperwork' ? paperworkApprovedKey : draft.kind === 'driver' ? driverApprovedKey : ['rxo', 'customerUpdate'].includes(draft.kind) ? rxoApprovedKey : isNtgAccount(draft.customer) ? ntgApprovedKey : isCoolmAccount(draft.customer) ? coolmApprovedKey : paramountApprovedKey));
+  const who = draft => (draft.kind === 'driver' ? 'Driver' : ['checkCall', 'manualUpdate'].includes(draft.kind) ? draft.customer : draft.kind === 'rxoForward' ? 'Ivan' : draft.kind === 'customerUpdate' ? draft.customer : draft.kind === 'rxo' || draft.target === 'rxo' || isRxoAccount(draft.customer) ? 'RXO' : draft.target === 'ntg' || isNtgAccount(draft.customer) ? 'Nolan' : draft.target === 'coolm' || isCoolmAccount(draft.customer) ? 'Coolmore' : 'Paramount');
   // Paperwork drafts carry no addresses: the send replies on the customer's email thread.
   const recipients = draft => [...(draft.to || []), ...(draft.cc || [])];
   return (
@@ -175,6 +175,8 @@ const rxoApprovedKey = 'landstar_rxoApprovedSends';
 
 // Coolmore tracking emails (Daniel 2026-12-10): their own count, so the first 3 wait for Send.
 const coolmApprovedKey = 'landstar_coolmApprovedSends';
+// Nolan's own count (12/11): its first emails wait for Send.
+const ntgApprovedKey = 'landstar_ntgApprovedSends';
 
 // AMERI carrier offers by email (2026-12-08): the first 3 wait for Send, then they go out alone.
 const carrierOfferApprovedKey = 'landstar_carrierOfferApprovedSends';
@@ -225,6 +227,7 @@ export {
   paperworkApprovedKey,
   rxoApprovedKey,
   coolmApprovedKey,
+  ntgApprovedKey,
   carrierOfferApprovedKey,
   CarrierOffersPanel,
   readApprovedCount

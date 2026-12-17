@@ -10,8 +10,11 @@ const WORDS = {
 };
 
 export function expandDatCity(city) {
-  return String(city || '').trim().split(/\s+/).filter(Boolean).map(word => {
+  const words = String(city || '').trim().split(/\s+/).filter(Boolean);
+  return words.map((word, index) => {
     const upper = word.toUpperCase().replace(/\.$/, '');
+    // "WASHINGTON CH" (Daniel 2026-12-14: AMERI's Washington Court House, OH came in twice, once from DAT).
+    if (upper === 'CH' && index === words.length - 1 && index > 0) return 'Court House';
     if (WORDS[upper]) return WORDS[upper];
     // "MARGARETTSVL", "FRANCISVL", "HUNTSVL": -ville.
     if (/^[A-Z]{3,}VL$/.test(upper)) return `${upper.slice(0, -2)}ville`;

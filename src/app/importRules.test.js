@@ -109,3 +109,84 @@ test('AMERI numbers keep their letters: 1210LOV1 is not 1210OTT1 (12/09 Ranchest
   assert.equal(byId['1210LOV1'].landstarLoadId, undefined, 'Ranchester gets no Landstar link of Ottawa');
   assert.equal(byId['1210LOV1'].inquiryToken, undefined);
 });
+
+// Daniel 2026-12-10: "When I import from DAT to any account it should not remove any load that I import in a different way".
+test('a DAT import keeps every load imported another way, even ones other clean-ups would drop', () => {
+  const pickup = futurePickup(2);
+  const existing = [
+    { id: '2294313', status: 'OPEN', origCity: 'BARTOW', origSt: 'FL', destCity: 'MIAMI', destSt: 'FL', pickupTime: pickup },
+    { id: 'IMG-1796851985691-4', status: 'OPEN', origCity: 'LAREDO', origSt: 'TX', destCity: 'MONTERREY', destSt: 'NL', pickupTime: pickup },
+    { id: '2290001', status: 'ENT', coveredAt: '2026-10-01T00:00:00Z', landstarExportedAt: '2026-10-01T00:00:00Z', origCity: 'A', origSt: 'GA', destCity: 'B', destSt: 'FL', pickupTime: pickup }
+  ];
+  const dat = [
+    { id: '2294313', fromDat: true, status: 'OPEN', origCity: 'TAMPA', origSt: 'FL', destCity: 'OCALA', destSt: 'FL', pickupTime: pickup, rateInput: '900' },
+    { id: 'DAT-NEW', fromDat: true, status: 'OPEN', origCity: 'DALLAS', origSt: 'TX', destCity: 'TULSA', destSt: 'OK', pickupTime: pickup }
+  ];
+  const result = replaceImportedCustomerLoads('Para 1522166 - VAN', dat, existing, { additive: true, allowGeneratedIds: true, reportDroppedPostings: false, keepOtherLoads: true });
+  const byId = id => result.loads.filter(load => load.id === id);
+  assert.equal(byId('2294313').length, 1);
+  assert.equal(byId('2294313')[0].origCity, 'BARTOW', 'the list load is not overwritten by a DAT load with its number');
+  assert.equal(byId('2294313')[0].fromDat, undefined);
+  assert.equal(byId('IMG-1796851985691-4').length, 1, 'a Mexico screenshot load stays');
+  assert.equal(byId('2290001').length, 1, 'an old covered load stays');
+  assert.equal(byId('DAT-NEW').length, 1, 'the new DAT load comes in');
+  // Without the DAT rule (a list import) the clean-ups still apply.
+  const list = replaceImportedCustomerLoads('Para 1522166 - VAN', dat, existing, { additive: true, allowGeneratedIds: true, reportDroppedPostings: false });
+  assert.equal(list.loads.some(load => load.id === 'IMG-1796851985691-4'), false);
+});
+
+test('Para: a load that was on Para\'s own list goes when a full list no longer has it, also when DAT shows it too (12/11 #2296654)', () => {
+  const customer = 'Para 1522166 - HAZ';
+  const pickup = futurePickup(3);
+  const posted = { landstarPosting: { originZip: '49444' }, landstarExportedAt: '2026-12-11T16:27:15.433Z', landstarLoadId: '194118872' };
+  const base = { eCode: 'VZ', status: 'OPEN', pickupTime: pickup };
+  const existing = [
+    // On Para's morning picture (its comment is the picture's), and DAT showed it too.
+    { ...base, ...posted, id: '2296654', fromDat: true, origCity: 'MUSKEGON', origSt: 'MI', destCity: 'POPLAR BLUFF', destSt: 'MO', planningComment: '$2000 UN1789 .; driving miles calculated by Google Routes' },
+    // Only DAT ever brought this one.
+    { ...base, ...posted, landstarLoadId: '194118999', id: '2297095', fromDat: true, origCity: 'MEDLEY', origSt: 'FL', destCity: 'MCDONOUGH', destSt: 'GA', planningComment: 'Imported from DAT search (Paramount Transportation Logistics Services Llc); driving miles calculated by Google Routes' },
+    { ...base, id: '2295053', origCity: 'LOS ANGELES', origSt: 'CA', destCity: 'NEVILLE ISLAND', destSt: 'PA' }
+  ];
+  const list = [
+    { ...base, id: '2295053', origCity: 'LOS ANGELES', origSt: 'CA', destCity: 'NEVILLE ISLAND', destSt: 'PA' },
+    { ...base, id: '2296422', eCode: 'RE', origCity: 'GREENVILLE', origSt: 'SC', destCity: 'CINCINNATI', destSt: 'OH' }
+  ];
+  const now = Date.now();
+  const result = replaceImportedCustomerLoads(customer, list, existing, { keepManualEnt: true, now });
+  const byId = Object.fromEntries(result.loads.map(load => [load.id, load]));
+  assert.equal(byId['2296654'].status, 'ENT', 'on the list before, not on it now: covered');
+  assert.deepEqual(result.droppedPostings.map(item => item.loadId), ['2296654'], 'and its posting comes off Landstar');
+  assert.equal(byId['2297095'].status, 'OPEN', 'a load only DAT brought still follows DAT');
+  assert.equal(byId['2296422'].onCustomerList, true, 'list loads are marked');
+  assert.equal(byId['2295053'].onCustomerList, true);
+  // Off Landstar an hour later: the covered card stays (a day), so the DAT search does not bring the load straight back.
+  const offBoard = result.loads.map(load => (load.id === '2296654' ? { ...load, landstarRemoval: { state: 'removed' } } : load));
+  const hourLater = replaceImportedCustomerLoads(customer, list, offBoard, { keepManualEnt: true, now: now + 60 * 60 * 1000 });
+  assert.ok(hourLater.loads.some(load => load.id === '2296654' && load.status === 'ENT'));
+  const nextDay = replaceImportedCustomerLoads(customer, list, offBoard, { keepManualEnt: true, now: now + 25 * 60 * 60 * 1000 });
+  assert.equal(nextDay.loads.some(load => load.id === '2296654'), false, 'after a day it leaves the account');
+  // A load marked as on the list (new imports) goes the same way, whatever its comment says.
+  const marked = existing.map(load => (load.id === '2297095' ? { ...load, onCustomerList: true } : load));
+  assert.equal(replaceImportedCustomerLoads(customer, list, marked, { keepManualEnt: true, now }).loads.find(load => load.id === '2297095').status, 'ENT');
+  // Other customers: a load DAT brought is still only DAT's to take off.
+  const other = replaceImportedCustomerLoads('TEST 123456 - HAZ', list, existing.map(load => ({ ...load })), { additive: false, keepManualEnt: true, now });
+  assert.equal(other.loads.find(load => load.id === '2296654').status, 'OPEN');
+});
+
+test('two AMERI picture rows on the same lane and day with different order numbers are two loads (12/14)', async () => {
+  const { replaceImportedCustomerLoads } = await import('./importRules.js');
+  const row = (id, order) => ({
+    id, origCity: 'COLONY', origSt: 'WY', destCity: 'HOLIDAY CITY', destSt: 'OH', pickupTime: '12/14/2026 0600 - 2300',
+    deliveryTime: '12/17/2026 0700 - 2100', status: 'OPEN', eCode: 'VR', planningComment: order ? `AMERI order ${order}` : ''
+  });
+  const now = new Date(2026, 11, 14, 8).getTime();
+  // One already here from DAT: the first row takes it, the second is a new load.
+  const fromDat = { ...row('DAT-XK6FEA', ''), fromDat: true };
+  const result = replaceImportedCustomerLoads('AMERI 18347- ATZ', [row('1214HOL1', '2555594'), row('1214HOL2', '2555595')], [fromDat], { now });
+  const ids = result.loads.filter(load => load.destCity === 'HOLIDAY CITY').map(load => load.id).sort();
+  assert.deepEqual(ids, ['1214HOL2', 'DAT-XK6FEA']);
+  assert.equal(result.laneDayDuplicateCount, 0);
+  // The same order twice, or rows with no order number: still one load.
+  assert.equal(replaceImportedCustomerLoads('AMERI 18347- ATZ', [row('1214HOL1', '2555594'), row('1214HOL2', '2555594')], [], { now }).laneDayDuplicateCount, 1);
+  assert.equal(replaceImportedCustomerLoads('AMERI 18347- ATZ', [row('1214HOL1', ''), row('1214HOL2', '')], [], { now }).laneDayDuplicateCount, 1);
+});

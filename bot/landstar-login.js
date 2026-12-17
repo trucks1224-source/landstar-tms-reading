@@ -70,6 +70,14 @@ function takeLock(now = Date.now()) {
 const releaseLock = () => { try { fs.unlinkSync(LOCK_FILE); } catch { /* gone */ } };
 
 let lastTryAt = 0;
+// Each reason the saved sign-in was not used is said once per bot run (12/14: the upload bot waited
+// 15 minutes on the login page and its log did not say why the saved sign-in was not tried).
+const saidWhy = new Set();
+const sayOnce = (log, reason) => {
+  if (saidWhy.has(reason)) return;
+  saidWhy.add(reason);
+  log(`  Saved Landstar sign-in not used: ${reason}.`);
+};
 
 // On Landstar's login page: signs in with the saved sign-in. -> true (left the login page),
 // false (not tried, or refused). The caller keeps its own "ask a person" flow for false.
@@ -79,13 +87,17 @@ async function trySavedLogin(page, log = () => {}) {
   const blocked = autoLoginBlocked(saved, readJson(STATE_FILE, {}), lastTryAt);
   if (blocked) {
     if (saved && /refused/.test(blocked)) log('  Saved Landstar sign-in not used: Landstar refused it earlier. Run "Save Landstar Sign-in" again.');
+    else if (!saved) sayOnce(log, 'there is none on this computer (run "Save Landstar Sign-in")');
     return false;
   }
   // The form must send the sign-in to Landstar itself.
   const action = await page.evaluate(() => document.querySelector('form')?.action || '').catch(() => '');
   let actionHost = '';
   try { actionHost = new URL(action).host.toLowerCase(); } catch { /* none */ }
-  if (actionHost !== LOGIN_HOST) return false;
+  if (actionHost !== LOGIN_HOST) {
+    sayOnce(log, `the login page's form does not send to Landstar (${actionHost || 'no form found'})`);
+    return false;
+  }
   if (!takeLock()) return false; // another bot is signing in right now; try on the next pass
   lastTryAt = Date.now();
   try {

@@ -12,7 +12,7 @@ const bookingLogKey = 'landstar_bookingLog';
 // for which customers, and the total line haul.
 // loadTeamBookings (owner only): Olga's (ANP) booked loads from the server, counted in My bookings
 // under the same customers as Daniel's (Daniel 2026-12-07: "me and ANP follow the same report").
-function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null }) {
+function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null, paidIndex = null }) {
   const [log, setLog] = useState([]);
   const [teamLog, setTeamLog] = useState([]);
   const [teamError, setTeamError] = useState('');
@@ -53,9 +53,10 @@ function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null 
   // Two reports (Daniel 2026-11-30: "make Ivan's report separately; I want to see what he books
   // and what I book on my side"): his bookings (R X O 2429200 - SNB) are not in Mine.
   const [view, setView] = useState('mine');
-  const ivanLog = log.filter(entry => isSnbBooking(entry?.customer));
-  const shownLog = view === 'ivan' ? ivanLog : [...log.filter(entry => !isSnbBooking(entry?.customer)), ...teamLog];
-  const { weeks, months } = summarizeBookings(shownLog, fuelRates);
+  // Teammates' own-account bookings (server): Olga's go to Mine, Ivan's (named "... - SNB") to his tab.
+  const ivanLog = [...log, ...teamLog].filter(entry => isSnbBooking(entry?.customer));
+  const shownLog = view === 'ivan' ? ivanLog : [...log, ...teamLog].filter(entry => !isSnbBooking(entry?.customer));
+  const { weeks, months } = summarizeBookings(shownLog, fuelRates, paidIndex);
   const tab = active => `rounded-lg px-4 text-sm font-semibold cursor-pointer ${active ? 'bg-sky-700 text-white' : 'bg-slate-700 hover:bg-slate-600 text-gray-100'}`;
   const money = value => `$${(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const dayLabel = time => {
@@ -75,9 +76,9 @@ function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null 
       </div>
       <div className="flex gap-2 mb-4" role="group" aria-label="Whose bookings">
         <button type="button" aria-pressed={view === 'mine'} onClick={() => setView('mine')} className={tab(view === 'mine')} style={{ minHeight: 38 }}>My bookings</button>
-        <button type="button" aria-pressed={view === 'ivan'} onClick={() => setView('ivan')} className={tab(view === 'ivan')} style={{ minHeight: 38 }}>Ivan (SNB) · {ivanLog.length}</button>
+        <button type="button" aria-pressed={view === 'ivan'} onClick={() => setView('ivan')} className={tab(view === 'ivan')} style={{ minHeight: 38 }}>Ivan (SNB) · {ivanLog.filter(entry => !entry?.removed).length}</button>
       </div>
-      {view === 'mine' && teamError && <p className="text-amber-300 text-sm mb-2">⚠ Olga's (ANP) bookings are not included right now: {teamError}</p>}
+      {teamError && <p className="text-amber-300 text-sm mb-2">⚠ {view === 'mine' ? "Olga's (ANP)" : "Ivan's own-account"} bookings are not included right now: {teamError}</p>}
       {!weeks.length && <p className="text-gray-400 text-sm">{view === 'ivan' ? 'Ivan has no bookings recorded yet.' : 'No bookings recorded yet. Book a load and it shows up here.'}</p>}
       <div className="space-y-4">
         {weeks.map(week => (
@@ -88,7 +89,7 @@ function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null 
             </div>
             <table className="w-full text-xs text-left">
               <thead>
-                <tr className="text-gray-400"><th className="py-1 font-semibold">Customer</th><th className="py-1 font-semibold text-right">Loads</th><th className="py-1 font-semibold text-right">Line haul</th><th className="py-1 font-semibold text-right" title="Line haul + miles × the pickup region's fuel surcharge rate">Total booked</th><th className="py-1 font-semibold text-right" title="5% of the line haul; straight trucks (D-ST, D-LG, D-RF) pay 11%">Potential</th></tr>
+                <tr className="text-gray-400"><th className="py-1 font-semibold">Customer</th><th className="py-1 font-semibold text-right">Loads</th><th className="py-1 font-semibold text-right">Line haul</th><th className="py-1 font-semibold text-right" title="What the customer pays. Line haul is this minus fuel and extras like loading">Total booked</th><th className="py-1 font-semibold text-right" title="5% of the line haul; straight trucks (D-ST, D-LG, D-RF) pay 11%">Potential</th></tr>
               </thead>
               <tbody>
                 {week.customers.map(entry => (
@@ -117,7 +118,7 @@ function BookingsReportPage({ onBack, fuelRates = null, loadTeamBookings = null 
           <h3 className="font-bold text-emerald-300 mb-2">Monthly totals</h3>
           <table className="w-full text-xs text-left">
             <thead>
-              <tr className="text-gray-400"><th className="py-1 font-semibold">Month</th><th className="py-1 font-semibold text-right">Loads booked</th><th className="py-1 font-semibold text-right">Line haul</th><th className="py-1 font-semibold text-right" title="Line haul + miles × the pickup region's fuel surcharge rate">Total booked</th><th className="py-1 font-semibold text-right" title="5% of the line haul; straight trucks (D-ST, D-LG, D-RF) pay 11%">Potential</th></tr>
+              <tr className="text-gray-400"><th className="py-1 font-semibold">Month</th><th className="py-1 font-semibold text-right">Loads booked</th><th className="py-1 font-semibold text-right">Line haul</th><th className="py-1 font-semibold text-right" title="What the customer pays. Line haul is this minus fuel and extras like loading">Total booked</th><th className="py-1 font-semibold text-right" title="5% of the line haul; straight trucks (D-ST, D-LG, D-RF) pay 11%">Potential</th></tr>
             </thead>
             <tbody>
               {months.map(month => (

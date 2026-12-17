@@ -7,7 +7,7 @@ import {
 
 test('no rules: everything as usual', () => {
   const rules = getCustomerRules({}, 'Anything');
-  assert.deepEqual(rules, { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '', datCompany: '', datLoads: [] });
+  assert.deepEqual(rules, { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '', datCompany: '', datLoads: [], callbackPhone: '' });
   assert.equal(hasCustomerRules(rules), false);
   assert.equal(ruleEquipment2(rules), undefined);
   assert.deepEqual(filterByImportEquipment([{ eCode: 'R' }], rules), { kept: [{ eCode: 'R' }], skipped: 0 });
@@ -79,4 +79,12 @@ test('screenshot instructions: kept as written (trimmed, at most 3000 characters
   assert.equal(normalizeCustomerRules({ screenshotInstructions: '  Red load # = on hold.  ' }).screenshotInstructions, 'Red load # = on hold.');
   assert.equal(normalizeCustomerRules({ screenshotInstructions: 'x'.repeat(4000) }).screenshotInstructions.length, 3000);
   assert.equal(hasCustomerRules({ screenshotInstructions: 'Rate is the last column' }), true);
+});
+
+test('call-back phone per customer: 10 digits kept, anything else blank (12/13, NOLAN with AHP phone)', () => {
+  assert.equal(normalizeCustomerRules({ callbackPhone: '(484) 555-1234' }).callbackPhone, '4845551234');
+  assert.equal(normalizeCustomerRules({ callbackPhone: '1-484-555-1234' }).callbackPhone, '4845551234');
+  assert.equal(normalizeCustomerRules({ callbackPhone: '555-1234' }).callbackPhone, '');
+  assert.equal(normalizeCustomerRules({}).callbackPhone, '');
+  assert.equal(hasCustomerRules({ callbackPhone: '4845551234' }), true);
 });

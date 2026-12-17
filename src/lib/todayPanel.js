@@ -22,14 +22,29 @@ export function newProblems(problems, seenKeys) {
   return (problems || []).filter(problem => !seenKeys.has(problem.key));
 }
 
+// The files that did not go up: those whose NEWEST result today is a failure. A file's failed tries stop counting
+// once it posts (Daniel 2026-12-16, "Can we minimize the files that failed": the tile said 183 failed next to 185
+// posted, but 166 of those were the same 5 files tried again every 2 minutes while Landstar's upload window would
+// not open, and every file except one went up later). The tries are still counted, as failedTries.
+export function failedFiles(uploads) {
+  const newest = new Map();
+  for (const event of uploads || []) {
+    if (!event?.file) continue;
+    const seen = newest.get(event.file);
+    if (!seen || (event.at || 0) >= (seen.at || 0)) newest.set(event.file, event);
+  }
+  return [...newest.values()].filter(event => !event.ok);
+}
+
 // One row per account with anything today: { name, key, exported, booked, onHotLane, open,
-// filesPosted, filesFailed, checked, raised, skippedAtz, lastAt }. Sorted by most activity.
+// filesPosted, filesFailed (files not up, see failedFiles), failedTries, checked, raised, skippedAtz, lastAt }.
+// Sorted by most activity.
 // ordersMap = the TMS's loads by account; isHotLane(load) -> bool.
 export function summarizeTodayByAccount(today, ordersMap = {}, isHotLane = () => false, now = Date.now()) {
   const rows = new Map();
   const row = (name, key = accountKey(name)) => {
     if (!rows.has(key)) {
-      rows.set(key, { name, key, exported: 0, booked: 0, onHotLane: 0, open: 0, filesPosted: 0, filesFailed: 0, checked: 0, raised: 0, skippedAtz: 0, lastAt: 0 });
+      rows.set(key, { name, key, exported: 0, booked: 0, onHotLane: 0, open: 0, filesPosted: 0, filesFailed: 0, failedTries: 0, checked: 0, raised: 0, skippedAtz: 0, lastAt: 0 });
     }
     return rows.get(key);
   };
@@ -55,8 +70,12 @@ export function summarizeTodayByAccount(today, ordersMap = {}, isHotLane = () =>
   for (const event of today?.uploads || []) {
     if (!event.file || !event.account?.key) continue;
     const entry = rows.get(event.account.key) || row(matchName(event.account, ordersMap), event.account.key);
-    if (event.ok) entry.filesPosted += 1; else entry.filesFailed += 1;
+    if (event.ok) entry.filesPosted += 1; else entry.failedTries += 1;
     entry.lastAt = Math.max(entry.lastAt, event.at || 0);
+  }
+  for (const event of failedFiles(today?.uploads)) {
+    if (!event.account?.key) continue;
+    (rows.get(event.account.key) || row(matchName(event.account, ordersMap), event.account.key)).filesFailed += 1;
   }
   for (const [key, rates] of Object.entries(today?.rates || {})) {
     const entry = rows.get(key) || row(matchName(rates, ordersMap, key), key);
@@ -82,7 +101,8 @@ export function todayTotals(today, rows) {
     exported: rows.reduce((sum, item) => sum + item.exported, 0),
     booked: rows.reduce((sum, item) => sum + item.booked, 0),
     filesPosted: uploads.filter(event => event.ok).length,
-    filesFailed: uploads.filter(event => !event.ok).length,
+    filesFailed: failedFiles(uploads).length,
+    failedTries: uploads.filter(event => !event.ok).length,
     raised: rows.reduce((sum, item) => sum + item.raised, 0),
     skippedAtz: rows.reduce((sum, item) => sum + item.skippedAtz, 0),
     reviews: (today?.reviews || []).length,

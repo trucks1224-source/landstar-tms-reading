@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Send your paperwork</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #0b1020; color: #e5e7eb; }
+  main { max-width: 34rem; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 8px 0 4px; }
+  .load { background: #121829; border: 1px solid #263154; border-radius: 12px; padding: 14px; margin: 14px 0; font-size: 1.05rem; }
+  .load b { color: #fff; }
+  .big { display: block; width: 100%; box-sizing: border-box; min-height: 64px; font-size: 1.25rem; font-weight: 700; border: 0; border-radius: 14px; margin: 12px 0; cursor: pointer; text-align: center; padding: 18px 12px; }
+  .pick { background: #1d4ed8; color: #fff; }
+  .send { background: #15803d; color: #fff; }
+  .send[disabled] { opacity: .5; }
+  input[type=file] { display: none; }
+  ul { list-style: none; padding: 0; margin: 8px 0; }
+  li { display: flex; align-items: center; gap: 10px; background: #121829; border: 1px solid #263154; border-radius: 10px; padding: 8px 10px; margin: 6px 0; }
+  li img { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; background: #000; }
+  li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li button { min-width: 48px; min-height: 48px; font-size: 1.2rem; border: 0; border-radius: 10px; background: #7f1d1d; color: #fff; }
+  .note { color: #9ca3af; font-size: .95rem; }
+  .ok { background: #052e16; border: 1px solid #15803d; border-radius: 12px; padding: 16px; font-size: 1.15rem; }
+  .bad { color: #fca5a5; font-size: 1.05rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Send your paperwork</h1>
+  <div id="load" class="load">Loading…</div>
+  <div id="form" hidden>
+    <p>Take a clear picture of <b>each page</b> of the signed POD / BOL, then tap <b>Send</b>.</p>
+    <label class="big pick" for="files">📷 Take a picture or choose files</label>
+    <input id="files" type="file" accept="image/*,application/pdf" multiple>
+    <ul id="list"></ul>
+    <button id="send" class="big send" disabled>Send</button>
+    <p id="status" class="note"></p>
+  </div>
+  <div id="done" class="ok" hidden></div>
+  <p id="error" class="bad"></p>
+</main>
+<script>
+(() => {
+  const token = (location.pathname.match(/\/p\/([A-Za-z0-9_-]{20,64})/) || [])[1] || new URLSearchParams(location.search).get('p') || '';
+  const $ = id => document.getElementById(id);
+  const picked = [];
+  const show = (id, text) => { $(id).textContent = text; };
+
+  fetch('/api/load-inquiry?p=' + encodeURIComponent(token)).then(r => r.json().then(body => ({ ok: r.ok, body }))).then(({ ok, body }) => {
+    if (!ok) { show('load', ''); $('load').hidden = true; show('error', body.error || 'This link is no longer available.'); return; }
+    const load = body.load || {};
+    $('load').innerHTML = '';
+    const line = document.createElement('div');
+    line.innerHTML = 'Load <b></b><br><span></span>';
+    line.querySelector('b').textContent = load.ref || '';
+    line.querySelector('span').textContent = [load.origin, load.destination].filter(Boolean).join(' → ');
+    $('load').appendChild(line);
+    if ((body.received || []).length) {
+      const had = document.createElement('div');
+      had.className = 'note';
+      had.textContent = 'Already received: ' + body.received.length + ' file(s). You can send more.';
+      $('load').appendChild(had);
+    }
+    $('form').hidden = false;
+  }).catch(() => show('error', 'Could not open this page. Check your signal and try again.'));
+
+  // A phone photo is 4 to 12 MB: made smaller here (longest side 2000, JPEG) so it always goes through.
+  const shrink = file => new Promise((resolve, reject) => {
+    if (file.type === 'application/pdf') {
+      const reader = new FileReader();
+      reader.onload = () => resolve({ name: file.name, type: 'application/pdf', data: String(reader.result).split(',')[1] || '' });
+      reader.onerror = () => reject(new Error('Could not read ' + file.name));
+      reader.readAsDataURL(file);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      const scale = Math.min(1, 2000 / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(image.width * scale);
+      canvas.height = Math.round(image.height * scale);
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve({ name: file.name, type: 'image/jpeg', data: canvas.toDataURL('image/jpeg', 0.82).split(',')[1] || '' });
+    };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That picture could not be opened. Please take it again.')); };
+    image.src = url;
+  });
+
+  const draw = () => {
+    $('list').innerHTML = '';
+    picked.forEach((file, index) => {
+      const item = document.createElement('li');
+      if (file.type.startsWith('image/')) { const img = document.createElement('img'); img.src = URL.createObjectURL(file); item.appendChild(img); }
+      const name = document.createElement('span');
+      name.textContent = file.type === 'application/pdf' ? '📄 ' + file.name : 'Page ' + (index + 1);
+      item.appendChild(name);
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.textContent = '✕'; remove.setAttribute('aria-label', 'Remove');
+      remove.onclick = () => { picked.splice(index, 1); draw(); };
+      item.appendChild(remove);
+      $('list').appendChild(item);
+    });
+    $('send').disabled = !picked.length;
+    $('send').textContent = picked.length ? 'Send ' + picked.length + (picked.length === 1 ? ' page' : ' pages') : 'Send';
+  };
+
+  $('files').addEventListener('change', event => {
+    for (const file of event.target.files) if (picked.length < 25) picked.push(file);
+    event.target.value = '';
+    show('error', '');
+    draw();
+  });
+
+  $('send').addEventListener('click', async () => {
+    if (!picked.length) return;
+    $('send').disabled = true;
+    show('error', '');
+    let sent = 0;
+    try {
+      for (const file of picked.slice()) {
+        show('status', 'Sending ' + (sent + 1) + ' of ' + picked.length + '…');
+        const small = await shrink(file);
+        const response = await fetch('/api/load-inquiry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ p: token, name: small.name, type: small.type, data: small.data }) });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || 'That did not go through. Please try again.');
+        sent += 1;
+      }
+      $('form').hidden = true;
+      $('done').hidden = false;
+      show('done', '✅ Thank you! We received ' + sent + (sent === 1 ? ' page.' : ' pages.') + ' You can close this page.');
+    } catch (error) {
+      picked.splice(0, sent);
+      draw();
+      show('status', sent ? sent + ' sent so far.' : '');
+      show('error', error.message || 'That did not go through. Please try again.');
+    }
+  });
+})();
+</script>
+</body>
+</html>

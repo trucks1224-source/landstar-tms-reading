@@ -52,22 +52,41 @@ function writeJson(file, value) {
 // "team": a teammate's own chats (bot/team-chat.js): pictures and spreadsheets, account asked once.
 // "ch": Josh's Hangout (C.H. Robinson 593772, Daniel 2026-12-01): only driver offers are sent
 // there; nothing in it is read as a list.
-const CHAT_KINDS = new Set(['para', 'rxo', 'team', 'ch']);
+// ratecon (Daniel 2026-12-15, "the delivery address rate confirmation comes in the chats"): RXO posts its rate
+// confirmation PDFs in LANDJA18 COVERED FREIGHT; the bot only saves them (bot/chat-bot.js saveRateCons).
+const CHAT_KINDS = new Set(['para', 'rxo', 'team', 'ch', 'ratecon']);
 const SEND_ONLY_KINDS = new Set(['ch']);
 const isChatUrl = url => /^https:\/\/(chat|mail)\.google\.com\//.test(url);
 
 // { enabled, chats: [{ name, url, kind }], missing: [names without an address] }.
 // Missing or unreadable file = off. On only when at least one chat has its address.
-function readChatConfig(file = CONFIG_FILE) {
+// Teammates who send their own RXO offers from their own Google account (Daniel 2026-12-16: "create chat bot for agent AHP,
+// ANP, SNB and ATK"; "each teammate can put in their own offers ... so it still doesn't show that it's coming from me").
+// Their bot opens LANDJA18 only to SEND offers (sendOnly: it never reads the lists there; those stay Daniel's). They sign in
+// to Google once in its window, and RXO must have added them to LANDJA18.
+const TEAM_OFFER_CODES = ['AHP', 'ANP', 'SNB', 'ATK', 'ATZ']; // ATK as Daniel wrote it; the teammate's code in the TMS is ATZ
+const LANDJA18_URL = 'https://mail.google.com/mail/u/0/#chat/space/AAAAA4kpZmM';
+function teamOfferChat({ team = process.env.TEAM_AUTO_UPDATE === '1', codes } = {}) {
+  if (!team) return null;
+  let mine = codes;
+  if (!mine) { try { mine = require('./agent-config').readPostingCodes(); } catch { mine = []; } }
+  return (mine || []).some(code => TEAM_OFFER_CODES.includes(String(code).trim().toUpperCase()))
+    ? { name: 'LANDJA18 (RXO offers)', url: LANDJA18_URL, kind: 'rxo', sendOnly: true } : null;
+}
+
+function readChatConfig(file = CONFIG_FILE, options = {}) {
   const config = readJson(file, {});
   const all = (Array.isArray(config.chats) ? config.chats : []).map(chat => ({
     name: String(chat?.name || '').trim(),
     url: String(chat?.url || '').trim(),
-    kind: CHAT_KINDS.has(chat?.kind) ? chat.kind : 'para'
+    kind: CHAT_KINDS.has(chat?.kind) ? chat.kind : 'para',
+    ...(chat?.sendOnly ? { sendOnly: true } : {})
   })).filter(chat => chat.name || chat.url);
+  const offers = teamOfferChat(options);
+  if (offers && !all.some(chat => chat.kind === 'rxo')) all.push(offers);
   const chats = all.filter(chat => isChatUrl(chat.url));
   return {
-    enabled: config.enabled === true && chats.length > 0,
+    enabled: (config.enabled === true || Boolean(offers)) && chats.length > 0,
     chats,
     missing: all.filter(chat => !isChatUrl(chat.url)).map(chat => chat.name || chat.url)
   };
@@ -165,7 +184,22 @@ function markInboxDone(name) {
   return true;
 }
 
+// The newest big list the TMS already took, put back in the inbox as a new file (Daniel 2026-12-16: "remove all RXO and
+// Paramount van loads ... and re-import the big list this morning"): the bot computer splits it again for SNB and
+// AHP and Daniel's TMS imports it again, as if it had just come in. Only one from the last 24 hours. -> new name or ''.
+function redoNewestBigList(now = Date.now()) {
+  let names = [];
+  try { names = fs.readdirSync(DONE_DIR); } catch { return ''; }
+  const lists = names.filter(name => INBOX_NAME.test(name))
+    .map(name => ({ name, meta: readJson(path.join(DONE_DIR, `${name}.json`), {}) }))
+    .filter(item => item.meta.type === 'spreadsheet' && /^\s*big\s*list\s*$/i.test(item.meta.label || '') && now - Number(item.meta.savedAt) < 24 * 60 * 60 * 1000)
+    .sort((x, y) => Number(y.meta.savedAt) - Number(x.meta.savedAt));
+  if (!lists.length) return '';
+  const { name, meta } = lists[0];
+  return addToInbox(fs.readFileSync(path.join(DONE_DIR, name)), '', { ...meta, key: `redo|${meta.key || name}` }, now);
+}
 module.exports = {
-  INBOX_DIR, CONFIG_FILE, STATUS_FILE, SEND_ONLY_KINDS, readChatConfig, writeChatStatus, readChatStatus,
+  redoNewestBigList,
+  INBOX_DIR, CONFIG_FILE, STATUS_FILE, SEND_ONLY_KINDS, TEAM_OFFER_CODES, teamOfferChat, readChatConfig, writeChatStatus, readChatStatus,
   readSeen, writeSeen, addToInbox, listInbox, inboxFilePath, contentTypeOf, markInboxDone, spreadsheetExtension
 };

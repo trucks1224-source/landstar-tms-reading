@@ -30,3 +30,15 @@ test('Undo notices say what changed and which posted loads to re-export', () => 
   const change = { before: [{ id: '1', landstarPosting: {} }, { id: '2' }, { id: '3', landstarPosting: {} }] };
   assert.deepEqual(restoredPostedLoads(change, loads(3)).map(load => load.id), ['1'], 'only posted loads that were gone');
 });
+
+test('no Undo box when only DAT loads came and went (12/11)', async () => {
+  const { findBigListChanges, isDatOnlyChange } = await import('./undo.js');
+  const dat = id => ({ id, fromDat: true });
+  const before = { N: [dat('a'), dat('b'), dat('c'), { id: 'list1' }] };
+  const after = { N: [dat('d'), dat('e'), dat('f'), dat('g'), dat('h'), { id: 'list1' }] };
+  const [change] = findBigListChanges(before, after);
+  assert.equal(isDatOnlyChange(change, after.N), true);
+  const wrong = { N: [dat('d'), dat('e'), dat('f'), dat('g'), dat('h')] };
+  const [listGone] = findBigListChanges(before, wrong);
+  assert.equal(isDatOnlyChange(listGone, wrong.N), false, 'a list load removed too: the box shows');
+});

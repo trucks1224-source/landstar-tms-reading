@@ -32,6 +32,28 @@ const MIN_HEIGHT = 150;
 
 const log = message => console.log(`[${new Date().toLocaleTimeString()}] ${message}`);
 
+// 🧯 Stuck guard (Daniel 2026-12-14, "Fix the chat bot stall": at 6:03 PM the bot froze in one step of a check
+// and stayed frozen 11 minutes; the watchdog saw it but never starts a second copy of a running bot, so
+// nothing happened until an update restarted it). Every step of a check says where it is (step). When no step
+// has been reached for STUCK_MS the bot writes where it froze and closes, and the watchdog starts it again
+// within a minute. Nothing is lost: offers wait in their files, and lists are read again on the next check.
+const STUCK_MS = 5 * 60 * 1000;
+const progress = { at: Date.now(), stage: 'starting' };
+function step(stage, now = Date.now()) { progress.at = now; progress.stage = String(stage || ''); }
+// '' while things move; the step it froze in once STUCK_MS passed.
+function stuckAt(now = Date.now(), state = progress, limit = STUCK_MS) { return now - state.at > limit ? state.stage || 'an unknown step' : ''; }
+function startStuckGuard({ exit = code => process.exit(code), every = 15000 } = {}) {
+  step('starting the checks');
+  return setInterval(() => {
+    const stage = stuckAt();
+    if (!stage) return;
+    const minutes = Math.round((Date.now() - progress.at) / 60000);
+    log(`Stuck for ${minutes} minutes at: ${stage}. Closing so the watchdog starts the Chat bot again.`);
+    try { writeChatStatus('blocked', `Stuck at: ${stage}. Restarting.`); } catch { /* closing anyway */ }
+    exit(1);
+  }, every);
+}
+
 // Which of the pictures on the page are list screenshots, and the key that identifies each.
 // candidates = [{ src, width, height, sender, postedAt }] from the page.
 function pickListImages(candidates) {
@@ -549,6 +571,7 @@ async function saveSheetGroup(context, page, chat, group) {
   const first = group.sheets[0];
   const parts = [];
   for (const sheet of group.sheets) {
+    step(`${chat.name}: downloading ${sheet.fileName}`);
     const bytes = await downloadSpreadsheet(context, sheet, page);
     // 2026-11-27 6:18 PM: the "fbs" download came back as the big list again (same bytes), so
     // the flatbed list was never imported. A file identical to a different list saved in the
@@ -579,6 +602,48 @@ function isRecentExportName(fileName, now = Date.now(), hours = THREAD_FILE_HOUR
   if (!match) return false;
   const at = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]), Number(match[6])).getTime();
   return at <= now + 10 * 60 * 1000 && now - at <= hours * 60 * 60 * 1000;
+}
+// A file nobody had seen, with no seen file on the page above it: new when its name is this recent.
+const NEW_FILE_HOURS = 3;
+// How far back the RXO chat is scrolled to find the last list read (each step loads older messages).
+const SCROLL_UP_STEPS = 12;
+// The chat's message list scrolled to the top (older messages load) or the bottom. -> whether it moved.
+async function scrollChat(page, where) {
+  let moved = false;
+  for (const frame of page.frames()) {
+    const done = await frame.evaluate(to => {
+      const boxes = Array.from(document.querySelectorAll('div, c-wiz, main, section'))
+        .filter(element => element.scrollHeight > element.clientHeight + 50 && element.querySelector('[data-message-id], [data-topic-id]'))
+        .filter(element => /(auto|scroll)/.test(getComputedStyle(element).overflowY));
+      if (!boxes.length) return false;
+      // The innermost scrolling box that holds the messages.
+      const box = boxes.find(element => !boxes.some(other => other !== element && element.contains(other))) || boxes[0];
+      const before = box.scrollTop;
+      box.scrollTop = to === 'top' ? 0 : box.scrollHeight;
+      return to === 'top' ? before > 0 : true;
+    }, where).catch(() => false);
+    if (done) moved = true;
+  }
+  return moved;
+}
+const lastPageNote = new Map();
+// Files read once more (once each): the 12/14 12:56 PM "reefr/fb" list went whole into Flat before the TMS
+// could split it (src/lib/mixedLists.js); read again, it splits into Reefer and Flat.
+const REREAD_FILES = ['allLoadsSearch_Export - 2026-12-14T125638.442.xlsx'];
+// Not before the TMS page has reloaded with the split (F5 after the update).
+const REREAD_AFTER_MS = 10 * 60 * 1000;
+const botStartedAt = Date.now();
+// One time (12/14): the RXO files posted 12:00-1:59 PM on 12/14 were marked seen without being saved (the
+// bug above); they are forgotten so they are read now.
+const FORGET_MISSED_FILES = /^file\|allLoadsSearch_Export - 2026-12-14T1[23]\d{4}/;
+function forgetMissedFiles(seen) {
+  const marker = 'fix|missed-files-20261214';
+  if (seen.started.has(marker)) return 0;
+  let count = 0;
+  for (const key of [...seen.keys]) if (FORGET_MISSED_FILES.test(key)) { seen.keys.delete(key); count++; }
+  seen.started.add(marker);
+  writeSeen(seen);
+  return count;
 }
 const threadKey = (chatUrl, thread) => `thread|${chatUrl}|${thread.anchor}|${thread.count}`;
 
@@ -694,8 +759,305 @@ async function typeInChat(page, text, { send }) {
   await box.fill(text);
   if (!send) return 'typed';
   await box.press('Enter');
-  await page.waitForTimeout(4000);
-  return (await countInChat(page, text)) > before ? 'sent' : 'check';
+  for (let i = 0; i < 12; i++) {
+    await page.waitForTimeout(500);
+    if ((await countInChat(page, text)) > before) return 'sent';
+  }
+  return 'check';
+}
+
+// 💬 Replies to offers (Daniel 2026-12-14: "read the replies that we get back from the chat with the offers and
+// put it somewhere in my TMS"). A message is an offer's reply when it QUOTES the offer (how RXO answers:
+// "covered", "no go"), names the offered load number anywhere, or sits in the offer's thread. Offers themselves
+// ("Offer on load #", a teammate's "SNB (Ivan Lopez): Offer on load #") and load posts ("Load Number:") are
+// not replies.
+//
+// Google Chat's page as it really is (looked at on 12/15, after Daniel: "I got this response on the chat but I
+// never see the response on my TMS" - until then not one reply had ever been found):
+//   - a message is a [role="group"][data-id] row inside its [data-topic-id] container;
+//   - [data-message-id] is NOT the message: it is the span holding the sender's NAME. The reader used to take
+//     that span's text ("You", a person's name) for the message, so nothing in it ever named a load;
+//   - the words are in [jsname="bgckF"]. A quote-reply keeps the quoted message in a [data-message-part] block
+//     at the top of it ("Quoted / Sent by / You / <the offer> / End Quote press L to link back to original
+//     quote"); the answer is what follows that block;
+//   - the sender: [data-name] of that name span; when it was sent: [data-absolute-timestamp] (milliseconds).
+// extractChatMessages runs in the page and only collects; judgeChatMessages (plain data, tested) decides.
+const OFFER_LINE_SOURCE = String.raw`^(?:[A-Z]{2,4}(?:\s*\([^)]{1,40}\))?:\s*)?Offer on load #\d+.*$`;
+// Never words of an answer: reaction counts ("🙁 1") and Chat's own labels on and around a quoted message.
+const NOT_REPLY_LINE_SOURCE = String.raw`^(?:you|edited|quoted(?: message)?|sent by|end quote.*|press l to link back.*|add reaction|[^\p{L}\p{N}$]*\d{0,3})$`;
+// A message's text that holds an offer -> { offerText, rest }, or null (no offer in it). rest '' = the offer
+// itself. (12/15: Tyler answered "cov" by quoting the offer on 32332720.)
+function splitQuotedOffer(text) {
+  const offerLine = new RegExp(OFFER_LINE_SOURCE, 'i');
+  const notReply = new RegExp(NOT_REPLY_LINE_SOURCE, 'iu');
+  const lines = String(text || '').split('\n').map(line => line.trim()).filter(Boolean);
+  const offers = lines.filter(line => offerLine.test(line));
+  if (!offers.length) return null;
+  return { offerText: offers.join('\n'), rest: lines.filter(line => !offerLine.test(line) && !notReply.test(line)).join('\n') };
+}
+
+// Runs in the page (it uses nothing from outside itself): every chat message on it, as plain data.
+// -> [{ key, topic, index, from, sentAt, text, quoted, raw, threadLabel }]
+//   text: the message's own words; quoted: the message it quotes, with Chat's labels around it;
+//   raw: the words' holder was not found, so text is everything the row shows (name, time, quote and all);
+//   threadLabel: its "N replies" button, which is marked so checkOfferReplies can open it.
+function extractChatMessages(replyPattern) {
+  const clean = value => String(value || '').replace(/[ \t ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim();
+  const shown = node => { const style = getComputedStyle(node); return style.display !== 'none' && style.visibility !== 'hidden'; };
+  // What root shows, without the skip element (the quoted message). Block elements start a new line;
+  // an emoji is a picture with its character as the description.
+  const wordsOf = (root, skip) => {
+    let out = '';
+    const walk = node => {
+      if (node === skip) return;
+      if (node.nodeType === 3) { out += node.textContent; return; }
+      if (node.nodeType !== 1 || !shown(node)) return;
+      if (node.tagName === 'IMG') { out += node.getAttribute('alt') || ''; return; }
+      const block = node.tagName === 'BR' || !/^(inline|contents)/.test(getComputedStyle(node).display);
+      if (block) out += '\n';
+      node.childNodes.forEach(walk);
+      if (block) out += '\n';
+    };
+    root.childNodes.forEach(walk);
+    return clean(out);
+  };
+  const replyRe = new RegExp(replyPattern, 'i');
+  let rows = Array.from(document.querySelectorAll('[role="group"][data-id]'))
+    .filter(row => row.closest('[data-topic-id]') || row.querySelector('[data-message-id]'));
+  if (!rows.length) {
+    // A layout without those rows: one per topic (its outermost element).
+    const topics = Array.from(document.querySelectorAll('[data-topic-id]'));
+    rows = topics.filter(element => !topics.some(other => other !== element && other.contains(element)));
+  }
+  return rows.map((row, index) => {
+    const holder = row.closest('[data-topic-id]');
+    const topic = holder ? holder.getAttribute('data-topic-id') || '' : '';
+    const nameEl = row.querySelector('[data-message-id][data-name]') || row.querySelector('[role="heading"] [data-name]');
+    const key = row.getAttribute('data-id') || (nameEl ? nameEl.getAttribute('data-message-id') : '') || topic;
+    const body = row.querySelector('[jsname="bgckF"]');
+    const quote = body ? body.querySelector('[data-can-navigate-to-original-message], [data-is-same-group-quote], [data-inside-message-stream]') : null;
+    const part = quote ? quote.closest('[data-message-part]') : null;
+    const quotePart = part && part !== body && body.contains(part) ? part : quote;
+    const stamp = row.querySelector('[data-absolute-timestamp]');
+    const sentAt = Number(stamp ? stamp.getAttribute('data-absolute-timestamp') : 0)
+      || Number(holder ? holder.getAttribute('data-local-sort-time-msec') : 0) || 0;
+    const button = holder ? Array.from(holder.querySelectorAll('[role="button"], button'))
+      .find(item => replyRe.test(`${item.getAttribute('aria-label') || ''} ${item.innerText || ''}`) && String(item.innerText || '').length < 80) : null;
+    if (button) button.dataset.chatBotOfferThread = `${index}`;
+    return {
+      key: key || '', topic, index,
+      from: nameEl ? nameEl.getAttribute('data-name') || '' : '',
+      sentAt,
+      text: (body ? wordsOf(body, quotePart) : clean(row.innerText)).slice(0, 1200),
+      quoted: quotePart ? clean(quotePart.innerText).slice(0, 800) : '',
+      raw: !body,
+      threadLabel: button ? `${button.getAttribute('aria-label') || ''} ${button.innerText || ''}`.trim().slice(0, 80) : ''
+    };
+  }).filter(record => record.key);
+}
+
+// In a row read whole (raw): a lone time or comma between its parts.
+const RAW_NOISE_LINE = /^(?:,|now|\d{1,2}\s*(?:min|mins|hr|hrs|hours?)|\d{1,2}:\d{2}\s*(?:[ap]m)?|yesterday.*)$/i;
+
+// What the messages mean. records: extractChatMessages() of one page; loadIds: the offered loads.
+// -> { messages: [key], replies: [{ loadId, key, text, from, sentAt }],
+//      threads: [{ loadId, topic, index, label }]   an offer's "N replies" button,
+//      texts: [{ key, text, from, sentAt }]         every message that is not an offer or a load post }
+function judgeChatMessages(records, loadIds) {
+  const ids = [...new Set((loadIds || []).map(String).filter(Boolean))];
+  const named = text => ids.filter(id => new RegExp(`(^|\\D)${id}(\\D|$)`).test(String(text || '')));
+  const isLoadPost = text => /Load Number\s*:\s*\d{5,12}/i.test(text);
+  const notReply = new RegExp(NOT_REPLY_LINE_SOURCE, 'iu');
+  const out = { messages: [], replies: [], threads: [], texts: [] };
+  const offerInTopic = new Map();
+  for (const record of records || []) {
+    if (!record || !record.key) continue;
+    const key = String(record.key);
+    out.messages.push(key);
+    let text = String(record.text || '').trim();
+    let quoted = String(record.quoted || '').trim();
+    if (record.raw) {
+      // Read whole: its sender's name, the times and Chat's labels are not words of the message.
+      text = text.split('\n').map(line => line.trim())
+        .filter(line => line && line !== record.from && !RAW_NOISE_LINE.test(line) && !notReply.test(line)).join('\n');
+    }
+    // An offer in the message's own words: the offer itself, or one pasted in (or quoted, in a row read whole).
+    const own = splitQuotedOffer(text);
+    if (own && !own.rest) {
+      for (const id of named(text)) {
+        if (record.topic) offerInTopic.set(record.topic, id);
+        if (record.threadLabel) out.threads.push({ loadId: id, topic: record.topic || '', index: record.index, label: record.threadLabel });
+      }
+      continue;
+    }
+    if (own) { quoted = `${quoted}\n${own.offerText}`.trim(); text = own.rest; }
+    if (!text || isLoadPost(text)) continue;
+    const message = { key, text: text.slice(0, 800), from: String(record.from || ''), sentAt: Number(record.sentAt) || 0 };
+    out.texts.push(message);
+    const about = new Set([...named(quoted), ...named(text)]);
+    if (record.topic && offerInTopic.has(record.topic)) about.add(offerInTopic.get(record.topic));
+    for (const loadId of about) out.replies.push({ loadId, ...message });
+  }
+  return out;
+}
+
+// Every frame of the tab. rows: messages found; unread: those whose words' holder was not found.
+async function readChatMessages(page, loadIds) {
+  const all = { messages: [], replies: [], threads: [], texts: [], rows: 0, unread: 0 };
+  for (const frame of page.frames()) {
+    const records = await frame.evaluate(extractChatMessages, REPLY_COUNT.source).catch(() => null);
+    if (!records || !records.length) continue;
+    const found = judgeChatMessages(records, loadIds);
+    all.rows += records.length;
+    all.unread += records.filter(record => record.raw).length;
+    all.messages.push(...found.messages);
+    all.replies.push(...found.replies);
+    all.texts.push(...found.texts);
+    all.threads.push(...found.threads.map(thread => ({ ...thread, frame })));
+  }
+  return all;
+}
+
+// The offers of the last day in this chat get their replies saved on them (bot/chat-outbox.js addReplies).
+// A thread under an offer whose reply count grew is opened; the messages that show up then are its replies.
+// The tab goes back to the main conversation afterwards, so the next offer is not typed into a thread.
+const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+// Only what was said after the offer went out is its reply (the load number is also in RXO's own earlier
+// talk about the load); the chat's clock and this computer's may differ a little.
+const REPLY_CLOCK_SLACK_MS = 5 * 60 * 1000;
+const repliesAfterOffer = (replies, offer) => replies.filter(reply => reply.loadId === offer.loadId && reply.key
+  && (offer.state === 'manual' || !reply.sentAt || reply.sentAt >= Number(offer.at) - REPLY_CLOCK_SLACK_MS));
+const offerThreadCounts = new Map();
+let noMessagesLogged = false;
+let readingLogged = false;
+let layoutWarned = false;
+async function checkOfferReplies(tab, now = Date.now()) {
+  const { listOutbox, addReplies } = require('./chat-outbox');
+  const offers = listOutbox().filter(item => item.kind === tab.chat.kind && item.loadId
+    && ['sent', 'check', 'manual'].includes(item.state) && now - Number(item.at) < REPLY_WINDOW_MS);
+  if (!offers.length) return;
+  const ids = [...new Set(offers.map(item => item.loadId))];
+  const save = replies => {
+    for (const offer of offers) {
+      const mine = repliesAfterOffer(replies, offer);
+      const added = mine.length ? addReplies(offer.name, mine) : 0;
+      if (added) log(`${tab.chat.name}: ${added} repl${added === 1 ? 'y' : 'ies'} to the offer on load #${offer.loadId}.`);
+    }
+  };
+  const first = await readChatMessages(tab.page, ids);
+  if (!first.messages.length) {
+    if (!noMessagesLogged) log(`${tab.chat.name}: no chat messages found on the page (Google Chat layout?); offer replies are not read.`);
+    noMessagesLogged = true;
+    return;
+  }
+  // Said once per run, so the log shows the reader really sees the messages (12/15: for a day it read only
+  // the senders' names and nothing said so).
+  if (!readingLogged) {
+    readingLogged = true;
+    log(`${tab.chat.name}: reading offer replies from ${first.rows} chat message(s) on the page (${first.texts.length} with words, ${first.replies.length} about an offered load).`);
+  }
+  // A picture or sticker has no words to find (seen live 12/15: 1 of 29); most of the page without them
+  // means Chat moved them.
+  if (first.rows >= 4 && first.unread > first.rows / 2 && !layoutWarned) {
+    layoutWarned = true;
+    log(`${tab.chat.name}: the words of ${first.unread} of ${first.rows} chat message(s) are not where they used to be (Google Chat layout changed?); they are read from the whole row.`);
+  }
+  save(first.replies);
+  let opened = false;
+  for (const thread of first.threads) {
+    const count = replyCountOf(thread.label);
+    const threadKey = `${tab.chat.url}|${thread.topic}`;
+    if (!count || count <= (offerThreadCounts.get(threadKey) || 0)) continue;
+    const clicked = await thread.frame.evaluate(index => {
+      const button = document.querySelector(`[data-chat-bot-offer-thread="${index}"]`);
+      if (!button) return false;
+      button.click();
+      return true;
+    }, thread.index).catch(() => false);
+    if (!clicked) continue;
+    opened = true;
+    await tab.page.waitForTimeout(2500);
+    const before = new Set(first.messages);
+    const after = await readChatMessages(tab.page, ids);
+    // In the open thread: every message that was not on the page before, except offers and load posts,
+    // answers this offer.
+    save(after.texts.filter(message => !before.has(message.key)).map(message => ({ ...message, loadId: thread.loadId })));
+    offerThreadCounts.set(threadKey, count);
+    await tab.page.keyboard.press('Escape').catch(() => {});
+  }
+  if (opened) {
+    await tab.page.goto(tab.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
+    for (let i = 0; i < 30 && !(await findComposeBox(tab.page)); i++) await tab.page.waitForTimeout(1000);
+  }
+}
+
+// Offers go out on their own (Daniel 2026-12-14, twice: "Why are my offers taking so long to go into the
+// chat"): they waited for the bot to finish reading every chat and reply thread (20-60 seconds), and each
+// one reloaded the chat first. Now every chat that takes offers has a second tab used only for sending,
+// always on the main conversation, and this loop looks at the outbox every second, whatever the reading
+// loop is doing. One offer at a time; an offer is still never sent twice.
+const REPLY_CHECK_MS = 30 * 1000;
+function startOfferSender(context, tabs) {
+  const sendTabs = [];
+  let busy = false;
+  let lastReplyCheck = 0;
+  const tick = async () => {
+    if (busy) return;
+    const { listOutbox } = require('./chat-outbox');
+    let items = [];
+    try { items = listOutbox(); } catch { return; }
+    const queued = items.filter(entry => entry.state === 'queued');
+    const now = Date.now();
+    const replyKinds = now - lastReplyCheck >= REPLY_CHECK_MS
+      ? new Set(items.filter(entry => entry.loadId && ['sent', 'check', 'manual'].includes(entry.state) && now - Number(entry.at) < REPLY_WINDOW_MS).map(entry => entry.kind))
+      : new Set();
+    if (!queued.length && !replyKinds.size) return;
+    busy = true;
+    try {
+      for (const kind of new Set([...queued.map(item => item.kind), ...replyKinds])) {
+        const watched = tabs.find(entry => entry.chat.kind === kind);
+        let tab = sendTabs.find(entry => entry.chat.kind === kind);
+        if (watched && (!tab || tab.page.isClosed())) {
+          const page = await context.newPage();
+          await page.goto(watched.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
+          for (let i = 0; i < 30 && !(await findComposeBox(page)); i++) await page.waitForTimeout(1000);
+          if (tab) tab.page = page; else sendTabs.push(tab = { chat: watched.chat, page });
+          log(`${watched.chat.name}: opened its sending tab (offers go out from here).`);
+        }
+      }
+      if (queued.length) {
+        for (const tab of sendTabs) await tab.page.bringToFront().catch(() => {});
+        await sendQueuedMessages(sendTabs);
+      }
+      if (replyKinds.size) {
+        lastReplyCheck = Date.now();
+        for (const tab of sendTabs.filter(entry => replyKinds.has(entry.chat.kind) && !entry.page.isClosed())) {
+          await tab.page.bringToFront().catch(() => {});
+          try {
+            await checkOfferReplies(tab);
+          } catch (error) {
+            log(`${tab.chat.name}: reading offer replies: ${error.message}`);
+          }
+        }
+      }
+    } catch (error) {
+      log(`Outbox: ${error.message}`);
+    } finally {
+      busy = false;
+    }
+  };
+  return setInterval(() => { void tick(); }, 1000);
+}
+
+// The pause between checks, cut short as soon as an offer is queued (12/14): it goes out within a second
+// or two instead of after the rest of the pause.
+async function waitOrOffer(ms) {
+  const { listOutbox } = require('./chat-outbox');
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (listOutbox().some(entry => entry.state === 'queued')) return;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
 }
 
 // Queued messages (bot/chat-outbox.js) go out, one at a time, in the chat of their kind. A message
@@ -712,14 +1074,17 @@ async function sendQueuedMessages(tabs) {
     // Marked before Enter: if the bot stops mid-send, the message is never sent a second time.
     markOutbox(item.name, 'check', 'Sending...');
     try {
-      // No message box: the chat is stuck on something else, e.g. a reply thread it opened to read
-      // (Daniel 2026-12-02: after a thread opened at 12:26 every offer failed "message box was not
-      // found"). Nothing was typed yet, so reopen the chat and look once more.
+      // Always from the main conversation (Daniel 2026-12-14: "It's also not sending offers from my TMS
+      // into the chats" - RXO). The bot opens the reply threads the lists come in to save the
+      // spreadsheets, and an inline thread stays open: its reply box was the last message box on the
+      // page, so offers went into the list's reply thread, and the check (the text anywhere on the
+      // page) still said "sent". Nothing is typed yet, so the chat is opened fresh before each message.
+      // Sent from the chat's own sending tab (startOfferSender): it only ever shows the main
+      // conversation, so nothing has to be reloaded first. Reloaded only when its message box is gone.
       if (!(await findComposeBox(tab.page))) {
-        log(`${tab.chat.name}: message box not on screen; reopening the chat before sending.`);
         await tab.page.keyboard.press('Escape').catch(() => {});
         await tab.page.goto(tab.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
-        for (let i = 0; i < 20 && !(await findComposeBox(tab.page)); i++) await tab.page.waitForTimeout(1500);
+        for (let i = 0; i < 30 && !(await findComposeBox(tab.page)); i++) await tab.page.waitForTimeout(1000);
       }
       const result = await typeInChat(tab.page, item.text, { send: true });
       markOutbox(item.name, result, result === 'sent' ? '' : 'Sent, but it did not show in the chat; check the chat before sending again.');
@@ -733,14 +1098,96 @@ async function sendQueuedMessages(tabs) {
 
 // One look at one chat: remembers its pictures and spreadsheets the first time, saves new
 // ones after that.
+// 📄 RXO's rate confirmations from the chat (Daniel 2026-12-15: "the delivery address rate confirmation comes in
+// the chats"). In LANDJA18 COVERED FREIGHT, RXO posts "Order # 24995117 Roanoke, TX → Ponca City, OK" with the
+// load's "RateConPreview - <time>.pdf": the full rate confirmation, receiver's street address included. Each is
+// saved as bot/ratecons/rxo/<order>.pdf, where the MercuryGate delivery step reads it (bot/rxo-ratecon.js).
+const RXO_RATECON_DIR = path.join(__dirname, 'ratecons', 'rxo');
+// The load number a message is about: "Order # 24995117", "load#24995117", "Load Number: 24995117".
+function rateConOrder(text) {
+  return String(text || '').match(/(?:order\s*#|load\s*#|load number\s*:?)\s*(\d{7,9})\b/i)?.[1] || '';
+}
+// Every message on the page with a PDF and a load number. -> [{ key, order, fileName, chipIndex, frame }]
+async function readRateConFiles(page) {
+  const found = [];
+  for (const frame of page.frames()) {
+    const items = await frame.evaluate(() => Array.from(document.querySelectorAll('[role="group"][data-id]')).map((row, index) => {
+      const chip = Array.from(row.querySelectorAll('[role="button"][title]')).find(node => /\.pdf$/i.test(node.getAttribute('title') || ''));
+      if (!chip) return null;
+      chip.dataset.chatBotFile = `rc${index}`;
+      return { key: row.getAttribute('data-id') || '', text: String(row.innerText || '').slice(0, 2000), fileName: chip.getAttribute('title').trim(), chipIndex: `rc${index}` };
+    }).filter(Boolean)).catch(() => []);
+    for (const item of items) found.push({ ...item, frame });
+  }
+  return found.map(item => ({ ...item, order: rateConOrder(item.text) })).filter(item => item.key && item.order);
+}
+const rateConDeepLook = new Set();
+async function saveRateCons(tab, seen) {
+  const fs = require('fs');
+  const { chat, page } = tab;
+  await scrollChat(page, 'bottom');
+  let files = await readRateConFiles(page);
+  // The chat moves fast (offers, questions): a rate confirmation from an hour ago is above what Chat loads.
+  // Scrolled up until a rate confirmation saved before shows (or a few steps), so none in between is missed
+  // (12/15: the bot's first look saw only the newest one, and 24995117's from 3:31 PM was above it).
+  // The first check of each run looks further back (today's earlier ones, older than the last one saved).
+  const deep = !rateConDeepLook.has(chat.url);
+  rateConDeepLook.add(chat.url);
+  for (let step = 0; step < SCROLL_UP_STEPS && (deep || !files.some(item => seen.keys.has(`ratecon|${item.key}`))); step += 1) {
+    if (!(await scrollChat(page, 'top'))) break;
+    await page.waitForTimeout(1500);
+    const more = await readRateConFiles(page);
+    files = [...more.filter(item => !files.some(known => known.key === item.key)), ...files];
+  }
+  // Read again for the clicks: the file markers are numbered by place on the page, which scrolling changed.
+  files = await readRateConFiles(page);
+  for (const file of files) {
+    const key = `ratecon|${file.key}`;
+    if (seen.keys.has(key)) continue;
+    try {
+      const bytes = await downloadByClick(page, file);
+      if (!bytes.subarray(0, 5).toString('latin1').startsWith('%PDF')) throw new Error('the download is not a PDF');
+      fs.mkdirSync(RXO_RATECON_DIR, { recursive: true });
+      fs.writeFileSync(path.join(RXO_RATECON_DIR, `${file.order}.pdf`), bytes);
+      log(`${chat.name}: rate confirmation for load ${file.order} saved (${file.fileName}).`);
+    } catch (error) {
+      const tries = (pictureTries.get(key) || 0) + 1;
+      pictureTries.set(key, tries);
+      if (tries < PICTURE_TRIES) { log(`${chat.name}: could not save the rate confirmation for load ${file.order} (try ${tries}): ${error.message}.`); continue; }
+      log(`${chat.name}: could not save the rate confirmation for load ${file.order}: ${error.message}. It is skipped.`);
+    }
+    seen.keys.add(key);
+    writeSeen(seen);
+  }
+}
+
 async function checkChat(context, tab, seen) {
   const { chat, page } = tab;
+  // LANDJA18 COVERED FREIGHT: only RXO's rate confirmation PDFs are taken from it.
+  if (chat.kind === 'ratecon') return saveRateCons(tab, seen);
   // Josh's Hangout (kind "ch") only gets offers sent to it; its pictures and files are not lists.
-  if (SEND_ONLY_KINDS.has(chat.kind)) return;
+  if (SEND_ONLY_KINDS.has(chat.kind) || chat.sendOnly) return; // a teammate's LANDJA18: offers only, no lists (12/16)
   // RXO's chat sends spreadsheets: its pictures are only the files' previews, never lists.
   const images = chat.kind === 'rxo' ? [] : pickListImages(await readPageImages(page));
-  const sheets = pickSpreadsheets(await readPageFiles(page));
+  // Gmail loads only the newest messages; with offers going into the same chat all day (40 between 12:56 and
+  // 2:17 PM on 12/14) the lists were above what was loaded and the bot saw 0 files. The chat is scrolled
+  // up until a file read before shows again (so everything below it is on the page), then back down next time.
+  await scrollChat(page, 'bottom');
+  let sheets = pickSpreadsheets(await readPageFiles(page));
+  if (chat.kind === 'rxo' && seen.started.has(chat.url)) {
+    for (let step = 0; step < SCROLL_UP_STEPS && !sheets.some(item => seen.keys.has(item.key)); step += 1) {
+      if (!(await scrollChat(page, 'top'))) break;
+      await page.waitForTimeout(1500);
+      sheets = pickSpreadsheets(await readPageFiles(page));
+    }
+  }
   if (!sheets.length) await writeFileDebug(page, chat);
+  // What the bot sees, logged when it changes (12/14: lists were missed and nothing said why).
+  const pageNote = `${sheets.length} file(s), newest ${sheets.length ? `"${sheets[sheets.length - 1].fileName}" (${seen.keys.has(sheets[sheets.length - 1].key) ? 'seen' : 'not seen'})` : '-'}`;
+  if (lastPageNote.get(chat.url) !== pageNote) {
+    lastPageNote.set(chat.url, pageNote);
+    log(`${chat.name}: on the page: ${pageNote}`);
+  }
   // Single loads posted as messages (RXO's chat only).
   const loadMessages = chat.kind === 'rxo' ? await readLoadMessages(page) : [];
   // Load messages already in the chat before this kind was read (2026-11-27) count as seen.
@@ -764,8 +1211,15 @@ async function checkChat(context, tab, seen) {
   }
   // Only items below the last one already seen are new; older history Gmail loads above them
   // is marked seen and never sent.
-  const takeNew = (items, isSeen, keysOf) => {
-    const fresh = newAfterLastSeen(items, isSeen);
+  // fallback(item): when NO item on the page was seen before (Daniel 2026-12-14: the 12:56 PM big list and $$$
+  // were never picked up - offers and chatter had pushed the 11:21 files out of what Gmail loads, so the
+  // whole page counted as old history), the items that pass it are new anyway (RXO files by the time in their name).
+  const takeNew = (items, isSeen, keysOf, fallback = null) => {
+    let fresh = newAfterLastSeen(items, isSeen);
+    if (!fresh.length && fallback && items.length && !items.some(isSeen)) {
+      fresh = items.filter(item => !isSeen(item) && fallback(item));
+      if (fresh.length) log(`${chat.name}: no file seen before is on the page any more; ${fresh.length} recent one(s) taken by the time in their name.`);
+    }
     let changed = false;
     for (const item of items) {
       if (!fresh.includes(item) && !isSeen(item)) { keysOf(item).forEach(key => seen.keys.add(key)); changed = true; }
@@ -774,7 +1228,17 @@ async function checkChat(context, tab, seen) {
     return fresh;
   };
   const newLoads = takeNew(loadMessages, item => seen.keys.has(item.key), item => [item.key]);
-  const newSheets = takeNew(sheets, item => seen.keys.has(item.key), item => [item.key]);
+  const newSheets = takeNew(sheets, item => seen.keys.has(item.key), item => [item.key], item => isRecentExportName(item.fileName, Date.now(), NEW_FILE_HOURS));
+  if (Date.now() - botStartedAt > REREAD_AFTER_MS) {
+    for (const sheet of sheets) {
+      const marker = `reread|${sheet.fileName}`;
+      if (!REREAD_FILES.includes(sheet.fileName) || seen.started.has(marker) || newSheets.includes(sheet)) continue;
+      seen.started.add(marker);
+      writeSeen(seen);
+      newSheets.push(sheet);
+      log(`${chat.name}: reading "${sheet.label}" (${sheet.fileName}) once more.`);
+    }
+  }
   // Pictures by content (their addresses change on every page load); each address is
   // downloaded once per run.
   for (const image of images) {
@@ -951,6 +1415,10 @@ async function main() {
 
   const seen = readSeen();
   rememberSavedPictures(seen);
+  const forgotten = forgetMissedFiles(seen);
+  if (forgotten) log(`Reading again ${forgotten} RXO file(s) from 12/14 12-2 PM that were skipped by mistake.`);
+  startOfferSender(context, tabs);
+  startStuckGuard();
   let lastReload = Date.now();
   let failingSince = 0;
   for (;;) {
@@ -965,6 +1433,9 @@ async function main() {
       const reload = Date.now() - lastReload > RELOAD_MS;
       let chatFailed = '';
       for (const tab of tabs) {
+        // A long check (scrolling up, several downloads) is not a bot that is down: the status says it is working.
+        step(`${tab.chat.name}: opening its tab`);
+        writeChatStatus('running', `Checking ${tab.chat.name}`, Date.now(), failingSince ? { failingSince } : {});
         if (tab.page.isClosed()) {
           log(`${tab.chat.name}: its tab was closed; opening it again.`);
           tab.page = await context.newPage();
@@ -973,24 +1444,27 @@ async function main() {
           await waitForSignIn(tab.page);
         }
         if (reload) {
+          step(`${tab.chat.name}: reloading the chat`);
           await tab.page.goto(tab.chat.url, { waitUntil: 'domcontentloaded' }).catch(() => {});
           await waitForSignIn(tab.page);
         }
+        step(`${tab.chat.name}: bringing its tab to the front`);
+        // In front before it is read (Daniel 2026-12-14: the 12:56 PM RXO lists were never picked up after the
+        // offers got their own sending tab): Google Chat may not update a tab that is behind another one.
+        await tab.page.bringToFront().catch(() => {});
         await tab.page.waitForTimeout(3000);
         try {
+          step(`${tab.chat.name}: reading the chat for new lists`);
           await checkChat(context, tab, seen);
-          if (tab.chat.kind === 'rxo') await checkReplyThreads(context, tab, seen);
+          step(`${tab.chat.name}: reading its reply threads`);
+          if (tab.chat.kind === 'rxo' && !tab.chat.sendOnly) await checkReplyThreads(context, tab, seen);
         } catch (error) {
           log(`${tab.chat.name}: check failed: ${error.message}`);
           chatFailed = `${tab.chat.name}: ${error.message}`;
         }
       }
+      step('waiting for the next check');
       if (reload) lastReload = Date.now();
-      try {
-        await sendQueuedMessages(tabs);
-      } catch (error) {
-        log(`Outbox: ${error.message}`);
-      }
       if (chatFailed) {
         if (!failingSince) failingSince = Date.now();
         writeChatStatus('running', `Last check failed: ${chatFailed}`, Date.now(), { failingSince });
@@ -1003,6 +1477,7 @@ async function main() {
       // Signed out: close; the watchdog starts the bot again and it asks for the sign-in.
       if (/signed the Chat bot out/.test(error.message)) throw error;
       log(`Check failed: ${error.message}`);
+      step('waiting for the next check (the last one failed)');
       if (!failingSince) failingSince = Date.now();
       writeChatStatus('running', `Last check failed: ${error.message}`, Date.now(), { failingSince });
     }
@@ -1018,4 +1493,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { replyCountOf, isRecentExportName, sameAsEarlierSheet, rememberSheetBytes, pickListImages, imageKey, fullSizeUrl, pickSpreadsheets, attachmentId, spreadsheetDownloadUrl, pickListLabel, isSignedInUrl, newAfterLastSeen, groupSheetParts, mergeSheetParts };
+module.exports = { rateConOrder, splitQuotedOffer, extractChatMessages, judgeChatMessages, repliesAfterOffer, step, stuckAt, STUCK_MS, replyCountOf, isRecentExportName, sameAsEarlierSheet, rememberSheetBytes, pickListImages, imageKey, fullSizeUrl, pickSpreadsheets, attachmentId, spreadsheetDownloadUrl, pickListLabel, isSignedInUrl, newAfterLastSeen, groupSheetParts, mergeSheetParts };

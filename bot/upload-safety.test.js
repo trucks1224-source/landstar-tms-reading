@@ -206,3 +206,20 @@ test('a note beside the file says when it was sent and by which bot, for as long
   }));
   assert.equal(fs.existsSync(path.join(paths.reviewFolder, 'Landstar_Bulk_again - Landstar sending.json')), false);
 });
+
+// 12/15: Landstar answered the file with 502 and made no batch; the note says so for the review check.
+test('the note says when Landstar made no batch for the file (its loads may go again sooner)', async t => {
+  const { readSendNote } = require('./upload-safety');
+  const paths = folders(t);
+  await assert.rejects(submitFileOnce(fakePage([0]), paths.file, {
+    ...paths, submit: async () => { const error = new Error('Landstar answered the file with HTTP 502 and made no batch for it'); error.handedOff = true; error.noBatch = true; throw error; }
+  }), /Submission outcome unknown: Landstar answered the file with HTTP 502/);
+  const note = readSendNote(reviewFiles(paths.reviewFolder)[0]);
+  assert.equal(note.noBatch, true);
+  assert.ok(note.endedAt >= note.at);
+  // Any other failure: no such mark.
+  const other = path.join(paths.root, 'Landstar_Bulk_other.xlsx');
+  fs.writeFileSync(other, 'export');
+  await assert.rejects(submitFileOnce(fakePage([0]), other, { ...paths, submit: async () => { throw new Error('timeout after sending'); } }), /will not be automatically resent/);
+  assert.equal(readSendNote(path.join(paths.reviewFolder, 'Landstar_Bulk_other.xlsx')).noBatch, undefined);
+});

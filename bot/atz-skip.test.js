@@ -187,3 +187,13 @@ test('AMERI 18347- ATZ posts at its contract rate even when ATZ or AAZ has the l
     assert.deepEqual(rows[1].slice(9), [4500, 0], 'contract rate and $0 Carrier Amt unchanged');
   } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
+
+test('Nolan stays at its DAT rate; only RPP posting it higher moves it, to exactly RPP (12/14)', () => {
+  const { nolanRate } = require('./rate-check');
+  const load = { rate: 1800 };
+  assert.equal(nolanRate(load, [{ Agency: 'RPP', TotalRevenue: 1650 }]), null, 'RPP lower: stay with the DAT rate');
+  assert.equal(nolanRate(load, [{ Agency: 'RPP', TotalRevenue: 1800 }]), null);
+  assert.equal(nolanRate(load, [{ Agency: ' rpp ', TotalRevenue: 1950 }]), 1950, 'RPP higher: match it exactly, no +$25');
+  assert.equal(nolanRate(load, [{ Agency: 'XYZ', TotalRevenue: 2500 }]), null, 'never raised to beat any other agent');
+  assert.equal(nolanRate(load, []), null);
+});

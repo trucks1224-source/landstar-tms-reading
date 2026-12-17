@@ -203,8 +203,9 @@ async function submitFileOnce(page, file, { reviewFolder, uploadedFolder, submit
       dropSendNote();
       throw error;
     }
-    // Stays in review: the note now says the bot is done with it.
-    noteSend({ endedAt: Date.now() });
+    // Stays in review: the note now says the bot is done with it. noBatch (12/15): Landstar answered the
+    // file itself with an error and made no batch, so the review check may send its loads again sooner.
+    noteSend({ endedAt: Date.now(), ...(error.noBatch ? { noBatch: true } : {}) });
     const uncertain = new Error(`Submission outcome unknown: ${error.message} Check ${reserved} on Landstar; it will not be automatically resent.`, { cause: error });
     uncertain.uncertainUpload = true;
     uncertain.file = reserved;

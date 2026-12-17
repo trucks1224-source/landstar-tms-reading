@@ -70,6 +70,8 @@ bot/removal-results.json.*.tmp
 bot/dat-postings.json
 bot/ameri-dispatch-sent.json
 bot/big-list-presplit.json
+bot/tender-pending.json
+bot/tender-accepted.json
 bot/road-miles-cache.json
 bot/dat-postings.json.*.tmp
 bot/pause-refresh-state.json

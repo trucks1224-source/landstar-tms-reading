@@ -24,3 +24,10 @@ test('the check-in text and urgent replies', () => {
   assert.equal(isUrgentText('broke down on I-40, waiting on tow'), true);
   assert.equal(isUrgentText('In Memphis, ETA 3pm'), false);
 });
+
+test('pickup morning: the text asks if the driver is good to go and the ETA to the shipper (12/12)', () => {
+  const morning = booked('9', { pickupTime: '11/29/2026 0800 - 1000', origCity: 'BARTOW', origSt: 'FL', landstarLoadId: '191000999' });
+  assert.match(checkinText(morning, now), /^Good morning Rodney, Daniel with Landstar here\. Are you good to go for today's pickup in Bartow, FL \(Landstar #191000999\)\? Please reply with your ETA to the shipper\./);
+  assert.match(checkinText({ ...morning, trackingStage: 'Loaded' }, now), /location and ETA/, 'already loaded: the usual text');
+  assert.match(checkinText(booked('24763776'), now), /location and ETA/, 'picked up yesterday: the usual text');
+});

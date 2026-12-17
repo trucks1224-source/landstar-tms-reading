@@ -12,7 +12,7 @@
 //     the answer says nothing about those loads;
 //   - a DAT load whose lane and day a customer list now has is dropped for the list's load
 //     (superseded); one that comes back on DAT is live again (restore);
-//   - loads from DAT screenshots (IMG-/DAT- numbers) that are on DAT are taken over (adopt).
+//   - loads imported any other way are never touched (12/10; adopt stays empty).
 // Tested in datSync.test.js.
 import { createLaneDayKey } from './importRules.js';
 import { bigListShare } from '../lib/bigListSplit.js';
@@ -38,7 +38,18 @@ export function isDatLoadWorked(load) {
 // A load's lane-day keys: by city names (the TMS's usual key) and by ZIP codes, because DAT spells the
 // same city two ways ("PLEASANT PR" / "PLEASANT PRAIRIE", "N BRUNSWICK" / "NORTH BRUNSWICK", 12/09).
 const zip5 = value => String(value || '').replace(/\D/g, '').slice(0, 5);
+// Worked out once per load object (2026-12-14 speed fix: the 15-minute DAT check took about 2 seconds of
+// frozen screen for Nolan VAN's 1,150 loads, mostly building these keys again and again). Load objects
+// are never changed in place, so a cached answer is never stale.
+const keysCache = new WeakMap();
+const dayCache = new WeakMap();
 export function laneDayKeys(load) {
+  if (!load || typeof load !== 'object') return computeLaneDayKeys(load);
+  let keys = keysCache.get(load);
+  if (!keys) { keys = computeLaneDayKeys(load); keysCache.set(load, keys); }
+  return keys;
+}
+function computeLaneDayKeys(load) {
   const city = createLaneDayKey(load);
   if (!city) return [];
   const date = JSON.parse(city)[4];
@@ -59,7 +70,7 @@ export function datGroupOfLoad(load) {
 // The same lane and day with DAT's city spellings (12/09: "PLEASANT PR" vs "PLEASANT PRAIRIE" with different
 // ZIPs): same states and pickup day, and city names equal once short forms are spelled out, or one the
 // start of the other.
-const WORDS = { N: 'NORTH', S: 'SOUTH', E: 'EAST', W: 'WEST', FT: 'FORT', ST: 'SAINT', STE: 'SAINTE', MT: 'MOUNT', VLG: 'VILLAGE', HTS: 'HEIGHTS', SPGS: 'SPRINGS', CTR: 'CENTER', JCT: 'JUNCTION' };
+const WORDS = { N: 'NORTH', S: 'SOUTH', E: 'EAST', W: 'WEST', FT: 'FORT', ST: 'SAINT', STE: 'SAINTE', MT: 'MOUNT', CH: 'COURTHOUSE', VLG: 'VILLAGE', HTS: 'HEIGHTS', SPGS: 'SPRINGS', CTR: 'CENTER', JCT: 'JUNCTION' };
 const cityWord = value => String(value || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
   .map(word => WORDS[word] || word).join('');
 const sameCity = (a, b) => {
@@ -70,10 +81,11 @@ const sameCity = (a, b) => {
   return short === long || (short.length >= 6 && long.startsWith(short));
 };
 const dayKey = load => {
+  if (load && typeof load === 'object' && dayCache.has(load)) return dayCache.get(load);
   const key = createLaneDayKey(load);
-  if (!key) return '';
-  const parts = JSON.parse(key);
-  return `${parts[1]}|${parts[3]}|${parts[4]}`;
+  const day = key ? (parts => `${parts[1]}|${parts[3]}|${parts[4]}`)(JSON.parse(key)) : '';
+  if (load && typeof load === 'object') dayCache.set(load, day);
+  return day;
 };
 export function sameLaneDay(a, b) {
   const day = dayKey(a);
@@ -88,7 +100,10 @@ export function laneDayFinder(loads) {
     if (!byDay.has(day)) byDay.set(day, []);
     byDay.get(day).push(load);
   });
-  return load => (byDay.get(dayKey(load)) || []).filter(other => other !== load && (laneDayKeys(other).some(key => laneDayKeys(load).includes(key)) || sameLaneDay(other, load)));
+  return load => {
+    const mine = laneDayKeys(load);
+    return (byDay.get(dayKey(load)) || []).filter(other => other !== load && (laneDayKeys(other).some(key => mine.includes(key)) || sameLaneDay(other, load)));
+  };
 }
 const keySet = loads => new Set((loads || []).flatMap(laneDayKeys));
 
@@ -117,11 +132,16 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
   }));
   const findHere = laneDayFinder(existing);
   const fresh = [];
+  const freshKeys = new Set();
+  const freshByDay = new Map();
   datLoads.forEach(load => {
     const keys = laneDayKeys(load);
     if (!keys.length || keys.some(key => byKey.has(key)) || findHere(load).length) return;
-    if (laneDayFinder(fresh)(load).length || fresh.some(other => laneDayKeys(other).some(key => keys.includes(key)))) return;
+    if (keys.some(key => freshKeys.has(key)) || (freshByDay.get(dayKey(load)) || []).some(other => sameLaneDay(other, load))) return;
     fresh.push(load);
+    keys.forEach(key => freshKeys.add(key));
+    const day = dayKey(load);
+    if (day) { if (!freshByDay.has(day)) freshByDay.set(day, []); freshByDay.get(day).push(load); }
   });
   const restore = [];
   const adopt = [];
@@ -135,14 +155,19 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
     const onDat = keys.some(key => datKeys.has(key));
     const onAnyDat = keys.some(key => anyDatKeys.has(key));
     if (load.datGoneAt) {
-      if (onDat) restore.push(id);
+      // Back on DAT: it opens again. Never a load that was booked or worked after DAT dropped it
+      // (Daniel 2026-12-11: Coolmore's Blytheville -> Arlington was dropped by DAT, he booked it with
+      // Carlos at 11:06, and when Coolmore put the lane back on DAT at 2:40 PM this check set the booked
+      // load back to OPEN and it was posted on Landstar again, #194191996, with the driver still on it).
+      if (onDat && !isDatLoadWorked(load)) restore.push(id);
       continue;
     }
     const ent = statusOf(load) === 'ENT';
-    if (!load.fromDat) {
-      if (onDat && GENERATED_ID.test(id) && !load.manualEntry && !ent) adopt.push(id);
-      continue;
-    }
+    // A load imported another way (list, screenshot, by hand) is never DAT's: DAT never takes it over and
+    // never takes it off (Daniel 2026-12-10: "When I import from DAT to any account it should not remove
+    // any load that I import in a different way"). Until then a screenshot load (IMG-) also on DAT was
+    // taken over, and came off when DAT dropped it.
+    if (!load.fromDat) continue;
     if (ent || isDatLoadWorked(load)) continue;
     const group = datGroupOfLoad(load);
     // Equipment DAT was not asked for: its answer does not say whether this load is still there.
@@ -175,11 +200,18 @@ export function planDatSync({ existing = [], datLoads = [], allDatLoads = null, 
   // DAT's reference ID is the load number (Daniel 2026-12-09): a load already here takes it, unless it is
   // posted or worked (the Landstar link stays on its number; the reference goes in its notes).
   const findDat = laneDayFinder(datLoads);
+  const datByKey = new Map();
+  datLoads.forEach(item => { if (item.datReference) laneDayKeys(item).forEach(key => { if (!datByKey.has(key)) datByKey.set(key, item); }); });
+  const firstByKey = load => {
+    // The first DAT load (in DAT's order) sharing a key, as the old datLoads.find did.
+    const hits = laneDayKeys(load).map(key => datByKey.get(key)).filter(Boolean);
+    return hits.length ? hits.reduce((a, b) => (datLoads.indexOf(a) <= datLoads.indexOf(b) ? a : b)) : undefined;
+  };
   const used = new Set(existing.map(load => String(load.id).toUpperCase()));
   const renames = [];
   for (const load of existing) {
     if (!load.fromDat || statusOf(load) === 'ENT' || load.datGoneAt) continue;
-    const match = datLoads.find(item => item.datReference && laneDayKeys(item).some(key => laneDayKeys(load).includes(key))) || findDat(load).find(item => item.datReference);
+    const match = firstByKey(load) || findDat(load).find(item => item.datReference);
     const reference = match?.datReference;
     if (!reference || String(load.id).toUpperCase() === reference || load.datReference === reference) continue;
     const keep = posted(load) || isDatLoadWorked(load) || used.has(reference);
@@ -222,7 +254,7 @@ export function applyDatSync(loads, plan, { now = Date.now() } = {}) {
       }
       continue;
     }
-    if (restore.has(id) && load.datGoneAt) {
+    if (restore.has(id) && load.datGoneAt && !isDatLoadWorked(load)) {
       const rest = { ...load };
       [...POSTED_FIELDS, 'coveredAt', 'datGoneAt'].forEach(field => { delete rest[field]; });
       put(id, { ...rest, status: 'OPEN', tag: 'OPEN' });
@@ -265,7 +297,9 @@ const companyKey = value => String(value || '').trim().toLowerCase();
 // the other ones I don't need them anymore I get the list and it's a huge list"): RXO's own lists bring
 // its vans, reefers and flatbeds, so from DAT only hazmat comes in, whatever the account's name or
 // its Rules say. The other sections keep their company name on DAT, so no new section is made.
-export const datGroupAllowed = (name, group) => !isRxoAccount(name) || group === 'hazmat';
+// Later the same day: "RXO should be bringing every account not just hazmat" - every RXO section takes
+// its equipment from DAT again. Only DAT loads with a reference ID are exported (App.jsx).
+export const datGroupAllowed = () => true;
 // customers: [{ name, datCompany, datLoads }] -> the groups `name` takes ([] = none).
 export function datGroupsFor(name, customers = []) {
   const own = customers.find(item => item.name === name);
@@ -294,13 +328,42 @@ export function applyDatRateRule(load, customer) {
 // RXO from DAT (Daniel 2026-12-09: "when it imports from DAT it splits the load to SNB and AHP"): the
 // big list's rule (src/lib/bigListSplit.js): Texas in or out and over 900 miles stay here, 450-900 go
 // to SNB's shared list, 0-450 stay here until AHP starts. Only when this TMS has SNB's list.
+// A load from DAT whose poster gave no reference ID (its number is one the TMS made, DAT-xxxx).
+// RXO (Daniel 2026-12-10: "export the RXO loads but I only want the ones that have a reference ID"):
+// such loads are never exported. A reference ID is RXO's own order number.
+export const isDatLoadWithoutReference = load => Boolean(load?.fromDat) && !String(load?.datReference || '').trim() && /^(DAT|IMG)-/i.test(String(load?.id || ''));
+// RXO's DAT loads come into the TMS only with RXO's load number as their reference ID (Daniel 2026-12-14: "any
+// loads that are being brought from DAT for RXO, if they don't have a load number in their reference ID, do not
+// bring it into my TMS; any other customer doesn't matter"). A load number = 5 or more digits.
+export const hasDatLoadNumber = load => /\d{5,}/.test(String(load?.datReference || '')) || (/^\d{5,}$/.test(String(load?.id || '').replace(/-ALT[A-Z]+$/i, '')));
+export const keepRxoDatLoads = (customer, loads) => (isRxoAccount(customer) ? (loads || []).filter(hasDatLoadNumber) : loads);
+// RXO DAT loads without a load number that are already in a list (they came in before the 12/14 rule, and the
+// lists kept them because DAT still shows their lanes; Daniel 12/14 evening: "make sure RXO loads are not being
+// imported if they don't have a reference ID number", 673 were still there). Only loads nobody touched:
+// from DAT, never posted, no truck, driver or offer, not booked. -> the ids to take out.
+export function rxoLoadsWithoutNumber(customer, loads) {
+  if (!isRxoAccount(customer)) return [];
+  return (loads || []).filter(load => load && load.fromDat && !hasDatLoadNumber(load) && !isDatLoadWorked(load)
+    && !['BOOKED', 'OFFER', 'ON HOLD'].includes(String(load.status || '').toUpperCase())
+    && !load.landstarPosting && !load.landstarLoadId && !load.landstarExportedAt && !load.offer
+    && !String(load.truck || '').trim() && !String(load.driver || '').trim()).map(load => String(load.id));
+}
 export const isRxoAccount = name => /^RXO2429200/.test(String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
-export function splitRxoDatLoads(customer, loads, { snbAccount = '', hasSnb = false } = {}) {
-  if (!isRxoAccount(customer) || !hasSnb || !snbAccount || customer === snbAccount) return { mine: loads, snb: [], forSnb: false };
-  const mine = [];
-  const snb = [];
-  (loads || []).forEach(load => (bigListShare(load) === 'snb' ? snb : mine).push(load));
-  return { mine, snb, forSnb: true };
+// AHP (12/11): 0-450 miles go to AHP's list once this TMS has it (hasAhp).
+// Daniel 2026-12-14: the agents get loads only from the big list ("this is only on the big list"), so RXO
+// loads from DAT all stay with Daniel. The split below is kept for SPLIT_RXO_DAT_TO_AGENTS = true.
+export const SPLIT_RXO_DAT_TO_AGENTS = false;
+export function splitRxoDatLoads(customer, loads, { snbAccount = '', hasSnb = false, ahpAccount = '', hasAhp = false } = {}) {
+  const agent = [snbAccount, ahpAccount].includes(customer);
+  const toSnb = SPLIT_RXO_DAT_TO_AGENTS && hasSnb && Boolean(snbAccount);
+  const toAhp = SPLIT_RXO_DAT_TO_AGENTS && hasAhp && Boolean(ahpAccount);
+  if (!isRxoAccount(customer) || agent || (!toSnb && !toAhp)) return { mine: loads, snb: [], ahp: [], forSnb: false, forAhp: false };
+  const parts = { mine: [], snb: [], ahp: [] };
+  (loads || []).forEach(load => {
+    const share = bigListShare(load, { ahp: toAhp });
+    parts[share === 'snb' && !toSnb ? 'mine' : share].push(load);
+  });
+  return { ...parts, forSnb: toSnb, forAhp: toAhp };
 }
 
 // Daniel 2026-12-09: "each customer should have a flatbed or step deck, van, reefer, hazmat [account]; when

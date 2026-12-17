@@ -104,21 +104,40 @@ if ($changed -contains 'bot/package.json') {
   Push-Location (Join-Path $root 'bot'); & npm install --no-audit --no-fund; Pop-Location
 }
 
-$botFiles = @($changed | Where-Object { $_ -like 'bot/*' -and $_ -notlike '*.test.js' -and $_ -like '*.js' })
-$serverFiles = @($changed | Where-Object { $_ -in @('vite.config.js', 'package.json', 'index.html', 'TMS Server.bat') -or $_ -like 'api/*' -or $_ -like 'src/*' -or $_ -like 'public/*' })
+# bot/automation-policy.json (the practice / save switches, 2026-12-15) is read by the bots when they start and built into
+# the TMS screens: a change to it restarts both, or a switch never takes effect.
+$botFiles = @($changed | Where-Object { ($_ -like 'bot/*' -and $_ -notlike '*.test.js' -and $_ -like '*.js') -or $_ -eq 'bot/automation-policy.json' })
+$serverFiles = @($changed | Where-Object { $_ -in @('vite.config.js', 'package.json', 'index.html', 'TMS Server.bat', 'bot/automation-policy.json') -or $_ -like 'api/*' -or $_ -like 'src/*' -or $_ -like 'public/*' })
 $botScripts = 'upload\.js|helper\.js|removal\.js|rates\.js|refresh-bot\.js|email-bot\.js|chat-bot\.js'
+# Only the bots that use a changed file are restarted (Daniel 2026-12-16: "Do the fewer bot restarts"): bot\restart-plan.js
+# follows each bot's require lines. If it cannot answer, every bot is restarted as before.
+if ($botFiles.Count) {
+  try {
+    $plan = @(& node (Join-Path $root 'bot\restart-plan.js') @botFiles 2>$null | Where-Object { $_ -match '^[\w.-]+\.js$' })
+    if ($LASTEXITCODE -eq 0) {
+      if ($plan.Count) {
+        $botScripts = ($plan | ForEach-Object { [regex]::Escape($_) }) -join '|'
+        Say ("Bots that use the changed files: {0}" -f ($plan -join ', ')) 'Gray'
+      } else {
+        $botScripts = ''
+        Say 'No running bot uses the changed bot files: no bot is restarted.' 'Gray'
+      }
+    }
+  } catch { Say 'Could not work out which bots use the changes: restarting all of them.' 'Yellow' }
+}
 # The watchdog is only restarted when its own file changed (2026-12-07: an update stopped it with
 # the bots and the TMS server, and nothing came back for 11 minutes, until the keeper task). A running
 # watchdog starts the bots and the TMS server again by itself within about a minute.
-if ($changed -contains 'bot/watchdog.js') { $botScripts += '|watchdog\.js' }
-if ($botFiles.Count) {
+# ...or the update check it runs inside itself (bot/self-update.js, 2026-12-14).
+if (($changed -contains 'bot/watchdog.js') -or ($changed -contains 'bot/self-update.js')) { $botScripts = if ($botScripts) { $botScripts + '|watchdog\.js' } else { 'watchdog\.js' } }
+if ($botFiles.Count -and $botScripts) {
   # bot\update-hold.json asks the bots not to start another file while this waits (bot\update-hold.js);
   # the file in progress is finished first, so no upload is cut off in the middle.
   $holdFile = Join-Path $root 'bot\update-hold.json'
   try {
     Set-Content -Path $holdFile -Value ('{"at":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + '}') -Encoding ASCII
     [void](Wait-ForUploads)
-    Say 'Bot files changed: restarting the bots (the watchdog starts them again in about a minute; they sign in by themselves).' 'Yellow'
+    Say 'Bot files changed: restarting the bots that use them (the watchdog starts them again in about a minute; they sign in by themselves).' 'Yellow'
     Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match $botScripts } |
       ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
   } finally {
@@ -128,7 +147,7 @@ if ($botFiles.Count) {
 # The email bot also loads TMS library files (src/lib, api/_lib: settlements, emails). 2026-12-06:
 # a settlement change reached the TMS but not the email bot, which kept the old one until restarted.
 $emailBotFiles = @($changed | Where-Object { ($_ -like 'src/lib/*' -or $_ -like 'api/_lib/*') -and $_ -notlike '*.test.js' })
-if ($emailBotFiles.Count -and -not $botFiles.Count) {
+if ($emailBotFiles.Count -and -not ($botFiles.Count -and $botScripts -match 'email-bot')) {
   Say 'TMS library changed: restarting the email bot (the watchdog starts it again in about a minute).' 'Yellow'
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'email-bot\.js' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

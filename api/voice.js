@@ -1,11 +1,15 @@
 import crypto from 'node:crypto';
+import { sendPaperworkLinkText } from './_lib/paperworkUpload.js';
 import { getServiceClient, secretsMatch } from './_lib/server.js';
 import { waitUntil } from '@vercel/functions';
 import { greeting, nextCallTurn, nextCallReply } from './_lib/callAgent.js';
+import { loadSharedOrders } from './assistant.js';
+import { TMS_OWNER_ID } from '../src/lib/teamAdmin.js';
 import { loadOwnerOrders, buildDriverText, sendSms, findDriverLoad, laneMatchesForCall, loadNumbersIn, findLoadByNumber, lanesFromSpeech } from './_lib/driverText.js';
 import { dueCheckins, checkinText, isUrgentText, loadKey } from './_lib/checkins.js';
 import { laneTextsDue, laneText, sentKey } from '../src/lib/laneTexts.js';
-import { isTmsOwner } from '../src/lib/teamAdmin.js';
+import { textKind } from '../src/lib/textDelivery.js';
+import { isTmsOwner, isTeammateList } from '../src/lib/teamAdmin.js';
 
 // 📞 The AI phone line (Daniel 2026-11-28): calls Daniel misses forward to a Twilio number, Twilio
 // calls this webhook, and the AI (api/_lib/callAgent.js) asks the driver for the lane they want,
@@ -51,7 +55,18 @@ export function ringFirstTwiml(number) {
 // agent: the fast spoken reply. extract: the call details (name, offer, lanes), read after the reply
 // is sent (later = Vercel's waitUntil), so the caller never waits for them. Tests pass their own agent,
 // which returns the details itself.
-export async function processVoice({ params, url, signature }, { getClient = getServiceClient, agent = nextCallReply, extract = agent === nextCallReply ? nextCallTurn : null, later = waitUntil, text = sendSms, loadOrders = loadOwnerOrders } = {}) {
+// The loads a caller can ask about (Daniel 2026-12-10, "do these three ideas": "Phone line knows every
+// account"): his own list plus the shared accounts he owns or is in (AMERI, COOLM, RXO VAN...), but
+// never Ivan's SNB list. Check-in and lane texts still use his own list only.
+export async function loadCallOrders(db, { own = loadOwnerOrders, shared = loadSharedOrders } = {}) {
+  const mine = await own(db);
+  let others = {};
+  try { others = await shared(db, TMS_OWNER_ID); } catch { others = {}; }
+  const notSnb = Object.fromEntries(Object.entries(others || {}).filter(([name]) => !/\bSNB\b/i.test(name)));
+  return { ...notSnb, ...mine };
+}
+
+export async function processVoice({ params, url, signature }, { getClient = getServiceClient, agent = nextCallReply, extract = agent === nextCallReply ? nextCallTurn : null, later = waitUntil, text = sendSms, loadOrders = loadCallOrders } = {}) {
   if (!isFromTwilio(process.env.TWILIO_AUTH_TOKEN, url, params, signature)) return { status: 403, xml: '<Response><Reject/></Response>' };
   const forwardTo = String(process.env.FORWARD_TO_NUMBER || '').trim();
   const afterRing = /[?&]stage=after-ring\b/.test(url);
@@ -167,9 +182,38 @@ export async function processVoice({ params, url, signature }, { getClient = get
   return { status: 200, xml: twiml(turn.reply, { done: turn.done }) };
 }
 
+// The loads whose drivers get the morning check-in text, and whose text replies are read: his own list
+// plus his AMERI and Coolmore accounts, which are shared ones (Daniel 2026-12-11: "the drivers that are
+// doing loads for AMERI need to still be tracked"; AMERI #2555768 and COOLM #45 got no text that
+// morning). Other shared accounts (RXO VAN with ANP, Ivan's SNB) hold other agents' bookings: left out.
+// 12/13 ("also include RXO account ... AMERI drivers should also be getting the text messages"): in his
+// other shared accounts (RXO VAN, where Olga books too) the loads HE booked get the text as well, told
+// by his own bookings record; a teammate's own list (SNB, AHP, HJK) never.
+export async function loadOwnerBookings(db) {
+  const { data } = await db.from('app_data').select('value').eq('user_id', TMS_OWNER_ID).eq('key', 'landstar_bookingLog').maybeSingle();
+  let log = [];
+  try { log = JSON.parse(data?.value || '[]') || []; } catch { log = []; }
+  return new Set(log.filter(entry => entry && !entry.removed).map(entry => `${entry.customer}|${entry.loadId}`));
+}
+export async function loadCheckinOrders(db, { own = loadOwnerOrders, shared = loadSharedOrders, bookings = loadOwnerBookings } = {}) {
+  const mine = await own(db);
+  let others = {};
+  try { others = await shared(db, TMS_OWNER_ID); } catch { others = {}; }
+  const his = {};
+  let booked = null;
+  for (const [name, loads] of Object.entries(others || {})) {
+    if (isTeammateList(name)) continue;
+    if (/^(AMERI|COOLM)\b/i.test(name)) { his[name] = loads; continue; }
+    if (booked === null) { try { booked = await bookings(db); } catch { booked = new Set(); } }
+    const bookedByHim = (loads || []).filter(load => booked.has(`${name}|${load?.id}`));
+    if (bookedByHim.length) his[name] = bookedByHim;
+  }
+  return { ...his, ...mine };
+}
+
 // 📱 Morning check-ins (GET /api/voice?mode=checkin, Vercel's daily timer with CRON_SECRET): each
 // driver on the road gets one text asking for location and ETA (api/_lib/checkins.js).
-export async function processCheckins({ authorization }, { getClient = getServiceClient, loadOrders = loadOwnerOrders, text = sendSms, now = new Date() } = {}) {
+export async function processCheckins({ authorization }, { getClient = getServiceClient, loadOrders = loadCheckinOrders, text = sendSms, now = new Date() } = {}) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !secretsMatch(authorization, `Bearer ${secret}`)) return { status: 401, body: { error: 'Not allowed.' } };
   const from = process.env.TWILIO_FROM_NUMBER;
@@ -181,20 +225,89 @@ export async function processCheckins({ authorization }, { getClient = getServic
   try { sent = JSON.parse(data?.value || '{}') || {}; } catch { sent = {}; }
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString().slice(0, 10);
   let count = 0;
+  // A text the service would not take (the driver replied STOP, not a mobile number, no answer) used to
+  // leave no trace: on 12/15 a pickup-day load with a phone had no mark and nobody could say why. Each is
+  // kept with its reason for the TMS (?mode=textstatus), and one bad send no longer stops the rest.
+  const refused = {};
   for (const item of dueCheckins(await loadOrders(db), sent, now)) {
-    const result = await text({ to: item.to, from, body: checkinText(item.load) });
-    if (result.sent) { sent[loadKey(item.customer, item.load)] = today; count += 1; }
+    let result;
+    try {
+      result = await text({ to: item.to, from, body: checkinText(item.load, now) });
+    } catch (error) {
+      result = { sent: false, message: error?.name === 'TimeoutError' ? 'the texting service did not answer' : String(error?.message || error).slice(0, 200) };
+    }
+    const key = loadKey(item.customer, item.load);
+    if (result.sent) { sent[key] = today; count += 1; }
+    else refused[key] = { day: today, code: Number(result.code) || 0, message: String(result.message || result.reason || '').slice(0, 200), at: now.getTime() };
   }
   // Keep only this week's marks.
   const weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString().slice(0, 10);
   sent = Object.fromEntries(Object.entries(sent).filter(([, day]) => day >= weekAgo));
   await db.from('team_data').upsert({ key: 'checkinSent', value: JSON.stringify(sent), updated_at: now.toISOString() }, { onConflict: 'key' });
-  return { status: 200, body: { sent: count } };
+  if (Object.keys(refused).length) {
+    const { data: earlier } = await db.from('team_data').select('value').eq('key', 'checkinRefused').maybeSingle();
+    let all = {};
+    try { all = JSON.parse(earlier?.value || '{}') || {}; } catch { all = {}; }
+    all = Object.fromEntries(Object.entries({ ...all, ...refused }).filter(([, item]) => String(item?.day || '') >= weekAgo));
+    await db.from('team_data').upsert({ key: 'checkinRefused', value: JSON.stringify(all), updated_at: now.toISOString() }, { onConflict: 'key' });
+  }
+  return { status: 200, body: { sent: count, refused: Object.keys(refused).length } };
+}
+
+// 📱 What became of the texts (POST /api/voice?mode=textstatus, the owner's TMS; Daniel 2026-12-15: "add
+// delivery tracking for the driver texts"). A text was only ever known as "Twilio took it"; Twilio itself
+// keeps every message with what happened to it (delivered, or not and why). This reads the messages sent
+// from the texting number since `since` and hands them back without their words, plus the morning texts
+// Twilio refused outright. It sends nothing.
+const TEXT_STATUS_PAGES = 3; // 200 messages a page
+export async function processTextStatus({ authorization, body }, { getClient = getServiceClient, fetchImpl = fetch, now = new Date() } = {}) {
+  const db = getClient();
+  if (!db) return { status: 503, body: { error: 'No database.' } };
+  const token = String(authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const { data: caller } = token ? await db.auth.getUser(token) : { data: null };
+  if (!caller?.user || !isTmsOwner(caller.user.id)) return { status: 401, body: { error: 'Only the TMS owner can see the text deliveries.' } };
+  const from = process.env.TWILIO_FROM_NUMBER;
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const secret = process.env.TWILIO_AUTH_TOKEN;
+  // At most the last two days (the TMS asks from midnight).
+  const asked = Number(body?.since) || 0;
+  const since = Math.max(asked > 0 ? asked : now.getTime() - 86400000, now.getTime() - 2 * 86400000);
+  if (!from || !sid || !secret) return { status: 200, body: { since, checkedAt: now.getTime(), messages: [], refused: [], note: 'Texting is not set up (Twilio).' } };
+  const headers = { Authorization: `Basic ${Buffer.from(`${sid}:${secret}`).toString('base64')}` };
+  // Twilio lists the newest first. No date filter: one that goes by the day a text was SENT could leave out
+  // a text that failed before it was sent, the very kind this is for. Reading stops at the first page that
+  // reaches back past `since`.
+  let url = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json?From=${encodeURIComponent(from)}&PageSize=200`;
+  const messages = [];
+  let reachedOlder = false;
+  for (let page = 0; url && page < TEXT_STATUS_PAGES; page += 1) {
+    const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(8000) });
+    if (!response.ok) return { status: 502, body: { error: `The texting service did not answer (Twilio ${response.status}).` } };
+    const answer = await response.json();
+    for (const item of answer?.messages || []) {
+      const at = Date.parse(item.date_sent || item.date_created || '') || 0;
+      if (at && at < since) { reachedOlder = true; continue; }
+      if (!/^outbound/i.test(String(item?.direction || ''))) continue;
+      messages.push({
+        to: String(item.to || ''), status: String(item.status || ''), errorCode: Number(item.error_code) || 0,
+        errorMessage: String(item.error_message || '').slice(0, 160), at, kind: textKind(item.body)
+      });
+    }
+    url = !reachedOlder && answer?.next_page_uri ? `https://api.twilio.com${answer.next_page_uri}` : '';
+  }
+  const { data } = await db.from('team_data').select('value').eq('key', 'checkinRefused').maybeSingle();
+  let kept = {};
+  try { kept = JSON.parse(data?.value || '{}') || {}; } catch { kept = {}; }
+  const refused = Object.entries(kept).filter(([, item]) => Number(item?.at) >= since).map(([key, item]) => {
+    const cut = key.lastIndexOf('|');
+    return { customer: key.slice(0, cut), loadId: key.slice(cut + 1), code: Number(item.code) || 0, message: String(item.message || ''), at: Number(item.at) || 0 };
+  });
+  return { status: 200, body: { since, checkedAt: now.getTime(), messages, refused } };
 }
 
 // 📱 A text a driver sends to the Twilio number (POST /api/voice?mode=sms): saved like a call
 // (call_type 'text') so the TMS adds it to that driver's load as a note; urgent words alert Daniel.
-export async function processSms({ params, url, signature }, { getClient = getServiceClient, loadOrders = loadOwnerOrders } = {}) {
+export async function processSms({ params, url, signature }, { getClient = getServiceClient, loadOrders = loadCheckinOrders } = {}) {
   if (!isFromTwilio(process.env.TWILIO_AUTH_TOKEN, url, params, signature)) return { status: 403, xml: '<Response/>' };
   const db = getClient();
   const from = String(params.From || '');
@@ -265,6 +378,25 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'Check-in texts failed.' });
     }
   }
+  // 📎 The paperwork link by text (api/_lib/paperworkUpload.js): the owner's TMS asks, once per link.
+  if (mode === 'podlink') {
+    const origin = String(req.headers.origin || '');
+    if (NOTIFY_ORIGINS.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    }
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+    try {
+      const host = req.headers['x-forwarded-host'] || req.headers.host;
+      const result = await sendPaperworkLinkText({ authorization: req.headers.authorization, body: readParams(req), site: `https://${host}` }, { db: getServiceClient(), text: sendSms });
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      console.error('Paperwork link text failed:', error);
+      return res.status(500).json({ error: 'The text was not sent.' });
+    }
+  }
   if (mode === 'notify') {
     const origin = String(req.headers.origin || '');
     if (NOTIFY_ORIGINS.includes(origin)) {
@@ -280,6 +412,24 @@ export default async function handler(req, res) {
     } catch (error) {
       console.error('Lane texts failed:', error);
       return res.status(500).json({ error: 'Lane texts failed.' });
+    }
+  }
+  // 📱 What became of the day's texts: the owner's TMS asks every few minutes. Nothing is sent.
+  if (mode === 'textstatus') {
+    const origin = String(req.headers.origin || '');
+    if (NOTIFY_ORIGINS.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    }
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+    try {
+      const result = await processTextStatus({ authorization: req.headers.authorization, body: readParams(req) });
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      console.error('Text deliveries failed:', error);
+      return res.status(500).json({ error: 'The text deliveries could not be read.' });
     }
   }
   res.setHeader('Content-Type', 'text/xml');

@@ -23,12 +23,16 @@ const postingZip = value => {
 };
 
 function buildLandstarPosting(record) {
+  // The posting code it goes up under (12/14): a board copy only judges its own code's postings
+  // (src/lib/boardPostings.js isForeignPosting).
+  const code = String(record['Load Posting Code'] || '').trim().toUpperCase();
   return {
     originZip: postingZip(record['Origin Zipcode(Required)']),
     destZip: postingZip(record['Destination Zipcode(Required)']),
     pickupThru: excelSerialToBoardTime(record['Pickup Date (Thru)(Required)']),
     deliveryThru: excelSerialToBoardTime(record['Delivery Date (Thru)(Required)']),
-    weight: Number(record['Weight(Required)']) || 0
+    weight: Number(record['Weight(Required)']) || 0,
+    ...(code ? { code } : {})
   };
 }
 
@@ -92,6 +96,10 @@ function buildAssignRequest(customer, load) {
     item: {
       customer, loadId: String(load.id), truck: carrierMc ? '' : truck,
       ...(carrierMc ? { carrierMc } : {}),
+      // The carrier's name: picks the right one when the MC matches several on Landstar (12/10).
+      ...(carrierMc && String(load.carrierName || '').trim() ? { carrierName: String(load.carrierName).trim() } : {}),
+      // The carrier's own pay for Landstar's "Pay Capacity" (12/17): the bot assigns no carrier without it.
+      ...(carrierMc && Number(load.carrierPay) > 0 ? { carrierPay: Math.round(Number(load.carrierPay) * 100) / 100 } : {}),
       driver: String(load.driver || '').trim(), posting, recoverPosting,
       // The bot says at once when the load is not on Landstar, so the TMS can post it first
       // (Daniel 2026-12-10; bot/assign.js judgeMissingPosting, App.jsx startPostFirst).

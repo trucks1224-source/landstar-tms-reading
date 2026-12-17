@@ -19,9 +19,11 @@ const RAW_BASE = process.env.TEAM_UPDATE_BASE || 'https://raw.githubusercontent.
 // /team-key). Until the repo is private, public GitHub still works as a fallback.
 const SITE_BASE = process.env.TEAM_UPDATE_SITE || 'https://landstar-tms-reading-cffe.vercel.app/api/team-update?file=';
 const KEY_FILE = 'team-key.json';
+const MANIFEST = 'team-files.json';
 const PRIVATE = /^(agent-config|protected-loads|auth|uploaded-ledger|team-key|.*queue.*|.*-state|.*-status|bot-results)\.json$|^\.env|browser-profile/i;
 const SAFE_NAME = /^[\w.-]+\.(js|cjs|json)$/;
 const KEY_FORMAT = /^[\w-]{20,100}$/;
+const DOWNLOADS_AT_ONCE = 8;
 
 function readTeamKey(dir = __dirname) {
   try { return JSON.parse(fs.readFileSync(path.join(dir, KEY_FILE), 'utf8')) || {}; } catch { return {}; }
@@ -52,15 +54,29 @@ function checkFile(name, text) {
 
 // The remote file list and contents: [{ name, text }] (throws on anything wrong).
 async function downloadFrom(base, fetchImpl, headers) {
-  const manifest = JSON.parse(await fetchText(`${base}team-files.json`, fetchImpl, headers));
-  const names = (manifest.files || []).filter(name => SAFE_NAME.test(name) && !PRIVATE.test(name));
+  const manifestText = await fetchText(`${base}${MANIFEST}`, fetchImpl, headers);
+  const manifest = JSON.parse(manifestText);
+  const names =(manifest.files || []).filter(name => SAFE_NAME.test(name) && !PRIVATE.test(name));
   if (!names.includes('upload.js')) throw new Error('team-files.json has no upload.js');
-  const files = [];
-  for (const name of names) {
-    const text = await fetchText(`${base}${name}`, fetchImpl, headers);
-    checkFile(name, text);
-    files.push({ name, text });
-  }
+  // Eight at a time (2026-12-13): one after the other the 67 files took most of a minute, longer when
+  // the website was slow, at every start and every check. Any file that fails still fails the lot.
+  const files = new Array(names.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= names.length) return;
+      const text = await fetchText(`${base}${names[index]}`, fetchImpl, headers);
+      checkFile(names[index], text);
+      files[index] = { name: names[index], text };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DOWNLOADS_AT_ONCE, names.length) }, worker));
+  // The list itself too (2026-12-14): it does not name itself, so a bot kept the copy from the day it
+  // was installed. Ivan's was from 11/30 (42 of 66 files), and the bot's code ID (team-cloud.js, worked
+  // out over the local list) never matched the repo's although every file was current.
+  files.push({ name: MANIFEST, text: manifestText });
   return files;
 }
 
@@ -99,16 +115,24 @@ async function applyUpdate({ dir = __dirname, base = RAW_BASE, fetchImpl = fetch
   return { changed: changed.map(file => file.name), packagesChanged };
 }
 
+// How the last check went, for the bot report (2026-12-14): a failed download used to look the same as
+// "nothing new", so a bot that could not reach the update site seemed up to date.
+let lastCheck = null;
+const lastUpdateCheck = () => lastCheck;
+
 // Is newer code waiting on GitHub? (The running bot asks every 30 minutes.)
-async function updateAvailable({ dir = __dirname, base = RAW_BASE, fetchImpl = fetch } = {}) {
+async function updateAvailable({ dir = __dirname, base = RAW_BASE, fetchImpl = fetch, now = Date.now } = {}) {
   try {
-    return changedFiles(await downloadTeamFiles({ base, dir, fetchImpl }), dir).length > 0;
-  } catch {
+    const changed = changedFiles(await downloadTeamFiles({ base, dir, fetchImpl }), dir).map(file => file.name);
+    lastCheck = { at: now(), result: changed.length ? 'update waiting' : 'up to date', changed: changed.slice(0, 20) };
+    return changed.length > 0;
+  } catch (error) {
+    lastCheck = { at: now(), result: 'failed', error: String(error?.message || error).slice(0, 200) };
     return false;
   }
 }
 
-module.exports = { applyUpdate, updateAvailable, downloadTeamFiles, checkFile, PRIVATE, saveTeamKey, readTeamKey, hasWorkingKey };
+module.exports = { applyUpdate, updateAvailable, lastUpdateCheck, downloadTeamFiles, checkFile, PRIVATE, saveTeamKey, readTeamKey, hasWorkingKey };
 
 if (require.main === module) {
   (async () => {

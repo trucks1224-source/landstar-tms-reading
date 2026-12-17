@@ -1,7 +1,20 @@
 {
   "enabled": true,
   "chats": [
-    { "name": "Para lists", "kind": "para", "url": "https://mail.google.com/mail/u/0/#chat/space/AAQA9hB2WIM" },
-    { "name": "LANDJA18 (RXO)", "kind": "rxo", "url": "https://mail.google.com/mail/u/0/#chat/space/AAAAA4kpZmM" }
+    {
+      "name": "Para lists",
+      "kind": "para",
+      "url": "https://mail.google.com/mail/u/0/#chat/space/AAQA9hB2WIM"
+    },
+    {
+      "name": "LANDJA18 (RXO)",
+      "kind": "rxo",
+      "url": "https://mail.google.com/mail/u/0/#chat/space/AAAAA4kpZmM"
+    },
+    {
+      "name": "LANDJA18 COVERED FREIGHT (RXO rate confirmations)",
+      "kind": "ratecon",
+      "url": "https://mail.google.com/mail/u/0/#chat/space/AAQAnZk-5iE"
+    }
   ]
 }

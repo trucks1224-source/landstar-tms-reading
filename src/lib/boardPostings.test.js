@@ -144,3 +144,59 @@ test("a Landstar link saved for another lane is ignored and dropped (12/09 Ranch
   const { orders } = applyBoardSnapshot({ A: [ranchester] }, snapshot, keyOf, now);
   assert.equal(orders.A[0].rateInput, '1400', 'the board never copies Ottawa\'s $2,400 onto it');
 });
+
+test('a board copy leaves another agent\'s postings alone and puts its own code on what it finds live (12/14: Ivan\'s 15 live Coolmore vans were marked off the board by Daniel\'s copy)', async () => {
+  const { applyBoardSnapshot, isForeignPosting, snapshotCodes, postingCodeOf } = await import('./boardPostings.js');
+  const now = 1797253000000;
+  const at = now - 60000;
+  const old = new Date(at - 3600000).toISOString();
+  const posting = (from, to, code) => ({ originZip: from, destZip: to, pickupThru: '12/15/26 16:00', weight: 40000, ...(code ? { code } : {}) });
+  const keyOf = load => [load.landstarPosting.originZip, load.landstarPosting.destZip, load.landstarPosting.pickupThru, load.landstarPosting.weight].join('|');
+  const base = { status: 'OPEN', pickupTime: '12/15/2026 0800 - 1600', weight: '40000', landstarExportedAt: old, landstarConfirmedAt: old };
+  const orders = {
+    'COOLM 2698845 - VAN': [
+      { ...base, id: 'ivans', origZip: '72315', destZip: '76010', landstarLoadId: '194277836', landstarPosting: posting('72315', '76010', 'SNB') },
+      { ...base, id: 'ivans-old', origZip: '72316', destZip: '76011', landstarLoadId: '194277837', landstarPosting: posting('72316', '76011') },
+      { ...base, id: 'mine-gone', origZip: '72317', destZip: '76012', landstarLoadId: '194265028', landstarPosting: posting('72317', '76012', 'ANQ') }
+    ],
+    'COOLM 2698845 - FLAT': [
+      { ...base, id: 'mine-live', origZip: '30301', destZip: '33101', landstarPosting: posting('30301', '33101') }
+    ]
+  };
+  const snapshot = { at, codes: ['ANQ'], postings: { '30301|33101|12/15/26 16:00|40000': { loadId: '194300001', agency: 'ANQ', revenue: 0 } } };
+  const ownCodes = snapshotCodes(snapshot, 'anq');
+  assert.deepEqual(ownCodes, ['ANQ']);
+  // The owner's TMS: loads with no code in the vans list are the teammate's.
+  const foreign = (customer, load) => isForeignPosting(load, ownCodes, customer === 'COOLM 2698845 - VAN');
+  const { orders: next, onBoard } = applyBoardSnapshot(orders, snapshot, keyOf, now, { foreign });
+  const byId = Object.fromEntries(Object.values(next).flat().map(load => [load.id, load]));
+  assert.equal(byId.ivans, orders['COOLM 2698845 - VAN'][0], 'posted under SNB: untouched');
+  assert.equal(byId['ivans-old'], orders['COOLM 2698845 - VAN'][1], 'no code, in a list the teammate exports: untouched');
+  assert.ok(byId['mine-gone'].landstarOffBoardAt, 'my own posting that left my board is still marked off the board');
+  assert.equal(byId['mine-live'].landstarLoadId, '194300001');
+  assert.equal(postingCodeOf(byId['mine-live']), 'ANQ', 'found live on my board: it takes my code');
+  assert.equal(onBoard, 1);
+  // Without the rule (as before 12/14) the teammate's live postings were marked off the board.
+  const before = applyBoardSnapshot(orders, snapshot, keyOf, now).orders;
+  assert.ok(before['COOLM 2698845 - VAN'][0].landstarOffBoardAt);
+  // Once every load has its code, a second pass changes nothing (no back and forth between two TMS).
+  assert.equal(applyBoardSnapshot(next, snapshot, keyOf, now, { foreign }).orders, next);
+  // The teammate's side: Daniel's flatbed now carries ANQ, so Ivan's SNB board leaves it alone.
+  const ivansSnapshot = { at, codes: ['SNB'], postings: { '72315|76010|12/15/26 16:00|40000': { loadId: '194277836', agency: 'SNB', revenue: 0 }, '72316|76011|12/15/26 16:00|40000': { loadId: '194277837', agency: 'SNB', revenue: 0 } } };
+  const ivansCodes = snapshotCodes(ivansSnapshot, 'SNB');
+  const ivans = applyBoardSnapshot(next, ivansSnapshot, keyOf, now, { foreign: (customer, load) => isForeignPosting(load, ivansCodes, customer === 'COOLM 2698845 - FLAT') }).orders;
+  assert.equal(ivans['COOLM 2698845 - FLAT'][0], next['COOLM 2698845 - FLAT'][0]);
+  assert.equal(postingCodeOf(ivans['COOLM 2698845 - VAN'][1]), 'SNB', 'his own old posting takes his code');
+  assert.equal(ivans['COOLM 2698845 - VAN'][2], next['COOLM 2698845 - VAN'][2], "Daniel's ANQ posting is not his to judge");
+});
+
+test('whose posting: by its code, else by who exports the account', async () => {
+  const { isForeignPosting, snapshotCodes } = await import('./boardPostings.js');
+  assert.equal(isForeignPosting({ landstarPosting: { code: 'snb' } }, ['ANQ']), true);
+  assert.equal(isForeignPosting({ landstarPosting: { code: 'ANQ' } }, ['ANQ'], true), false, 'its code wins over the account');
+  assert.equal(isForeignPosting({ landstarPosting: {} }, ['ANQ'], true), true);
+  assert.equal(isForeignPosting({ landstarPosting: {} }, ['ANQ'], false), false);
+  assert.equal(isForeignPosting({}, ['ANQ']), false);
+  assert.deepEqual(snapshotCodes({ postings: { a: { agency: 'qnx' }, b: { agency: 'ANQ' } } }, ' anq ', ''), ['QNX', 'ANQ']);
+  assert.deepEqual(snapshotCodes(null), []);
+});

@@ -5,14 +5,16 @@ import { isTeamEquipment, getLandstarEquipmentCode } from './equipment.js';
 import { isAmeriCustomer } from './laneRates.js';
 import { isHazmatLoad, isTankerLoad, vanEquipmentCodes } from './importRules.js';
 
-// What a load card shows on the left. Loads added by hand start with no route and the
-// "PU: Today" / "DFL: Upcoming" placeholders, so the card builds them from the cities and
-// pickup/delivery times typed on the load. Imported loads keep their own route and dates.
+// What a load card shows on the left: the load's own cities and pickup/delivery times, as they are now (Daniel 2026-12-16:
+// "when I copy a load or edit one that is booked it doesn't reflect on the load card on the left side": the card kept the
+// route and dates text the import wrote, so an edited delivery day still showed the old one). The import's text is used
+// only when the load has no cities or times of its own.
 function getLoadCardRoute(load) {
-  if (String(load?.route || '').trim()) return load.route;
   const place = (city, state) => [String(city || '').trim(), String(state || '').trim().toUpperCase()].filter(Boolean).join(', ');
   const origin = place(load?.origCity, load?.origSt);
   const destination = place(load?.destCity, load?.destSt);
+  if (origin && destination) return `${origin} → ${destination}`;
+  if (String(load?.route || '').trim()) return load.route;
   return origin || destination ? `${origin || '?'} → ${destination || '?'}` : '';
 }
 
@@ -29,8 +31,8 @@ function getLoadCopyText(load) {
 
 function getLoadCardDates(load) {
   const dateOf = value => String(value || '').match(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/)?.[0] || '';
-  const pickup = !load?.puDate || load.puDate === 'PU: Today' ? (dateOf(load?.pickupTime) ? `PU: ${dateOf(load.pickupTime)}` : load?.puDate || '') : load.puDate;
-  const delivery = !load?.delDate || load.delDate === 'DFL: Upcoming' ? (dateOf(load?.deliveryTime) ? `DFL: ${dateOf(load.deliveryTime)}` : load?.delDate || '') : load.delDate;
+  const pickup = dateOf(load?.pickupTime) ? `PU: ${dateOf(load.pickupTime)}` : load?.puDate || '';
+  const delivery = dateOf(load?.deliveryTime) ? `DFL: ${dateOf(load.deliveryTime)}` : load?.delDate || '';
   return `${pickup} ${delivery}`.trim();
 }
 
@@ -96,8 +98,11 @@ function getDisplayEquipmentCode(value) {
 // Under $1,000: $50 less; $1,000 to under $1,600: $100 less; $1,600 to $3,500: $200 less;
 // over $3,500: $300 less. Hazmat and tanker loads keep the full rate (hazmat must stay highest).
 // When another agent has the load on the board, the bot posts their rate + $25 instead.
+// Since the 11/27 rename the ATZ list is R X O 2429200 - VAN; the discount stopped there until Daniel
+// put it back on 12/11 ("Yes put that discount back on RXO VAN").
 function getRxoAtzDatVanDiscount(customer, load, rate) {
-  if (normalizeCustomerName(customer) !== rxoCustomerName) return 0;
+  const key = String(customer || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (normalizeCustomerName(customer) !== rxoCustomerName && key !== 'RXO2429200VAN') return 0;
   if (!['dat-api', 'dat-screenshot'].includes(load?.rateSource)) return 0;
   if (!vanEquipmentCodes.has(getLandstarEquipmentCode(load?.eCode))) return 0;
   if (isHazmatLoad(load) || isTankerLoad(load)) return 0;
@@ -142,6 +147,14 @@ function getTruckPay(customer, load) {
 const formatDollars = value => `$${Math.round(value).toLocaleString('en-US')}`;
 
 // One table row per load (src/LoadTable.jsx).
+// The number shown for a load (Daniel 2026-12-16: "I don't need to see the DAT name, I just need to see the RXO number"): a
+// DAT load that kept its DAT-xxxx name (it was already worked when RXO's number came in) shows RXO's number from DAT's reference.
+function displayLoadId(order) {
+  const id = String(order?.id ?? '');
+  const reference = String(order?.datReference || '').trim();
+  return /^DAT-/i.test(id) && reference ? reference : id;
+}
+
 function buildLoadTableRow(customer, order, { checked, checkDisabled, isHotLane }) {
   const facts = getLoadCardFacts(order);
   const place = (city, state) => [String(city || '').trim(), String(state || '').trim().toUpperCase()].filter(Boolean).join(', ');
@@ -150,7 +163,7 @@ function buildLoadTableRow(customer, order, { checked, checkDisabled, isHotLane 
   const exportedAt = Date.parse(order.landstarExportedAt || '');
   return {
     key: JSON.stringify([customer, order.id]),
-    customer, order, id: String(order.id),
+    customer, order, id: displayLoadId(order),
     pickupAt: getPickupSortValue(order) === Number.MAX_SAFE_INTEGER ? 0 : getPickupSortValue(order),
     pickup: dateOf(order.pickupTime) || String(order.puDate || '').replace(/^PU:\s*/, ''),
     origin: place(order.origCity, order.origSt),
@@ -185,6 +198,7 @@ function hasOpenLandstarError(load) {
 }
 
 export {
+  displayLoadId,
   getLoadCardRoute,
   getLoadCopyText,
   getLoadCardDates,

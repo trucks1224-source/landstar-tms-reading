@@ -1,4 +1,4 @@
-import { scheduledDelivery, DEFAULT_HOURS } from '../app/datSchedule.js';
+import { scheduledDelivery, deliveryDayFor, DEFAULT_HOURS } from '../app/datSchedule.js';
 // 🎤 Talk to the TMS (Daniel 2026-11-28): the loads the assistant may see, and what it may do. The
 // assistant (api/assistant.js) only answers and suggests one action; the TMS does it, and anything
 // that changes a load waits for Daniel's tap (needsConfirm). Texts only open the phone's Messages
@@ -14,10 +14,10 @@ import { scheduledDelivery, DEFAULT_HOURS } from '../app/datSchedule.js';
 // change_loads (Daniel 2026-12-09: "set every Blytheville to Dallas load to 2300", "take yesterday's
 // COOLM loads off Landstar"): the same change on every load of a search, after his tap. Booked loads
 // are never changed this way.
-export const ACTION_TYPES = ['none', 'open_load', 'show_loads', 'set_rate', 'mark_booked', 'set_driver', 'add_note', 'text_driver', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads'];
+export const ACTION_TYPES = ['none', 'open_load', 'show_loads', 'set_rate', 'mark_booked', 'set_driver', 'add_note', 'text_driver', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads', 'create_load', 'send_offer'];
 export const BULK_OPS = ['set_rate', 'post', 'unpost', 'delete'];
 const CHANGES = new Set(['set_rate', 'set_driver', 'add_note']);
-export const APP_ACTIONS = new Set(['mark_booked', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads']);
+export const APP_ACTIONS = new Set(['send_offer', 'mark_booked', 'post_load', 'unpost_load', 'delete_load', 'copy_load', 'change_loads', 'create_load']);
 export const needsConfirm = type => CHANGES.has(type) || APP_ACTIONS.has(type) || type === 'text_driver';
 
 const lastDate = text => {
@@ -44,6 +44,9 @@ export function landstarNumbers(load) {
   return { landstar: [...new Set(numbers)], freightBill };
 }
 
+// A copy the assistant made earlier ("Copied from <id> by the assistant" in its planning comment).
+export const isAssistantCopy = load => /Copied from \S+ by the assistant/.test(String(load?.planningComment || ''));
+
 function loadLine(customer, load) {
   const status = String(load.status || '').toUpperCase();
   const { landstar, freightBill } = landstarNumbers(load);
@@ -52,7 +55,8 @@ function loadLine(customer, load) {
     `status=${status || 'OPEN'}`, `posting=${postedState(load)}`, `lane=${load.origCity || ''}, ${load.origSt || ''} -> ${load.destCity || ''}, ${load.destSt || ''}`,
     `pickup=${load.pickupTime || ''}`, `delivery=${load.deliveryTime || ''}`, `equipment=${load.eCode || ''}`,
     load.rateInput ? `rate=${load.rateInput}` : '', load.driver ? `driver=${load.driver}` : '', load.truck ? `truck=${load.truck}` : '',
-    load.trackingStage ? `tracking=${load.trackingStage}` : ''
+    load.trackingStage ? `tracking=${load.trackingStage}` : '',
+    isAssistantCopy(load) ? 'copy=assistant' : ''
   ].filter(Boolean).join(' | ');
 }
 
@@ -184,13 +188,51 @@ export function accountsNamed(said, accountNames) {
   return new Set(names.filter(account => known.every(word => fits(word, account))).map(account => account.name));
 }
 
+// The account a new load goes in (Daniel 2026-12-14: "COOLM and post that 2700" failed with 'no customer
+// named "COOLM 2698845"' because the account is split into VAN / FLAT / REEFER / HAZ sections; it took him
+// five tries). The exact name; or the only account the words fit; or, of several sections, the one for
+// the load's equipment. -> { account } or { account: '', choices: [names] }.
+const SECTION_WORDS = { van: ['van'], flatbed: ['flat', 'flatbed'], reefer: ['reefer'], hazmat: ['haz', 'hazmat', 'h'] };
+export function equipmentSection(equipment) {
+  const said = String(equipment || '').toLowerCase();
+  if (/haz/.test(said)) return 'hazmat';
+  if (/reefer|refrigerat|\bref\b/.test(said)) return 'reefer';
+  if (/flat|step|deck|conestoga/.test(said)) return 'flatbed';
+  return 'van';
+}
+export function accountForNewLoad(said, accountNames, equipment = '') {
+  const names = [...(accountNames || [])];
+  const text = String(said || '').trim();
+  const exact = names.find(name => name === text) || names.find(name => name.toLowerCase() === text.toLowerCase());
+  if (exact) return { account: exact, choices: [] };
+  const fits = [...(accountsNamed(text, names) || [])];
+  if (fits.length === 1) return { account: fits[0], choices: [] };
+  if (!fits.length) return { account: '', choices: [] };
+  const section = equipmentSection(equipment);
+  const sectionOf = name => {
+    const words = accountWords(name);
+    return Object.keys(SECTION_WORDS).find(key => SECTION_WORDS[key].some(word => words.includes(word))) || '';
+  };
+  const inSection = fits.filter(name => sectionOf(name) === section);
+  if (inSection.length === 1) return { account: inSection[0], choices: [] };
+  // A van load and no VAN section: the plain account (no section word) when there is exactly one.
+  const plain = fits.filter(name => !sectionOf(name));
+  if (section === 'van' && !inSection.length && plain.length === 1) return { account: plain[0], choices: [] };
+  return { account: '', choices: (inSection.length ? inSection : fits).slice(0, 6) };
+}
+
 // Daniel 2026-11-30 ("this is my main search"): the assistant can only read a few hundred lines,
 // and the TMS has thousands of loads. The loads matching what was said (load / Landstar #,
 // cities, states, driver, truck, customer) go first; then other current loads up to the limit.
 // totals: open / booked / offer counts per customer, so "how many" questions are right.
-export function relevantLoads(customerOrdersMap, text, now = new Date(), limit = 400) {
+// earlier: the last few messages. Their words count much less than the question's (Daniel 2026-12-10:
+// after "Lebanon TN to San Antonio TX", "post my Blytheville to Grapeland every day next week" got 80
+// San Antonio lines and no Blytheville one, and the assistant said there was no such load).
+export function relevantLoads(customerOrdersMap, question, now = new Date(), limit = 400, earlier = '') {
   const current = currentLoads(customerOrdersMap, now);
+  const text = `${question || ''} ${earlier || ''}`;
   const words = String(text || '').toLowerCase();
+  const questionWords = new Set(String(question || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean));
   const { long: numbers, short: shortIds, trucks: truckNumbers } = spokenNumbers(words);
   // Order ids with letters, typed or said in one piece ("1214HER1", "45-ALTA", "debbie").
   const idWords = new Set(String(text || '').toUpperCase().split(/[\s,;:!?()"']+/).map(word => word.replace(/^[#.]+|[.]+$/g, '')).filter(word => word.length >= 3));
@@ -245,16 +287,27 @@ export function relevantLoads(customerOrdersMap, text, now = new Date(), limit =
     if (driverWords.some(word => nameWords.has(word))) score += 20;
     // A name heard wrong ("Lazarick" for LAZERICK).
     else if (driverWords.length && soundTerms.some(term => driverWords.some(word => soundsLikeCity(term, word)))) score += 12;
+    // Both ends of the lane named in the question itself: that lane first.
+    let origNow = false;
+    let destNow = false;
     for (const term of terms) {
+      const weight = questionWords.has(term) ? 1 : 0.25;
       const origHit = orig && (orig === term || orig.split(/\s+/).includes(term));
       const destHit = dest && (dest === term || dest.split(/\s+/).includes(term));
-      if (origHit) score += 10;
-      if (destHit) score += 10;
+      if (origHit) score += 10 * weight;
+      if (destHit) score += 10 * weight;
+      let origSound = false;
+      let destSound = false;
       if (!origHit && !destHit && soundTerms.includes(term)) {
-        if (orig && soundsLikeCity(term, orig)) score += 8;
-        if (dest && soundsLikeCity(term, dest)) score += 8;
+        origSound = Boolean(orig && soundsLikeCity(term, orig));
+        destSound = Boolean(dest && soundsLikeCity(term, dest));
+        if (origSound) score += 8 * weight;
+        if (destSound) score += 8 * weight;
       }
+      if (weight === 1 && (origHit || origSound)) origNow = true;
+      if (weight === 1 && (destHit || destSound)) destNow = true;
     }
+    if (origNow && destNow) score += 60;
     if (stateCodes.has(String(load.origSt || '').toUpperCase())) score += 3;
     if (stateCodes.has(String(load.destSt || '').toUpperCase())) score += 3;
     return { ...item, score };
@@ -268,7 +321,42 @@ export function relevantLoads(customerOrdersMap, text, now = new Date(), limit =
     totals[customer] = totals[customer] || {};
     totals[customer][status] = (totals[customer][status] || 0) + 1;
   }
+  // Places for the states that were said (Daniel 2026-12-10: speech typing wrote "boost my livelihood
+  // Arkansas to gravel Texas" for "post my Blytheville, Arkansas to Grapeland, Texas", and the assistant
+  // only searched Arkansas to Texas). With the real lanes between those states in front of it, with a
+  // load to act on for each, the assistant picks the lane that sounds like what was said. One state
+  // said: the cities of that state.
+  const places = [];
+  if (stateCodes.size) {
+    const title = value => String(value || '').toLowerCase().replace(/\b[a-z]/g, letter => letter.toUpperCase());
+    const lanes = new Map();
+    const cities = new Map();
+    for (const { customer, load } of current) {
+      const from = String(load.origSt || '').toUpperCase().trim();
+      const to = String(load.destSt || '').toUpperCase().trim();
+      if (stateCodes.has(from) && load.origCity) cities.set(title(load.origCity) + ', ' + from, (cities.get(title(load.origCity) + ', ' + from) || 0) + 1);
+      if (stateCodes.has(to) && load.destCity) cities.set(title(load.destCity) + ', ' + to, (cities.get(title(load.destCity) + ', ' + to) || 0) + 1);
+      if (stateCodes.size < 2 || from === to || !stateCodes.has(from) || !stateCodes.has(to)) continue;
+      const lane = title(load.origCity) + ', ' + from + ' -> ' + title(load.destCity) + ', ' + to;
+      const info = lanes.get(lane) || { count: 0, first: null, day: Infinity };
+      info.count += 1;
+      // A load to act on: open, not an assistant copy, the soonest pickup.
+      const day = pickupDays(load)?.[0] ?? Infinity;
+      if (String(load.status || 'OPEN').toUpperCase() === 'OPEN' && !isAssistantCopy(load) && (!info.first || day < info.day)) {
+        info.first = { customer, id: load.id };
+        info.day = day;
+      }
+      lanes.set(lane, info);
+    }
+    if (lanes.size) {
+      places.push('Lanes between the states said (loads; a load to act on): ' + [...lanes.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 60)
+        .map(([lane, info]) => lane + ' (' + info.count + (info.first ? '; customer=' + info.first.customer + ' id=' + info.first.id : '') + ')').join(' | '));
+    } else if (cities.size) {
+      places.push('Cities in the states said: ' + [...cities.entries()].sort((a, b) => b[1] - a[1]).slice(0, 150).map(([name]) => name).join('; '));
+    }
+  }
   return {
+    places,
     lines: picked.map(({ customer, load }) => loadLine(customer, load)),
     matched: matched.length,
     total: current.length,
@@ -312,7 +400,23 @@ const stateMatch = (state, wanted) => !wanted.length || wanted.map(code => Strin
 // search: { statuses, originStates, destStates, originCities, destCities, pickupDates ("12/01/2026"),
 // equipment, customer (part of the account name), posted ("posted" / "not posted"), minRate,
 // maxRate, driver, sort ("rate_high" / "rate_low" / "pickup_soon") } -> { results: [{customer, load}], count }
-export function searchLoads(customerOrdersMap, search = {}, now = new Date()) {
+// 📍 Near a city (Daniel 2026-12-11: "find loads nearby the cities that I asked for"): straight-line
+// miles between two points.
+export function milesBetween(a, b) {
+  const rad = value => (value * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 3958.8 * 2 * Math.asin(Math.sqrt(h));
+}
+// When no load is in the city itself, the search looks this far around it.
+// 150 since 12/16 (Daniel: "Do 150 radius"; it was 75).
+export const NEARBY_MILES = 150;
+
+// locate (server only, api/_lib/nearby.js): ({ city, state, zip }) -> [{ lat, lon }]. With it,
+// search.radiusMiles finds loads within that many miles of the named cities; and a city search that
+// finds nothing looks NEARBY_MILES around it (nearby: what was used, for the reply).
+export function searchLoads(customerOrdersMap, search = {}, now = new Date(), { locate = null } = {}) {
   const list = value => (Array.isArray(value) ? value.filter(item => String(item ?? '').trim()) : []);
   const statuses = list(search.statuses).map(status => String(status).toUpperCase());
   const days = list(search.pickupDates).map(text => String(text).match(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/)).filter(Boolean)
@@ -361,10 +465,80 @@ export function searchLoads(customerOrdersMap, search = {}, now = new Date()) {
       if (results.length) cityFix.push(...changed.map(({ said, used }) => ({ said, used: used.map(name => name.toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase())) })));
     }
   }
+  // Nearby: the loads within the miles asked for ("near Dallas", "within 50 miles of Memphis"), or within
+  // NEARBY_MILES when the cities themselves have none.
+  const asked = Number(String(search.radiusMiles || '').replace(/[^\d.]/g, '')) || 0;
+  const nearby = [];
+  const named = list(search.originCities).length || list(search.destCities).length;
+  if (locate && named && (asked > 0 || !results.length)) {
+    const radius = Math.min(asked > 0 ? asked : NEARBY_MILES, 500);
+    const centers = (cities, states) => cities.flatMap(city => {
+      const inState = states.length ? states.flatMap(state => locate({ city, state })) : [];
+      return inState.length ? inState : locate({ city });
+    });
+    const originCenters = centers(list(search.originCities), list(search.originStates));
+    const destCenters = centers(list(search.destCities), list(search.destStates));
+    const pointCache = new Map();
+    const pointOf = (city, state, zip) => {
+      const key = `${zip}|${city}|${state}`;
+      if (!pointCache.has(key)) pointCache.set(key, (locate({ zip }) || [])[0] || (locate({ city, state }) || [])[0] || null);
+      return pointCache.get(key);
+    };
+    const closest = (centersList, point) => (point ? Math.min(...centersList.map(center => milesBetween(center, point))) : Infinity);
+    const wide = { ...search, originCities: [], destCities: [], originStates: originCenters.length ? [] : search.originStates, destStates: destCenters.length ? [] : search.destStates };
+    const candidates = searchLoads(customerOrdersMap, { ...wide, sort: '' }, now).results;
+    const within = [];
+    for (const item of candidates) {
+      const { load } = item;
+      const fromMiles = originCenters.length ? closest(originCenters, pointOf(load.origCity, load.origSt, load.origZip)) : 0;
+      if (fromMiles > radius) continue;
+      const toMiles = destCenters.length ? closest(destCenters, pointOf(load.destCity, load.destSt, load.destZip)) : 0;
+      if (toMiles > radius) continue;
+      within.push({ ...item, miles: Math.round(fromMiles + toMiles) });
+    }
+    if ((originCenters.length || destCenters.length) && within.length) {
+      within.sort((a, b) => a.miles - b.miles);
+      results = within.map(({ miles, ...item }) => item);
+      nearby.push({ miles: radius, asked: asked > 0, cities: [...list(search.originCities), ...list(search.destCities)] });
+    }
+  }
   if (search.sort === 'rate_high') results.sort((a, b) => rateOf(b.load) - rateOf(a.load));
   else if (search.sort === 'rate_low') results.sort((a, b) => rateOf(a.load) - rateOf(b.load));
   else if (search.sort === 'pickup_soon') results.sort((a, b) => (pickupDays(a.load)?.[0] ?? Infinity) - (pickupDays(b.load)?.[0] ?? Infinity));
-  return { results, count: results.length, ...(cityFix.length ? { cityFix } : {}) };
+  return { results, count: results.length, ...(cityFix.length ? { cityFix } : {}), ...(nearby.length ? { nearby: nearby[0] } : {}) };
+}
+
+// show_loads / change_loads: the TMS runs the AI's search on every current load (audit 2026-11-30: the
+// AI's own counts were wrong), puts the real number in the reply and returns the loads, best first.
+// Runs on the website (api/assistant.js) or, since 2026-12-11, in the TMS page itself, which already
+// has every load (AssistantPanel.jsx: the website no longer reads 12,000 loads for each question).
+export const MAX_RESULTS = 100;
+export function withSearchResults(answer, orders, now = new Date(), { locate = null } = {}) {
+  // change_loads (12/09) finds its loads the same way; the TMS asks before changing them.
+  if (!['show_loads', 'change_loads'].includes(answer?.action?.type)) {
+    const { search, ...rest } = answer || {};
+    return { ...rest, reply: String(rest.reply || '').replace(/\{count\}/g, '').trim() };
+  }
+  const { results, count, cityFix = [], nearby = null } = searchLoads(orders, answer.search || {}, now, { locate });
+  const shown = results.slice(0, MAX_RESULTS);
+  const number = String(count);
+  let reply = String(answer.reply || '');
+  reply = reply.includes('{count}') ? reply.replace(/\{count\}/g, number) : `${number} load${count === 1 ? '' : 's'} found. ${reply}`;
+  // A city that was heard wrong ("blightville"): say which city the search used instead.
+  if (nearby) reply = `${reply.trim()} (${nearby.asked ? '' : `None in ${nearby.cities.join(' or ')} itself, so `}within about ${nearby.miles} miles${nearby.asked ? ` of ${nearby.cities.join(' / ')}` : ''}, closest first.)`;
+  if (cityFix.length) reply = `${reply.trim()} ${cityFix.map(fix => `(Nothing for "${fix.said}", so I searched ${fix.used.join(' and ')}.)`).join(' ')}`;
+  if (count > MAX_RESULTS) reply = `${reply.trim()} Showing the first ${MAX_RESULTS}.`;
+  const { search, ...rest } = answer;
+  return {
+    ...rest,
+    reply: reply.trim(),
+    action: {
+      ...answer.action,
+      loadIds: shown.map(({ load }) => String(load.id)),
+      results: shown.map(({ customer, load }) => ({ customer, loadId: String(load.id) })),
+      count
+    }
+  };
 }
 
 // The load an action points at: customer + id, or a Landstar # / order # anywhere.
@@ -424,17 +598,37 @@ export function describeAction(action, found) {
     case 'add_note': return `Add a note to ${which}: "${action.note}"`;
     case 'post_load': return `Post ${which} on Landstar`;
     case 'unpost_load': return `Take ${which} off Landstar (it stays in the TMS)`;
+    // 💬 (12/11 "let my assistant put in offers for me"): the driver's rate; the TMS adds the margin.
+    case 'send_offer': return `Send an offer on ${which}${money(action.rate) ? ` for the driver's $${money(action.rate)} plus your margin` : ' at the posted rate plus your margin'}${action.driver ? ` (${action.driver}${action.truck ? `, truck ${action.truck}` : ''})` : ''}`;
     case 'delete_load': return `Cancel ${which}: take it off Landstar and delete it from the TMS`;
     case 'text_driver': return `Open a text to ${found?.load?.driver || 'the driver'} on ${which}: "${action.note}"`;
+    case 'create_load': {
+      const load = action.newLoad || {};
+      const dates = (action.dates || []).filter(Boolean);
+      const after = /^\d{1,2}$/.test(String(action.deliveryDays ?? '').trim()) ? Number(action.deliveryDays) : 1;
+      const delivering = after === 0 ? ', delivering the same day' : after === 1 ? ', delivering the next day' : `, delivering ${after} days later`;
+      const lane = `${load.origCity || '?'}, ${load.origSt || '?'} → ${load.destCity || '?'}, ${load.destSt || '?'}`;
+      return `Create ${dates.length} new load${dates.length === 1 ? '' : 's'} in ${action.customer || '?'}: ${lane}, ${load.equipment || 'van'}${money(action.rate) ? ` at $${money(action.rate)}` : ', no rate'}, pickup ${dates.map(shortDay).join(', ')}${delivering}${action.post ? ', and post them on Landstar' : ''}`;
+    }
     case 'copy_load': {
       const dates = (action.dates || []).filter(Boolean);
-      return `Copy ${which} to ${dates.length} pickup day${dates.length === 1 ? '' : 's'} (${dates.map(shortDay).join(', ')})${action.post ? ' and post them on Landstar' : ''}`;
+      const after = /^\d{1,2}$/.test(String(action.deliveryDays ?? '').trim()) ? Number(action.deliveryDays) : null;
+      const delivering = after === null ? '' : after === 0 ? ', delivering the same day' : after === 1 ? ', delivering the next day' : `, delivering ${after} days later`;
+      return `Copy ${which} to ${dates.length} pickup day${dates.length === 1 ? '' : 's'} (${dates.map(shortDay).join(', ')})${delivering}${action.post ? ' and post them on Landstar' : ''}`;
     }
     default: return '';
   }
 }
 
-const shortDay = text => String(text || '').replace(/^(\d{1,2})\/(\d{1,2})\/\d{2,4}$/, '$1/$2');
+// "12/15/2026" -> "Tue 12/15": the card names the weekday (Daniel 2026-12-14, with a copy card waiting:
+// "what is Monday the 21st is what day").
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const shortDay = text => {
+  const match = String(text || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (!match) return String(text || '');
+  const date = new Date(match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]), Number(match[1]) - 1, Number(match[2]));
+  return `${Number.isNaN(date.getTime()) ? '' : `${DAY_NAMES[date.getDay()]} `}${match[1]}/${match[2]}`;
+};
 
 // ---------- copy_load: the same load on other pickup days ----------
 // Fields a copy keeps (like the order editor's Copy Load): lane, schedule, weight, miles, equipment,
@@ -467,13 +661,36 @@ const laneOf = load => `${String(load?.origCity || '').toUpperCase()}|${String(l
 
 // -> { copies: [{ date, fields }], skipped: [{ date, reason }] }. Days already past, the load's own day
 // and days that already have a load on this lane are skipped.
-export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()) {
+//
+// Daniel 2026-12-10 ("post my Blytheville to Grapeland for next week every day to deliver next day": the
+// five copies came out with a five-day pickup window each and delivery a week later):
+//   - several days asked for ("every day") and the load's pickup window runs over more than one day
+//     (DAT's available-from / available-to): each copy picks up on its own day, with the window's hours;
+//   - deliveryDays ("deliver next day" = 1): the delivery is that many days after the copy's pickup
+//     (a weekend delivery moves to Monday, like the miles rule); not said = by the miles, as before;
+//   - a day that has an untouched copy the assistant made earlier is not skipped: the copy is replaced
+//     (replaces: its ids), so saying the request again with other details corrects it.
+export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now(), { deliveryDays = '' } = {}) {
   const load = found?.load;
   const base = parseDay(load?.pickupTime) || parseDay(load?.puDate);
   if (!load || !base) return { copies: [], skipped: [{ date: '', reason: 'the load has no pickup date' }] };
   const today = new Date(new Date(now).getFullYear(), new Date(now).getMonth(), new Date(now).getDate());
   const sameLane = (customerOrdersMap?.[found.customer] || []).filter(item => item && laneOf(item) === laneOf(load));
-  const takenDays = new Set(sameLane.map(item => parseDay(item.pickupTime) || parseDay(item.puDate)).filter(Boolean).map(dayKey));
+  const dayOf = item => { const day = parseDay(item.pickupTime) || parseDay(item.puDate); return day ? dayKey(day) : ''; };
+  const replaceable = item => item !== load && isAssistantCopy(item) && String(item.status || 'OPEN').toUpperCase() === 'OPEN' && !item.offer
+    && !['driver', 'truck', 'carrier', 'carrierMc', 'needsCapacity'].some(field => String(item[field] || '').trim());
+  const takenDays = new Set(sameLane.filter(item => !replaceable(item)).map(dayOf).filter(Boolean));
+  const earlier = new Map();
+  sameLane.filter(replaceable).forEach(item => {
+    const key = dayOf(item);
+    if (key && !takenDays.has(key)) earlier.set(key, [...(earlier.get(key) || []), item]);
+  });
+  const allDates = /(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g;
+  const windowDays = [...String(load.pickupTime || '').matchAll(allDates)].map(match => parseDay(match[0])).filter(Boolean).map(dayKey);
+  const wanted = new Set((dates || []).map(parseDay).filter(Boolean).map(dayKey));
+  const oneDayEach = wanted.size > 1 && new Set(windowDays).size > 1;
+  const asked = String(deliveryDays ?? '').trim();
+  const deliverAfter = /^\d{1,2}$/.test(asked) && Number(asked) <= 14 ? Number(asked) : null;
   const copies = [];
   const skipped = [];
   const seen = new Set();
@@ -485,6 +702,7 @@ export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()
     seen.add(key);
     if (date < today) { skipped.push({ date: key, reason: 'already past' }); continue; }
     if (takenDays.has(key)) { skipped.push({ date: key, reason: 'a load on this lane already picks up that day' }); continue; }
+    const prior = earlier.get(key) || [];
     const days = Math.round((date - base) / DAY_MS);
     const fields = {};
     COPY_FIELDS.forEach(field => {
@@ -493,22 +711,81 @@ export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()
     ['pickupTime', 'deliveryTime', 'puDate', 'delDate'].forEach(field => {
       if (fields[field]) fields[field] = shiftDates(fields[field], days);
     });
+    // The customer's rate, not a raise (Daniel 2026-12-10: "It also posted on my 2725, they only paid
+    // 2300": the source load had been raised from $2,300 to $2,725 to match the board, and every copy
+    // was posted at the raised rate).
+    const raisedFrom = Number(load.rateRaise?.from);
+    if (raisedFrom > 0) { fields.rateInput = String(Math.round(raisedFrom)); fields.rateSource = 'user-entered'; }
     // "PU: Today" has no date to move (12/09 Memphis copies): write the copy's own day.
     if (!parseDay(fields.puDate)) fields.puDate = `PU: ${key}`;
+    // One pickup day per copy: its own day, from the window's first hour to its last.
+    if (oneDayEach && fields.pickupTime) {
+      const times = [...String(load.pickupTime).replace(allDates, ' ').matchAll(/\b(\d{4})\b/g)].map(match => match[1]);
+      fields.pickupTime = times.length > 1 ? `${key} ${times[0]} - ${times[times.length - 1]}` : times.length ? `${key} ${times[0]}` : key;
+      fields.puDate = `PU: ${key}`;
+    }
     // Delivery by the miles (Daniel 2026-12-09): under 700 next day, 700-1200 two days, 1200+ three;
     // the weekend counts as transit, but a Saturday or Sunday delivery moves to Monday. The
     // original delivery hours stay. Without miles the delivery moves with the pickup, as before.
     const pickupDays = [...String(fields.pickupTime || '').matchAll(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g)].map(match => parseDay(match[0]));
     const hoursText = String(load.deliveryTime || '').replace(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})/g, '').replace(/\s+/g, ' ').trim();
     const hours = /^\d{4}( - \d{4})?$/.test(hoursText) ? hoursText : DEFAULT_HOURS;
-    const delivery = scheduledDelivery(pickupDays[pickupDays.length - 1] || date, load.miles, hours);
+    const lastPickup = pickupDays[pickupDays.length - 1] || date;
+    const saidDay = deliverAfter === null ? null : deliveryDayFor(lastPickup, deliverAfter);
+    const delivery = saidDay ? { day: dayKey(saidDay), text: `${dayKey(saidDay)} ${hours}` } : scheduledDelivery(lastPickup, load.miles, hours);
     if (delivery) {
       fields.deliveryTime = delivery.text;
       fields.delDate = `DFL: ${delivery.day}`;
     }
-    copies.push({ date: key, fields });
+    if (prior.length === 1 && prior[0].pickupTime === fields.pickupTime && prior[0].deliveryTime === fields.deliveryTime && String(prior[0].rateInput || '') === String(fields.rateInput || '')) {
+      skipped.push({ date: key, reason: 'that copy is already there' });
+      continue;
+    }
+    copies.push({ date: key, fields, ...(prior.length ? { replaces: prior.map(item => String(item.id)) } : {}) });
   }
   return { copies, skipped };
+}
+
+// ---------- create_load: a new load from what was said (Daniel 2026-12-10: "Instead of copying the load,
+// just create a load if I tell it to") ----------
+// action: { customer, rate, dates, deliveryDays, post, newLoad: { origCity, origSt, destCity, destSt,
+// equipment, weight, pickupHours, commodity } } -> { loads: [{ date, fields }], problem }. One load per
+// pickup day; delivery the next day unless said; ZIPs and miles are filled in by the TMS (App.jsx).
+const EQUIPMENT_CODES = { van: 'V', 'dry van': 'V', reefer: 'R', flatbed: 'F', flat: 'F', 'step deck': 'SD', stepdeck: 'SD', hazmat: 'VZ', 'hazmat van': 'VZ',
+  'hazmat reefer': 'RZ', 'hazmat flatbed': 'FV', conestoga: 'FLCS', 'power only': 'POWR', 'van or flatbed': 'VF' };
+export function planNewLoads(action, now = Date.now()) {
+  const spec = action?.newLoad || {};
+  const city = value => String(value || '').trim().toUpperCase();
+  const state = value => String(value || '').trim().toUpperCase().slice(0, 2);
+  const fields = { origCity: city(spec.origCity), origSt: state(spec.origSt), destCity: city(spec.destCity), destSt: state(spec.destSt) };
+  if (!fields.origCity || !fields.origSt || !fields.destCity || !fields.destSt) return { loads: [], problem: 'I need the pickup and delivery city and state.' };
+  if (!String(action?.customer || '').trim()) return { loads: [], problem: 'Which customer is this load for?' };
+  const today = new Date(new Date(now).getFullYear(), new Date(now).getMonth(), new Date(now).getDate());
+  const days = [...new Set((action?.dates || []).map(parseDay).filter(Boolean).map(dayKey))].map(parseDay).filter(date => date >= today);
+  if (!days.length) return { loads: [], problem: 'Which pickup day? (today or later)' };
+  const equipment = String(spec.equipment || 'van').trim().toLowerCase();
+  const eCode = EQUIPMENT_CODES[equipment] || 'V';
+  const hours = /^\d{4}( - \d{4})?$/.test(String(spec.pickupHours || '').trim()) ? String(spec.pickupHours).trim() : DEFAULT_HOURS;
+  const rate = money(action?.rate);
+  const weightValue = Number(String(spec.weight || '').replace(/[^\d]/g, '')) || 0;
+  const asked = String(action?.deliveryDays ?? '').trim();
+  const after = /^\d{1,2}$/.test(asked) && Number(asked) <= 14 ? Number(asked) : 1;
+  const loads = days.map(date => {
+    const key = dayKey(date);
+    const delivery = dayKey(deliveryDayFor(date, after));
+    return {
+      date: key,
+      fields: {
+        ...fields, eCode, route: `${fields.origCity}, ${fields.origSt} → ${fields.destCity}, ${fields.destSt}`,
+        pickupTime: `${key} ${hours}`, puDate: `PU: ${key}`, deliveryTime: `${delivery} ${DEFAULT_HOURS}`, delDate: `DFL: ${delivery}`,
+        weight: `${weightValue || 45000} lbs`, rateInput: rate, ...(rate ? { rateSource: 'user-entered' } : {}),
+        ...(eCode.includes('Z') || eCode === 'FV' ? { hazmat: 'true' } : {}),
+        ...(spec.commodity ? { commodity: String(spec.commodity).trim() } : {}),
+        planningComment: 'Created by the assistant'
+      }
+    };
+  });
+  return { loads, problem: '' };
 }
 
 // A free order # for a copy: AMERI's day+letters numbers get the new day ("1209BLY1" -> "1215BLY1"),

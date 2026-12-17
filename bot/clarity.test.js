@@ -167,3 +167,14 @@ test('the stop marked complete at check-in is not a delivered status (2026-12-08
   assert.equal(summary.deliveredAt, '2026-12-08T18:10:00Z');
   assert.equal(summary.deliveredStatus, true);
 });
+
+test("a freight bill picking up in the city another load of the same truck picks up in goes to that load (Para 2298548/2298550, 12/16)", () => {
+  const { matchClarityLoad } = require('./clarity');
+  const spart = { key: 'a', truck: '419055', pickupCity: 'SPARTANBURG', billTo: 'paramount' };
+  const colq = { key: 'b', truck: '419055', pickupCity: 'COLQUITT', billTo: 'paramount' };
+  const rows = [{ orderId: 7742381, tractorId: '419055', freight: { billToCustomer: 'Paramount Transportation' }, origin: { location: { city: 'Spartanburg' }, scheduled: {} } }];
+  assert.equal(matchClarityLoad(rows, spart, [spart, colq])?.orderId, 7742381);
+  assert.equal(matchClarityLoad(rows, colq, [spart, colq]), null);
+  rows.push({ orderId: 7742366, tractorId: '419055', freight: { billToCustomer: 'Paramount Transportation' }, origin: { location: { city: 'Colquitt' }, scheduled: {} } });
+  assert.equal(matchClarityLoad(rows, colq, [spart, colq])?.orderId, 7742366);
+});

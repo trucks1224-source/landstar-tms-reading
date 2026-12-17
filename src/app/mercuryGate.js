@@ -9,7 +9,11 @@ const MERCURYGATE_FROM = Date.parse('2026-11-06T16:55:00Z');
 // The number MercuryGate is searched by: the Landstar freight bill (from Clarity / the BCO email)
 // or, right after booking, the Landstar load number from Assign Capacity (also a reference there).
 function getMercuryGateSearchNumber(load, tracking = {}) {
-  return String(tracking.freightBill || (load.landstarAssignment?.ok ? load.landstarAssignment.landstarLoadId : '') || '');
+  // A freight bill Clarity matched from another load of the same truck (another pickup city) is not this load's.
+  const saved = String(tracking?.pickupCity || '').split(',')[0].trim().toLowerCase();
+  const ours = String(load?.origCity || '').trim().toLowerCase();
+  const billOk = !(saved && ours && saved !== ours);
+  return String((billOk && tracking.freightBill) || (load.landstarAssignment?.ok ? load.landstarAssignment.landstarLoadId : '') || '');
 }
 
 function getDueMercuryGateStep(load, tracking = {}) {

@@ -18,9 +18,12 @@ export function hotLaneKey(origCity, origSt, destCity, destSt) {
   return parts.every(Boolean) ? `${parts[0]}, ${parts[1]}>${parts[2]}, ${parts[3]}` : '';
 }
 
+// A booked rate under $100 is a placeholder, not a rate (Daniel's 12/15 hot list: $0.01 and $1 rows on
+// Warrendale, PA → Irving, TX made its range "$1–$5,100" and pulled the average down): left out.
+const MIN_REAL_PAY = 100;
 const money = value => {
   const number = Number(String(value ?? '').replace(/[$,]/g, ''));
-  return Number.isFinite(number) && number > 0 ? number : 0;
+  return Number.isFinite(number) && number >= MIN_REAL_PAY ? number : 0;
 };
 
 const shortAgent = name => String(name || '').replace(/^LANDSTAR RANGER INC\s*\(?/i, '').replace(/\)\s*$/, '').trim();
@@ -53,7 +56,8 @@ export function buildHotLanes(rows) {
     const pickup = Date.parse(row['Pickup Time']);
     if (Number.isFinite(pickup) && (!lane.lastPickup || pickup > Date.parse(lane.lastPickup))) {
       lane.lastPickup = new Date(pickup).toISOString();
-      if (pay) lane.lastPay = pay;
+      // The newest pickup's own rate (none when it had only a placeholder), never an older one's.
+      lane.lastPay = pay;
     }
   }
   for (const lane of Object.values(lanes)) {

@@ -283,6 +283,9 @@ async function cleanErrorDrafts(context, { apply = true, log = console.log, repo
     const stuck = planStuckDrafts(drafts, seen);
     writeSeen(seen, seenFile);
     const waiting = drafts.length - due.length - stuck.length;
+    // One line every pass, so the log shows the check ran and what it saw (Daniel 2026-12-15: 24 Coolmore
+    // drafts with no error sat for an hour and the log said nothing about them).
+    log(`  Bulk Postings check: ${drafts.length} unposted draft(s) on Landstar (${due.length} with errors to delete, ${stuck.length} to post, ${waiting} settling or already handled).`);
     if (!due.length && !stuck.length) {
       if (waiting) log(`  Bulk Postings: ${waiting} draft(s) waiting out the 10-minute settle time.`);
       return { deleted: [], posted: [] };

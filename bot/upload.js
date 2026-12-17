@@ -192,6 +192,11 @@ function findPendingFiles() {
   } catch (error) {
     console.error(`Could not set aside old exports: ${error.message}`);
   }
+  // 7 PM to 6 AM: exports are set aside, not posted, except AMERI and hand exports (bot/nightly-rxo.js, Daniel 12/16).
+  try {
+    const night = require('./nightly-rxo').holdNightRxoExports(sourceFolder);
+    if (night.length) console.log(`  Night hold: ${night.length} export(s) set aside until tomorrow's lists (Downloads\\landstar-held-all).`);
+  } catch { /* next look */ }
   return fs.readdirSync(sourceFolder)
     .filter(name => FILE_PATTERN.test(name))
     .map(name => path.join(sourceFolder, name))
@@ -234,6 +239,27 @@ const timeNow = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', 
 // Opens Bulk Postings and makes sure we're signed in. In watch mode it waits as
 // long as it takes for you to log in; otherwise it gives up after 5 minutes.
 const PORTAL_PAGE_WAIT_MS = 5 * 60 * 1000;
+// While it waits for a sign-in: Bulk Postings is opened again this often, this many times.
+const SIGN_IN_RETRY_MS = 2 * 60 * 1000;
+const SIGN_IN_RETRIES = 5;
+// Landstar's "Logging you in..." page (signin-callback) asks nobody for anything: when it hangs, the portal is
+// opened again after CALLBACK_STUCK_MS, up to CALLBACK_RETRIES times, and with tries left over the bot keeps
+// going on its own every QUIET_RETRY_MS instead of every 2 minutes (Daniel 2026-12-15, "1 through 5": the
+// upload bot sat on that page 10:21-10:27 with exports waiting; it said "ACTION NEEDED" for a page that needs
+// no one and then waited 2 minutes between tries). Only a real login page waits for a person.
+const CALLBACK_STUCK_MS = 15 * 1000;
+const CALLBACK_RETRIES = 6;
+const QUIET_RETRY_MS = 30 * 1000;
+// Somebody is filling in the sign-in page right now (the cursor is in a box that has text): the page is
+// left alone. A box the browser filled in by itself, with no cursor in it, does not count.
+async function someoneIsTyping(page) {
+  return page.evaluate(() => {
+    const box = document.activeElement;
+    return Boolean(box && box.tagName === 'INPUT' && String(box.value || '').length > 0);
+  }).catch(() => false);
+}
+// Landstar's own login page (a person or the saved sign-in types there): the only page worth waiting on.
+const onLoginPage = page => /www\.landstaronline\.com\/public\/login\.aspx|\/login|\/signin(?!-callback)/i.test(String(page.url() || ''));
 async function openBulkPostings(context, page, { waitForever = false } = {}) {
   await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
   const uploadBtn = uploadSpreadsheetButton(page);
@@ -248,19 +274,26 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
     let asked = false;
     let unauthorizedTries = 0;
     let callbackSince = 0;
+    let reloadedAt = Date.now();
     let portalSince = 0;
+    // Stuck asking for a sign-in (2026-12-14: 10 times in one day, once for 15+ minutes with nothing
+    // posting while the other four bots were signed in): Bulk Postings is opened again by itself, which
+    // signs in from Landstar's own session or brings up the login page for the saved sign-in.
+    let askedAt = 0;
+    let signInRetries = 0;
+    let lastSignInRetryAt = 0;
     for (;;) {
       if (context.pages().length === 0) throw new Error('The bot window was closed.');
       // "Logging you in... should disappear in a few seconds" (signin-callback) that never finishes.
       const onCallback = /portal\.landstaronline\.com\/signin-callback/i.test(page.url());
       callbackSince = onCallback ? (callbackSince || Date.now()) : 0;
-      const stuckOnCallback = onCallback && Date.now() - callbackSince > 20000;
+      const stuckOnCallback = onCallback && Date.now() - callbackSince > CALLBACK_STUCK_MS;
       // "Sorry, you're not authorized to use this application" (no login form), or the stuck
       // "Logging you in" page: opening the portal home signs in again. After 3 tries it's left to Daniel.
-      if ((/portal\.landstaronline\.com\/unauthorized/i.test(page.url()) || stuckOnCallback) && unauthorizedTries < 3) {
+      if ((/portal\.landstaronline\.com\/unauthorized/i.test(page.url()) || stuckOnCallback) && unauthorizedTries < CALLBACK_RETRIES) {
         callbackSince = 0;
         unauthorizedTries += 1;
-        console.log(`  Landstar's sign-in got stuck ("not authorized" / "Logging you in"); opening the portal again (try ${unauthorizedTries} of 3)...`);
+        console.log(`  Landstar's sign-in got stuck ("not authorized" / "Logging you in"); opening the portal again (try ${unauthorizedTries} of ${CALLBACK_RETRIES})...`);
         await page.waitForTimeout(3000);
         await page.goto('https://portal.landstaronline.com/agent', { waitUntil: 'domcontentloaded' }).catch(() => {});
         await page.waitForURL(/portal\.landstaronline\.com\/agent/i, { timeout: 20000 }).catch(() => {});
@@ -271,19 +304,41 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
         setStatus('logged-in', 'Opening Bulk Postings');
         if (!/bulk-postings/i.test(page.url())) {
           await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
+          reloadedAt = Date.now();
+        } else if (Date.now() - reloadedAt > 60000) {
+          // On Bulk Postings a minute with no Upload button: Landstar's page hung half-loaded (Ivan
+          // 2026-12-11: stuck for an hour, while the same page opened fine by hand). Load it again.
+          console.log('  Bulk Postings has shown no Upload button for a minute; loading it again...');
+          await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
+          reloadedAt = Date.now();
         }
       } else if (/www\.landstaronline\.com\/public\/login\.aspx/i.test(page.url())
         && await require('./landstar-login').trySavedLogin(page, line => console.log(line)).catch(() => false)) {
         // Signed in with the saved sign-in (bot/landstar-login.js, Daniel 2026-12-04): back to Bulk Postings.
         await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
         continue;
+      } else if (onCallback && unauthorizedTries < CALLBACK_RETRIES) {
+        // "Logging you in...": usually done in seconds, and the stuck case is handled above. Nobody is asked.
+        setStatus('signing-in', 'Landstar is signing the bot in');
       } else if (!asked) {
         asked = true;
+        askedAt = Date.now();
+        lastSignInRetryAt = askedAt;
         setStatus('signing-in', 'Log in to Landstar in the bot window');
         console.log('\n>>> ACTION NEEDED: A browser window is open on the Landstar login page.');
         console.log('>>> Log in with your User-ID and password. The bot opens Bulk Postings and continues by itself.');
         console.log('>>> Do not close the window.\n');
+        // Where the window really is (no sign-in details: the address without what follows "?").
+        console.log(`  Window is on: ${String(page.url() || '').replace(/[?#].*$/, '') || '(blank)'}`);
         await raiseWindow(page);
+      } else if (signInRetries < SIGN_IN_RETRIES && Date.now() - lastSignInRetryAt > (onLoginPage(page) ? SIGN_IN_RETRY_MS : QUIET_RETRY_MS) && !(await someoneIsTyping(page))) {
+        signInRetries += 1;
+        lastSignInRetryAt = Date.now();
+        console.log(`  Still waiting for the Landstar sign-in after ${Math.round((Date.now() - askedAt) / 60000)} min; opening Bulk Postings again (try ${signInRetries} of ${SIGN_IN_RETRIES})...`);
+        await page.goto(BULK_POSTINGS_URL, { waitUntil: 'domcontentloaded' }).catch(() => {});
+        await page.waitForTimeout(3000);
+        console.log(`  Window is on: ${String(page.url() || '').replace(/[?#].*$/, '') || '(blank)'}`);
+        continue;
       }
       try {
         await uploadBtn.waitFor({ state: 'visible', timeout: 5000 });
@@ -293,7 +348,12 @@ async function openBulkPostings(context, page, { waitForever = false } = {}) {
         // Signed in but Landstar's page never shows the upload button (2026-11-30: Landstar's
         // servers timed out all morning and Ivan's bot waited here for hours, so his booked loads
         // were never assigned). Waiting forever is only for a login; give up and try next round.
-        if (portalSince && Date.now() - portalSince > PORTAL_PAGE_WAIT_MS) throw new Error('Landstar\'s Bulk Postings page did not load in 5 minutes (Landstar may be down); trying again shortly.');
+        if (portalSince && Date.now() - portalSince > PORTAL_PAGE_WAIT_MS) {
+          const where = String(page.url() || '').replace(/[?#].*$/, '');
+          const buttons = (await page.locator('button').allInnerTexts().catch(() => [])).map(text => text.trim()).filter(Boolean).slice(0, 8).join(' | ');
+          console.log(`  Bulk Postings never showed its Upload button. Window: ${where}. Buttons seen: ${buttons || 'none'}`);
+          throw new Error(`Landstar's Bulk Postings page did not load in 5 minutes (window on ${where}); trying again shortly.`);
+        }
       }
     }
   }
@@ -594,6 +654,14 @@ async function watchSession(context, isStopping) {
   const autoUpdate = process.env.TEAM_AUTO_UPDATE === '1';
   let updateCheckAt = Date.now() + 30 * 60 * 1000;
   let updateWaiting = false;
+  let updateWaitingSince = 0;
+  const UPDATE_FORCE_AFTER_MS = 20 * 60 * 1000;
+  // The check downloads every bot file to compare it. It used to be waited for right here in the upload
+  // loop, so an export that came in meanwhile sat until all 67 downloads were through, and for many
+  // minutes when the website or GitHub answered slowly (Daniel 2026-12-13: "I don't want their bots to
+  // lag like they did"; SNB's 12/12 exports of 12:06 and 12:09 PM went up at 12:22). It now runs on
+  // the side: uploads go on, and the answer is picked up when it is there.
+  let updateChecking = false;
 
   while (!closed) {
     // Teammates: their Google Chat bot runs next to this one while it is turned on in the TMS.
@@ -604,12 +672,21 @@ async function watchSession(context, isStopping) {
     if (autoUpdate) require('./team-removal').keepTeamRemovalBot();
     // Teammates: status and work through the TMS website's server (bot/team-cloud.js), every minute.
     if (autoUpdate) void require('./team-cloud').syncTeamCloud().catch(() => {});
-    if (autoUpdate && !updateWaiting && Date.now() >= updateCheckAt) {
+    if (autoUpdate && !updateWaiting && !updateChecking && Date.now() >= updateCheckAt) {
       updateCheckAt = Date.now() + 30 * 60 * 1000;
-      updateWaiting = await require('./update').updateAvailable().catch(() => false);
-      if (updateWaiting) console.log(`\n[${timeNow()}] A bot update is ready; it installs as soon as nothing is uploading.`);
+      updateChecking = true;
+      void require('./update').updateAvailable().catch(() => false).then(waiting => {
+        updateChecking = false;
+        if (!waiting) return;
+        updateWaiting = true;
+        updateWaitingSince = Date.now();
+        console.log(`\n[${timeNow()}] A bot update is ready; it installs as soon as nothing is uploading.`);
+      });
     }
-    if (updateWaiting && Date.now() - lastActivity > 60 * 1000) {
+    // Installed once nothing has happened for a minute, or after UPDATE_FORCE_AFTER_MS anyway (Daniel 2026-12-16, "make sure all my
+    // team bots are set up properly": AHP's bot had an update waiting from 8:21 AM all day, because its failing uploads never let it be
+    // quiet for a minute, so it never got the fixes). This spot is between rounds, never in the middle of an upload.
+    if (updateWaiting && (Date.now() - lastActivity > 60 * 1000 || Date.now() - updateWaitingSince > UPDATE_FORCE_AFTER_MS)) {
       console.log(`[${timeNow()}] Restarting to install the bot update...`);
       setStatus('starting', 'Installing a bot update');
       process.exit(75);
@@ -666,7 +743,10 @@ async function watchSession(context, isStopping) {
     files = hotFirst(files
       .filter(file => !isLockedByHelper(file)) // the helper is rate-checking these right now
       .filter(file => !dedicatedRates || checkRatesHere || isPrechecked(file)))
-      .slice(0, WATCH_BATCH_FILES);
+      // A bot with no helper (every teammate) also puts the trucks on booked loads, between rounds: one
+      // file per round, so a Book Load waits for one file, not five (Daniel 2026-12-14: Olga's Book Load
+      // sat behind a round of big RXO VAN files and the driver was not added on Landstar).
+      .slice(0, helperActive() ? WATCH_BATCH_FILES : 1);
 
     const helperOn = helperActive();
     if (!helperOn && hasDueMercuryGateJob() && !dueAssignQueue().length) {
@@ -711,6 +791,7 @@ async function watchSession(context, isStopping) {
         uploadPauseMessage = '';
         failed.forEach(file => failures.set(keys.get(file), (failures.get(keys.get(file)) || 0) + 1));
         const uploaded = files.length - failed.length;
+        if (uploaded > 0) require('./upload-recovery').noteUploadOk(); // the upload window works again
         console.log(`[${timeNow()}] Uploaded ${uploaded} file(s)${failed.length ? `, ${failed.length} need Landstar review` : ''}. Watching...`);
         setStatus('logged-in', failed.length ? `${failed.length} submitted export(s) need Landstar review; continuing` : `Watching for exports · last upload ${timeNow()}`);
         if (uploaded > 0 && runDedupe) dedupeDueAt = Date.now() + DEDUPE_DELAY_MS;
@@ -724,6 +805,19 @@ async function watchSession(context, isStopping) {
         // timed out from 4 AM): the page is usually signed out. Open Bulk Postings the full way, which
         // signs in again, before the next try.
         if (err.notSubmitted) {
+          // The same failure again and again gets a stronger fix each time and then longer waits, instead of the
+          // same try every 2 minutes for hours (bot/upload-recovery.js, Daniel 2026-12-16).
+          const recovery = require('./upload-recovery');
+          const step = recovery.noteNoWindow();
+          uploadBlockedUntil = Date.now() + step.waitMs;
+          if (step.action === 'fresh-window') {
+            throw new recovery.FreshWindowNeeded(`Landstar's upload window did not open ${step.streak} times in a row`);
+          }
+          if (step.action === 'clear-cache') {
+            const cleared = await require('./browser-cache').clearBrowserCache(page);
+            console.log(`[${timeNow()}] The upload window did not open twice in a row: ${cleared ? "cleared the bot browser's saved copies of Landstar's pages (sign-in kept)" : 'could not clear the saved pages'}.`);
+          }
+          if (step.waitMs > 60000) console.log(`[${timeNow()}] The upload window did not open ${step.streak} times in a row: next try in ${Math.round(step.waitMs / 60000)} minutes.`);
           try {
             console.log(`[${timeNow()}] Opening Bulk Postings again (signing in if Landstar signed the bot out)...`);
             await openBulkPostings(context, page, { waitForever: true });
@@ -733,7 +827,7 @@ async function watchSession(context, isStopping) {
         }
       }
       lastActivity = Date.now();
-    } else if ((readUnpostQueue().length || require('./mass-unpost').readMassUnpost().pending) && !removalActive()) {
+    } else if ((require('./unpost').dueQueue(readUnpostQueue()).length || require('./mass-unpost').readMassUnpost().pending) && !removalActive()) {
       // The TMS sent loads that dropped off a customer's list: remove their postings. (When the
       // removal bot is running it takes them; review 2026-11-30: this branch reloaded Bulk Postings
       // every few seconds while the removal bot was busy, and blocked the checks below.)

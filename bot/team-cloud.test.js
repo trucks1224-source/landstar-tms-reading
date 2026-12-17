@@ -59,3 +59,40 @@ test("a tracking job from the teammate's TMS becomes this bot's Clarity watch li
     resetTeamCloud();
   }
 });
+
+test('the bot says which code it runs: the same fingerprint whatever the line endings (12/13 "make sure they have the last update")', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const make = (ending, extra = '') => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-code-'));
+    fs.writeFileSync(path.join(dir, 'team-files.json'), JSON.stringify({ files: ['b.js', 'a.js'] }));
+    fs.writeFileSync(path.join(dir, 'a.js'), ['const a = 1;', 'module.exports = a;', ''].join(ending));
+    fs.writeFileSync(path.join(dir, 'b.js'), ['const b = 2;', extra, ''].join(ending));
+    return dir;
+  };
+  const fresh = () => { delete require.cache[require.resolve('./team-cloud')]; return require('./team-cloud').codeFingerprint; };
+  const unix = fresh()(make('\n'));
+  const windows = fresh()(make('\r\n'));
+  const changed = fresh()(make('\n', '// one more line'));
+  assert.match(unix, /^[0-9a-f]{12}$/);
+  assert.equal(unix, windows, 'a Windows checkout and a downloaded copy of the same code agree');
+  assert.notEqual(unix, changed, 'any changed file changes it');
+});
+
+test('the bot also gives a code for each file, the same whatever the line endings (12/14)', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const make = ending => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-code-'));
+    fs.writeFileSync(path.join(dir, 'team-files.json'), JSON.stringify({ files: ['a.js', 'gone.js'] }));
+    fs.writeFileSync(path.join(dir, 'a.js'), ['const a = 1;', ''].join(ending));
+    return dir;
+  };
+  const fresh = () => { delete require.cache[require.resolve('./team-cloud')]; return require('./team-cloud').codeFiles; };
+  const unix = fresh()(make('\n'));
+  assert.match(unix['a.js'], /^[0-9a-f]{8}$/);
+  assert.equal(unix['gone.js'], 'missing');
+  assert.deepEqual(fresh()(make('\r\n')), unix);
+});

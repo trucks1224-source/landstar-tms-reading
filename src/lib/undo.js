@@ -35,6 +35,17 @@ export function findBigListChanges(previous, next) {
   return changes;
 }
 
+// Only loads from DAT came and went (the 15-minute DAT check): no Undo box (Daniel 2026-12-11: "Yes,
+// hide them" for the Nolan boxes). A change that touches any other load still shows one.
+export function isDatOnlyChange(change, after) {
+  if (!change || change.deleted || change.created) return false;
+  const beforeIds = ids(change.before);
+  const afterIds = ids(after);
+  const added = (after || []).filter(load => !beforeIds.has(String(load?.id)));
+  const removed = (change.before || []).filter(load => !afterIds.has(String(load?.id)));
+  return [...added, ...removed].length > 0 && [...added, ...removed].every(load => load?.fromDat);
+}
+
 // "RXO ATZ V: 183 loads added, 12 removed"
 export function describeListChange(change) {
   if (change.deleted) return `${change.customer} deleted (${change.removed} load${change.removed === 1 ? '' : 's'})`;

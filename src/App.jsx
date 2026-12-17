@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
 // The spreadsheet reader (xlsx, about 30% of the TMS's startup file) loads with the first Excel
 // import or export, not when the TMS opens (Daniel 2026-12-05: faster opening). Every use is in an
 // import/export step that calls loadXlsx() first.
@@ -16,51 +16,74 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 import { supabase } from './lib/supabase';
 import { isTmsOwner, TMS_OWNER_ID } from './lib/teamAdmin.js';
-import { detectScreenshotGrid, readScreenshotGrid } from './lib/screenshotTable.js';
+import { detectScreenshotGrid, readScreenshotGrid, rowStripInstructions } from './lib/screenshotTable.js';
 import { findNtgCardRegions } from './lib/ntgCards.js';
 import { parseTextLoadList } from './lib/textLoads.js';
 import { createEmailWorker, describeEmailWorker } from './lib/emailWorker.js';
 import { createSendSpacer, withGmailQuotaRetry } from './lib/gmailRetry.js';
 import { buildHotLanes, describeHotLane, getHotLane, hotLaneRate, hotLanesKey } from './lib/hotLanes.js';
+import { applyCoolmFlatCut } from './lib/coolmRateCut.js';
+import { applyVanRateCut } from './lib/vanRateCut.js';
+import { VAN_RESET_ID, VAN_RESET_LISTS, planVanReset, nextVanResetStep } from './app/vanReset.js';
+import { loadTextLines, morningTextReport } from './lib/textDelivery.js';
 import { applyBackgroundBrightness, readBackgroundBrightness } from './lib/backgroundBrightness.js';
 import { isUploadedLogo, nflTeams, normalizeTeamLogo, teamLogoName, teamLogoSrc } from './lib/teamLogos.js';
 import { getTeamRateRaise, newerHotLanes, teamHotLanesKey } from './lib/teamData.js';
 import {
-  splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, trackingThreadParams, mustAskBeforeSending, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
-  trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail
+  splitScheduleRange, rxoCustomerName, rxoPayerCustomerName, ntgCustomerName, normalizeCustomerName, formatPhone, trackingStages, parseScheduleStart, hasPickupDayStarted, getBookedLoads, formatCheckTime, paramountTrackingCustomers, PARAMOUNT_AUTO_SEND_AFTER, paramountAlwaysAskKinds, MIN_LOADING_MINUTES, getLoadedTimeWarning, NEAR_STOP_HOLD_MILES, checkInOutStops, milesBetween, getNearStopWarning, getTrackingEmailWarning, LOCATION_EMAIL_HOUR, PICKUP_ETA_EMAIL_HOUR, paramountEmailKinds, paramountSignatureName, isParamountTrackingCustomer, isTrackedBookedLoad, trackingWatchEntry, getParamountWatchList, formatParamountTime, titleCase, paramountSignature, buildParamountEmail, getDueParamountEmails, cleanTrackingInfo, hasLeftShipper, isTrackingForLoad, isDeliveryConfirmed, confirmDelivered, snoozeDeliveryQuestion, trackingEmailOrder, isTrackingDraftStale, isDailyCustomerUpdateDue, markParamountEmail, applyParamountTrackingInfo, DRIVER_EMAIL_HOUR, TRACKING_WATCH_DAYS, driverEmailLabels, PAPERWORK_DUE_HOURS, PAPERWORK_REMINDER_DAYS, getDeliveredAt, getPaperworkTarget, getPaperworkSince, getTrackingWatchList, atHourOf, sameLocalDay, getDueDriverEmails, getTrackingAppName, trackingAppNotice, buildDriverEmail, buildPaperworkEmail, markDriverEmail, TRACKING_REMINDER_FIRST_MINUTES, TRACKING_REMINDER_EVERY_MINUTES, TRACKING_REMINDER_START_HOUR, TRACKING_REMINDER_END_HOUR, TRACKING_REMINDER_MAX, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getPendingDriverStatusReply, findDriverEta, cleanPickupEta, buildParamountEtaEmail, rxoTrackingCustomers, RXO_ETA_BLANK, isRxoTrackingCustomer, isRxoAccount, getTrackingEmailBroker, isCoolmAccount, isNtgAccount, isLaneTrackingAccount, laneTrackingName, trackingThreadParams, mustAskBeforeSending, getRxoWatchList, getEmailPostingCode, getRxoEmailPostingCodes, findRxoLoadForRequest, buildRxoUpdateEmail, getCustomerRequestOrders, greetingNameFrom,
+  trackingEmailId, driverEmailId, dailyCustomerEmailId, manualUpdateKinds, buildManualUpdateEmail,
+  sendsCustomerEmail, countsAsDeliveredWithoutCustomerEmail,
+  matchCarrierBills, getsDriverEtaEmail, driverEtaPatch, isRxoOwnSection, getDueRxoReference, getDueRxoDelivery, rxoDeliveryWaiting, PARA_MERCURYGATE_FROM, ALL_MERCURYGATE_REFERENCE_FROM
 } from './lib/trackingEmails.js';
 import Prospects from './Prospects.jsx';
 import ChOffers from './ChOffers.jsx';
 import { ProblemBanner, TodayPanel } from './TodayPanel.jsx';
-import { findBigListChanges, describeListChange, restoredPostedLoads } from './lib/undo.js';
+import { findBigListChanges, describeListChange, restoredPostedLoads, isDatOnlyChange } from './lib/undo.js';
 import { getLoadProblems, describeImportProblems } from './lib/loadChecks.js';
 import LoadTable from './LoadTable.jsx';
 import { getCustomerRules, hasCustomerRules, filterByImportEquipment, ruleEquipment2, ruleLaneRate, startingRate, higherRate } from './app/customerRules.js';
 import CustomerRulesPanel from './app/CustomerRulesPanel.jsx';
 import { groupCustomers, moveCustomers, splitCustomerName, shortAccountName, accountTagKind } from './app/customerGroups.js';
+import { massPlan, describeMassPlan, customerAccounts, customerShortName, isOnLandstar } from './app/massPost.js';
+import { RAISE_APPROVALS_KEY, approvalFromReport, addApprovals, denyApproval, approvedExportLoad } from './app/raiseApprovals.js';
+import RaiseApprovalsPanel from './app/RaiseApprovalsPanel.jsx';
+import ParaRateConPanel from './app/ParaRateConPanel.jsx';
+import { recallDatRate, rememberDatRate } from './app/datRateMemory.js';
+import { countExport, overExportLimit, boardMismatches, describeMismatches, morningReport, MAX_EXPORTS_PER_DAY } from './lib/exportGuard.js';
+import { createWriterLog, findRemovedLoads, buildRemovalRecord } from './lib/removalLog.js';
+import { RATE_CON_INSTRUCTIONS, RATE_CON_FILE_TYPES, isRateConFile, rateConToLoad } from './app/rateConImport.js';
+import { planAmeriTenders, ameriAccountFor, readHandled, HANDLED_KEY } from './app/ameriTenders.js';
+import { TRAFFIC_ACCOUNT, TRAFFIC_INSTRUCTIONS, TRAFFIC_HANDLED_KEY, planTrafficLoads, readTrafficHandled, trafficToLoad } from './app/trafficTech.js';
+import { ACCESSORIAL_NAMES, readAccessorials, addAccessorial, setAccessorialAmount, removeAccessorial, accessorialsTotal, getDueAccessorials } from './app/accessorials.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
 import { rateLockKeysOf } from './app/rateLocks.js';
 import SpeedLogger from './app/SpeedLogger.jsx';
 import LaneRateTidy from './app/LaneRateTidy.jsx';
-import { slimOrders } from './app/slimLoads.js';
-import { speedTimer, speedUntilDrawn } from './app/speedLog.js';
-import { planDatSync, applyDatSync, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
+import { slimOrders, slimLoad } from './app/slimLoads.js';
+import { encodeOrders, encodeCounts, rememberParts, partsOf, sameEntries, decodeOrders, forgetOrderTexts } from './lib/ordersJson.js';
+import { normalizeSavedLoad, isNormalizedSavedLoad } from './lib/savedLoads.js';
+import { speedTimer, speedUntilDrawn, speedInfo } from './app/speedLog.js';
+import { planDatSync, applyDatSync, isDatLoadWorked, datGroupsFor, datGroupsOfCompany, datGroupAllowed, isUnreadDatLoad, isDatLoadWithoutReference, keepRxoDatLoads, rxoLoadsWithoutNumber, isRxoAccount as isRxoDatAccount, applyDatRateRule, isNolanAccount, splitRxoDatLoads, missingDatAccounts, laneDayFinder, sisterAccounts } from './app/datSync.js';
 import { ownerSharedRules, applySharedRules } from './app/sharedRules.js';
 import { renameCustomerData } from './app/renameCustomer.js';
 import { presplitBigList } from './app/bigListPresplit.js';
 import { isBigListLabel, backupDueAt, isOtherAgentsRxoList, BACKUP_WAIT_MS, SNB_ACCOUNT as BIG_LIST_SNB } from './app/bigListBackup.js';
+import { AHP_ACCOUNT as BIG_LIST_AHP } from './app/bigListPresplit.js';
 import { expandDatCity } from './app/datCities.js';
+import { makeCityStateLookup } from './app/cityZipLookup.js';
+import { fillBookingZips, needsBookingRetry, MISSING_POSTING_NOTE } from './app/bookingZips.js';
+import { payToRetry, payRetryKey, PAY_SETTLE_MS } from './app/payRetry.js';
 import { readExcelLoadRows, getImportedHazmatTanker, isCircleCustomer, estimateRoadMilesFromZips } from './app/excelLoads.js';
 import { restoreZipZero } from './lib/usZip.js';
 import { normalizeCircleWorkbook } from './app/circleList.js';
 import { lookupTruck, rememberTruck, lookupCarrier, rememberCarrier, fillFromTruck, truckKey } from './lib/capacityBook.js';
-import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBigListLane } from './lib/bigListSplit.js';
+import { splitBigList, addToSnbList, AHP_MAX_MILES, SNB_MAX_MILES, isPriorityBigListLane, danielsRxoOrderIds } from './lib/bigListSplit.js';
 import { SNB_ACCOUNT_KEY, SNB_LISTS, snbListOf, replaceSnbList, clearUntaggedSnbLoads } from './lib/snbLists.js';
 import { PANELS_ACCOUNT_KEY, panelListOf, otherListLoads, tagPanelLists } from './lib/panelLists.js';
-import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS } from './lib/teamAutoExport.js';
-import { isPastPickupLoad, removePastPickupLoads } from './lib/pastPickupCleanup.js';
+import { getTeamAutoExportAccounts, getLoadsToAutoExport, TEAM_EXPORT_SETTLE_MS, isTeammateAutoExported, holdTeamExport, OWNER_POSTS_FOR, getOwnerPostLoads, ownerAutoExportAccounts, ownerAutoExportLoads, ameriLoadsWithoutRate, inNightHold } from './lib/teamAutoExport.js';
+import { isPastPickupLoad, removePastPickupLoads, shouldDeleteLoad } from './lib/pastPickupCleanup.js';
 import { aiRowToLoad, imageForAi } from './lib/aiScreenshot.js';
 import { chOfferToTmsLoad, getTodaysExportedLanes, CH_TMS_ACCOUNT } from './lib/chOffers.js';
 import { parseChatLoadMessage, chatLoadAccount, chatLoadToTmsLoad } from './lib/chatLoads.js';
@@ -147,6 +170,7 @@ import {
   getRxoEquipmentListCategory,
   getLandstarCommodity,
   isHazmatLoad,
+  isBlockedHazmatOrigin,
   isTankerLoad,
   rxoSkippedVanOriginStates,
   vanEquipmentCodes,
@@ -241,23 +265,37 @@ import TeamStatusPanel from './app/TeamStatusPanel.jsx';
 import PhoneBotSwitch from './app/PhoneBotSwitch.jsx';
 import PhoneNav from './app/PhoneNav.jsx';
 import OfferBox from './app/OfferBox.jsx';
+import DraftInput from './app/DraftInput.jsx';
+import { sortLoadEntries } from './app/listSort.js';
+import ChatOffersPanel from './app/ChatOffersPanel.jsx';
+import PickupCalendar from './app/PickupCalendar.jsx';
+import CustomerJump from './app/CustomerJump.jsx';
+import { dayLabel as pickupDayLabel } from './lib/pickupCalendar.js';
+import { mixedListKinds, splitSheetFile, rxoListFileName } from './lib/mixedLists.js';
+import { unreadReplyCount, replyKeys, repliesForOffer, manualOfferText, ownOffers, offerTarget, coveredRemovals, chatCounter } from './lib/chatReplies.js';
 import DatRateCard from './app/DatRateCard.jsx';
 import { landstarExportChunks } from './app/exportChunks.js';
 import LoadQuickActions from './app/LoadQuickActions.jsx';
 import LaneHistoryNote from './app/LaneHistoryNote.jsx';
 import AssistantPanel from './app/AssistantPanel.jsx';
+import { trackingProblems, offerTrackingLinkAgain, isTeammateAccount, draftsWithoutCard, oldDeliveredLoads, OLD_DELIVERED_DAYS } from './app/trackingBoard.js';
+import { otherLoadsForTruck, landstarAssignmentWarning } from './app/truckGuard.js';
+import { dayChoices, deliveryChoices, withDay, withHours, readSchedule, HOUR_CHOICES, hoursLabel, dayText as scheduleDayText } from './app/scheduleQuick.js';
+import StatePicker from './app/StatePicker.jsx';
+// (12/11) The Recent loads row was removed at Daniel's request; this line also makes the bot PC's TMS server read this file again.
+import { IMPORT_RECORDS_KEY, addImportRecord, readImportRecords } from './app/importRecords.js';
 import SettlementPage, { AgentUnpaidPage } from './app/SettlementPage.jsx';
 import { checkSettlement, applySettlement, settlementPay, unpaidReport, applyPaidIndex, rulesFor } from './lib/settlement.js';
-import { applyAssistantAction, planLoadCopies, nextCopyId } from './lib/assistantActions.js';
+import { applyAssistantAction, planLoadCopies, nextCopyId, planNewLoads, accountForNewLoad } from './lib/assistantActions.js';
 import ToolbarMenu from './app/ToolbarMenu.jsx';
 import CallsPanel, { dismissCallsFromPhone, countNewCalls, readDismissed as readDismissedCalls, DISMISSED_KEY as CALLS_DISMISSED_KEY } from './app/CallsPanel.jsx';
 import { issueNote, findOfferedLoad } from './lib/callLeads.js';
-import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails, offerSendState } from './lib/offers.js';
+import { offerChatKind, offerRate, buildOfferMessage, driverFromCall, offerDetails, offerSendState, postedRate, offerEmailTarget, buildOfferEmail } from './lib/offers.js';
 import { applyCounters } from './lib/rxoCounters.js';
 import { pruneExportedRegistry } from './lib/exportHistory.js';
 import { mergeStaleOrders, mergeStaleBrokers } from './lib/staleMerge.js';
 import { clearPostedMarks, countOpenLoads, officeAwayAccounts, officePostedLoads, markAwayRepost, backInOfficeIds, clearAwayRepost } from './lib/rxoPosting.js';
-import { applyBoardSnapshot, dropForeignPosting } from './lib/boardPostings.js';
+import { applyBoardSnapshot, dropForeignPosting, snapshotCodes, isForeignPosting } from './lib/boardPostings.js';
 import { cleanRateText, hasRateWords, rateNumber } from './lib/rateText.js';
 import { repostCandidates, applyRepostResults } from './lib/repostDropped.js';
 import { fillFromClarity } from './lib/clarityFill.js';
@@ -271,11 +309,12 @@ import {
   paperworkApprovedKey,
   rxoApprovedKey,
   coolmApprovedKey,
+  ntgApprovedKey,
   carrierOfferApprovedKey,
   CarrierOffersPanel,
   readApprovedCount
 } from './app/LoadEmailBox.jsx';
-import { findAmeriLoadForInquiry, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck, carrierEmailsForTeammate, buildAgentSignature } from './lib/carrierOffers.js';
+import { findAmeriLoadForInquiry, isAmeriLoadNumber, buildCarrierOfferEmail, describeCarrierAnswer, buildAmeriAvailabilityEmail, ameriContactKey, AMERI_CONTACTS, describeCarrierCheck, carrierEmailsForTeammate, buildAgentSignature, repeatedInquiryThreads, CARRIER_OFFER_SIGNATURE } from './lib/carrierOffers.js';
 import {
   readCanvasStrip,
   voteNtgLoadNumber,
@@ -333,6 +372,7 @@ import {
   getTruckPay,
   formatDollars,
   buildLoadTableRow,
+  displayLoadId,
   hasOpenLandstarError
 } from './app/loadCards.js';
 import {
@@ -356,7 +396,8 @@ import {
   markRemovalQueued,
   applyRemovalResult,
   getRemovalBadge,
-  applyAssignResult
+  applyAssignResult,
+  duplicatePostingOf
 } from './app/botResults.js';
 import {
   MERCURYGATE_FROM,
@@ -559,8 +600,10 @@ function bookLoad(load, bookedAt = new Date().toISOString()) {
   if (!String(load?.driver || '').trim() && !String(load?.carrierMc || '').replace(/\D/g, '')) {
     throw new Error('Enter the driver name (or the approved carrier MC #) before booking this load.');
   }
-  // Booking covers the capacity need, so the ⭐ flag clears itself.
-  const { needsCapacity, ...rest } = load;
+  // Booking covers the capacity need, so the ⭐ flag clears itself. A load DAT or the customer's list
+  // had dropped is live again once it is booked: its "dropped" marks go, so no later check treats a
+  // booked load as one that is gone and may come back (12/11: the DAT check reopened a booked load).
+  const { needsCapacity, datGoneAt, coveredAt, ...rest } = load;
   return { ...rest, status: 'BOOKED', tag: 'BOOKED', bookedAt: load.bookedAt || bookedAt };
 }
 
@@ -587,7 +630,7 @@ function formatDriverInfo(load) {
 // location on the next line when one is entered.
 function formatOrderCopy(load) {
   const emptyLocation = String(load?.emptyLocation || '').trim();
-  return [String(load?.id || '').trim(), emptyLocation].filter(Boolean).join('\n');
+  return [displayLoadId(load).trim(), emptyLocation].filter(Boolean).join('\n');
 }
 
 function removeCapacity(load) {
@@ -595,7 +638,7 @@ function removeCapacity(load) {
     trackingStartedByHand, paperworkReceivedAt, paperworkFiles, paperworkSince, paperworkDone,
     paperworkSentAt, driverReplyIds, driverRepliesSeenAt, etaReplyIds, customerStatusReplyIds,
     customerStatusReportedAt, landstarPostFirst, ...rest } = load || {};
-  return { ...rest, manualEntry: true, needsCapacity: 'true', status: 'OPEN', tag: 'OPEN', driver: '', driverPhone: '', truck: '', trailer: '', pickupEta: '', emptyLocation: '' };
+  return { ...rest, manualEntry: true, needsCapacity: 'true', status: 'OPEN', tag: 'OPEN', driver: '', driverPhone: '', truck: '', trailer: '', pickupEta: '', deliveryEta: '', deliveryEtaAt: '', emptyLocation: '' };
 }
 
 function getPostingRefreshDetails(load) {
@@ -607,9 +650,13 @@ function getPostingRefreshDetails(load) {
 
 function getPostingMaintenanceLoads(customerOrders) {
   return Object.entries(customerOrders).flatMap(([customer, loads]) => loads
+    // A booked load whose truck is on another posting already: its open copy is not kept (12/17, RXO 25021572).
+    .filter(load => !load.landstarAssignment?.duplicatePosting)
     .filter(load => load.landstarPosting && (load.manualEntry || String(load.needsCapacity || '').trim() || load.status === 'BOOKED'))
     .map(load => ({
       customer, loadId: String(load.id), posting: load.landstarPosting,
+      // Its Landstar # too (12/16): the 7 PM removal keeps it by number even when the posting's details were re-saved.
+      landstarLoadId: String(load.landstarLoadId || ''),
       revision: getPostingRefreshDetails(load),
       refresh: Boolean(String(load.needsCapacity || '').trim()) && ['OPEN', 'ENT'].includes(load.status) && !String(load.truck || '').trim(),
       status: load.status, truck: load.truck || '',
@@ -653,7 +700,8 @@ function markLoadsExported(loads, exportedIds, exportedAt) {
     // A finished removal (Daniel 2026-12-10: 4 checked AMERI loads removed 12/09 said "No loads
     // selected for export") is over once the load is posted again.
     const { exportError, landstarConfirmedAt, landstarOffBoardAt, landstarRemoval, ...rest } = load;
-    return { ...rest, landstarExportedAt: exportedAt, ...(landstarRemoval && !isRemovalFinished(landstarRemoval) ? { landstarRemoval } : {}) };
+    // Counted per day (src/lib/exportGuard.js): a load exported 3 times today is not exported again by itself.
+    return countExport({ ...rest, landstarExportedAt: exportedAt, ...(landstarRemoval && !isRemovalFinished(landstarRemoval) ? { landstarRemoval } : {}) });
   });
 }
 
@@ -740,8 +788,21 @@ const landstarCityAbbreviations = {
   'WASHINGTON COURT HOUSE': 'Washington CH',
   'HOT SPRINGS NATIONAL PARK': 'Hot Sprs', // ZIP 71901/71913
   'FEASTERVILLE TREVOSE': 'Fstrvl Trvose', // ZIP 19053
-  'MC CORDSVILLE': 'McCordsville' // ZIP 46055
+  'MC CORDSVILLE': 'McCordsville', // ZIP 46055
+  // 12/14-12/15 refused as "Invalid Destination" after being cut at 18 characters ("LUTHERVILLE TIMONI",
+  // "SAINT STEPHENS CHU"): the Post Office's own short names.
+  'LUTHERVILLE TIMONIUM': 'Luthvle Timon', // ZIP 21093/21094
+  'SAINT STEPHENS CHURCH': 'St Stephens Ch' // ZIP 23148
 };
+// Too long for Landstar's 18 characters and not in the list above (Daniel 2026-12-15, "you can do one through
+// 4": cut names like "SAINT STEPHENS CHU" were refused): the Post Office's word abbreviations first, so a
+// name is cut only when that is still not short enough.
+const landstarCityWords = [
+  [/\bSaint\b/gi, 'St'], [/\bSainte\b/gi, 'Ste'], [/\bFort\b/gi, 'Ft'], [/\bMount\b/gi, 'Mt'], [/\bHeights\b/gi, 'Hts'],
+  [/\bSprings\b/gi, 'Spgs'], [/\bStation\b/gi, 'Sta'], [/\bJunction\b/gi, 'Jct'], [/\bCenter\b/gi, 'Ctr'],
+  [/\bVillage\b/gi, 'Vlg'], [/\bTownship\b/gi, 'Twp'], [/\bChurch\b/gi, 'Ch'], [/\bNorth\b/gi, 'N'], [/\bSouth\b/gi, 'S'],
+  [/\bEast\b/gi, 'E'], [/\bWest\b/gi, 'W']
+];
 // Landstar shortens military-base names (e.g. its city list has "MARCH ARB, CA" for
 // ZIP 92518 "March Air Reserve Base"); cutting them at 18 characters instead gives a
 // name Landstar rejects as "Invalid Origin".
@@ -774,6 +835,11 @@ function toLandstarCity(value) {
   if (abbreviated.length > 18) {
     landstarCityPhrases.forEach(([phrase, short]) => { abbreviated = abbreviated.replace(phrase, short); });
   }
+  // Word by word, only as far as needed.
+  for (const [word, short] of landstarCityWords) {
+    if (abbreviated.length <= 18) break;
+    abbreviated = abbreviated.replace(word, short);
+  }
   return abbreviated.length > 18 ? abbreviated.slice(0, 18).trim() : abbreviated;
 }
 
@@ -784,8 +850,13 @@ function getImportedLoadSelection(customer, importedLoads) {
 }
 
 // R X O 2429200 - ATZ only: a load that picks up and delivers in the same city is never exported.
+// Every RXO 2429200 section (12/11: the rule still checked the old name "R X O 2429200 - ATZ", so
+// after the sections were renamed REEFER, VAN... same-city loads were exported again and Landstar
+// never confirmed them: 3 REEFER files waited for review).
 function isRxoSameCityLoad(customer, load) {
-  if (normalizeCustomerName(customer) !== rxoCustomerName) return false;
+  // The Panels list (formerly ATZ P) never had this rule.
+  const key = String(customer || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!/^RXO2429200/.test(key) || /^RXO2429200(ATZP|PANELS)/.test(key)) return false;
   const place = (city, state) => `${String(city || '').toUpperCase().replace(/[^A-Z]/g, '')}|${String(state || '').trim().toUpperCase()}`;
   const origin = place(load?.origCity, load?.origSt);
   return origin !== '|' && !origin.startsWith('|') && origin === place(load?.destCity, load?.destSt);
@@ -942,7 +1013,11 @@ const importLookupConcurrency = 5;
 // Google Routes takes more at once than DAT does (Daniel 2026-12-05: faster imports).
 const roadMilesConcurrency = 8;
 
-async function applyGoogleRoadMiles(loads, onProgress, sourceLabel) {
+async function applyGoogleRoadMiles(...args) {
+  const done = speedTimer('import: miles');
+  try { return await applyGoogleRoadMilesUntimed(...args); } finally { done(); }
+}
+async function applyGoogleRoadMilesUntimed(loads, onProgress, sourceLabel) {
   const eligible = loads.filter(load => load.origCity && load.origSt && load.destCity && load.destSt);
   let mileageError = '';
   let done = 0;
@@ -998,7 +1073,11 @@ async function fetchDatRateForImport(order, selectedBroker, laneRates) {
   // AMERI (Daniel 2026-12-04): a lane not on the rate sheet stays at $0, never a DAT rate.
   if (isAmeriCustomer(selectedBroker)) return { rateInput: '', rateSource: undefined };
 
-  // 2. Fetch live rate automatically via backend DAT Ratecast API
+  // 2. DAT's answer for this lane from the last 30 days (src/app/datRateMemory.js, Daniel 2026-12-16): no new lookup.
+  const remembered = recallDatRate(order);
+  if (remembered) return { rateInput: remembered.rate, rateSource: 'dat-api', ...(remembered.details ? { datRate: remembered.details } : {}) };
+
+  // 3. Fetch live rate automatically via backend DAT Ratecast API
   try {
     const response = await fetch('/api/dat-rate', {
       method: 'POST',
@@ -1012,6 +1091,7 @@ async function fetchDatRateForImport(order, selectedBroker, laneRates) {
     
     const data = await response.json();
     if (data && data.rate) {
+      rememberDatRate(order, data.rate, data.details || null);
       // DAT's rate card details (rate type, area, range, reports, rate strength) go with the load.
       return { rateInput: String(data.rate), rateSource: 'dat-api', ...(data.details ? { datRate: data.details } : {}) };
     }
@@ -1025,7 +1105,12 @@ async function fetchDatRateForImport(order, selectedBroker, laneRates) {
 // Fetches DAT rates for every load missing one, a few at a time so big imports do
 // not wait on one request after another. Fills rateInput/rateSource in place and
 // remembers each rate in the lane list. Returns the first error, if any.
-async function applyDatRatesForImport(loads, selectedBroker, laneRates, setLaneRates, shouldFetch = () => true) {
+// ⏱ Import steps are timed in the speed log (Daniel 2026-12-15, "same thing with imports"): DAT rates, miles, reading the file.
+async function applyDatRatesForImport(...args) {
+  const done = speedTimer('import: DAT rates');
+  try { return await applyDatRatesForImportUntimed(...args); } finally { done(); }
+}
+async function applyDatRatesForImportUntimed(loads, selectedBroker, laneRates, setLaneRates, shouldFetch = () => true) {
   let rateError = '';
   const targets = loads.filter(load => !(isCh593772Customer(selectedBroker) && load.rateSource === 'customer-bin')
     && load.rateSource !== 'customer-list'
@@ -1043,12 +1128,15 @@ async function applyDatRatesForImport(loads, selectedBroker, laneRates, setLaneR
     const batch = groups.slice(start, start + importLookupConcurrency);
     // eslint-disable-next-line no-await-in-loop
     await Promise.all(batch.map(async group => {
-      const datRateInfo = await fetchDatRateForImport(group[0], selectedBroker, laneRates);
+      // Coolmore flatbeds start below DAT's rate (src/lib/coolmRateCut.js, Daniel 2026-12-15).
+      // RXO VAN and Para van loads too (src/lib/vanRateCut.js, Daniel 2026-12-16).
+      const datRateInfo = applyVanRateCut(applyCoolmFlatCut(await fetchDatRateForImport(group[0], selectedBroker, laneRates), selectedBroker, group[0]), selectedBroker, group[0]);
       if (datRateInfo.rateInput) {
         group.forEach(load => {
           load.rateInput = datRateInfo.rateInput;
           load.rateSource = datRateInfo.rateSource;
           if (datRateInfo.datRate) load.datRate = datRateInfo.datRate;
+          if (datRateInfo.datRateCut) Object.assign(load, { datRateCut: datRateInfo.datRateCut, datRateBeforeCut: datRateInfo.datRateBeforeCut });
         });
         setLaneRates(prev => rememberLaneRate(prev, selectedBroker, group[0], datRateInfo.rateInput, datRateInfo.rateSource));
       } else if (!rateError && datRateInfo.error) {
@@ -1256,6 +1344,21 @@ const syncedDataKeys = [
 let syncGuardReady = false;
 const lastSavedValues = {};
 const lastSavedVersions = {};
+// ⚡ The pieces of the load list text last saved or adopted (src/lib/ordersJson.js), when they are known. Two
+// 21 MB texts of the same length can only be compared by reading both to the end; their pieces say whether
+// they are the same list at once.
+let lastSavedOrdersParts = null;
+const ORDERS_KEY = 'landstar_customerOrdersMap';
+// Is `value` the load list text this tab last saved or adopted?
+function isLastSavedOrdersText(value) {
+  const saved = lastSavedValues[ORDERS_KEY];
+  if (typeof value !== 'string' || typeof saved !== 'string') return saved === value;
+  if (value.length !== saved.length) return false;
+  const parts = lastSavedOrdersParts && lastSavedOrdersParts.exact ? partsOf(value) : null;
+  if (parts && parts.exact) return sameEntries(parts.entries, lastSavedOrdersParts.entries);
+  return saved === value;
+}
+const isLastSavedText = (key, value) => (key === ORDERS_KEY ? isLastSavedOrdersText(value) : lastSavedValues[key] === value);
 
 // Edits are saved shortly after the last change, not on every keystroke (Daniel 2026-12-05: each
 // typed character re-saved the whole 4 MB load list). What is waiting is saved at once when the tab
@@ -1267,6 +1370,36 @@ let pendingSaveTimer = null;
 // Set by typing in a load's boxes (handleInputChange): only typing waits; every other change
 // (moves, bookings, imports, bot results) still saves at once.
 let deferNextSave = false;
+// ⚡ Fast saves (Daniel 2026-12-14, "Speed first"; src/lib/ordersJson.js): the load list's text is put together
+// from each load's text kept from last time, after checking load by load that nothing in it changed, instead
+// of writing all ~15,000 loads again on every save. Off with My Settings' fastSaves: false (then the long
+// way, as before), and by itself for the rest of the visit should the check below ever find a difference.
+let fastSaves = true;
+// The fast text is compared with the long way's on the first save of a visit and every 10 minutes after
+// (and on every save in the tests): a difference is reported, saved the long way and fast saves stop.
+const SAVE_CHECK_EVERY_MS = 10 * 60 * 1000;
+let lastSaveCheckAt = 0;
+const saveTotals = { checks: 0, failed: 0, written: 0, reused: 0 };
+function checkedOrdersText(fastText, orders, skipSlim) {
+  const everySave = globalThis.__tmsCheckSaves === true;
+  const totals = encodeCounts();
+  saveTotals.written += totals.written;
+  saveTotals.reused += totals.reused;
+  if (!everySave && Date.now() - lastSaveCheckAt < SAVE_CHECK_EVERY_MS) return fastText;
+  lastSaveCheckAt = Date.now();
+  saveTotals.checks += 1;
+  const exact = JSON.stringify(slimOrders(orders, skipSlim));
+  const same = exact === fastText;
+  if (!same) {
+    saveTotals.failed += 1;
+    fastSaves = false;
+    forgetOrderTexts();
+    console.error('Fast save: the quick text of the load list differed from the full one; saved the full one and went back to full saves for this visit.');
+    if (everySave) throw new Error('Fast save text differs from JSON.stringify.');
+  }
+  speedInfo({ fastSaves: same, saveChecks: saveTotals.checks, saveChecksFailed: saveTotals.failed, saveLoadsWritten: saveTotals.written, saveLoadsKept: saveTotals.reused });
+  return same ? fastText : exact;
+}
 function scheduleSave(save) {
   pendingSave = save;
   clearTimeout(pendingSaveTimer);
@@ -1311,6 +1444,7 @@ function initSyncGuardFromStorage() {
     }
     lastSavedVersions[key] = versions[key] || 0;
   });
+  lastSavedOrdersParts = partsOf(lastSavedValues[ORDERS_KEY]);
 }
 
 function getLastSavedValue(key) {
@@ -1329,6 +1463,7 @@ function writeSyncedKey(key, value) {
   localStorage.setItem(dataVersionKey, JSON.stringify(nextVersions));
   lastSavedValues[key] = value;
   lastSavedVersions[key] = nextVersions[key];
+  if (key === ORDERS_KEY) lastSavedOrdersParts = partsOf(value);
   return true;
 }
 
@@ -1341,9 +1476,10 @@ function markStorageAdopted(values) {
     if (key in values) {
       lastSavedValues[key] = values[key];
       lastSavedVersions[key] = versions[key] || 0;
+      if (key === ORDERS_KEY) lastSavedOrdersParts = partsOf(values[key]);
     } else {
       try {
-        if (localStorage.getItem(key) === lastSavedValues[key]) lastSavedVersions[key] = versions[key] || 0;
+        if (isLastSavedText(key, localStorage.getItem(key))) lastSavedVersions[key] = versions[key] || 0;
       } catch (error) {
         // Keep the previous stamp when storage cannot be read.
       }
@@ -1355,7 +1491,7 @@ function markStorageAdopted(values) {
 function getChangedSyncedKeys(values) {
   initSyncGuardFromStorage();
   return Object.entries(values)
-    .filter(([key, value]) => lastSavedValues[key] !== value)
+    .filter(([key, value]) => !isLastSavedText(key, value))
     .map(([key]) => key);
 }
 
@@ -1370,7 +1506,7 @@ function isUnversionedExternalChange(key) {
   } catch (error) {
     return false;
   }
-  if (current === lastSavedValues[key]) return false;
+  if (isLastSavedText(key, current)) return false;
   const versions = readDataVersions();
   return (versions[key] || 0) <= (lastSavedVersions[key] || 0);
 }
@@ -1624,18 +1760,31 @@ function normalizeCustomerOrders(value) {
     if (!Array.isArray(loads)) return;
     const merged = new Map((normalized[normalizedName] || []).map(load => [load.id, load]));
     loads.forEach(load => {
-      if (!load || load.id == null) return;
       // Visibility group and the default posting code come from each user's My Settings
-      // at export time, so shared loads never carry one teammate's codes to another.
-      const { visibilityGroup, ...rest } = load;
-      const normalizedLoad = { brokerable: 'false', ...rest };
-      const postingCode = String(normalizedLoad.postingCode || '').trim().toUpperCase();
-      if (!postingCode || postingCode === 'ANQ') delete normalizedLoad.postingCode;
-      merged.set(load.id, normalizedLoad);
+      // at export time, so shared loads never carry one teammate's codes to another (src/lib/savedLoads.js).
+      const normalizedLoad = normalizeSavedLoad(load);
+      if (normalizedLoad) merged.set(load.id, normalizedLoad);
     });
     normalized[normalizedName] = Array.from(merged.values());
   });
   return normalized;
+}
+
+// ⚡ The saved list's text as the TMS keeps it. When the text came with its pieces (a list rebuilt by the cloud
+// sync after a teammate's change, src/lib/ordersJson.js), only the loads whose text changed are read; every
+// other load, and every list nothing changed in, is the very object the TMS already has. Otherwise the long
+// way, as before.
+const savedOrderRules = { normalizeName: normalizeCustomerName, normalizeLoad: normalizeSavedLoad, isNormalized: isNormalizedSavedLoad };
+function readSavedOrders(text) {
+  const parts = fastSaves ? partsOf(text) : null;
+  if (parts) {
+    try {
+      return decodeOrders(parts, savedOrderRules).orders;
+    } catch (error) {
+      console.error('Could not read the saved list from its pieces; reading it whole:', error);
+    }
+  }
+  return normalizeCustomerOrders(JSON.parse(text));
 }
 
 const horizontalFlag = (...colors) => `linear-gradient(to bottom, ${colors.map((color, index) => `${color} ${(index * 100) / colors.length}% ${((index + 1) * 100) / colors.length}%`).join(', ')})`;
@@ -1746,7 +1895,7 @@ async function readClipboardImage(clipboard) {
   throw new Error('No screenshot is on the clipboard. Take a snip with Win+Shift+S, then return here and paste it.');
 }
 
-function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, onRemoveCapacity, emails = null, searchQuery = '', onSearch = null }) {
+function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, onRemoveCapacity, emails = null, searchQuery = '', onSearch = null, textDelivery = null }) {
   const query = String(searchQuery || '').trim();
   const isMatch = load => Boolean(query) && loadMatchesSearch(load, query);
   const completed = allEntries.filter(({ load }) => isBookedLoadComplete(load));
@@ -1759,6 +1908,8 @@ function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, o
   const matchCount = entries.filter(({ load }) => isMatch(load)).length + completedMatches.length;
   const activeCount = entries.filter(({ load }) => load.trackingStage !== 'Delivered').length;
   const alertCount = entries.filter(({ load }) => getTrackingAlert(load, now)).length;
+  // 🚨 What keeps tracking from working, worst first (src/app/trackingBoard.js, 12/11).
+  const problems = trackingProblems(allEntries.filter(({ load }) => !isBookedLoadComplete(load)), now);
   const phoneDigits = value => String(value || '').replace(/[^\d+]/g, '');
   // Phone: this page sits under the load list, so jump down to it once when it opens.
   const jumpToPageOnPhone = node => {
@@ -1794,6 +1945,62 @@ function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, o
           ← Back to loads
         </button>
       </div>
+      {emails && (() => {
+        // Waiting emails with no load card below (the toolbar button counts them too).
+        const loose = draftsWithoutCard(emails.drafts, entries);
+        if (!loose.length) return null;
+        const groups = [...new Map(loose.map(draft => [`${draft.customer}|${draft.loadId}`, draft])).values()];
+        return (
+          <div data-email-draft="waiting" className="rounded-lg border-2 border-amber-400 p-3 bg-[#1f1a0d]" aria-label="Emails for loads not on this list">
+            <p className="text-sm font-bold text-amber-200">✉ Emails waiting for loads not on this list ({loose.length})</p>
+            <p className="text-xs text-gray-300">The load is completed, back to OPEN, or no longer booked here. Send it or skip it.</p>
+            {groups.map(({ customer, loadId }) => (
+              <div key={`loose-${customer}|${loadId}`} className="mt-2">
+                <p className="text-xs text-gray-300">
+                  <span className="text-gray-400">{customer}</span>{' · '}
+                  <button type="button" onClick={() => onOpen(customer, loadId)} className="font-bold text-white hover:underline cursor-pointer">#{loadId}</button>
+                </p>
+                <LoadEmailBox
+                  drafts={loose.filter(draft => draft.customer === customer && String(draft.loadId) === String(loadId))}
+                  replies={[]}
+                  onChangeText={emails.onChangeText}
+                  onChangeManual={emails.onChangeManual}
+                  onSend={emails.onSend}
+                  onSkip={emails.onSkip}
+                  onDismissReply={emails.onDismissReply}
+                />
+              </div>
+            ))}
+          </div>
+        );
+      })()}
+      {(() => {
+        const old = oldDeliveredLoads(entries, now);
+        if (old.length < 2) return null;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-600 p-3 bg-[#121829]" aria-label="Old delivered loads">
+            <p className="text-xs text-gray-200">
+              🧹 {old.length} loads were delivered more than {OLD_DELIVERED_DAYS} days ago and have no POD recorded.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                if (!window.confirm(`Move these ${old.length} delivered loads to Completed? Their POD reminders stop. Nothing is emailed, and each one has a "Back to booked" button.`)) return;
+                const at = new Date().toISOString();
+                old.forEach(({ customer, load }) => onUpdate(customer, load.id, {
+                  ...load, paperworkReceivedAt: at, paperworkDone: true,
+                  notes: [load.notes, `Cleared to Completed: delivered more than ${OLD_DELIVERED_DAYS} days ago, no POD recorded`].filter(Boolean).join('\n')
+                }));
+              }}
+              title="Moves them to Completed and stops their POD reminders. Asks first. Nothing is emailed."
+              className="bg-slate-700 hover:bg-slate-600 text-white text-xs px-3 rounded font-semibold cursor-pointer"
+              style={{ minHeight: 38 }}
+            >
+              Clear old delivered loads
+            </button>
+          </div>
+        );
+      })()}
       {emails && emails.replies.some(reply => !reply.loadId) && (
         <div className="rounded-lg border border-sky-500 p-3 bg-[#121829]">
           <p className="text-sm font-bold text-sky-200">💬 Driver replies on loads not booked in the TMS</p>
@@ -1801,6 +2008,30 @@ function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, o
             <p key={`fb-${reply.id}`} className="text-xs text-gray-300 mt-1">Freight bill {reply.freightBill}</p>
           ))}
           <LoadEmailBox drafts={[]} replies={emails.replies.filter(reply => !reply.loadId)} onDismissReply={emails.onDismissReply} />
+        </div>
+      )}
+      {problems.length > 0 && (
+        <div className="rounded-lg border-2 border-red-500 p-3 bg-red-950/30" aria-label="Tracking problems">
+          <p className="text-sm font-bold text-red-200">🚨 Tracking problems ({problems.length} load{problems.length === 1 ? '' : 's'})</p>
+          <div className="flex flex-col gap-1.5 mt-2">
+            {problems.map(({ customer, load, issues }) => (
+              <div key={`problem-${customer}|${load.id}`} className="flex flex-wrap items-center gap-2 text-xs bg-[#121829] rounded px-2 py-1.5">
+                <button type="button" onClick={() => onOpen(customer, load.id)} className="font-bold text-white hover:underline cursor-pointer" style={{ minHeight: 32 }}>
+                  #{load.id} {load.origCity} → {load.destCity}
+                </button>
+                <span className="text-gray-400">{customer} · {load.driver || 'no driver'}</span>
+                {issues.map((issue, index) => (
+                  <span key={index} className={issue.level === 'red' ? 'text-red-300' : 'text-amber-200'}>
+                    {issue.level === 'red' ? '🔴' : '🟡'} {issue.text}
+                    {issue.fix === 'resendLink' && (
+                      <button type="button" onClick={() => onUpdate(customer, load.id, offerTrackingLinkAgain(load))}
+                        className="ml-2 bg-sky-700 hover:bg-sky-600 text-white px-2 rounded cursor-pointer" style={{ minHeight: 32 }}>✉ Send tracking link</button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {query && (
@@ -1857,6 +2088,12 @@ function BookedLoadsPage({ entries: allEntries, now, onBack, onOpen, onUpdate, o
                     </button>
                   </p>
                 ) : <p className="text-[11px] text-amber-300 mt-1">No driver phone on file</p>}
+                {/* 📱 Did today's text reach the driver's phone (src/lib/textDelivery.js, 12/15)? */}
+                {loadTextLines(textDelivery, customer, load).map((item, index) => (
+                  <p key={index} data-text-delivery={item.state} className={`text-[11px] mt-1 font-semibold ${item.state === 'delivered' ? 'text-emerald-300' : item.state === 'failed' ? 'text-red-300' : 'text-amber-200'}`}>
+                    {item.state === 'delivered' ? '✅' : item.state === 'failed' ? '🔴' : '🕓'} {item.line}
+                  </p>
+                ))}
               </div>
               <div className="tms-booked-side flex flex-col items-start sm:items-end gap-1 w-full sm:w-auto">
                 <label className="text-[11px] text-gray-400" htmlFor={`stage-${customer}-${load.id}`}>Stage</label>
@@ -2080,6 +2317,50 @@ function ListFocusToggle() {
 // this computer while it runs. No answer means the bot is not running.
 const BOT_STATUS_URL = 'http://127.0.0.1:47615/status';
 
+// 🧾 Load removal log (src/lib/removalLog.js, Daniel 2026-12-17): which code changed the load list lately, and the
+// list as of the last save, to see what each save took out. Records go to this computer's bot
+// (GET 127.0.0.1:47615/load-removals to read them); a bot that is not running just misses them.
+const ordersWriters = createWriterLog();
+let lastComparedOrders = null;
+const removalLogTab = Math.random().toString(36).slice(2, 8);
+const notedSetters = new WeakMap();
+// The AMERI tender check of the latest render (no hook: the App test harness counts hooks by position).
+const ameriTendersRef = { current: null };
+const trafficTechRef = { current: null };
+function noteOrdersSetter(setter) {
+  if (typeof setter !== 'function') return setter;
+  if (!notedSetters.has(setter)) {
+    notedSetters.set(setter, next => {
+      ordersWriters.note('set', new Error().stack);
+      return setter(next);
+    });
+  }
+  return notedSetters.get(setter);
+}
+function logLoadRemovals(nextOrders, { saveStack = '', via = 'save', userId = null } = {}) {
+  const previous = lastComparedOrders;
+  lastComparedOrders = nextOrders;
+  if (!previous || previous === nextOrders) return;
+  try {
+    const removed = findRemovedLoads(previous, nextOrders);
+    if (!removed.length) { ordersWriters.take(); return; }
+    const record = buildRemovalRecord({
+      removed,
+      writers: ordersWriters.take(),
+      saveStack,
+      via,
+      session: { host: typeof location !== 'undefined' ? location.host : '', user: String(userId || '').slice(0, 8), tab: removalLogTab }
+    });
+    if (!record) return;
+    console.warn(`🧾 ${record.count} load(s) left the TMS (${record.posted} posted):`, record);
+    fetch('http://127.0.0.1:47615/load-removals', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record), keepalive: JSON.stringify(record).length < 60000
+    }).catch(() => { /* the bot is not running here */ });
+  } catch (error) {
+    console.error('Removal log:', error);
+  }
+}
+
 // More removals than this from one import, and over half the customer's posted loads, needs a yes.
 const LARGE_DROP_MIN = 10;
 
@@ -2150,14 +2431,26 @@ const PARAMOUNT_EMAIL_URL = '/api/paramount-email';
 const paramountMaySendItself = (kind, info) => !mustAskBeforeSending(kind, info) && readParamountApprovedCount() >= PARAMOUNT_AUTO_SEND_AFTER;
 // Coolmore (Daniel 2026-12-10: "COOLM tracked just like Paramount and RXO"): its own count, so its
 // first emails wait for Send whatever Paramount's count is; notes on the load name Coolmore.
-const trackingApprovedKey = customer => (isCoolmAccount(customer) ? coolmApprovedKey : paramountApprovedKey);
+const trackingApprovedKey = customer => (isNtgAccount(customer) ? ntgApprovedKey : isCoolmAccount(customer) ? coolmApprovedKey : paramountApprovedKey);
 const trackingMaySendItself = (kind, customer, info) => !mustAskBeforeSending(kind, info) && readApprovedCount(trackingApprovedKey(customer)) >= PARAMOUNT_AUTO_SEND_AFTER;
-const trackingNoteName = customer => (isCoolmAccount(customer) ? { customerName: 'Coolmore' } : {});
+const trackingNoteName = customer => (isLaneTrackingAccount(customer) ? { customerName: laneTrackingName(customer) } : {});
 // The App's latest loads/profile for the email timers, and drafts already being handled.
 const paramountLatest = {};
+// Booked loads whose carrier pay was typed after the bot refused them (src/app/payRetry.js): key -> 'waiting' | 'sent'.
+const payRetries = new Map();
 // A chat list is importing (Daniel 2026-11-30): the next list waits until it is saved. Lists for the
 // same account (lowes and $$ both go to SNB) imported side by side replaced each other's loads.
 const chatImportGuard = { running: false };
+// Daniel at work (12/17: "every time I'm working on a load I get an import or an export, it takes me off the load"): the last
+// key, click or scroll. Automatic imports and exports wait until he has been still for USER_IDLE_MS, and afterwards the TMS goes
+// back to the account, load and screen he was on.
+const userActivity = { at: 0 };
+const USER_IDLE_MS = 20 * 1000;
+// On the document (the window's own listeners are kept to what the TMS cleans up).
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  ['keydown', 'mousedown', 'wheel', 'touchstart', 'input'].forEach(type => document.addEventListener(type, () => { userActivity.at = Date.now(); }, { capture: true, passive: true }));
+}
+const userIsBusy = () => Date.now() - userActivity.at < USER_IDLE_MS;
 // Bots on another computer (Daniel 2026-12-04): the TMS server there says so (/api/server-info,
 // TMS_SERVE_LAN=1), and exports are saved on it instead of downloaded here. Asked on every export
 // (cheap), so switching computers needs no reload. The website has no such server: false.
@@ -2207,6 +2500,7 @@ const refreshIssueSeen = new Map();
 const fuelEmailSeenKey = 'landstar_fuelEmailSeen';
 // Freight bills from recent BCO Load Detail emails (refreshed every few minutes).
 const bcoBillsCache = { at: 0, bills: [] };
+const carrierBillsCache = { at: 0, bills: [] };
 const truckerToolsCache = { at: 0, okAt: 0, starts: [] };
 // Daniel's VIP customers (2026-11-09): a gold banner + Windows notification the moment one
 // of them emails, on any thread. Heather books the Paramount loads - never miss her.
@@ -2361,7 +2655,8 @@ function emailRecordMeta(draft) {
 async function checkBeforePodRequest(load, tracking, readPaperwork = callParamountEmail) {
   if (load.paperworkReceivedAt) return { received: true, files: [] };
   const result = await readPaperwork({
-    action: 'driverPaperwork', freightBill: tracking.freightBill, since: getPaperworkSince(load, tracking)
+    action: 'driverPaperwork', freightBill: tracking.freightBill, since: getPaperworkSince(load, tracking),
+    ...(load.paperworkToken ? { uploadToken: load.paperworkToken } : {})
   });
   if (!Array.isArray(result.files)) throw new Error('Could not verify driver paperwork: invalid attachment response.');
   // saidSent: the driver wrote that it is sent, or mailed it under another subject (stops reminders).
@@ -2432,6 +2727,8 @@ const ameriListContactKey = 'landstar_ameriListContact';
 function readAmeriListContact() {
   try { return ameriContactKey(localStorage.getItem(ameriListContactKey)); } catch { return ''; }
 }
+// A carrier's question older than this gets no automatic answer (12/14).
+const CARRIER_REPLY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 function markCarrierHandled(key) {
   try { localStorage.setItem(carrierHandledKey, JSON.stringify([...readCarrierHandled(), key].slice(-500))); } catch { /* shown again next time */ }
 }
@@ -2462,6 +2759,19 @@ const botStatusStyles = {
 const BOT_START_URL = '/api/bot/start';
 const BOT_START_GRACE_MS = 45_000;
 
+// Whether this computer's bot runs, as the light below last saw it (for a teammate's automatic
+// exports: src/lib/teamAutoExport.js holdTeamExport). everOn is remembered in this browser.
+const BOT_SEEN_ON_KEY = 'landstar_botSeenOn';
+const teamBotSeen = { state: '', everOn: false, told: false };
+try { teamBotSeen.everOn = localStorage.getItem(BOT_SEEN_ON_KEY) === '1'; } catch { /* no storage */ }
+function noteTeamBot(state) {
+  teamBotSeen.state = String(state || 'off');
+  if (teamBotSeen.state !== 'off' && !teamBotSeen.everOn) {
+    teamBotSeen.everOn = true;
+    try { localStorage.setItem(BOT_SEEN_ON_KEY, '1'); } catch { /* remembered for this visit only */ }
+  }
+}
+
 export function BotStatusLight() {
   const [status, setStatus] = useState({ state: 'off', message: 'Upload bot is not running' });
   const startRequestedAt = useRef(0);
@@ -2480,6 +2790,7 @@ export function BotStatusLight() {
         const response = await fetch(`${BOT_STATUS_URL}?removalsSince=${readRemovalSeenAt()}`, { cache: 'no-store', signal: controller.signal });
         const next = await response.json();
         if (!cancelled) setStatus(botStatusStyles[next.state] ? next : offStatus());
+        noteTeamBot(botStatusStyles[next.state] ? next.state : 'off');
         // Rates the bot raised on Landstar -> the load's rate and the ⬆ RAISED badge (one event per
         // batch). A teammate's TMS too (Daniel 2026-12-07: ATZ showed no banners for raises).
         const raises = takeNewRateRaises(next.rateRaises);
@@ -2503,7 +2814,9 @@ export function BotStatusLight() {
         // MercuryGate results (helper bot) -> load notes.
         let mgSeen = 0;
         try { mgSeen = Number(localStorage.getItem(mercurygateSeenKey)) || 0; } catch { /* first time */ }
-        const mgFresh = (Array.isArray(next.mercurygateResults) ? next.mercurygateResults : []).filter(result => Number(result.at) > mgSeen && result.mode === 'save');
+        const mgFresh = (Array.isArray(next.mercurygateResults) ? next.mercurygateResults : [])// (a practice run of the RXO reference shows too: it is how Daniel sees what the bot would type)
+          // Para accept results too (12/17: 2296909's "could not accept" never reached the TMS, so its card stayed hidden).
+          .filter(result => Number(result.at) > mgSeen && (result.mode === 'save' || result.step === 'reference' || result.step === 'delivery' || result.step === 'paraAccept'));
         if (mgFresh.length) {
           try { localStorage.setItem(mercurygateSeenKey, String(Math.max(...mgFresh.map(result => Number(result.at))))); } catch { /* shown again */ }
           mgFresh.forEach(result => window.dispatchEvent(new CustomEvent('landstar-mercurygate-result', { detail: result })));
@@ -2531,6 +2844,7 @@ export function BotStatusLight() {
         // Not reachable here: a teammate's bot may still report through the cloud.
         const cloud = showOnly ? await readCloudBotStatus() : null;
         if (!cancelled) setStatus(cloud && botStatusStyles[cloud.state] ? cloud : offStatus());
+        noteTeamBot(cloud && botStatusStyles[cloud.state] ? cloud.state : 'off');
         // The teammate bot's raises come with its cloud report (Jorge's Chrome blocks 127.0.0.1).
         const cloudRaises = takeNewRateRaises(cloud?.raises);
         if (cloudRaises.length) window.dispatchEvent(new CustomEvent('landstar-rate-raises', { detail: cloudRaises }));
@@ -2709,16 +3023,18 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
   });
   
-  const [customerOrdersMap, setCustomerOrdersMap] = useState(() => {
+  const [customerOrdersMap, setCustomerOrdersMapState] = useState(() => {
     try {
-      return removeExpiredExportedLoads(
-        normalizeCustomerOrders(JSON.parse(localStorage.getItem('landstar_customerOrdersMap')))
-      );
+      return removeExpiredExportedLoads(readSavedOrders(localStorage.getItem('landstar_customerOrdersMap')));
     } catch (error) {
       console.error('Could not load saved customer loads:', error);
       return defaultCustomerDatasets;
     }
   });
+  // 🧾 Every change to the load list notes which code made it (src/lib/removalLog.js, 12/17), so a save that
+  // takes loads out can say what took them out. Same function every render (no extra hook).
+  const setCustomerOrdersMap = noteOrdersSetter(setCustomerOrdersMapState);
+  if (!lastComparedOrders) lastComparedOrders = customerOrdersMap;
   const [laneRates, setLaneRates] = useState(() => {
     try {
       const savedRates = JSON.parse(localStorage.getItem('landstar_laneRates'));
@@ -2762,6 +3078,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [searchQuery, setSearchQuery] = useState('');
   const [loadFilters, setLoadFilters] = useState({ rate: '', minMiles: '', maxMiles: '', pickupState: '', deliveryState: '', pickupDate: '', posting: '' });
   const [laneSort, setLaneSort] = useState('');
+  // 🧠 Each customer keeps its own filters (Daniel 2026-12-16, "smarter"): Nolan VAN opens on With rate, RXO on what you
+  // used last there. Saved on this computer. The pickup day is not kept (it is a different day tomorrow).
   // An RXO order export (loads other agents booked: it has the carrier's line haul pay) is not a
   // load list. 📂 Import Excel sends it here and it becomes the 🔥 hot lanes instead.
   const readOrderExportRows = async file => {
@@ -2830,6 +3148,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [gmailImportProgress, setGmailImportProgress] = useState('');
   const [storageError, setStorageError] = useState('');
   const [profile, setProfile] = useState(getUserProfile);
+  // ⚡ Fast saves turned off for this user (see fastSaves above): before the first save of the visit.
+  if (profile.fastSaves === false && fastSaves) { fastSaves = false; forgetOrderTexts(); }
   const [profileDraft, setProfileDraft] = useState(null);
   const [sharedCustomers, setSharedCustomers] = useState(() => sharing?.getSharedCustomers() || {});
   const [shareCustomerName, setShareCustomerName] = useState(null);
@@ -2860,6 +3180,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     dropPendingSave();
     // How long each save takes on this computer goes in the TMS's speed record (src/app/speedLog.js).
     const saveTimed = speedTimer('save');
+    let staleMerged = false;
     try {
       initSyncGuardFromStorage();
       const versions = readDataVersions();
@@ -2890,17 +3211,33 @@ export default function App({ sharing = null, userId = null } = {}) {
         setCustomerOrdersMap(merged.orders);
         setBrokers(mergedBrokers);
         console.warn(`Saved over newer data from another tab or device: kept this tab's ${merged.changed.join(', ') || 'customer list'}, took the rest from the saved copy.`);
+        staleMerged = true;
       }
+      // 🧾 Loads this save takes out, with the code that saved and the changes since the last save.
+      logLoadRemovals(nextOrders, { saveStack: new Error().stack, via: staleMerged ? 'save after merging another tab/device' : 'save', userId });
       const brokersValue = JSON.stringify(nextBrokers);
       // Saved without what the loads carry for nothing (src/app/slimLoads.js; Daniel 2026-12-10). Shared
       // accounts are left exactly as they are.
-      const ordersValue = JSON.stringify(slimOrders(nextOrders, name => Boolean(sharedCustomers[name])));
+      const skipSlim = name => Boolean(sharedCustomers[name]);
+      // ⚡ The same text, put together from the loads' kept texts (see fastSaves above); its pieces go with it
+      // to the cloud sync, which then has nothing to read back.
+      let encoded = fastSaves ? encodeOrders(nextOrders, skipSlim, slimLoad) : null;
+      let ordersValue = encoded ? encoded.text : JSON.stringify(slimOrders(nextOrders, skipSlim));
+      if (encoded) {
+        const checked = checkedOrdersText(encoded.text, nextOrders, skipSlim);
+        if (!fastSaves) { encoded = null; ordersValue = checked; }
+      }
       // Nothing changed since the last save (an import saves, then its screen update asks again):
       // skip the browser write, the cloud upload and the version bump.
-      if (brokersValue === lastSavedValues.landstar_brokers && ordersValue === lastSavedValues.landstar_customerOrdersMap) {
+      const ordersSame = encoded && lastSavedOrdersParts && lastSavedOrdersParts.exact
+        ? sameEntries(encoded.entries, lastSavedOrdersParts.entries)
+        : ordersValue === lastSavedValues.landstar_customerOrdersMap;
+      if (brokersValue === lastSavedValues.landstar_brokers && ordersSame) {
         return true;
       }
       localStorage.setItem('landstar_brokers', brokersValue);
+      // The pieces travel with the text (the cloud sync finds them by it).
+      if (encoded) rememberParts(encoded);
       localStorage.setItem('landstar_customerOrdersMap', ordersValue);
       const nextVersions = {
         ...versions,
@@ -2910,6 +3247,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       localStorage.setItem(dataVersionKey, JSON.stringify(nextVersions));
       lastSavedValues.landstar_brokers = brokersValue;
       lastSavedValues.landstar_customerOrdersMap = ordersValue;
+      lastSavedOrdersParts = encoded;
       lastSavedVersions.landstar_brokers = nextVersions.landstar_brokers;
       lastSavedVersions.landstar_customerOrdersMap = nextVersions.landstar_customerOrdersMap;
       setStorageError('');
@@ -3065,6 +3403,48 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
   }, [selectedBroker, customerOrdersMap]);
 
+  const filterMemory = useRef({ byCustomer: null, for: '', skipRestore: false });
+  // 🛑 Over $1,500: your call (src/app/raiseApprovals.js, Daniel 2026-12-16): one list to approve or deny.
+  const [raiseApprovals, setRaiseApprovals] = useState(() => {
+    try { const saved = JSON.parse(localStorage.getItem(RAISE_APPROVALS_KEY) || '{}'); return Array.isArray(saved.items) ? saved.items : []; } catch { return []; }
+  });
+  // 📝 Para rate confirmations waiting for Daniel's Accept (src/app/ParaRateConPanel.jsx, bot/para-accept.js, 12/16).
+  const [paraRateCons, setParaRateCons] = useState([]);
+  const [paraSending, setParaSending] = useState({});
+  const raiseDenied = useRef((() => {
+    try { return JSON.parse(localStorage.getItem(RAISE_APPROVALS_KEY) || '{}').denied || {}; } catch { return {}; }
+  })());
+  // The load last opened from a search, the Assistant, Calls or Billing (customer|id): kept on the list until the filters change.
+  const openedLoad = useRef('');
+  useEffect(() => {
+    const storeKey = 'landstar_filtersByCustomer';
+    if (!filterMemory.current.byCustomer) {
+      try { filterMemory.current.byCustomer = JSON.parse(localStorage.getItem(storeKey) || '{}') || {}; } catch { filterMemory.current.byCustomer = {}; }
+    }
+    const memory = filterMemory.current.byCustomer;
+    const previous = filterMemory.current.for;
+    filterMemory.current.for = selectedBroker;
+    if (!previous || previous === selectedBroker) return;
+    const { rate, posting, minMiles, maxMiles, pickupState, deliveryState } = loadFilters;
+    memory[previous] = { rate, posting, minMiles, maxMiles, pickupState, deliveryState, laneSort };
+    try { localStorage.setItem(storeKey, JSON.stringify(memory)); } catch { /* kept for this visit */ }
+    // An import, or a search result opening another customer, shows the loads as they are.
+    if (filterMemory.current.skipRestore || searchQuery.trim()) { filterMemory.current.skipRestore = false; return; }
+    const saved = memory[selectedBroker];
+    if (!saved) return;
+    setLoadFilters(current => ({
+      ...current, rate: saved.rate || '', posting: saved.posting || '', minMiles: saved.minMiles || '', maxMiles: saved.maxMiles || '',
+      pickupState: saved.pickupState || '', deliveryState: saved.deliveryState || ''
+    }));
+    setLaneSort(saved.laneSort || '');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBroker]);
+  // Where Daniel was before an automatic import/export opened another account: put back when the automatic work is done.
+  const autoReturnRef = useRef(null);
+  const autoSwitchBroker = brokerName => {
+    if (!autoReturnRef.current && brokerName !== selectedBroker) autoReturnRef.current = { broker: selectedBroker, orderId: selectedOrder ? String(selectedOrder.id) : '', view, filter };
+    handleSelectBroker(brokerName);
+  };
   const handleSelectBroker = (brokerName) => {
     speedUntilDrawn('switch customer');
     setSelectedBroker(brokerName);
@@ -3094,6 +3474,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       updatedOrder = applyLocationInput(selectedOrder, field, value, locationData);
     }
     if (field === 'miles') updatedOrder.milesSource = 'manual';
+    // The Delivery ETA is the driver's: typed here after talking to him, it counts from now (12/14).
+    if (field === 'deliveryEta') updatedOrder.deliveryEtaAt = String(value || '').trim() ? new Date().toISOString() : '';
     if (field === 'driverPhone') updatedOrder = moveToOfferWithDriverPhone(updatedOrder);
     if (field === 'eCode' && isTeamEquipment(selectedOrder.eCode)) {
       updatedOrder.team = 'true';
@@ -3199,10 +3581,23 @@ export default function App({ sharing = null, userId = null } = {}) {
   const confirmRemoveCapacity = load => window.confirm(
     `Remove ${String(load.driver || '').trim() || 'the truck'} from load #${load.id} and move it back to OPEN?\n\n`
     + 'The driver, phone, truck, trailer, pickup ETA and tracking are cleared. The rate and load details stay. This load is marked IMPORTANT / NEEDS CAPACITY and protected from missing-list removal. The local posting bot will attempt a refresh every 15 minutes while it is available and the pickup window is still open.'
+    + landstarAssignmentWarning(load)
   );
 
+  // 🗑 Remove capacity also voids the load in MercuryGate (Daniel's video 12/16, "when I remove capacity of a load you can
+  // automatically void the load"). Switch "voidOnRemoveCapacity" in bot/automation-policy.json: practice (picture only) or save.
+  const voidInMercuryGate = (customer, load) => {
+    if (!['practice', 'save'].includes(automationPolicy.voidOnRemoveCapacity)) return;
+    const freightBill = getMercuryGateSearchNumber(load, load.paramountTracking || {});
+    if (!freightBill) return;
+    fetch(BOT_MERCURYGATE_URL, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobs: [{ customer, loadId: String(load.id), freightBill, step: 'void', mode: automationPolicy.voidOnRemoveCapacity }] })
+    }).catch(() => {});
+  };
   const handleRemoveCapacity = () => {
     if (!selectedOrder || !confirmRemoveCapacity(selectedOrder)) return;
+    voidInMercuryGate(selectedBroker, selectedOrder);
     dropBookingLogEntry(selectedBroker, selectedOrder.id);
     saveLoad(removeCapacity(selectedOrder));
   };
@@ -3237,6 +3632,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       notify(error.message);
       return;
     }
+    // The same truck already on another load (12/11: two freight bills for one driver): ask first.
+    const already = otherLoadsForTruck(customerOrdersMap, selectedBroker, booked);
+    if (already.length && typeof window !== 'undefined' && !window.confirm(`Truck ${booked.truck} is already on ${already.map(({ customer, load }) => `#${load.id} ${load.origCity || ''} → ${load.destCity || ''} (${customer})`).join(', ')}.\n\nBook it on #${booked.id} too? Landstar will give this driver a second freight bill.`)) return;
     rememberCapacity(booked);
     const request = buildAssignRequest(selectedBroker, booked);
     if (request.item) {
@@ -3246,7 +3644,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     } else {
       const line = `Landstar: not assigned automatically - ${request.reason} Assign it by hand.`;
       saveLoad({ ...booked, notes: booked.notes ? `${booked.notes}\n${line}` : line });
-      notify(`Booked in the TMS only. ${line}`);
+      // No ZIPs (a CH Offers load): the bots' TMS finds them from the cities and sends the truck (src/app/bookingZips.js, 12/16).
+      notify(`Booked in the TMS only. ${line}${line.includes(MISSING_POSTING_NOTE) && booked.origCity && booked.destCity ? ' The TMS looks the ZIPs up from the cities and sends the truck to the bot in about a minute; check the load for "' + 'Landstar: Assigned' + '".' : ''}`);
     }
   };
 
@@ -3483,6 +3882,24 @@ export default function App({ sharing = null, userId = null } = {}) {
   // tell her to do: unpost, post, book load, remove loads"), after his ✅ tap. Each runs the same
   // code as the button: Export, 🚫 Covered, Delete Load, Book Load. Returns '' or what went wrong.
   const runAssistantAction = async (action, target) => {
+    // 💬 An offer from the assistant (Daniel 2026-12-11: "Can you also let my assistant put in offers
+    // for me"): the same as 💬 New offer on the load: the driver's rate (said, or the posted rate) plus
+    // the margin, to the customer's chat.
+    if (action.type === 'send_offer') {
+      const account = target?.customer;
+      const current = (customerOrdersMap[account] || []).find(item => String(item.id) === String(target?.load?.id)) || target?.load;
+      if (!current) return 'I could not find that load.';
+      const driverRate = Number(String(action.rate || '').replace(/[^\d.]/g, '')) || Number(postedRate(current)) || 0;
+      if (!(driverRate > 0)) return 'That load has no posted rate; say the driver\'s rate.';
+      const margin = Number(profile.offerMargin ?? 200) || 0;
+      const rate = offerRate(driverRate, margin);
+      const withDriver = { ...current, ...(action.driver ? { driver: action.driver } : {}), ...(action.truck ? { truck: action.truck } : {}) };
+      const details = offerDetails(withDriver);
+      const notes = [withDriver.driver, withDriver.driverPhone, withDriver.truck && `Truck ${withDriver.truck}`].filter(Boolean).join(' · ');
+      if (action.driver || action.truck) patchParamountLoad(account, current.id, item => ({ ...item, ...(action.driver ? { driver: action.driver } : {}), ...(action.truck ? { truck: action.truck } : {}) }));
+      await sendDriverOffer(account, withDriver, { driverRate, margin, rate, eta: details.eta, notes, text: buildOfferMessage(withDriver, { rate, eta: details.eta, empty: details.empty }), kind: offerChatKind(account) });
+      return '';
+    }
     // 🎤 The same change on every load of a search (Daniel 2026-12-09): set rate, post, off Landstar
     // or delete, through the same code as one load. Booked loads are never changed this way.
     if (action.type === 'change_loads') {
@@ -3523,21 +3940,73 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (open.length < list.length) pushNotice(`🎤 ${list.length - open.length} booked load(s) were left as they are.`, 'info');
       return '';
     }
+    // 🎤 A new load from what was said (Daniel 2026-12-10: "just create a load if I tell it to"): one per
+    // pickup day, ZIPs from the city names, miles from Google, then posted when asked.
+    if (action.type === 'create_load') {
+      const saidAccount = String(action.customer || '').trim();
+      // Short names and sections: "COOLM" + a van load -> "COOLM 2698845 - VAN" (12/14).
+      const picked = accountForNewLoad(saidAccount, Object.keys(customerOrdersMap || {}), action.newLoad?.equipment);
+      const account = picked.account;
+      if (!account) {
+        return picked.choices.length
+          ? `"${saidAccount}" fits more than one customer: ${picked.choices.join(', ')}. Say which one.`
+          : `There is no customer named "${saidAccount}". Say which customer.`;
+      }
+      const plan = planNewLoads(action, Date.now());
+      if (plan.problem) return plan.problem;
+      let zipData = null;
+      try { const zipModule = await import('./lib/zipcodesLite.js'); zipData = zipModule.default || zipModule; } catch { zipData = null; }
+      const made = plan.loads.map(({ fields }) => {
+        let next = createManualLoad('', fields);
+        if (zipData) {
+          next = applyLocationInput(next, 'origCity', next.origCity, zipData);
+          next = applyLocationInput(next, 'destCity', next.destCity, zipData);
+        }
+        return next;
+      });
+      if (made.some(item => !item.origZip || !item.destZip)) {
+        const where = !made[0].origZip ? `${made[0].origCity}, ${made[0].origSt}` : `${made[0].destCity}, ${made[0].destSt}`;
+        return `I could not find ${where}. Check the city name and say it again.`;
+      }
+      try { await applyGoogleRoadMiles(made, null, 'Created by the assistant'); } catch { /* miles can be typed */ }
+      setCustomerOrdersMap(prev => ({ ...prev, [account]: [...made, ...(prev[account] || [])] }));
+      if (action.post) {
+        if (!made.every(item => Number(item.rateInput) > 0)) {
+          pushNotice('\uD83C\uDFA4 The new load(s) have no rate, so they were not posted. Type a rate and export them.', 'warn');
+        } else {
+          setShowAssistant(false);
+          setTimeout(() => queueAutoExport(account, { force: true, ids: made.map(item => item.id) }), 500);
+        }
+      }
+      return '';
+    }
     const { customer, load } = target || {};
     // 🎤 "post one for every day next week" (Daniel 2026-12-09): copies on the new pickup days,
     // added by hand (imports keep them), then posted when he asked for that.
     if (action.type === 'copy_load') {
-      const plan = planLoadCopies(customerOrdersMap, { customer, load }, action.dates || [], Date.now());
+      const plan = planLoadCopies(customerOrdersMap, { customer, load }, action.dates || [], Date.now(), { deliveryDays: action.deliveryDays });
       const skippedText = plan.skipped.length ? ` Skipped: ${plan.skipped.map(item => `${item.date} (${item.reason})`).join(', ')}.` : '';
       if (!plan.copies.length) return `No copies were made.${skippedText || ' No pickup dates were given.'}`;
       // Exact ids: normalizeLoadId turns "IMG-…-0-ALTA" and "-ALTB" into the same digits (12/09 duplicate ids).
       const taken = new Set((customerOrdersMap[customer] || []).map(item => String(item.id).toUpperCase()));
+      // Copies the assistant made earlier for the same days (other hours or delivery, Daniel 2026-12-10)
+      // are replaced: off Landstar and out of the list. Their numbers are not used again, so the
+      // removal bot's answer about an old copy can never land on a new one.
+      const replacedIds = new Set(plan.copies.flatMap(copy => copy.replaces || []));
+      const replaced = (customerOrdersMap[customer] || []).filter(item => replacedIds.has(String(item.id)));
+      const replacedPosted = replaced.filter(item => item.landstarPosting && !item.landstarRemoval);
+      if (replacedPosted.length) {
+        addToUnpostQueue(replacedPosted.map(item => ({ customer, loadId: String(item.id), posting: item.landstarPosting, landstarLoadId: String(item.landstarLoadId || '') })));
+        void sendUnpostQueueToBot();
+      }
       const copies = plan.copies.map(copy => {
         const id = nextCopyId(load, copy.date, taken);
         taken.add(id.toUpperCase());
         return createManualLoad(id, { ...copy.fields, planningComment: [copy.fields.planningComment, `Copied from ${load.id} by the assistant`].filter(Boolean).join('; ') });
       });
-      setCustomerOrdersMap(prev => ({ ...prev, [customer]: [...copies, ...(prev[customer] || [])] }));
+      setCustomerOrdersMap(prev => ({ ...prev, [customer]: [...copies, ...(prev[customer] || []).filter(item => !replacedIds.has(String(item.id)))] }));
+      setSelectedOrder(selected => (selected && replacedIds.has(String(selected.id)) ? null : selected));
+      if (replaced.length) pushNotice('\uD83C\uDFA4 ' + replaced.length + ' earlier cop' + (replaced.length === 1 ? 'y' : 'ies') + ' of ' + load.id + ' replaced' + (replacedPosted.length ? ' (' + replacedPosted.length + ' coming off Landstar)' : '') + '.', 'info');
       if (action.post) {
         setShowAssistant(false);
         setTimeout(() => queueAutoExport(customer, { force: true, ids: copies.map(copy => copy.id) }), 500);
@@ -3585,6 +4054,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       let booked;
       try { booked = bookLoad(next); } catch (error) { return error.message; }
+      booked = await fillBookingZips(booked);
       rememberCapacity(booked);
       const request = buildAssignRequest(customer, booked);
       if (request.item) {
@@ -3625,6 +4095,235 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
   };
 
+  // ⬆ Post all / ⬇ Unpost all for the customer that is open (Daniel 2026-12-16: "give me the ability to mass post and mass
+  // unpost per customer"). Booked loads, covered (ENT) loads and loads already on their way off are left alone. Posting goes
+  // through the normal export (its rules: AMERI sheet rates, Nolan no-rate, Mexico...); a re-post replaces the old posting.
+  const massPostable = load => String(load?.status || '').toUpperCase() !== 'BOOKED' && String(load?.status || '').toUpperCase() !== 'ENT' && !load?.landstarRemoval;
+  const handleClearExportFiles = async () => {
+    try {
+      const reply = await fetch('http://127.0.0.1:47615/clear-exports', { method: 'POST', signal: AbortSignal.timeout(15000) });
+      const result = await reply.json();
+      if (!reply.ok || !result.ok) throw new Error(result.error || `HTTP ${reply.status}`);
+      notify(`🧹 ${result.removed} export file(s) deleted from Downloads.${result.keptAmeri ? ` ${result.keptAmeri} AMERI file(s) kept (the refresh bot uses them for 2 weeks).` : ''} Files still waiting to post were kept.`);
+    } catch {
+      // A teammate on the website whose browser cannot reach the bot: the bot gets it through the cloud within a minute.
+      if (isTeammate && await sendJobThroughCloud('clear-exports', {})) notify('🧹 Sent to your bot: it deletes the finished export files within a minute.');
+      else notify('🧹 The bot on this computer did not answer, so nothing was deleted. Is the bot running?');
+    }
+  };
+  // Both buttons work on the WHOLE customer: every account that shares the open account's name and number (Daniel
+  // 2026-12-16: "I wanted it to be the whole customer, not just certain accounts within the customer"; src/app/massPost.js).
+  // A list another agent's TMS posts under their own code is left to that agent (the owner's TMS: SNB, the Coolmore
+  // vans; a teammate's TMS: a shared list it does not export itself), and the question says so.
+  const massPostedByOthers = account => {
+    const shared = sharedCustomers[account];
+    if (!shared) return false;
+    return isTmsOwner(userId)
+      ? Boolean(shared.isOwner) && isTeammateAutoExported(account, { ownerExports: isDanielsChatAccount })
+      : !shared.isOwner && !teamExport.some(item => item.account === account);
+  };
+  const massPlanFor = pick => massPlan({
+    brokers, selected: selectedBroker, ordersMap: paramountLatest.map || customerOrdersMap, pick, postedByOthers: massPostedByOthers
+  });
+  const massLeftOut = plan => (plan.others.length ? ` ${plan.others.join(', ')} ${plan.others.length > 1 ? 'are' : 'is'} posted from a teammate's TMS and left alone.` : '');
+  const handlePostAllForCustomer = () => {
+    // Only loads not on Landstar now (Daniel 12/16): loads already up are left as they are.
+    const plan = massPlanFor(load => massPostable(load) && !isOnLandstar(load));
+    if (!selectedBroker || !plan.total) { notify(`${plan.label || 'This customer'} has no open loads that are not on Landstar already.${massLeftOut(plan)}`); return; }
+    const detail = describeMassPlan(plan);
+    if (!window.confirm(`Post ${plan.total} load(s) of ${plan.label} that are not on Landstar?${detail ? `\n\n${detail}` : ''}\n\nLoads already on Landstar, booked loads and covered loads are left alone.`)) return;
+    plan.accounts.filter(account => account.loads.length)
+      .forEach(account => queueAutoExport(account.name, { force: true, ids: account.loads.map(load => String(load.id)) }));
+  };
+  const handleUnpostAllForCustomer = () => {
+    const plan = massPlanFor(load => massPostable(load) && load.landstarPosting);
+    if (!selectedBroker || !plan.total) { notify(`${plan.label || 'This customer'} has no loads posted on Landstar from this TMS.${massLeftOut(plan)}`); return; }
+    const detail = describeMassPlan(plan);
+    if (!window.confirm(`Take all ${plan.total} posted load(s) of ${plan.label} off Landstar?${detail ? `\n\n${detail}` : ''}\n\nThe loads stay in your TMS; booked loads are left alone. The removal bot takes them down in a few minutes.`)) return;
+    const posted = plan.accounts.flatMap(account => account.loads.map(load => ({ customer: account.name, load })));
+    addToUnpostQueue(posted.map(({ customer, load }) => ({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
+    void sendUnpostQueueToBot();
+    posted.forEach(({ customer, load }) => patchParamountLoad(customer, String(load.id), current => markRemovalQueued(current, 'mass unpost')));
+  };
+
+  // What the two buttons are called: with several accounts, the customer's short name goes on them.
+  const massAccounts = customerAccounts(brokers, selectedBroker);
+  const massAccountCount = massAccounts.length;
+  const massWholeCustomer = massAccountCount > 1;
+  const massCustomerName = customerShortName(selectedBroker);
+  const massAccountTags = massAccounts.map(account => account.tag || account.name).join(', ');
+
+  useEffect(() => {
+    try { localStorage.setItem(RAISE_APPROVALS_KEY, JSON.stringify({ items: raiseApprovals, denied: raiseDenied.current })); } catch { /* full */ }
+  }, [raiseApprovals]);
+  // Approve: a load left out of an export takes their rate + $25 and posts; a posted load is raised by the bot on its next pass.
+  const approveRaiseItem = async item => {
+    if (item.kind === 'export') {
+      if (!item.customer || !item.loadId) { notify(`Could not find ${item.lane || 'that load'} in your TMS: post it by hand at $${item.to}.`); return false; }
+      patchParamountLoad(item.customer, item.loadId, load => approvedExportLoad(load, item));
+      queueAutoExport(item.customer, { force: true, ids: [item.loadId] });
+      return true;
+    }
+    try {
+      const reply = await fetch('http://127.0.0.1:47615/approve-raise', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ landstarLoadId: item.landstarLoadId, rate: item.to }), signal: AbortSignal.timeout(10000)
+      });
+      if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
+      return true;
+    } catch {
+      notify(`The bot did not answer, so ${item.lane || 'that load'} was not approved. Is the bot running?`);
+      return false;
+    }
+  };
+  const handleApproveRaise = async item => {
+    if (await approveRaiseItem(item)) setRaiseApprovals(current => current.filter(other => other.id !== item.id));
+  };
+  const handleDenyRaise = item => {
+    raiseDenied.current = denyApproval(raiseDenied.current, item);
+    setRaiseApprovals(current => current.filter(other => other.id !== item.id));
+  };
+  const handleApproveAllRaises = async () => {
+    const done = [];
+    for (const item of raiseApprovals) if (await approveRaiseItem(item)) done.push(item.id);
+    setRaiseApprovals(current => current.filter(other => !done.includes(other.id)));
+  };
+  const handleDenyAllRaises = () => {
+    raiseApprovals.forEach(item => { raiseDenied.current = denyApproval(raiseDenied.current, item); });
+    setRaiseApprovals([]);
+  };
+
+  // 📄 AMERI tenders (src/app/ameriTenders.js, 12/17): every 5 minutes on the TMS of the bot computer, an accepted
+  // AMERI rate confirmation whose order no AMERI account has is read from its PDF and added as ⭐ Needs capacity.
+  // Through a ref, so each check uses this render's loads and import (not the ones from when the timer started).
+  ameriTendersRef.current = async () => {
+    const { items = [] } = await callParamountEmail({ action: 'ameriRateCons' });
+    const handled = readHandled(localStorage.getItem(HANDLED_KEY));
+    const due = planAmeriTenders(items, paramountLatest.map || customerOrdersMap, { handled });
+    for (const item of due) {
+      const order = item.orderNumber;
+      handled[order] = Date.now();
+      localStorage.setItem(HANDLED_KEY, JSON.stringify(handled));
+      try {
+        const pdf = await callParamountEmail({ action: 'rateConPdf', orderNumber: order });
+        const response = await fetch('/api/read-screenshot', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ images: [{ data: pdf.data, mediaType: 'application/pdf' }], instructions: RATE_CON_INSTRUCTIONS, customer: 'AMERI' })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `the AI reader answered HTTP ${response.status}`);
+        const read = rateConToLoad(result);
+        if (read.error) throw new Error(read.error);
+        const account = ameriAccountFor(read.load, brokers);
+        if (!account) throw new Error('no AMERI account in this TMS');
+        await importScreenshotFile([], 'ai', account, { presetLoads: [read.load], rateCon: true, addOnly: true, quiet: true });
+        pushNotice(`📄 AMERI tender ${order} added to ${account} as ⭐ Needs capacity: ${read.load.route}, pickup ${read.load.pickupTime}, $${read.load.rateInput}. Check it and export it.`, 'warn');
+      } catch (error) {
+        pushNotice(`📄 AMERI tender ${order} was accepted but could not be added (${error.message || 'unknown error'}). Add it with Data → Load from rate con.`, 'warn');
+      }
+    }
+  };
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId)) return undefined;
+    const run = () => { void ameriTendersRef.current?.().catch(() => { /* next time */ }); };
+    const first = setTimeout(run, 60 * 1000);
+    const timer = setInterval(run, 5 * 60 * 1000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [userId]);
+  // 📧 Traffic Tech loads (src/app/trafficTech.js, 12/17): every 3 minutes on the TMS of the bot computer, a new email from
+  // Justin (rate in the subject, the load in two pictures) is read by the AI reader and added to Traffic 1831661 at the
+  // subject rate + $200, then exported to Landstar by itself.
+  trafficTechRef.current = async () => {
+    const { items = [] } = await callParamountEmail({ action: 'trafficTechLoads' });
+    const handled = readTrafficHandled(localStorage.getItem(TRAFFIC_HANDLED_KEY));
+    const due = planTrafficLoads(items, paramountLatest.map || customerOrdersMap, { handled });
+    for (const item of due) {
+      handled[item.messageId] = Date.now();
+      localStorage.setItem(TRAFFIC_HANDLED_KEY, JSON.stringify(handled));
+      try {
+        const email = await callParamountEmail({ action: 'trafficTechImages', messageId: item.messageId });
+        const response = await fetch('/api/read-screenshot', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ images: email.images, instructions: TRAFFIC_INSTRUCTIONS, customer: TRAFFIC_ACCOUNT })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `the AI reader answered HTTP ${response.status}`);
+        const read = trafficToLoad(result, item);
+        if (read.error) throw new Error(read.error);
+        if (!brokers.includes(TRAFFIC_ACCOUNT)) setBrokers(prev => (prev.includes(TRAFFIC_ACCOUNT) ? prev : [...prev, TRAFFIC_ACCOUNT]));
+        await importScreenshotFile([], 'ai', TRAFFIC_ACCOUNT, { presetLoads: [read.load], addOnly: true, quiet: true });
+        pushNotice(`📧 Traffic Tech load added to ${TRAFFIC_ACCOUNT}: ${read.load.route}, pickup ${read.load.pickupTime}, $${read.load.rateInput}. Exporting it to Landstar.`, 'auto');
+        queueAutoExport(TRAFFIC_ACCOUNT, { ids: [read.load.id] });
+      } catch (error) {
+        pushNotice(`📧 Traffic Tech email "${item.subject}" could not be added (${error.message || 'unknown error'}). Add that load by hand.`, 'warn');
+      }
+    }
+  };
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId)) return undefined;
+    const run = () => { void trafficTechRef.current?.().catch(() => { /* next time */ }); };
+    const first = setTimeout(run, 45 * 1000);
+    const timer = setInterval(run, 3 * 60 * 1000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [userId]);
+  // Para's rate confirmation emails, every 3 minutes, on the TMS of the bot computer.
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId)) return undefined;
+    let stopped = false;
+    const read = async () => {
+      try {
+        const { items = [] } = await callParamountEmail({ action: 'paraRateCons' });
+        if (!stopped) setParaRateCons(items);
+      } catch { /* next time */ }
+    };
+    void read();
+    const timer = setInterval(read, 3 * 60 * 1000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [userId]);
+  // One card per booked Para load whose rate confirmation is not accepted yet. The button stays off without the driver,
+  // cell and tractor, or while one is being sent (or was sent in the last 30 minutes).
+  // A link older than 4 hours has expired (Para: 1 hour, AMERI: 1.5 hours): no card for it.
+  const paraRateConCards = paraRateCons.filter(item => item.url && !item.accepted && !(Date.now() - Date.parse(item.at) > 4 * 60 * 60 * 1000)).flatMap(item => {
+    for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+      // AMERI signs the same way (Daniel 12/17).
+      if (!/^\s*(para\b|ameri)/i.test(customer)) continue;
+      const load = (loads || []).find(entry => String(entry.id) === item.order && String(entry.status || '').toUpperCase() === 'BOOKED');
+      if (!load) continue;
+      const sentAt = Date.parse(load.paraRateCon?.sentAt || '');
+      // Done: accepted here, or found already accepted (12/17: AMERI 2556212 was accepted 12/15; that email is not in this Gmail).
+      if (load.paraRateCon?.confirmation || load.paraRateCon?.acceptedAt || (Number.isFinite(sentAt) && Date.now() - sentAt < 30 * 60 * 1000 && !load.paraRateCon?.error)) return [];
+      // No driver info on the load: Daniel's own (Daniel 12/17: "just add my name for driver, my phone number, truck 1 trailer 1").
+      const noDriver = !String(load.driver || '').trim() && !String(load.driverPhone || '').trim() && !String(load.truck || '').trim();
+      const driver = noDriver ? 'Daniel Gomez' : String(load.driver || '').trim();
+      const cell = noDriver ? '484-575-6486' : String(load.driverPhone || '').trim();
+      const tractor = noDriver ? '1' : String(load.truck || '').trim();
+      const missing = [!driver && 'driver name', !cell && 'driver cell', !tractor && 'truck #'].filter(Boolean);
+      return [{ ...item, customer, loadId: String(load.id), driver, cell, tractor, trailer: noDriver ? '1' : String(load.trailer || '').trim(),
+        lane: `${load.origCity || ''}, ${load.origSt || ''} → ${load.destCity || ''}, ${load.destSt || ''}`,
+        rate: load.rateInput ? `$${load.rateInput}` : '', sending: Boolean(paraSending[item.order]),
+        problem: missing.length ? `Add the ${missing.join(', ')} on the load first.` : load.paraRateCon?.error ? `Last try: ${load.paraRateCon.error}` : '' }];
+    }
+    return [];
+  });
+  const handleParaAccept = async item => {
+    setParaSending(current => ({ ...current, [item.order]: true }));
+    try {
+      const reply = await fetch('http://127.0.0.1:47615/para-accept', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ order: item.order, url: item.url, driver: item.driver, cell: item.cell, tractor: item.tractor, trailer: item.trailer, customer: item.customer, loadId: item.loadId }),
+        signal: AbortSignal.timeout(10000)
+      });
+      const result = await reply.json().catch(() => ({}));
+      if (!reply.ok) throw new Error(result.error || `HTTP ${reply.status}`);
+      patchParamountLoad(item.customer, item.loadId, load => ({ ...load, paraRateCon: { sentAt: new Date().toISOString() } }));
+    } catch (error) {
+      notify(`Rate confirmation #${item.order} was not sent to the bot: ${error.message}`);
+    } finally {
+      setParaSending(current => { const next = { ...current }; delete next[item.order]; return next; });
+    }
+  };
+
+  useEffect(() => { openedLoad.current = ''; }, [loadFilters, filter, laneSort]);
   const handleClearAllFilters = () => {
     setSearchQuery('');
     setLoadFilters({ rate: '', minMiles: '', maxMiles: '', pickupState: '', deliveryState: '', pickupDate: '', posting: '' });
@@ -3634,6 +4333,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   // After an import: show the imported list itself, not a leftover search, filter or the
   // Booked Loads page (those made fresh imports look like they never arrived).
   const showImportedList = (customer, importedLoads) => {
+    // An import shows its whole list: the customer's saved filters are not put back this time.
+    filterMemory.current.skipRestore = true;
     handleClearAllFilters();
     setView('loads');
     // The import is done: close the Tools & Customers drawer (even when kept open) so the
@@ -3813,7 +4514,10 @@ export default function App({ sharing = null, userId = null } = {}) {
           nextBrokers = normalizeBrokerList(JSON.parse(adopted.landstar_brokers));
         }
         if ('landstar_customerOrdersMap' in adopted) {
-          nextOrders = removeExpiredExportedLoads(normalizeCustomerOrders(JSON.parse(adopted.landstar_customerOrdersMap)));
+          // How long taking in a changed list takes goes in the speed record (a teammate's change, mostly).
+          const reloadTimed = speedTimer('reload list');
+          nextOrders = removeExpiredExportedLoads(readSavedOrders(adopted.landstar_customerOrdersMap));
+          reloadTimed();
         }
         if ('landstar_laneRates' in adopted) {
           const savedRates = JSON.parse(adopted.landstar_laneRates);
@@ -3829,7 +4533,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         }
         if (nextBrokers || nextOrders) {
           brokerList = nextBrokers || normalizeBrokerList(JSON.parse(values.landstar_brokers));
-          ordersMap = nextOrders || removeExpiredExportedLoads(normalizeCustomerOrders(JSON.parse(values.landstar_customerOrdersMap)));
+          ordersMap = nextOrders || removeExpiredExportedLoads(readSavedOrders(values.landstar_customerOrdersMap));
         }
       } catch (error) {
         console.error('Could not load the latest saved data:', error);
@@ -3862,6 +4566,13 @@ export default function App({ sharing = null, userId = null } = {}) {
   }, [selectedBroker]);
 
   useEffect(() => (sharing ? sharing.onSharedCustomersChange(setSharedCustomers) : undefined), [sharing]);
+  // ⚡ Fast saves can be turned off for one user from the database (My Settings' fastSaves: false): this TMS
+  // and its cloud sync then work the long way again, without an update.
+  useEffect(() => {
+    const on = profile.fastSaves !== false;
+    if (!on) { fastSaves = false; forgetOrderTexts(); }
+    sharing?.setFastOrders?.(on && fastSaves);
+  }, [profile.fastSaves, sharing]);
 
   const openProfileSettings = () => setProfileDraft({ ...profile, phone: formatPhone(profile.phone) });
   // The signed-in account bar (bottom right, next to Sign out) opens My Settings through this.
@@ -3967,8 +4678,30 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     const pickerClass = 'w-full min-w-0 min-h-[48px] bg-[#0b132b] border border-[#1c2541] rounded-lg px-3 py-2 text-base text-white [color-scheme:dark] focus:outline-none focus:ring-2 focus:ring-blue-400';
     const scheduleLabel = field === 'pickupTime' ? 'Pickup' : 'Delivery';
+    // 📅 One-tap days and hours (Daniel 2026-12-11: "make the calendar more user friendly"); the exact
+    // date and time boxes stay below for anything else.
+    const current = selectedOrder?.[field] || '';
+    const { dates: pickedDates, hours: pickedHours } = readSchedule(current);
+    const pickedDay = pickedDates.length === 1 ? scheduleDayText(pickedDates[0]) : '';
+    const days = field === 'deliveryTime' && deliveryChoices(selectedOrder?.pickupTime).length
+      ? deliveryChoices(selectedOrder?.pickupTime) : dayChoices(new Date());
+    const chip = active => `px-3 rounded-lg text-sm font-semibold cursor-pointer border ${active ? 'bg-violet-700 border-violet-400 text-white' : 'bg-slate-800 border-slate-600 text-gray-100 hover:bg-slate-700'}`;
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
+      <div className="mt-2">
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label={`${scheduleLabel} day`}>
+        {days.map(({ date, label }) => (
+          <button key={label} type="button" onClick={() => handleFieldChange(field, withDay(current, date))}
+            className={chip(pickedDay === scheduleDayText(date))} style={{ minHeight: 38 }}>{label}</button>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-1.5 mt-1.5" role="group" aria-label={`${scheduleLabel} hours`}>
+        {HOUR_CHOICES.map(hours => (
+          <button key={hours.join('-')} type="button" onClick={() => handleFieldChange(field, withHours(current, hours))}
+            className={chip(Boolean(pickedHours) && pickedHours[0] === hours[0] && pickedHours[1] === hours[1])} style={{ minHeight: 38 }}>{hoursLabel(hours)}</button>
+        ))}
+      </div>
+      <p className="text-xs text-gray-400 mt-2">Or the exact dates and times:</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-1">
         {['from', 'to'].map(side => (
           <div key={side} className="min-w-0">
             <span className="block text-sm font-semibold text-gray-300 mb-1">{side === 'from' ? 'From' : 'To'}</span>
@@ -3978,6 +4711,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             </div>
           </div>
         ))}
+      </div>
       </div>
     );
   };
@@ -4288,6 +5022,21 @@ export default function App({ sharing = null, userId = null } = {}) {
     return result;
   };
 
+  // 📥 One import record (src/app/importRecords.js): this browser, and its own row in the database.
+  const [importRecords, setImportRecords] = useState(() => readImportRecords());
+  const saveImportRecord = rec => {
+    try {
+      const next = addImportRecord(readImportRecords(), rec);
+      localStorage.setItem(IMPORT_RECORDS_KEY, JSON.stringify(next));
+      setImportRecords(next);
+      if (supabase?.from && userId) {
+        supabase.from('app_data').upsert([{ user_id: userId, key: IMPORT_RECORDS_KEY, value: JSON.stringify(next), updated_at: new Date().toISOString() }], { onConflict: 'user_id,key' })
+          .then(({ error }) => { if (error) console.error('Import record not saved:', error.message); }, () => {});
+      }
+    } catch (error) {
+      console.error('Import record not saved:', error);
+    }
+  };
   const handleExcelImport = (e, options = {}) => {
     let files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -4305,6 +5054,16 @@ export default function App({ sharing = null, userId = null } = {}) {
         }
         if (!loadFiles.length) return;
         files = loadFiles;
+        // An RXO list only goes into an RXO customer (Daniel 2026-12-14: "What happened to my AMERI van
+        // loads and why do I have hazmat loads in there" - an RXO hazmat list was imported into AMERI from a
+        // teammate's TMS; a list import replaces the customer's whole list).
+        const rxoFile = rxoListFileName(files.map(file => file.name));
+        // Any RXO account: the main one and every section (VAN, REEFER, Flat, Haz, Panels, UPS, SNB, AHP).
+        const intoRxo = /^RXO/.test(String(selectedBroker || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+        if (rxoFile && !intoRxo) {
+          notify(`"${rxoFile}" is an RXO list, and the customer picked is ${selectedBroker}.\n\nNothing was imported. Pick the RXO customer this list belongs to, then import it again.`);
+          return;
+        }
         // ⚙ This customer's rules (src/app/customerRules.js): column names, equipment, rates.
         const importRules = getCustomerRules(profile.customerRules, selectedBroker);
         const ruleColumns = importRules.excelColumns;
@@ -4312,8 +5071,16 @@ export default function App({ sharing = null, userId = null } = {}) {
         // Rows -> loads: src/app/excelLoads.js (shared with the bot PC's big list split).
         const workbooks = [];
         for (const file of files) workbooks.push(XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellDates: false }));
+        const readTimed = speedTimer('import: read file');
         const read = readExcelLoadRows(workbooks, XLSX, { customer: selectedBroker, importRules, laneRates });
+        readTimed();
         const { sheetCount, skippedEquipmentCount, anyRxoDateTimeFormat } = read;
+        // 📥 The file's rows, for the import record (src/app/importRecords.js).
+        const rowsInFile = read.importedRows.length + (Number(skippedEquipmentCount) || 0);
+        const recordImport = details => saveImportRecord({
+          account: selectedBroker, source: options.fromChat ? 'chat' : 'file', label: options.label || '',
+          files: files.map(file => file.name), rows: rowsInFile, ...details
+        });
         let { importedRows } = read;
 
         if (!sheetCount) {
@@ -4356,6 +5123,17 @@ export default function App({ sharing = null, userId = null } = {}) {
         const snbAccount = accountKey(selectedBroker) === 'RXO2429200ATZV' ? findListedAccount('R X O 2429200 - SNB', brokers) : '';
         let sentToSnb = 0;
         let snbOrders = null;
+        // AHP's share (0-450 miles, Daniel 2026-12-11: "turn on AHP, he's gonna start"), once his list
+        // R X O 2429200 - AHP is in this TMS.
+        const ahpAccount = snbAccount ? findListedAccount(BIG_LIST_AHP, brokers) : '';
+        let sentToAhp = 0;
+        let ahpOrders = null;
+        let ahpShare = null;
+        const ahpFrom = map => {
+          const { list, added } = addToSnbList((map || {})[ahpAccount] || [], ahpShare);
+          sentToAhp = added;
+          return applySnbList(list, ahpShare, 'big');
+        };
         // Ivan's share is added to SNB as it is when saved, not as it was when this import started
         // (2026-11-30: a lowes or $$ list importing at the same time would otherwise be lost).
         let snbShare = null;
@@ -4378,20 +5156,28 @@ export default function App({ sharing = null, userId = null } = {}) {
             }
           }
           const estimate = zipData ? load => estimateRoadMilesFromZips(zipData, load.origZip, load.destZip) : null;
-          // 3-way split (Daniel 2026-12-09); AHP's 0-450 stays here until AHP starts.
-          const split = splitBigList(importedRows, { estimate });
+          // 3-way split (Daniel 2026-12-09); AHP's 0-450 goes to AHP once his list is here (12/11).
+          // Orders already on his own RXO lists (Panels, Reefer, Flat, Haz) stay his (12/14).
+          const keepIds = danielsRxoOrderIds(paramountLatest.map || customerOrdersMap, [snbAccount, ahpAccount].filter(Boolean));
+          const split = splitBigList(importedRows, { estimate, ahp: Boolean(ahpAccount), keepIds });
           if (split.snb.length) {
             snbShare = split.snb;
             snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
-            importedRows = split.mine;
           }
+          if (split.ahp.length) {
+            ahpShare = split.ahp;
+            ahpOrders = ahpFrom(paramountLatest.map || customerOrdersMap);
+          }
+          if (split.snb.length || split.ahp.length) importedRows = split.mine;
         }
-        if (!importedRows.length && snbOrders) {
-          snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
-          const nextOrders = { ...(paramountLatest.map || customerOrdersMap), [snbAccount]: snbOrders };
+        if (!importedRows.length && (snbOrders || ahpOrders)) {
+          if (snbOrders) snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
+          if (ahpOrders) ahpOrders = ahpFrom(paramountLatest.map || customerOrdersMap);
+          const nextOrders = { ...(paramountLatest.map || customerOrdersMap), ...(snbOrders ? { [snbAccount]: snbOrders } : {}), ...(ahpOrders ? { [ahpAccount]: ahpOrders } : {}) };
           persistAppData(brokers, nextOrders);
-          setCustomerOrdersMap(prev => ({ ...prev, [snbAccount]: snbFrom(prev) }));
+          setCustomerOrdersMap(prev => ({ ...prev, ...(snbOrders ? { [snbAccount]: snbFrom(prev) } : {}), ...(ahpOrders ? { [ahpAccount]: ahpFrom(prev) } : {}) }));
           notify(`📂 Big list: every load was for ${snbAccount} (outside Texas, ${AHP_MAX_MILES}-${SNB_MAX_MILES} miles). Added there: ${sentToSnb}.`);
+          recordImport({ listed: 0, toSnb: snbShare?.length || sentToSnb, skipped: { 'sent to AHP': ahpShare?.length || 0, 'oversized equipment': skippedEquipmentCount, "left out by Rules": skippedByRules, 'not flatbed': skippedNotFlatbed } });
           return true;
         }
 
@@ -4455,6 +5241,14 @@ export default function App({ sharing = null, userId = null } = {}) {
         // Panels gets two lists ("panels", "solar"): the other list's loads count as still listed,
         // so each list replaces only its own loads (src/lib/panelLists.js, Daniel 2026-11-30).
         const panelList = options.panelList && accountKey(selectedBroker) === PANELS_ACCOUNT_KEY ? options.panelList : '';
+        // RXO hazmat is Daniel's only (Daniel 2026-12-14: "I should be the only one getting the hazmat for
+        // RXO, no other agent should be"): hazmat rows of an agent's own list (Ivan's Lowes and $$) go to
+        // Daniel's R X O 2429200 - Haz list instead. (The big list split keeps them already.)
+        const agentList = [SNB_ACCOUNT_KEY, accountKey(BIG_LIST_AHP)].includes(accountKey(selectedBroker));
+        const hazRows = agentList ? importedRows.filter(load => isHazmatLoad(load)) : [];
+        const hazAccount = hazRows.length ? findListedAccount('R X O 2429200 - Haz', brokers) : '';
+        if (hazRows.length && hazRows.length < importedRows.length) importedRows = importedRows.filter(load => !isHazmatLoad(load));
+        const hazFrom = map => addToSnbList((map || {})[hazAccount] || [], hazRows).list;
         const replaceRows = panelList ? [...importedRows, ...otherListLoads(existingLoads, importedRows, panelList)] : importedRows;
         const replacement = replaceImportedCustomerLoads(selectedBroker, replaceRows, existingLoads);
         queueDroppedPostings(replacement, existingLoads);
@@ -4466,7 +5260,9 @@ export default function App({ sharing = null, userId = null } = {}) {
         // 2026-11-30: chat lists come 6-7 at a time and import side by side; each one that
         // finished put the other accounts back to their older lists).
         if (snbShare) snbOrders = snbFrom(paramountLatest.map || customerOrdersMap);
-        const imported = { [selectedBroker]: finalLoads, ...(snbOrders ? { [snbAccount]: snbOrders } : {}) };
+        const hazOrders = hazAccount && hazRows.length && !importedRows.some(load => isHazmatLoad(load)) ? hazFrom(paramountLatest.map || customerOrdersMap) : null;
+        if (hazOrders) pushNotice(`☢ ${hazRows.length} hazmat load(s) on ${selectedBroker}'s list went to ${hazAccount} (RXO hazmat is Daniel's only).`, 'info');
+        const imported = { [selectedBroker]: finalLoads, ...(snbOrders ? { [snbAccount]: snbOrders } : {}), ...(ahpOrders ? { [ahpAccount]: ahpOrders } : {}), ...(hazOrders ? { [hazAccount]: hazOrders } : {}) };
         const keepWorked = map => Object.fromEntries(Object.entries(imported).map(([account, loads]) => [account, keepNewerDriverInfo(loads, map?.[account])]));
         const nextOrders = { ...(paramountLatest.map || customerOrdersMap), ...keepWorked(paramountLatest.map) };
         const saved = persistAppData(brokers, nextOrders);
@@ -4480,6 +5276,20 @@ export default function App({ sharing = null, userId = null } = {}) {
 
         const duplicatesRemoved = replacement ? 0 : duplicateImportCount + duplicateExistingCount;
 
+        recordImport({
+          listed: replacement ? replacement.processedLoads.length : importedLoads.length,
+          toSnb: snbShare?.length || sentToSnb,
+          removed: replacement?.removedCount || 0,
+          skipped: {
+            'sent to AHP': ahpShare?.length || 0,
+            duplicates: duplicatesRemoved + (replacement?.laneDayDuplicateCount || 0) + (replacement?.duplicateCount || 0),
+            'oversized equipment': skippedEquipmentCount + (replacement?.skippedEquipmentCount || 0),
+            'left out by Rules': skippedByRules,
+            'not flatbed': skippedNotFlatbed,
+            'RXO van states (WI, IN, OH...)': replacement?.skippedRxoVanCount || 0,
+            Mexico: replacement?.skippedMexicoCount || 0
+          }
+        });
         (options.quiet ? message => pushNotice(message.replace(/\s*\n+\s*/g, ' '), 'info') : notify)(
           `📂 Excel Import Complete for ${selectedBroker}:\n` +
           (files.length > 1 || sheetCount > 1
@@ -4498,6 +5308,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           (skippedNotFlatbed > 0 ? `• Not imported (not F / flatbed; this Phalanx account takes flatbeds only): ${skippedNotFlatbed}\n` : '') +
           (skippedByRules > 0 ? `• Not imported (equipment this customer's ⚙ Rules leave out): ${skippedByRules}\n` : '') +
           (snbOrders ? `• Sent to ${snbAccount} (outside Texas, ${AHP_MAX_MILES}-${SNB_MAX_MILES} miles): ${sentToSnb} new\n` : '') +
+          (ahpOrders ? `• Sent to ${ahpAccount} (outside Texas, up to ${AHP_MAX_MILES} miles): ${sentToAhp} new\n` : '') +
           (datRateError ? `• DAT rates could not be fetched; enter rates manually. DAT reported: ${datRateError}\n` : '') +
           (excelMileageError ? `• Driving miles could not be calculated for some loads; enter them manually. Google Routes reported: ${excelMileageError}\n` : '') +
           (saved ? '• Status: Saved successfully in browser storage.' : '• Warning: Save failed, check browser storage.')
@@ -4511,7 +5322,8 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       return false;
     };
-    return runImport();
+    const wholeImport = speedTimer('import: whole Excel import');
+    return runImport().finally(wholeImport);
   };
 
   // ✨ Customer Screenshot takes several pictures at once (Daniel, 2026-11-25): they are read
@@ -4528,7 +5340,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // coming in as screenshots, they're just coming in as an email"), read by the same city reader.
   // presetLoads: loads already read (📡 Get from DAT, 12/09); they go through the same import steps.
   // quiet (12/09, the automatic 📡 Get from DAT): no screen change and no summary window, a short notice only.
-  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null, presetLoads = null, quiet = false } = {}) => {
+  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null, presetLoads = null, quiet = false, rateCon = false } = {}) => {
     const files = (Array.isArray(fileInput) ? fileInput : [fileInput]).filter(Boolean);
     if (!files.length && !textLines && !presetLoads) return;
     const brokerName = customerOverride || selectedBroker;
@@ -4537,17 +5349,38 @@ export default function App({ sharing = null, userId = null } = {}) {
     // A picture too small to read every load number (Daniel 2026-12-02: a 512-pixel-wide Para
     // list, copied from the chat's preview, gave 1 readable load # out of 26 rows).
     let smallPicture = false;
+    // 🔎 Load numbers of rows the picture reader could not make out and the second reader read (12/11).
+    const rescuedRowIds = [];
+    // The second reader: the cut-out rows go to the TMS server's AI reader (/api/read-screenshot).
+    // Any problem (no AI key, no answer in 45 seconds) leaves the rows skipped, as before.
+    const readHardRows = async ({ data, mediaType, rows }) => {
+      let authorization = {};
+      try {
+        const token = (await supabase?.auth?.getSession?.())?.data?.session?.access_token;
+        if (token) authorization = { Authorization: `Bearer ${token}` };
+      } catch { /* local TMS: no sign-in needed */ }
+      const response = await fetch('/api/read-screenshot', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...authorization },
+        body: JSON.stringify({ images: [{ data, mediaType }], instructions: rowStripInstructions(rows), customer: brokerName }),
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !Array.isArray(result.loads)) throw new Error(result.error || 'The second reader did not answer.');
+      return result.loads.map(row => ({ loadId: row.loadId, equipment: row.equipment }));
+    };
 
     setScreenshotImportMode(importMode);
     setIsImportingScreenshot(true);
     setScreenshotImportProgress(importMode === 'dat' ? 'Preparing DAT screenshot...' : importMode === 'ntg' ? 'Preparing NTG screenshot...' : importMode === 'ch' ? 'Preparing CH screenshot...' : 'Preparing customer screenshot...');
     try {
-      if (files.some(file => !String(file.type || '').startsWith('image/'))) {
+      // 📄 A rate confirmation may be a PDF (src/app/rateConImport.js, 12/17).
+      if (files.some(file => (rateCon ? !isRateConFile(file) : !String(file.type || '').startsWith('image/')))) {
         throw new Error(files.length > 1 ? 'Please choose only image files.' : 'Please choose an image file.');
       }
 
       // ⚙ Rules say how to read this customer's screenshots: read by AI, no OCR engine needed.
-      const aiInstructions = importMode === 'ai' && !textLines && !presetLoads ? getCustomerRules(profile.customerRules, brokerName).screenshotInstructions : '';
+      const aiInstructions = rateCon && !presetLoads ? RATE_CON_INSTRUCTIONS
+        : importMode === 'ai' && !textLines && !presetLoads ? getCustomerRules(profile.customerRules, brokerName).screenshotInstructions : '';
       let createWorker = null;
       if (!aiInstructions && !textLines && !presetLoads) {
         setScreenshotImportProgress('Loading OCR module...');
@@ -4625,8 +5458,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       const tableGrid = importMode === 'ai' ? detectScreenshotGrid(canvas) : null;
       let gridSkippedRows = [];
       if (tableGrid) {
-        lines = await readScreenshotGrid(worker, canvas, tableGrid, setScreenshotImportProgress, image);
+        lines = await readScreenshotGrid(worker, canvas, tableGrid, setScreenshotImportProgress, image,
+          { knownIds: ((paramountLatest.map || customerOrdersMap)[brokerName] || []).map(load => String(load?.id || '')), rescue: readHardRows });
         gridSkippedRows = lines.skippedRows || [];
+        rescuedRowIds.push(...(lines.rescuedIds || []));
         if (!lines.length) {
           throw new Error(`No screenshot rows could be read. Existing loads were not deleted.\n${gridSkippedRows.join('\n')}`);
         }
@@ -4869,7 +5704,13 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (!response.ok) throw new Error(`${result.error || `The AI reader answered HTTP ${response.status}.`} Nothing was imported.`);
         if (!Array.isArray(result.loads) || !result.loads.length) throw new Error('The AI found no loads in the picture. Nothing was imported.');
         const now = Date.now();
-        recognizedLoads = result.loads.map((row, index) => aiRowToLoad(row, { index, now, holdsOnHold: true }));
+        if (rateCon) {
+          const read = rateConToLoad(result, { now });
+          if (read.error) throw new Error(read.error);
+          recognizedLoads = [read.load];
+        } else {
+          recognizedLoads = result.loads.map((row, index) => aiRowToLoad(row, { index, now, holdsOnHold: true }));
+        }
         if (result.unreadable) gridSkippedRows.push(`AI could not read: ${result.unreadable}`);
       }
       for (const [fileIndex, file] of (aiInstructions ? [] : files).entries()) {
@@ -5136,13 +5977,14 @@ export default function App({ sharing = null, userId = null } = {}) {
       const ameriAddOnly = importMode === 'ai' && isAmeriCustomer(brokerName);
       // Read off the customer's list today: the past-pickup cleanup leaves it until tomorrow
       // (lib/pastPickupCleanup.js; AMERI lists show the early pickup day).
-      if (importMode === 'ai') {
+      // A rate confirmation is not a list: no listedAt (the 48-hour list cleanup is for list loads).
+      if (importMode === 'ai' && !rateCon) {
         const listedAt = new Date().toISOString();
         recognizedLoads = recognizedLoads.map(load => ({ ...load, listedAt }));
       }
       // AMERI rows have no load # (ids like 1208PAL1 = pickup day + destination + count), so two
       // pictures can give two different loads the same id: the later one gets the next number.
-      if (importMode === 'ai' && isAmeriCustomer(brokerName)) {
+      if (importMode === 'ai' && isAmeriCustomer(brokerName) && !rateCon) {
         const sameLoad = (a, b) => a.route === b.route && a.pickupTime === b.pickupTime;
         const taken = new Map(existingOrders.map(order => [String(order.id), order]));
         recognizedLoads = recognizedLoads.map(load => {
@@ -5173,13 +6015,25 @@ export default function App({ sharing = null, userId = null } = {}) {
       // RE row on Para HAZ stopped every removal) is still on the list: that load is kept, and the rest
       // of the list still removes loads that dropped off. Only rows without a load number block removals.
       const skippedLoadIds = gridSkippedRows.map(row => (String(row).match(/equipment unreadable for load (\d{7})\b/) || [])[1]).filter(Boolean);
-      const unreadLoadRows = gridSkippedRows.filter(row => !/equipment unreadable for load \d{7}\b/.test(String(row)));
+      // A row that is a new load (its number far from every load here) does not block removals either:
+      // no load already here can be the one it hides (Daniel 2026-12-11, Para HAZ row 10).
+      const unreadLoadRows = gridSkippedRows.filter(row => !/equipment unreadable for load \d{7}\b|a new load, add it by hand/.test(String(row)));
+      // A narrow picture whose every row was read with its load number is the whole list (Daniel
+      // 2026-12-11: "when I import a list into PARA it's still not removing the loads that are not on
+      // that list"; chat pictures under 900 pixels were always add-only). The width rule was for a
+      // picture too small to read the numbers (12/02: 1 of 26), and such rows show up as unreadable.
+      if (smallPicture && !unreadLoadRows.length && preservesImportedLoadStatus(brokerName) && recognizedLoads.length >= 3) smallPicture = false;
       const replacement = replaceImportedCustomerLoads(brokerName, isDatImport ? importedLoads : recognizedLoads, existingOrders,
         isDatImport ? { additive: true, allowGeneratedIds: true, reportDroppedPostings: false }
           : unreadLoadRows.length || addOnly || smallPicture || ameriAddOnly || presetLoads
-            ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false }
+            ? { additive: true, allowGeneratedIds: !preservesImportedLoadStatus(brokerName), reportDroppedPostings: false, ...(presetLoads ? { keepOtherLoads: true } : {}) }
             : { keepManualEnt: true, keepLoadIds: skippedLoadIds });
       queueDroppedPostings(replacement, existingOrders);
+      // A full list that could only add loads says why nothing came off (it used to stay silent).
+      if (!isDatImport && !addOnly && !presetLoads && !ameriAddOnly && preservesImportedLoadStatus(brokerName) && replacement?.additive) {
+        const why = unreadLoadRows.length ? `${unreadLoadRows.length} row(s) could not be read` : smallPicture ? 'the picture is too small to read every load number' : 'only part of the list was read';
+        pushNotice(`📷 ${brokerName}: new loads were added, but loads missing from this list were NOT taken off because ${why}. Import a clearer or bigger picture to clean up the list.`, 'warn');
+      }
       if (ameriAddOnly) {
         pushNotice(`📷 ${brokerName}: ${recognizedLoads.length} load(s) read from ${textLines ? 'the email table' : `${files.length} picture(s)`}. New loads were added; loads already in the list stay as they are and nothing is removed.`, 'info');
       }
@@ -5210,6 +6064,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       if (!isDatImport && unreadLoadRows.length) {
         pushNotice(`⚠ ${brokerName}: ${unreadLoadRows.length} row(s) of the picture could not be read, so loads missing from it were NOT removed. Check: ${gridSkippedRows.slice(0, 3).join(' · ')}${gridSkippedRows.length > 3 ? ' …' : ''}`, 'warn');
+      }
+      if (rescuedRowIds.length) {
+        pushNotice(`🔎 ${brokerName}: ${rescuedRowIds.length} row${rescuedRowIds.length === 1 ? '' : 's'} the picture reader could not make out ${rescuedRowIds.length === 1 ? 'was' : 'were'} read a second way and imported: #${rescuedRowIds.join(', #')}.`, 'info');
       }
 
       const unreadableIds = isChImport ? 0 : importedLoads.filter(order => order.notes).length;
@@ -5291,6 +6148,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (plan.misfiledPosted.length && !quiet) pushNotice(`📡 ${customer}: ${plan.misfiledPosted.length} posted load(s) are equipment this account no longer takes from DAT. They were left as they are.`, 'warn');
       // New loads first, removals after, on the account as it is then (12/09: the import saved the list from
     // before the removals and put every removed load back).
+    // Loads the TMS never takes (Mexico, intermodal, oversized) are left out here (Daniel 2026-12-14, "I don't
+    // think the import from DAT is working": Nolan REEFER's only new loads were such loads, so every check
+    // showed "could not be imported ... nothing was imported" although the import itself worked).
+    plan.fresh = plan.fresh.filter(load => !isMexicoLoad(load) && !isSkippableEquipment(load.eCode));
     if (plan.fresh.length) {
         if (!quiet) pushNotice(`📡 ${company}: ${plan.fresh.length} new load(s) on DAT for ${customer} (${groups.join(', ')}).`, 'info');
         await importScreenshotFile([], 'ai', customer, { presetLoads: plan.fresh, quiet });
@@ -5363,13 +6224,30 @@ export default function App({ sharing = null, userId = null } = {}) {
     const companyGroups = datGroupsOfCompany(company, datAccounts());
     try {
       if (!result) {
-        const response = await fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company, groups: companyGroups }) });
+        // The TMS server can be away for a few seconds (restarting after "Update Landstar TMS"): the browser
+        // then says only "Failed to fetch" (Daniel 2026-12-14). Asked again for up to about 30 seconds.
+        const askDat = () => fetch('/api/dat-search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company, groups: companyGroups }) });
+        let response;
+        for (let attempt = 1; ; attempt += 1) {
+          try {
+            response = await askDat();
+            break;
+          } catch (networkError) {
+            if (attempt >= 4) throw new Error('the TMS server did not answer (it may be restarting); try again in a minute');
+            // eslint-disable-next-line no-await-in-loop
+            await new Promise(resolve => setTimeout(resolve, 8000));
+          }
+        }
         result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || `The TMS server answered HTTP ${response.status}.`);
         // DAT's list was cut off (12/10: Nolan came back 3,327 of 4,009 postings for hours and nothing said so).
         if (result.complete === false) pushNotice('\uD83D\uDCE1 ' + company + ': DAT did not give its whole list this time, so some of its loads may be missing and loads that left DAT stay for now. It tries again in 15 minutes.', 'warn');
       }
-      const allLoads = Array.isArray(result.loads) ? result.loads : [];
+      // DAT's "WASHINGTON CH" is Washington Court House (12/14: AMERI's picture and DAT added the same load twice).
+      const courtHouse = city => String(city || '').replace(/\s+CH\.?$/i, ' COURT HOUSE');
+      const allLoads = (Array.isArray(result.loads) ? result.loads : []).map(load => ([load.origCity, load.destCity].some(city => /\sCH\.?$/i.test(String(city || '')))
+        ? { ...load, origCity: courtHouse(load.origCity), destCity: courtHouse(load.destCity), route: String(load.route || '').replace(/\s+CH\.?(?=,)/gi, ' COURT HOUSE') }
+        : load));
       // None on DAT right now: nothing changes (an empty answer never takes loads off).
       if (!allLoads.length) {
         if (!quiet) notify(`DAT has no loads from ${company} right now. Nothing changed.`);
@@ -5398,9 +6276,29 @@ export default function App({ sharing = null, userId = null } = {}) {
         return ruled;
       });
       // RXO (Daniel 2026-12-09): DAT loads split like the big list: 450-900 miles to SNB (Ivan), the rest here.
-      const split = splitRxoDatLoads(customer, mine, { snbAccount: BIG_LIST_SNB, hasSnb: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_SNB]) });
+      const split = splitRxoDatLoads(customer, keepRxoDatLoads(customer, mine), { snbAccount: BIG_LIST_SNB, hasSnb: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_SNB]),
+        ahpAccount: BIG_LIST_AHP, hasAhp: Boolean((paramountLatest.map || customerOrdersMap)[BIG_LIST_AHP]) });
       await syncDatAccount(customer, split.mine, { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company });
+      if (split.ahp?.length || split.forAhp) await syncDatAccount(BIG_LIST_AHP, split.ahp || [], { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company, foreign: true });
       if (split.snb.length || split.forSnb) await syncDatAccount(BIG_LIST_SNB, split.snb, { allLoads, groups, answered: companyGroups, complete: Boolean(result.complete), quiet, company, foreign: true });
+      // RXO DAT loads without a load number that were already in a list come out (this section and the two
+      // agents' lists; never a load that was posted, offered, booked or given a truck).
+      if (isRxoDatAccount(customer)) {
+        const cleared = {};
+        setCustomerOrdersMap(prev => {
+          let next = prev;
+          for (const name of [customer, BIG_LIST_AHP, BIG_LIST_SNB]) {
+            const ids = new Set(rxoLoadsWithoutNumber(name, prev[name]));
+            if (!ids.size) continue;
+            cleared[name] = ids.size;
+            next = { ...next, [name]: prev[name].filter(load => !ids.has(String(load.id))) };
+          }
+          if (next !== prev) persistAppData(brokers, next);
+          return next;
+        });
+        const total = Object.values(cleared).reduce((sum, count) => sum + count, 0);
+        if (total) pushNotice(`📡 RXO: ${total} DAT load(s) without a load number were taken out of your lists (${Object.entries(cleared).map(([name, count]) => `${name}: ${count}`).join(', ')}).`, 'info');
+      }
     } catch (error) {
       if (quiet) pushNotice(`📡 ${customer}: getting the loads from DAT did not work (${error.message}). It tries again in 15 minutes.`, 'warn');
       else notify(`📡 Get from DAT did not work: ${error.message}`);
@@ -5526,7 +6424,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   }, [isImportingScreenshot, importScreenshotFile, selectedBroker, profile.customerRules]);
 
   // 🔒 Locked rates -> the bots (bot/rate-locks.js): on any change and every minute, this computer only.
-  const rateLockKeys = JSON.stringify(rateLockKeysOf(customerOrdersMap));
+  const rateLockKeys = useMemo(() => JSON.stringify(rateLockKeysOf(customerOrdersMap)), [customerOrdersMap]);
   useEffect(() => {
     if (!canStartBotHere()) return undefined;
     const send = () => fetch('http://127.0.0.1:47615/rate-locks', {
@@ -5608,7 +6506,17 @@ export default function App({ sharing = null, userId = null } = {}) {
       setSelectedOrder(current => (current && String(current.id) === String(result.loadId)
         ? applyAssignResult(current, result) : current));
       const capacity = result.carrierMc ? `carrier MC ${result.carrierMc}` : `truck ${result.truck}`;
-      if (!result.ok && result.unconfirmed) {
+      // The truck is on another posting of this order already: the open copy goes to the removal bot (12/17, RXO 25021572).
+      const duplicate = duplicatePostingOf(result);
+      if (duplicate && result.posting) {
+        addToUnpostQueue([{ customer: result.customer, loadId: String(result.loadId), posting: result.posting, landstarLoadId: duplicate.duplicate }]);
+        void sendUnpostQueueToBot();
+        return;
+      }
+      if (!result.ok && result.refused) {
+        // The bot would not try an order a second time; nothing was clicked (the message says what to do).
+        pushNotice(`Landstar Assign Capacity: load #${result.loadId} (${capacity}) was not assigned by the bot. ${result.message}`);
+      } else if (!result.ok && result.unconfirmed) {
         pushNotice(`Landstar Assign Capacity: load #${result.loadId} (${capacity}) - Landstar did not confirm. ${result.message} It may already be assigned: check the load on Landstar before assigning it again.`);
       } else if (!result.ok) {
         pushNotice(`Landstar Assign Capacity: load #${result.loadId} (${capacity}) was NOT assigned. ${result.message} Assign it by hand on Landstar.`);
@@ -5624,7 +6532,25 @@ export default function App({ sharing = null, userId = null } = {}) {
     window.addEventListener('landstar-assign-result', onAssignResult);
     // The bot raised these postings on Landstar because another agency paid the same or more.
     const onRateRaises = event => {
-      const raises = Array.isArray(event.detail) ? event.detail : [];
+      const all = Array.isArray(event.detail) ? event.detail : [];
+      // Left out of the export: another agent is more than $1,500 over the load's rate (bot/rate-check.js, Daniel 2026-12-16).
+      const money = value => `${Math.round(Number(value) || 0).toLocaleString('en-US')}`;
+      // Daniel 2026-12-16: no warning per load; one list to approve or deny (src/app/raiseApprovals.js). Loads left out of an
+      // export and posted loads bumped again by more than $1,500 (sweep) both go there.
+      void money;
+      const held = all.filter(raise => raise.held);
+      if (held.length) {
+        const findMatch = raise => {
+          for (const [customer, loads] of Object.entries(paramountLatest.map || {})) {
+            const load = (loads || []).find(item => loadMatchesRateRaise(item, raise));
+            if (load) return { customer, load };
+          }
+          return null;
+        };
+        const items = held.map(raise => approvalFromReport(raise, findMatch(raise)));
+        setRaiseApprovals(current => addApprovals(current, items, raiseDenied.current));
+      }
+      const raises = all.filter(raise => !raise.held);
       const found = [];
       setCustomerOrdersMap(prev => {
         let changed = false;
@@ -5827,6 +6753,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       // Lists the chat bot replaces (RXO accounts, Ivan's SNB): a big change there is the normal new
       // list, not a mistake to undo, so no notice (Daniel 2026-11-30: only alerts for issues).
       if (isDanielsChatAccount(change.customer) || accountKey(change.customer) === SNB_ACCOUNT_KEY) continue;
+      if (isDatOnlyChange(change, customerOrdersMap[change.customer])) continue;
       pushNotice(`↩ ${describeListChange(change)}`, 'undo', { label: 'Undo', run: () => undoListChange(change) });
     }
   }, [customerOrdersMap]);
@@ -5883,6 +6810,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [chatItem, setChatItem] = useState(null);
   const [chatSheet, setChatSheet] = useState(null);
   const [pendingChatSheet, setPendingChatSheet] = useState(null);
+  // The second half of a mixed chat list (src/lib/mixedLists.js: "reefr/fb"), imported right after the first.
+  const splitChatQueue = useRef([]);
   // Where the chat inbox is: the local TMS server for Daniel's TMS on this computer; a teammate's
   // own bot (bot/team-chat.js) for a teammate on the website. Daniel's TMS on the website reads
   // none, so his lists are never imported twice (his local TMS takes them).
@@ -5943,7 +6872,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
     }
     if (customer !== selectedBroker) handleSelectBroker(customer);
-    setPendingChatSheet({ file: sheet.file, customer, snbList: snbListOf(sheet.item.label), panelList: panelListOf(sheet.item.label) });
+    setPendingChatSheet({ file: sheet.file, customer, snbList: snbListOf(sheet.item.label), panelList: panelListOf(sheet.item.label), label: sheet.item.label || '' });
   };
   // 🚨 / 📅 What the bots did today and what needs Daniel (GET /api/today, bot/today.js),
   // checked every 30 seconds on the bot PC only (the website has no bots to ask).
@@ -5969,6 +6898,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // in line (autoExportQueue): 2026-11-28 8:16 AM seven lists came within two minutes and each
   // import replaced the one waiting before it, so Flat and Haz were never exported.
   const [autoExportFor, setAutoExportFor] = useState('');
+  const [autoExportNudge, setAutoExportNudge] = useState(0);
   // RXO posting on/off, saved in My Settings (Mass unpost RXO turns it off, Resume RXO on;
   // src/lib/rxoPosting.js). Until it is saved once, the code default applies.
   const rxoPostingStopped = isRxoPausedNow() || (profile.rxoPostingStopped ?? RXO_AUTO_EXPORT_STOPPED);
@@ -6048,7 +6978,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     } catch { /* his price alone */ }
     const order = createManualLoad(load.loadNumber, chatLoadToTmsLoad(load, datRate));
     setCustomerOrdersMap(prev => ({ ...prev, [account]: [order, ...(prev[account] || [])] }));
-    handleSelectBroker(account);
+    autoSwitchBroker(account);
     setSelectedOrder(order);
     pushNotice(`💬 Load ${load.loadNumber} (${load.origin.city}, ${load.origin.state} → ${load.destination.city}, ${load.destination.state}) from Google Chat added to ${account} at $${order.rateInput || '?'} (RXO $${load.price || 'n/a'}, DAT $${Math.round(datRate) || 'n/a'}).`, 'info');
     if (!(Number(order.rateInput) > 0)) return;
@@ -6059,11 +6989,11 @@ export default function App({ sharing = null, userId = null } = {}) {
   };
   useEffect(() => {
     if (!pendingChatSheet || pendingChatSheet.customer !== selectedBroker) return;
-    const { file, customer, snbList, panelList } = pendingChatSheet;
+    const { file, customer, snbList, panelList, label = '' } = pendingChatSheet;
     const autoExport = isChatAutoExportAccount(customer);
     setPendingChatSheet(null);
     chatImportGuard.running = true;
-    Promise.resolve(handleExcelImport({ target: { files: [file], value: '' } }, { quiet: autoExport || isDanielsChatAccount(customer), snbList, panelList }))
+    Promise.resolve(handleExcelImport({ target: { files: [file], value: '' } }, { quiet: autoExport || isDanielsChatAccount(customer), snbList, panelList, fromChat: true, label }))
       .then(imported => { if (autoExport && imported) queueAutoExport(customer); })
       .catch(error => console.error('Chat list import failed:', error))
       .finally(() => { chatImportGuard.running = false; });
@@ -6083,7 +7013,9 @@ export default function App({ sharing = null, userId = null } = {}) {
       setAutoExportFor(autoExportQueue[0] || '');
     };
     if (!brokers.includes(account)) { nextInLine(); return; }
-    if (account !== selectedBroker) { handleSelectBroker(account); return; }
+    // Daniel is working: the export waits until he has been still for a moment (it needs the account on screen).
+    if (account !== selectedBroker && userIsBusy()) { const wait = setTimeout(() => setAutoExportNudge(n => n + 1), 5000); return () => clearTimeout(wait); }
+    if (account !== selectedBroker) { autoSwitchBroker(account); return; }
     // Only some loads of this account (reposts of dropped loads): check exactly those first.
     const onlyIds = autoExportIds.get(account);
     if (onlyIds?.length) {
@@ -6093,7 +7025,25 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     pushNotice(`🚀 Exporting the new ${account} list to Landstar automatically${selectedIds.length ? ` (${selectedIds.length} load${selectedIds.length === 1 ? '' : 's'})` : ''}...`, 'auto');
     Promise.resolve(handleAutoExport()).catch(error => console.error('Auto-export failed:', error)).finally(nextInLine);
-  }, [autoExportFor, selectedBroker, selectedIds, customerOrdersMap, pendingChatSheet]);
+  }, [autoExportFor, selectedBroker, selectedIds, customerOrdersMap, pendingChatSheet, autoExportNudge]);
+  // The automatic work is done (no export waiting or running, no list importing): back to the account, load and screen Daniel
+  // was on (12/17).
+  useEffect(() => {
+    const back = autoReturnRef.current;
+    if (!back || autoExportFor || pendingChatSheet || splitChatQueue.current.length) return undefined;
+    const timer = setTimeout(() => {
+      if (exportGuard.running || chatImportGuard.running || autoExportQueue.length || autoReturnRef.current !== back) return;
+      autoReturnRef.current = null;
+      if (!brokers.includes(back.broker)) return;
+      if (back.broker !== selectedBroker) handleSelectBroker(back.broker);
+      if (back.filter) setFilter(back.filter);
+      const load = ((paramountLatest.map || customerOrdersMap)[back.broker] || []).find(item => String(item.id) === back.orderId);
+      if (load) setSelectedOrder(load);
+      if (back.view) setView(back.view);
+    }, 1500);
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoExportFor, pendingChatSheet, selectedBroker]);
   const bigListBackupRunning = useRef(false);
   // Checks the Google Chat inbox every 30 seconds. A file that needs you (a picture, a list with
   // a new name) opens a question; while one is open, files that run by themselves keep going
@@ -6114,6 +7064,14 @@ export default function App({ sharing = null, userId = null } = {}) {
         // One list at a time: the next one is taken after this one is saved AND exported
         // (Daniel 2026-12-04: "do not let new list come in unless you finish the old import").
         if (chatImportGuard.running || pendingChatSheet || autoExportQueue.length || exportGuard.running) return;
+        // Daniel is working: the next list waits for the next check (every 30 seconds).
+        if (userIsBusy()) return;
+        if (splitChatQueue.current.length) {
+          const next = splitChatQueue.current.shift();
+          if (next.customer !== selectedBroker) autoSwitchBroker(next.customer);
+          setPendingChatSheet(next);
+          return;
+        }
         const response = await fetch(chatInboxBase);
         if (!response.ok) return;
         const { items = [] } = await response.json();
@@ -6191,8 +7149,8 @@ export default function App({ sharing = null, userId = null } = {}) {
             // Para chat list: straight into Para HAZ, no question (Daniel 2026-12-02).
             finishChatItem(item.name);
             pushNotice(`💬 Para list from Google Chat${item.sender ? ` (${item.sender})` : ''} imported into ${paraAccount}.`, 'auto');
-            if (paraAccount !== selectedBroker) handleSelectBroker(paraAccount);
-            if (item.type === 'spreadsheet') setPendingChatSheet({ file, customer: paraAccount, snbList: snbListOf(''), panelList: panelListOf('') });
+            if (paraAccount !== selectedBroker) autoSwitchBroker(paraAccount);
+            if (item.type === 'spreadsheet') setPendingChatSheet({ file, customer: paraAccount, snbList: snbListOf(''), panelList: panelListOf(''), label: item.label || item.sender || 'Para chat' });
             // Only the chat's small preview: it adds loads but removes none (rows may be unread).
             else await importScreenshotFile(file, 'ai', paraAccount, { addOnly: Boolean(item.preview) });
             return;
@@ -6203,11 +7161,30 @@ export default function App({ sharing = null, userId = null } = {}) {
             importHotLanes(await readOrderExportRows(file), file);
             return;
           }
+          // One RXO file with two lists in it ("reefr/fb", Daniel 2026-12-14: "Yes, split it"): reefers into the
+          // Reefer list, the rest into Flat, each as that list's new full list, one after the other.
+          const mixed = item.type === 'spreadsheet' && item.kind === 'rxo' ? mixedListKinds(item.label) : null;
+          const reeferAccount = mixed ? findListedAccount(mixed.reefer, brokers) : '';
+          const flatAccount = mixed ? findListedAccount(mixed.flat, brokers) : '';
+          if (mixed && brokers.includes(reeferAccount) && brokers.includes(flatAccount)) {
+            await loadXlsx();
+            const parts = splitSheetFile(XLSX, new Uint8Array(await blob.arrayBuffer()), item.fileName || item.name);
+            if (parts && (parts.reefer || parts.flat)) {
+              finishChatItem(item.name);
+              const jobs = [[reeferAccount, parts.reefer], [flatAccount, parts.flat]].filter(([, part]) => part)
+                .map(([customer, part]) => ({ file: part, customer, snbList: snbListOf(''), panelList: panelListOf(''), label: item.label || '' }));
+              pushNotice(`💬 "${item.label}" from Google Chat has two lists in one file: ${parts.reeferCount} reefer load(s) into ${reeferAccount}, ${parts.flatCount} other(s) into ${flatAccount}.`, 'auto');
+              splitChatQueue.current.push(...jobs.slice(1));
+              if (jobs[0].customer !== selectedBroker) autoSwitchBroker(jobs[0].customer);
+              setPendingChatSheet(jobs[0]);
+              return;
+            }
+          }
           if (item.type === 'spreadsheet' && known) {
             finishChatItem(item.name);
             pushNotice(`💬 "${item.label}" list from Google Chat${item.chat ? ` (${item.chat})` : ''} imported into ${known}.`, 'auto');
-            if (known !== selectedBroker) handleSelectBroker(known);
-            setPendingChatSheet({ file, customer: known, snbList: snbListOf(item.label), panelList: panelListOf(item.label) });
+            if (known !== selectedBroker) autoSwitchBroker(known);
+            setPendingChatSheet({ file, customer: known, snbList: snbListOf(item.label), panelList: panelListOf(item.label), label: item.label || '' });
             return;
           }
           // Needs you: ask, unless a question is already open (then it waits its turn).
@@ -6228,6 +7205,8 @@ export default function App({ sharing = null, userId = null } = {}) {
     return () => { cancelled = true; clearInterval(timer); };
   }, [pastedImage, chatItem, chatSheet, pendingChatSheet, isImportingScreenshot, brokers, selectedBroker]);
   paramountLatest.map = customerOrdersMap;
+  paramountLatest.sharedCustomers = sharedCustomers;
+  paramountLatest.brokers = brokers;
   paramountLatest.phone = profile.phone;
   paramountLatest.postingCode = profile.postingCode;
   paramountLatest.drafts = paramountDrafts;
@@ -6256,7 +7235,23 @@ export default function App({ sharing = null, userId = null } = {}) {
     // chat"): the chat bot runs on Daniel's computer, so the offer waits on the shared load as
     // 'relay' and Daniel's TMS hands it to his chat bot (relayOffers below).
     const teammate = Boolean(userId) && !isTmsOwner(userId);
-    const sendState = !offer.kind ? 'saved' : teammate ? 'relay' : (local || viaPhone) ? 'queued' : 'saved';
+    // 📧 A customer that takes offers by email (Coolmore -> Kevin, src/lib/offers.js), sent from Daniel's
+    // Gmail on his own TMS computer. A teammate's offer on it is only saved (it would go out under Daniel's name).
+    const emailTarget = !offer.kind && !teammate && local ? offerEmailTarget(customer) : null;
+    // A teammate with their own chat bot (AHP, ANP, SNB, ATK; Daniel 2026-12-16): their RXO offer goes out from THEIR Google
+    // account through their own bot (bot/chat-inbox.js teamOfferChat), with no "SNB (Ivan Lopez):" in front. Tried first; when
+    // their chat bot is not running, it goes through Daniel's chat bot as before.
+    let ownChat = false;
+    if (teammate && offer.kind === 'rxo') {
+      try {
+        const reply = await fetch('http://127.0.0.1:47615/chat-outbox', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: offer.kind, text: offer.text, key, loadId: String(load.id) }), signal: AbortSignal.timeout(8000)
+        });
+        ownChat = reply.ok;
+      } catch { ownChat = false; }
+    }
+    const sendState = emailTarget ? 'queued' : !offer.kind ? 'saved' : ownChat ? 'queued' : teammate ? 'relay' : (local || viaPhone) ? 'queued' : 'saved';
     // A teammate's offer goes out from Daniel's chat account, so it says who sent it (Daniel
     // 2026-11-30: "it is sent to the chat like it was me, not him"): "SNB (Ivan Lopez): Offer on ...".
     let teammateText = offer.text;
@@ -6266,7 +7261,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     try { senderEmail = (await supabase?.auth?.getSession?.())?.data?.session?.user?.email || ''; } catch { /* unknown */ }
     const person = senderEmail.split('@')[0].split(/[._-]+/).filter(Boolean).map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
     const by = userId ? { userId, email: senderEmail, name: person } : null;
-    if (teammate && offer.kind) {
+    if (teammate && offer.kind && !ownChat) {
       const code = String(profile.postingCode || '').trim().toUpperCase();
       const label = [code, person && (code ? `(${person})` : person)].filter(Boolean).join(' ');
       if (label) teammateText = `${label}: ${offer.text}`;
@@ -6275,7 +7270,20 @@ export default function App({ sharing = null, userId = null } = {}) {
       ...current, status: 'OFFER', tag: 'OFFER',
       offer: { driverRate: offer.driverRate, margin: offer.margin, rate: offer.rate, eta: offer.eta, notes: offer.notes, at, key, sendState, ...(by ? { by } : {}), ...(teammate ? { kind: offer.kind, text: teammateText } : {}) }
     }));
+    if (emailTarget) {
+      const email = buildOfferEmail(load, { rate: offer.rate, eta: offer.eta, empty: offerDetails(load).empty, name: emailTarget.name, signature: CARRIER_OFFER_SIGNATURE });
+      try {
+        await callParamountEmail({ action: 'offerEmailSend', to: emailTarget.to, subject: email.subject, text: email.text });
+        patchParamountLoad(customer, load.id, current => (current.offer?.key === key ? { ...current, offer: { ...current.offer, sendState: 'sent', emailedTo: emailTarget.to } } : current));
+        pushNotice(`📧 Offer on load ${load.id} ($${offer.rate}) emailed to ${emailTarget.name} (${emailTarget.to}).`, 'auto');
+      } catch (error) {
+        patchParamountLoad(customer, load.id, current => (current.offer?.key === key ? { ...current, offer: { ...current.offer, sendState: 'failed' } } : current));
+        pushNotice(`📧 Offer on load ${load.id} was saved but the email to ${emailTarget.name} was not sent: ${error.message}`, 'warn');
+      }
+      return;
+    }
     if (!offer.kind) { pushNotice(`💬 Offer saved on load ${load.id} ($${offer.rate}); ${customer} has no watched chat.`, 'info'); return; }
+    if (ownChat) { pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) goes to the chat from your own Google account within a few seconds.`, 'auto'); return; }
     if (teammate) {
       // A load Daniel's TMS cannot see (the teammate's own account, not shared with them by Daniel):
       // the website's server puts the offer in his chat queue (Daniel 2026-12-07: Olga's ANP offers
@@ -6305,7 +7313,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         const { data } = await supabase.from('team_data').select('value').eq('key', 'chatOutbox').maybeSingle();
         let list = [];
         try { list = JSON.parse(data?.value || '[]'); } catch { list = []; }
-        const next = [...(Array.isArray(list) ? list : []), { kind: offer.kind, text: offer.text, key, at }].slice(-30);
+        const next = [...(Array.isArray(list) ? list : []), { kind: offer.kind, text: offer.text, key, at, by: userId }].slice(-30);
         const { error } = await supabase.from('team_data').upsert({ key: 'chatOutbox', value: JSON.stringify(next), updated_at: new Date().toISOString() }, { onConflict: 'key' });
         if (error) throw error;
         pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) sent to your computer; the chat bot posts it within a minute.`, 'auto');
@@ -6317,10 +7325,12 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     if (!local) { pushNotice(`💬 Offer saved on load ${load.id}. Messages go out from Daniel's computer.`, 'warn'); return; }
     try {
-      const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: offer.kind, text: offer.text, key }) });
+      const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: offer.kind, text: offer.text, key, by: userId }) });
       const reply = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
-      pushNotice(`💬 Offer on load ${load.id} ($${offer.rate}) goes to the chat in a few seconds.`, 'auto');
+      pushNotice(reply.duplicate
+        ? `💬 The same offer on load ${load.id} ($${offer.rate}) already went to the chat a moment ago; not posted again.`
+        : `💬 Offer on load ${load.id} ($${offer.rate}) goes to the chat in a few seconds.`, reply.duplicate ? 'info' : 'auto');
     } catch (error) {
       patchParamountLoad(customer, load.id, current => ({ ...current, offer: { ...current.offer, sendState: 'failed' } }));
       pushNotice(`💬 Offer on load ${load.id} was saved but not sent: ${error.message}`, 'warn');
@@ -6377,6 +7387,14 @@ export default function App({ sharing = null, userId = null } = {}) {
   };
 
   const sendParamountDraft = async (draft, { auto = false } = {}) => {
+    // AMERI gets no tracking emails of any kind (Daniel 2026-12-11: "Only one that doesn't get tracking
+    // is AMERI"); emails to the DRIVER of an AMERI load still go. Until now only the load-number format
+    // kept the daily update, check-call, driver-status and update-request emails off an AMERI
+    // conversation, and AMERI's DAT loads now have 7-digit numbers like everyone else's.
+    if (!sendsCustomerEmail(draft)) {
+      setParamountDrafts(current => current.filter(item => item.id !== draft.id));
+      return;
+    }
     setParamountDrafts(current => current.map(item => (item.id === draft.id ? { ...item, sending: true, error: '', retryNote: '' } : item)));
     // Every send carries its draft id: the email record (bot/email-record.js) refuses an
     // email that was already sent, skipped, or is being sent by another sender.
@@ -6397,7 +7415,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     try {
       const currentLoad = findParamountLoad(draft.customer, draft.loadId);
       // Coolmore: its email conversation is found by the load's lane (lib trackingThreadParams).
-      const laneParams = getTrackingEmailBroker(draft.customer) === 'coolm' ? trackingThreadParams(draft.customer, currentLoad) : {};
+      const laneParams = ['coolm', 'ntg'].includes(getTrackingEmailBroker(draft.customer)) ? trackingThreadParams(draft.customer, currentLoad) : {};
       const initialDriverConfirmation = isDriver && draft.driverKind === 'dispatch';
       if (initialDriverConfirmation && (!currentLoad
         || String(currentLoad.paramountTracking?.freightBill) !== String(draft.freightBill)
@@ -6416,11 +7434,12 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (isPaperwork) {
         const sent = await sendEmail({
           action: 'sendPaperwork', freightBill: draft.freightBill, since: draft.since,
-          orderNumber: draft.loadId, target: draft.target, text: draft.text, postingCode, ...laneParams
+          orderNumber: draft.loadId, target: draft.target, text: draft.text, postingCode, ...laneParams,
+          ...(currentLoad?.paperworkToken ? { uploadToken: currentLoad.paperworkToken } : {})
         });
         patchParamountLoad(draft.customer, draft.loadId, load => ({
           ...load, paperworkDone: true, paperworkSentAt: new Date().toISOString(),
-          notes: [load.notes, `Paperwork sent to ${draft.target === 'rxo' ? 'RXO' : draft.target === 'coolm' ? 'Coolmore' : 'Paramount'}: ${(sent.files || draft.files || []).join(', ')}`].filter(Boolean).join('\n')
+          notes: [load.notes, `Paperwork sent to ${draft.target === 'rxo' ? 'RXO' : draft.target === 'coolm' ? 'Coolmore' : draft.target === 'ntg' ? 'Nolan' : 'Paramount'}: ${(sent.files || draft.files || []).join(', ')}`].filter(Boolean).join('\n')
         }));
       } else if (draft.kind === 'driverStatus') {
         const load = findParamountLoad(draft.customer, draft.loadId);
@@ -6505,6 +7524,8 @@ export default function App({ sharing = null, userId = null } = {}) {
             'Please open the Trucker Tools app and start tracking for this load on the day of pickup.');
         await sendEmail({ action: 'driverSend', freightBill: draft.freightBill, text, postingCode });
         patchParamountLoad(draft.customer, draft.loadId, load => markDriverEmail(load, draft.driverKind));
+        // 📎 With the first POD request the same link goes to the driver's cell by text (once per load).
+        if (draft.driverKind === 'pod') void textPaperworkLink(draft.customer, draft.loadId);
       } else if (draft.kind === 'rxoForward') {
         throw new Error('Separate forwards to Ivan are disabled. Use reply-all on the customer request.');
       } else if (draft.kind === 'customerUpdate') {
@@ -6538,8 +7559,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         markRxoHandled(draft.messageId);
         patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, notes: [load.notes, 'RXO update request answered'].filter(Boolean).join('\n') }));
       } else if (draft.kind === 'driverEta') {
-        await sendEmail({ action: 'send', orderNumber: draft.loadId, text: draft.text, postingCode, ...laneParams });
-        patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, notes: [load.notes, `${isCoolmAccount(draft.customer) ? 'Coolmore' : 'Paramount'} email sent: driver ETA`].filter(Boolean).join('\n') }));
+        await sendEmail({ action: 'send', orderNumber: draft.loadId, text: draft.text, postingCode, ...trackingThreadParams(draft.customer, currentLoad) });
+        patchParamountLoad(draft.customer, draft.loadId, load => ({ ...load, notes: [load.notes, `${trackingNoteName(draft.customer)} email sent: driver ETA`].filter(Boolean).join('\n') }));
       } else {
         // An update that a later one has replaced since it was drafted is not sent (2026-12-08:
         // an "arrived at the shipper" draft went out 22 minutes after "left the shipper").
@@ -6672,6 +7693,32 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     void syncPostingMaintenance();
     const maintenanceTimer = setInterval(syncPostingMaintenance, 10000);
+    // Another agent's posting (12/14, src/lib/boardPostings.js): this computer's bot says nothing about
+    // it. With its code on the posting: any code that is not this computer's. Without one (exported
+    // before 12/14): in the owner's TMS, the shared accounts a teammate's TMS exports by itself (SNB,
+    // AHP, the Coolmore vans); in a teammate's TMS, the shared accounts it does not export by itself.
+    let boardCodes = [];
+    const myTeamExportAccounts = () => getTeamAutoExportAccounts({
+      userId, ownerId: TMS_OWNER_ID, sharedCustomers: paramountLatest.sharedCustomers || {}, brokers: paramountLatest.brokers || [],
+      ownerExports: isDanielsChatAccount, postingCode: paramountLatest.postingCode
+    }).map(item => item.account);
+    // One check per pass over the loads: the codes and each account's answer are worked out once.
+    const foreignCheck = () => {
+      const ownCodes = snapshotCodes({ codes: boardCodes }, paramountLatest.postingCode);
+      const owner = isTmsOwner(userId);
+      const mine = owner ? null : new Set(myTeamExportAccounts());
+      const byAccount = new Map();
+      const othersExport = customer => {
+        if (!byAccount.has(customer)) {
+          const shared = (paramountLatest.sharedCustomers || {})[customer];
+          byAccount.set(customer, !shared ? false
+            : owner ? Boolean(shared.isOwner) && isTeammateAutoExported(customer, { ownerExports: isDanielsChatAccount })
+              : !shared.isOwner && !mine.has(customer));
+        }
+        return byAccount.get(customer);
+      };
+      return (customer, load) => isForeignPosting(load, ownCodes, othersExport(customer));
+    };
     // Uploads Landstar confirmed (the bot's upload ledger): loads sent to the bot turn Posted.
     const syncPostedConfirmations = async () => {
       if (!canStartBotHere()) return;
@@ -6686,9 +7733,13 @@ export default function App({ sharing = null, userId = null } = {}) {
           if (Number(at) > postedConfirmations.since) postedConfirmations.since = Number(at);
         }
         const confirmedAt = new Date().toISOString();
+        const isForeignHere = foreignCheck();
         for (const [customer, loads] of Object.entries(paramountLatest.map || {})) {
           for (const load of loads || []) {
             if (!load.landstarExportedAt || load.landstarConfirmedAt || !load.landstarPosting) continue;
+            // A teammate's posting is confirmed by the teammate's own bot, never by this one's uploads
+            // (12/14: 145 of AHP's loads showed as posted because the same lanes were in Daniel's ledger).
+            if (isForeignHere(customer, load)) continue;
             if (postedConfirmations.keys.has(landstarPostingKey(load.landstarPosting))) {
               patchParamountLoad(customer, load.id, current => (current.landstarConfirmedAt ? current : { ...current, landstarConfirmedAt: confirmedAt }));
             }
@@ -6726,6 +7777,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     // What is live on Landstar (bot/board-snapshot.js): posted = on the board now, with its Landstar #.
     let boardSnapshotAt = 0;
+    // 🔎 Once an hour (src/lib/exportGuard.js, Daniel 2026-12-16): loads the TMS thinks are up that Landstar does not show, and
+    // postings no load claims. Only the owner's TMS on the bot computer says it, only when something is off.
+    let mismatchCheckedAt = 0;
     // Also on the website (Daniel 2026-11-30): teammates use the website, and the board copy from
     // their own bot is how their TMS learns the Landstar # and posted rate of each load.
     const syncBoardPostings = async () => {
@@ -6737,19 +7791,28 @@ export default function App({ sharing = null, userId = null } = {}) {
         boardSnapshotAt = snapshot.at;
         // Daniel's own board copy has only his codes: it never touches Ivan's shared SNB account.
         const skip = customer => isTmsOwner(userId) && accountKey(customer) === SNB_ACCOUNT_KEY;
+        // ...nor any other agent's posting in a list they share (12/14: Daniel's copy marked Ivan's 15
+        // live Coolmore vans off the board, Ivan's marked Daniel's flatbeds, back and forth).
+        boardCodes = snapshotCodes(snapshot);
+        const foreign = foreignCheck();
         const keyOf = load => landstarPostingKey(load.landstarPosting);
         // Covered (ENT) loads still live on Landstar go to the removal bot (audit 2026-11-30: ~55
         // covered loads had stayed posted). The bot itself never removes a hand-posted load.
         // AMERI posts its contract rate: the board never changes it (Daniel 2026-12-09).
         const fixedRate = customer => isAmeriCustomer(customer);
-        const { strays } = applyBoardSnapshot(paramountLatest.map || {}, snapshot, keyOf, Date.now(), { skip, fixedRate });
+        const { strays } = applyBoardSnapshot(paramountLatest.map || {}, snapshot, keyOf, Date.now(), { skip, fixedRate, foreign });
+        if (canStartBotHere() && isTmsOwner(userId) && Date.now() - mismatchCheckedAt >= 60 * 60 * 1000) {
+          mismatchCheckedAt = Date.now();
+          const text = describeMismatches(boardMismatches(paramountLatest.map || {}, snapshot, keyOf, { skip, foreign }));
+          if (text) pushNotice(text, 'warn');
+        }
         if (strays.length) {
           addToUnpostQueue(strays);
           void sendUnpostQueueToBot();
         }
         const strayKeys = new Set(strays.map(item => `${item.customer}|${item.loadId}`));
         setCustomerOrdersMap(prev => {
-          const { orders } = applyBoardSnapshot(prev, snapshot, keyOf, Date.now(), { skip, fixedRate });
+          const { orders } = applyBoardSnapshot(prev, snapshot, keyOf, Date.now(), { skip, fixedRate, foreign });
           if (!strayKeys.size) return orders;
           return Object.fromEntries(Object.entries(orders).map(([customer, loads]) => [customer,
             (loads || []).map(load => (strayKeys.has(`${customer}|${load?.id}`) ? markRemovalQueued(load, 'covered') : load))]));
@@ -6794,7 +7857,10 @@ export default function App({ sharing = null, userId = null } = {}) {
         // one of their loads shares a Landstar # with a load that may (2026-11-30).
         // RXO lists Daniel exports himself (VAN, UPS, Reefer, Flat) never repost by themselves either
         // (Daniel 2026-12-04: only Panels and Haz auto export).
-        const mayRepost = customer => accountKey(customer) !== SNB_ACCOUNT_KEY && !(rxoPostingLatest.stopped && isDanielsChatAccount(customer))
+        // Not at night (7 PM - 6 AM) except AMERI and Para (Daniel 2026-12-16: the 7 PM removal cancels the postings, and this
+        // check was posting them right back as 'fell off Landstar').
+        const mayRepost = customer => !(inNightHold() && !isAmeriCustomer(customer) && !/^\s*para\b/i.test(String(customer)))
+          && accountKey(customer) !== SNB_ACCOUNT_KEY && !(rxoPostingLatest.stopped && isDanielsChatAccount(customer))
           && !(isDanielsChatAccount(customer) && !isChatAutoExportAccount(customer))
           // AMERI never exports or reposts by itself (Daniel 2026-12-04).
           && !isAmeriCustomer(customer)
@@ -6805,7 +7871,12 @@ export default function App({ sharing = null, userId = null } = {}) {
           for (const item of applied.booked) {
             pushNotice(`✅ Load ${item.id} (${item.customer}) was booked on Landstar (Landstar #${item.landstarLoadId}${item.freightBill ? `, FB ${item.freightBill}` : ''}): marked BOOKED. Add the truck and driver.`, 'auto');
           }
-          for (const [account, ids] of Object.entries(applied.toExport)) {
+          for (const [account, allIds] of Object.entries(applied.toExport)) {
+            // A load that already went out 3 times today is not sent again by itself (a loop; src/lib/exportGuard.js).
+            const capped = allIds.filter(id => overExportLimit((applied.orders[account] || []).find(load => String(load.id) === String(id))));
+            const ids = allIds.filter(id => !capped.includes(id));
+            if (capped.length) pushNotice(`🔁 ${capped.length} load(s) in ${account} fell off Landstar again after ${MAX_EXPORTS_PER_DAY} exports today (${capped.slice(0, 5).join(', ')}): not posted again by itself. Check ${capped.length === 1 ? 'it' : 'them'} on Landstar.`, 'warn');
+            if (!ids.length) continue;
             pushNotice(`🔁 ${ids.length} load(s) in ${account} fell off Landstar (canceled or expired) and are being posted again.`, 'auto');
             queueAutoExport(account, { force: true, ids });
           }
@@ -6845,6 +7916,20 @@ export default function App({ sharing = null, userId = null } = {}) {
           emailIssue('Could not refresh BCO freight bills', error);
         }
       }
+      // Approved carriers' freight bills (Landstar's Carrier Rate Confirmation emails, every 10 minutes):
+      // each goes on its booked load, so Clarity follows it without a truck number (12/12).
+      if (Date.now() - carrierBillsCache.at > 10 * 60 * 1000) {
+        try {
+          carrierBillsCache.bills = (await callParamountEmail({ action: 'carrierBills' })).bills || [];
+          carrierBillsCache.at = Date.now();
+        } catch (error) {
+          emailIssue('Could not read the carrier rate confirmations', error);
+        }
+      }
+      for (const { customer, loadId, freightBill: bill } of matchCarrierBills(getBookedLoads(paramountLatest.map), carrierBillsCache.bills)) {
+        patchParamountLoad(customer, loadId, current => (current.paramountTracking?.freightBill ? current
+          : { ...current, paramountTracking: { ...(current.paramountTracking || {}), freightBill: bill } }));
+      }
       try {
         const response = await fetch(BOT_TRACKING_URL, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -6858,13 +7943,16 @@ export default function App({ sharing = null, userId = null } = {}) {
     };
     const prepare = async (customer, load, kind, info) => {
       // The daily location email has one id per day, so tomorrow's isn't blocked by today's.
-      const id = trackingEmailId(customer, load.id, kind);
+      // A tracking link offered again after "Don't send" (✉ Send tracking link, 12/11) is a new email:
+      // the email record refuses the skipped one's id.
+      const offers = kind === 'initial' ? Number(load.paramountTracking?.linkOffers) || 0 : 0;
+      const id = `${trackingEmailId(customer, load.id, kind)}${offers ? `|again${offers}` : ''}`;
       // Loaded: automatic, except a short stop at the shipper. Any check-in / check-out with
       // the truck more than 10 miles from the stop waits for Daniel's Send too, and so does
       // "delivered" while nothing confirms the truck is unloaded.
       const warning = getTrackingEmailWarning(kind, info, load);
       // Coolmore: nothing goes out by itself until its first emails were approved with Send.
-      const sendsItself = !warning && (isCoolmAccount(customer) ? trackingMaySendItself(kind, customer, info) : (kind === 'departed' || paramountMaySendItself(kind, info)));
+      const sendsItself = !warning && (isLaneTrackingAccount(customer) ? trackingMaySendItself(kind, customer, info) : (kind === 'departed' || paramountMaySendItself(kind, info)));
       // Already drafted and waiting for Send: kept in step with the latest Clarity result, so it
       // never goes out with old text. A draft that waited because of a question Clarity has
       // answered since (e.g. the real delivery time came in), or whose automatic send failed,
@@ -6906,7 +7994,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         const draft = {
           id, customer, loadId: String(load.id), kind, text, greetingName, to: thread.to || [], cc: thread.cc || [],
           // Coolmore: which email conversation it goes on, shown on the card before Send.
-          ...(isCoolmAccount(customer) && thread.subject ? { threadSubject: thread.subject } : {}), ...(warning ? { warning } : {}),
+          ...(isLaneTrackingAccount(customer) && thread.subject ? { threadSubject: thread.subject } : {}), ...(warning ? { warning } : {}),
           ...(kind === 'arrived' && !sendsItself && !warning ? { awaitsGps: true } : {})
         };
         if (sendsItself) {
@@ -6965,8 +8053,73 @@ export default function App({ sharing = null, userId = null } = {}) {
     // MercuryGate jobs for booked Paramount loads: as soon as the truck is assigned on Landstar
     // (or the freight bill is known), and the PDF upload after pickup. Checked every minute.
     const queueMercuryGateJobs = () => {
-      if (!automationPolicy.automaticDispatchEnabled) return;
       if (!canStartBotHere()) return;
+      // A freight bill two booked loads point to (Daniel 2026-12-16: Para 2298548 and 2298550 both read as 7742381 from Clarity;
+      // 2298550 is really 7742366): neither is filled in MercuryGate, so one load's details never go on the other's freight bill.
+      const billCounts = new Map();
+      for (const { load } of getBookedLoads(paramountLatest.map)) {
+        const bill = String(getMercuryGateSearchNumber(load, load.paramountTracking || {}) || '');
+        if (bill) billCounts.set(bill, (billCounts.get(bill) || 0) + 1);
+      }
+      const sharedBill = load => (billCounts.get(String(getMercuryGateSearchNumber(load, load.paramountTracking || {}) || '')) || 0) > 1;
+      // 🧾 The Customer Reference Number on the freight bill (src/app/mercuryGate.js getDueRxoReference): RXO and Para, and since
+      // 12/17 every customer of Daniel's own (not a teammate's shared account: their freight bills are theirs).
+      const sharedAccounts = sharing?.getSharedCustomers() || {};
+      for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
+        const para = isParamountTrackingCustomer(customer);
+        const rxoOwn = isRxoOwnSection(customer);
+        const ownOther = !para && !rxoOwn && !(customer in sharedAccounts) && !isRxoAccount(customer);
+        if (sharedBill(load)) continue;
+        const due = getDueRxoReference(load, load.paramountTracking || {}, { isRxo: rxoOwn || para || ownOther, mode: automationPolicy.rxoReference, ...(para ? { from: PARA_MERCURYGATE_FROM } : ownOther ? { from: ALL_MERCURYGATE_REFERENCE_FROM } : {}) });
+        if (!due) continue;
+        const id = `mg|${customer}|${load.id}|${due.key}`;
+        if (paramountBusy.has(id)) continue;
+        paramountBusy.add(id);
+        fetch(BOT_MERCURYGATE_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobs: [{ customer, loadId: String(load.id), freightBill: getMercuryGateSearchNumber(load, load.paramountTracking || {}), step: 'reference', mode: due.mode }] })
+        }).then(response => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          patchParamountLoad(customer, load.id, current => ({ ...current, mercurygate: { ...(current.mercurygate || {}), [due.key]: new Date().toISOString() } }));
+        }).catch(() => paramountBusy.delete(id));
+      }
+      // 💲 Accessorials (Daniel 12/17): the charges picked on the load go on MercuryGate's Customer Rate once it is booked.
+      for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
+        if (customer in sharedAccounts || sharedBill(load)) continue;
+        const freightBill = getMercuryGateSearchNumber(load, load.paramountTracking || {});
+        const due = getDueAccessorials(load, freightBill);
+        if (!due) continue;
+        const id = `mg|${customer}|${load.id}|${due.key}`;
+        if (paramountBusy.has(id)) continue;
+        paramountBusy.add(id);
+        fetch(BOT_MERCURYGATE_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobs: [{ customer, loadId: String(load.id), freightBill, step: 'accessorials', charges: due.charges }] })
+        }).then(response => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          patchParamountLoad(customer, load.id, current => ({ ...current, mercurygate: { ...(current.mercurygate || {}), [due.key]: new Date().toISOString() } }));
+        }).catch(() => paramountBusy.delete(id));
+      }
+      // 🧾 RXO: the delivery stop's name, street and appointment from RXO's full rate confirmation (12/15).
+      for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
+        const para = isParamountTrackingCustomer(customer);
+        // AMERI too (12/17): its rate confirmation reads like Para's. Loads booked from 11:10 AM on.
+        const ameri = /^\s*AMERI/i.test(String(customer || '')) && !(customer in sharedAccounts);
+        if (sharedBill(load)) continue;
+        const due = getDueRxoDelivery(load, load.paramountTracking || {}, { isRxo: isRxoOwnSection(customer) || para || ameri, mode: automationPolicy.rxoDelivery, ...(para ? { from: PARA_MERCURYGATE_FROM } : ameri ? { from: ALL_MERCURYGATE_REFERENCE_FROM } : {}) });
+        if (!due) continue;
+        const id = `mg|${customer}|${load.id}|${due.key}`;
+        if (paramountBusy.has(id)) continue;
+        paramountBusy.add(id);
+        fetch(BOT_MERCURYGATE_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobs: [{ customer, loadId: String(load.id), freightBill: getMercuryGateSearchNumber(load, load.paramountTracking || {}), step: 'delivery', mode: due.mode }] })
+        }).then(response => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          patchParamountLoad(customer, load.id, current => ({ ...current, mercurygate: { ...(current.mercurygate || {}), [due.key]: new Date().toISOString() } }));
+        }).catch(() => {}).finally(() => paramountBusy.delete(id));
+      }
+      if (!automationPolicy.automaticDispatchEnabled) return;
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
         if (!isParamountTrackingCustomer(customer)) continue;
         const tracking = load.paramountTracking || {};
@@ -6987,7 +8140,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     const checkReplies = async () => {
       if (!canStartBotHere()) return;
       const coolmWatch = getBookedLoads(paramountLatest.map)
-        .filter(({ customer, load }) => isCoolmAccount(customer) && isTrackedBookedLoad(load))
+        .filter(({ customer, load }) => isLaneTrackingAccount(customer) && isTrackedBookedLoad(load))
         .map(({ customer, load }) => ({ customer, loadId: String(load.id) }));
       for (const entry of [...getParamountWatchList(paramountLatest.map), ...coolmWatch]) {
         const load = findParamountLoad(entry.customer, entry.loadId);
@@ -7002,7 +8155,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             .filter(reply => !current.some(item => item.id === reply.id))
             .map(reply => ({ ...reply, customer: entry.customer, loadId: entry.loadId, threadId: result.threadId }))]);
           patchParamountLoad(entry.customer, entry.loadId, current => {
-            const lines = replies.map(reply => `${isCoolmAccount(entry.customer) ? 'Coolmore' : 'Paramount'} reply from ${reply.from.replace(/<[^>]*>/, '').trim()}: ${reply.snippet}`);
+            const lines = replies.map(reply => `${isLaneTrackingAccount(entry.customer) ? laneTrackingName(entry.customer) : 'Paramount'} reply from ${reply.from.replace(/<[^>]*>/, '').trim()}: ${reply.snippet}`);
             const seen = current.paramountTracking || {};
             return {
               ...current,
@@ -7031,7 +8184,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       }
       let threads = [];
       try {
-        threads = (await callParamountEmail({ action: 'carrierInquiries' })).threads || [];
+        // The AMERI load numbers go along, so an email whose subject is only the load number is found
+        // too (12/10: Habeck Trucking's "1214BEA1" got no answer).
+        const loadIds = Object.entries(paramountLatest.map || {}).filter(([name]) => isAmeriCustomer(name))
+          .flatMap(([, loads]) => (loads || []).map(load => String(load?.id || '').toUpperCase())).filter(isAmeriLoadNumber).slice(0, 150);
+        threads = (await callParamountEmail({ action: 'carrierInquiries', loadIds })).threads || [];
       } catch (error) {
         emailIssue('Could not check AMERI carrier emails', error);
         return;
@@ -7042,23 +8199,53 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (!mc) return null;
         try { return await callParamountEmail({ action: 'carrierCheck', mc }); } catch (error) { return { error: error.message }; }
       };
+      // One answer per carrier per load (12/14: NFOX Trucking asked twice in two emails, Mike Wilson
+      // three times in two minutes): only their newest question is answered, and not the ones they
+      // sent before the answer went out. A question after the answer is answered as before.
+      const repeats = repeatedInquiryThreads(threads.map(thread => {
+        const found = findAmeriLoadForInquiry(paramountLatest.map, thread.inquiry);
+        return found ? {
+          threadId: thread.threadId, carrier: thread.carrier, loadKey: found.customer + '|' + found.load.id,
+          replied: thread.replied, askedAt: thread.askedAt, repliedAt: thread.repliedAt
+        } : null;
+      }).filter(Boolean));
       for (const thread of threads) {
         if (cancelled) return;
         const match = findAmeriLoadForInquiry(paramountLatest.map, thread.inquiry);
         if (!match) continue;
         const { customer, load } = match;
         const pickupDay = thread.inquiry.month ? thread.inquiry.month + '/' + thread.inquiry.day : String(load.pickupTime || '').match(/\d{1,2}\/\d{1,2}/)?.[0] || '';
-        const lane = `${thread.inquiry.origCity}, ${thread.inquiry.origSt} → ${thread.inquiry.destCity}, ${thread.inquiry.destSt}${pickupDay ? ` (${pickupDay})` : ''}`;
+        // The lane as the carrier wrote it; an email that names only the load number: the load's own lane.
+        const said = thread.inquiry.origCity ? thread.inquiry : { origCity: load.origCity, origSt: load.origSt, destCity: load.destCity, destSt: load.destSt };
+        const lane = said.origCity + ', ' + said.origSt + ' \u2192 ' + said.destCity + ', ' + said.destSt + (pickupDay ? ' (' + pickupDay + ')' : '');
         const offer = getTruckPay(customer, load)?.carrierLow || 0;
         if (!thread.replied) {
           const id = `carrierOffer|${thread.firstMessageId}`;
           if (handled.has(id) || paramountBusy.has(id) || load.status === 'BOOKED' || load.coveredAt) continue;
-          paramountBusy.add(id);
-          if (!offer) {
+          if (repeats.has(thread.threadId)) {
             markCarrierHandled(id);
-            pushNotice(`A carrier emailed about AMERI ${lane}, but that load has no rate. Answer it by hand.`, 'warn');
             continue;
           }
+          // A question more than a day old gets no automatic answer (12/14: after the replies were stuck
+          // since Friday, Saturday's questions would have been answered two days late): answer it by hand.
+          const askedAt = Date.parse(thread.askedAt || '');
+          if (Number.isFinite(askedAt) && askedAt > 0 && Date.now() - askedAt > CARRIER_REPLY_MAX_AGE_MS) {
+            markCarrierHandled(id);
+            pushNotice(`A carrier's email about AMERI ${lane} is more than a day old and was not answered by itself. Answer it by hand if the load is still open.`, 'info');
+            continue;
+          }
+          // A load with no rate yet: the email waits and is answered as soon as the rate is typed (Daniel 12/16, "Why wasn't
+          // there an email response": Ex World asked about 1216HOP1 at 3:11 PM, its $3,200 went in at 3:43 PM, and the email was
+          // dropped for good with one "answer it by hand" notice). Said once; the day-old limit above still applies.
+          if (!offer) {
+            const noRateId = `carrierNoRate|${thread.firstMessageId}`;
+            if (!handled.has(noRateId)) {
+              markCarrierHandled(noRateId);
+              pushNotice(`A carrier emailed about AMERI ${lane}, but that load has no rate yet. Type its rate and the TMS answers the carrier by itself.`, 'warn');
+            }
+            continue;
+          }
+          paramountBusy.add(id);
           const check = await checkMc(thread.mc);
           const draft = {
             carrierCheck: describeCarrierCheck(check), carrierCheckLevel: check?.level || '',
@@ -7222,6 +8409,16 @@ export default function App({ sharing = null, userId = null } = {}) {
       const trackingCheckFresh = Date.now() - (truckerToolsCache.okAt || 0) < 15 * 60 * 1000;
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
         const tracking = load.paramountTracking || {};
+        // A customer with no tracking emails (AMERI; Daniel 2026-12-11: "the drivers that are doing loads for
+        // AMERI need to still be tracked and make sure they send the pods"): for the others the "delivered"
+        // email to the customer is where "is the truck unloaded?" gets answered. Here nobody is asked, the
+        // load stayed At Delivery for good and its driver was never asked for the POD. So a truck that has
+        // been at the receiver long enough counts as delivered, and the POD request and its daily
+        // reminders start like on any other load.
+        if (countsAsDeliveredWithoutCustomerEmail(customer, load, tracking, now)) {
+          patchParamountLoad(customer, load.id, current => (current.trackingStage === 'Delivered' ? current : confirmDelivered(current)));
+          continue;
+        }
         let dueKinds = getDueDriverEmails(load, tracking, now);
         if (!dueKinds.length && trackingCheckFresh && !startedNow.has(`${customer}|${load.id}`) && isTrackingReminderDue(load, customer, tracking, now)) {
           dueKinds = ['trackingReminder'];
@@ -7247,9 +8444,14 @@ export default function App({ sharing = null, userId = null } = {}) {
               }
             }
             const thread = await callParamountEmail({ action: 'driverThread', freightBill: tracking.freightBill });
+            // 📎 POD requests carry the load's own upload link (made once; without the cloud the email goes without it).
+            let uploadLink = '';
+            if (['pod', 'podReminder'].includes(driverKind)) {
+              try { uploadLink = await ensurePaperworkLink(customer, load, tracking); } catch (error) { console.error('Paperwork link not made:', error); }
+            }
             const draft = {
               id, kind: 'driver', driverKind, customer, loadId: String(load.id), freightBill: tracking.freightBill,
-              text: buildDriverEmail(driverKind, load, tracking, { phone: paramountLatest.phone, customer }),
+              text: buildDriverEmail(driverKind, load, tracking, { phone: paramountLatest.phone, customer, uploadLink }),
               to: thread.to || [], cc: thread.cc || []
             };
             if (readApprovedCount(driverApprovedKey) >= PARAMOUNT_AUTO_SEND_AFTER) {
@@ -7288,7 +8490,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           // Received but not sent yet (e.g. the tab reloaded before the Send click):
           // skip straight to rebuilding the waiting email below.
           if (!load.paperworkReceivedAt) {
-            const { files = [] } = await callParamountEmail({ action: 'driverPaperwork', freightBill: tracking.freightBill, since });
+            const { files = [] } = await callParamountEmail({ action: 'driverPaperwork', freightBill: tracking.freightBill, since, ...(load.paperworkToken ? { uploadToken: load.paperworkToken } : {}) });
             if (cancelled || !files.length) { paramountBusy.delete(id); continue; }
             const receivedAt = files[files.length - 1].at;
             names = files.map(file => file.filename);
@@ -7305,7 +8507,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           }
           if (!target || cancelled) continue;
           let greetingName = '';
-          if (target === 'paramount' || target === 'coolm') {
+          if (target === 'paramount' || target === 'coolm' || target === 'ntg') {
             const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) }).catch(() => ({}));
             greetingName = greetingNameFrom(thread.to?.[0]);
           }
@@ -7368,15 +8570,17 @@ export default function App({ sharing = null, userId = null } = {}) {
           }));
           replies.forEach(reply => alertDriverReply(`Driver replied · load #${load.id}`, `${reply.from.replace(/<[^>]*>/, '').trim()}: ${reply.snippet}`, result.threadId));
           }
-          // An ETA in the driver's reply on a Paramount (or Coolmore) load goes to that customer's email thread.
-          if (isParamountTrackingCustomer(customer) || isCoolmAccount(customer)) {
+          // An ETA in the driver's reply goes to the customer's email thread: Paramount, Coolmore, Nolan, and
+          // RXO too since 12/13 (never AMERI: getsDriverEtaEmail).
+          if (getsDriverEtaEmail(customer)) {
             for (const reply of etaReplies) {
               const eta = findDriverEta(reply.snippet);
               if (!eta) continue;
               const id = `eta|${reply.id}`;
               if (paramountBusy.has(id)) continue;
               paramountBusy.add(id);
-              patchParamountLoad(customer, load.id, current => ({ ...current, etaReplyIds: [...(current.etaReplyIds || []), reply.id].slice(-30) }));
+              // The driver's ETA is kept on the load (Pickup ETA, or Delivery ETA once loaded): the only ETA a customer email uses.
+              patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, eta), etaReplyIds: [...(current.etaReplyIds || []), reply.id].slice(-30) }));
               try {
                 const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) });
                 const draft = {
@@ -7452,15 +8656,20 @@ export default function App({ sharing = null, userId = null } = {}) {
         const tracking = freshTracking(customer, load);
         // The customer's email chain is found by the order number: loads entered by hand under
         // another id (e.g. MANUAL-...) have none to reply on.
-        if (!/^\d{4,}$/.test(String(load.id)) || !isDailyCustomerUpdateDue(load, tracking, now)) continue;
+        // Coolmore and Nolan find their conversation by the lane (or NTG's load #), not the order number:
+        // they get the daily update too (12/11: "We need to get better at in the tracking section").
+        if (!(/^\d{4,}$/.test(String(load.id)) || isLaneTrackingAccount(customer)) || !isDailyCustomerUpdateDue(load, tracking, now)) continue;
         const id = dailyCustomerEmailId(customer, load.id, now);
         if (paramountBusy.has(id) || dailyRetryAt.get(id) > now) continue;
         paramountBusy.add(id);
         try {
-          await sendParamountDraft({
+          const daily = {
             id, kind: 'dailyCustomer', customer, loadId: String(load.id), day,
             text: buildParamountEmail('location', load, tracking, { phone: paramountLatest.phone })
-          }, { auto: true });
+          };
+          // Coolmore / Nolan: new for them (12/11), so each one waits for Send like their other first emails.
+          if (isLaneTrackingAccount(customer)) setParamountDrafts(current => (current.some(item => item.id === id) ? current : [...current, daily]));
+          else await sendParamountDraft(daily, { auto: true });
         } catch (error) {
           // One load that can't be sent (no customer email chain yet) must not stop the loads
           // after it: it is shown on its card and tried again later (2026-12-08).
@@ -7564,7 +8773,24 @@ export default function App({ sharing = null, userId = null } = {}) {
     window.addEventListener('landstar-tracking-result', onTrackingResult);
     const onMercuryGateResult = event => {
       const result = event.detail || {};
+      // 🧾 RXO's full rate confirmation is not out yet: no note, the delivery stop is asked about again in an hour.
+      if (result.step === 'delivery' && result.waiting) {
+        patchParamountLoad(result.customer, result.loadId, current => rxoDeliveryWaiting(current, result.mode));
+        return;
+      }
+      // 📝 A Para rate confirmation the bot accepted (or could not) after Daniel's click (bot/para-accept.js).
+      if (result.step === 'paraAccept') {
+        patchParamountLoad(result.customer, result.loadId, current => ({ ...current, paraRateCon: { ...(current.paraRateCon || {}), ...(result.ok ? { confirmation: result.confirmation, acceptedAt: new Date().toISOString() } : { error: String(result.message || '').slice(0, 200) }) } }));
+        pushNotice(result.ok ? `📝 ${result.message}` : `📝 ${result.message}`, result.ok ? 'auto' : 'warn');
+        return;
+      }
       patchParamountLoad(result.customer, result.loadId, current => applyMercuryGateResult(current, result));
+      // 🧾 A practice run of the RXO reference or delivery stop: what the bot would have typed, and its picture.
+      if ((result.step === 'reference' || result.step === 'delivery') && result.mode !== 'save') {
+        const shot = (result.results || []).map(item => item.shot).find(Boolean);
+        pushNotice(`🧾 Practice on freight bill ${result.freightBill} (RXO ${result.loadId}): ${result.ok ? (result.results || []).map(item => item.message).join('; ') : `did not work - ${String(result.message || '').split('\n')[0]}`}. Nothing was saved.${shot ? ` Picture: http://127.0.0.1:47615/shots/${shot}` : ''}`, result.ok ? 'info' : 'warn');
+        return;
+      }
       // Only when the bot has given up (no pop-up for each retry while MercuryGate is down).
       if (!result.ok && !result.retrying) pushNotice(`MercuryGate: order #${result.loadId} was NOT fully filled in. ${String(result.message || '').split('\n')[0]} Please finish it by hand in MercuryGate.`);
     };
@@ -7597,6 +8823,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     const posted = (existingLoads || []).filter(load => load.landstarPosting).length;
     // Full customer lists queue missing postings automatically, with a large-drop safeguard.
     if (dropped.length > LARGE_DROP_MIN && dropped.length > posted / 2) {
+      if (!interactive) {
+        // Automatic imports cannot ask (Daniel 2026-12-16, clean imports): the loads stay on Landstar and he is told.
+        pushNotice(`⚠ A new ${dropped[0].customer} list would take ${dropped.length} of its ${posted} posted loads off Landstar. That is unusually many (the file may be cut off), so they were left up. Import the list again or remove them by hand if they are really gone.`, 'warn');
+        return 0;
+      }
       const ok = interactive && window.confirm(
         `This import would remove ${dropped.length} of ${posted} ${dropped[0].customer} loads posted on Landstar `
         + '(they are not on the new list).\n\nThat is unusually many. The file may be cut off or the wrong list.\n\n'
@@ -7658,6 +8889,45 @@ export default function App({ sharing = null, userId = null } = {}) {
     const { error: saveError } = await supabase.from('load_inquiry_links').upsert(rows, { onConflict: 'token' });
     if (saveError) throw saveError;
     return tokens;
+  };
+
+  // 📎 The load's paperwork upload link for the driver (api/_lib/paperworkUpload.js, public/paperwork.html):
+  // made once per load (table paperwork_links) and kept on the load. -> the link, or '' without the cloud.
+  const ensurePaperworkLink = async (customer, load, tracking = {}) => {
+    const bill = String(tracking.freightBill || load.paramountTracking?.freightBill || '').trim();
+    if (!supabase || !userId || !/^\d{5,}$/.test(bill)) return '';
+    const token = load.paperworkToken || createInquiryToken();
+    const place = (city, state) => [String(city || '').trim(), String(state || '').trim()].filter(Boolean).join(', ');
+    const { error } = await supabase.from('paperwork_links').upsert({
+      token, owner_id: userId, customer, load_id: String(load.id), freight_bill: bill,
+      details: { origin: place(load.origCity, load.origSt), destination: place(load.destCity, load.destSt), driver: String(load.driver || '').trim() },
+      driver_phone: String(load.driverPhone || '').trim(), active: true, updated_at: new Date().toISOString()
+    }, { onConflict: 'token' });
+    if (error) throw error;
+    if (load.paperworkToken !== token) patchParamountLoad(customer, load.id, current => (current.paperworkToken ? current : { ...current, paperworkToken: token }));
+    return `${publicSiteUrl.replace(/\/$/, '')}/p/${token}`;
+  };
+  // The same link by text from the phone line, once per load (the website sends it and remembers).
+  const textPaperworkLink = async (customer, loadId) => {
+    try {
+      const load = findParamountLoad(customer, loadId);
+      if (!load?.paperworkToken || load.paperworkLinkTextedAt || !String(load.driverPhone || '').trim()) return;
+      const response = await fetch(`${publicSiteUrl}/api/voice?mode=podlink`, {
+        method: 'POST', headers: await signedInJsonHeaders(), body: JSON.stringify({ token: load.paperworkToken }), signal: AbortSignal.timeout(20000)
+      });
+      const reply = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+      if (reply.sent || reply.already) {
+        patchParamountLoad(customer, loadId, current => ({
+          ...current, paperworkLinkTextedAt: new Date().toISOString(),
+          notes: reply.sent ? [current.notes, 'Paperwork upload link texted to the driver'].filter(Boolean).join('\n') : current.notes
+        }));
+      } else if (reply.note) {
+        pushNotice(`📎 Load ${loadId}: the paperwork link was not texted (${reply.note}). It is in the POD email.`, 'info');
+      }
+    } catch (error) {
+      pushNotice(`📎 Load ${loadId}: the paperwork link was not texted (${error.message}). It is in the POD email.`, 'warn');
+    }
   };
 
   const describeLinkError = error => (/does not exist|schema cache/i.test(error?.message || '')
@@ -7919,19 +9189,59 @@ export default function App({ sharing = null, userId = null } = {}) {
       setOfficeBusy(false);
     }
   };
-  const handleBackInOffice = () => {
+  // auto: the time set when leaving has come (profile.awayFromOffice.until, 12/12): no question.
+  const handleBackInOffice = (auto = false) => {
     const away = profile.awayFromOffice;
     const accounts = away?.accounts?.length ? away.accounts.filter(name => brokers.includes(name)) : officeAwayAccounts(brokers);
     const ids = backInOfficeIds(customerOrdersMap, accounts);
     const total = Object.values(ids).reduce((sum, list) => sum + list.length, 0);
-    if (!window.confirm(`🏢 Back in the office?\n\n${Object.entries(ids).map(([account, list]) => `${account}: ${list.length} load(s)`).join('\n') || 'No loads to post again.'}\n\nThese ${total} load(s) were up when you left and post again now, one list at a time. Posting turns back on for every paused account.`)) return;
+    if (!auto && !window.confirm(`🏢 Back in the office?\n\n${Object.entries(ids).map(([account, list]) => `${account}: ${list.length} load(s)`).join('\n') || 'No loads to post again.'}\n\nThese ${total} load(s) were up when you left and post again now, one list at a time. Posting turns back on for every paused account.`)) return;
     const nextProfile = { ...profile, rxoPostingStopped: false, pausedPostingAccounts: pausedPostingAccounts.filter(name => !accounts.includes(name)) };
     delete nextProfile.awayFromOffice;
+    // 🆕 Start fresh (Daniel 2026-12-12: "Don't post the loads that were up, start fresh from every load and
+    // account and DAT on Sunday night"): the old loads nobody is working are cleared out instead of posted
+    // again (booked, offered, with a driver, added by hand or flagged needs capacity stay), the accounts
+    // resume, and DAT is read fresh; new lists from the customers come in as usual.
+    if (away?.fresh) {
+      if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+      // freshAccounts: the accounts whose old loads are cleared (a teammate's own; never shared ones of others).
+      const keep = new Set(Array.isArray(away.freshAccounts) ? away.freshAccounts : accounts);
+      let cleared = 0;
+      setCustomerOrdersMap(prev => Object.fromEntries(Object.entries(prev).map(([account, loads]) => {
+        if (!keep.has(account) || !Array.isArray(loads)) return [account, loads];
+        const left = loads.filter(load => {
+          const old = ['OPEN', 'ON HOLD', 'ENT'].includes(String(load?.status || '').toUpperCase()) && !isDatLoadWorked(load);
+          if (old) cleared += 1;
+          return !old;
+        });
+        return [account, left];
+      })));
+      setTimeout(() => void autoDatRef.current?.(), 5000);
+      setTimeout(() => pushNotice(`🆕 Starting fresh: ${cleared} old load(s) cleared from ${accounts.length} account(s), nothing old reposted. DAT is being read again; new customer lists come in as usual.`, 'auto'), 100);
+      return;
+    }
     if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
     setCustomerOrdersMap(prev => clearAwayRepost(prev, ids));
     Object.entries(ids).forEach(([account, list]) => queueAutoExport(account, { force: true, ids: list }));
     pushNotice(`🏢 Back in the office: ${total} load(s) in ${Object.keys(ids).length} account(s) are posting again.`, 'auto');
   };
+
+  // ⏰ Back by itself at the time set when leaving (Daniel 2026-12-12: "stop all my exports from right now.
+  // We could start again tomorrow night at 8:00 PM"): profile.awayFromOffice.until. Only the computer
+  // that runs the bots does it, once.
+  const backInOfficeRef = useRef(handleBackInOffice);
+  backInOfficeRef.current = handleBackInOffice;
+  const awayUntil = profile.awayFromOffice?.until || '';
+  useEffect(() => {
+    if (!awayUntil) return undefined;
+    const check = () => {
+      // A teammate's TMS is the website (no local bot page): it goes back by itself there too (12/12, Ivan).
+      if (Date.now() >= Date.parse(awayUntil) && (canStartBotHere() || !isTmsOwner(userId))) backInOfficeRef.current(true);
+    };
+    check();
+    const timer = setInterval(check, 60 * 1000);
+    return () => clearInterval(timer);
+  }, [awayUntil]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleMassUnpostRxo = async () => {
     if (massUnpostBusy) return;
@@ -8063,8 +9373,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     const notSameCity = notRxoSkipped.filter(o => !isRxoSameCityLoad(exportBroker, o));
     const skippedSameCityCount = notRxoSkipped.length - notSameCity.length;
     // Loads to or from Mexico are never posted.
-    const notMexico = notSameCity.filter(o => !isMexicoLoad(o));
-    const skippedMexicoCount = notSameCity.length - notMexico.length;
+    const notMexicoOnly = notSameCity.filter(o => !isMexicoLoad(o));
+    const skippedMexicoCount = notSameCity.length - notMexicoOnly.length;
+    // Hazmat out of New Philadelphia, OH is never posted, by anyone (Daniel 2026-12-15; src/app/importRules.js).
+    const notMexico = notMexicoOnly.filter(o => !isBlockedHazmatOrigin(o, exportBroker));
+    if (notMexicoOnly.length > notMexico.length) pushNotice(`${notMexicoOnly.length - notMexico.length} hazmat load(s) out of New Philadelphia, OH were left out: Landstar does not allow posting them.`, 'warn');
     // Intermodal ("INT") and oversized equipment is never posted.
     // RXO power-only loads are UPS loads and never post (Daniel 2026-12-03 "do not export any UPS
     // loads"; 2026-12-07: a chat file labeled "panels" held 59 power-only loads and the Panels list
@@ -8083,8 +9396,11 @@ export default function App({ sharing = null, userId = null } = {}) {
     const ameriUnpriced = load => ameriAccount && (isAmeriDatRate(load) || !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0));
     // Nolan (Daniel 2026-12-09): a load with no rate on DAT stays at $0 and is never exported until you type a rate.
     const nolanUnpriced = load => isNolanAccount(exportBroker) && !(Number(String(load.rateInput ?? '').replace(/[$,]/g, '')) > 0);
-    const pricedLoads = notSkippableEquipment.filter(o => !nolanUnpriced(o));
-    const skippedNolanNoRateCount = notSkippableEquipment.length - pricedLoads.length;
+    // RXO (Daniel 2026-12-10): DAT loads with no reference ID (RXO order number) are never exported.
+    const withReference = notSkippableEquipment.filter(o => !(rxoAccount && isDatLoadWithoutReference(o)));
+    const skippedNoReferenceCount = notSkippableEquipment.length - withReference.length;
+    const pricedLoads = withReference.filter(o => !nolanUnpriced(o));
+    const skippedNolanNoRateCount = withReference.length - pricedLoads.length;
     const loadsToExport = checkedIds.length > 0 ? pricedLoads : pricedLoads.filter(o => !ameriUnpriced(o));
     const skippedAmeriNoRateCount = pricedLoads.length - loadsToExport.length;
     if (skippedNolanNoRateCount) pushNotice(`${skippedNolanNoRateCount} Nolan load(s) with no rate were left out: type a rate to export them.`, 'info');
@@ -8094,10 +9410,11 @@ export default function App({ sharing = null, userId = null } = {}) {
       return;
     }
     if (loadsToExport.length === 0) {
-      say(skippedNolanNoRateCount && !skippedBookedCount ? `Nothing to export: ${skippedNolanNoRateCount} Nolan load(s) have no rate. Type a rate to export them.` : removalPendingCount || skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount || skippedPowerOnlyCount
+      say(skippedNolanNoRateCount && !skippedBookedCount ? `Nothing to export: ${skippedNolanNoRateCount} Nolan load(s) have no rate. Type a rate to export them.` : removalPendingCount || skippedNoReferenceCount || skippedBookedCount || skippedRxoVanCount || skippedSameCityCount || skippedMexicoCount || skippedEquipmentExportCount || skippedAmeriNoRateCount || skippedPowerOnlyCount
         ? `Nothing to export: ${[
           removalPendingCount && `${removalPendingCount} load(s) still being removed from Landstar by the bot`,
           skippedPowerOnlyCount && `${skippedPowerOnlyCount} RXO power-only (UPS) load(s)`,
+          skippedNoReferenceCount && `${skippedNoReferenceCount} RXO DAT load(s) with no reference ID`,
           skippedBookedCount && `${skippedBookedCount} booked load(s)`,
           skippedRxoVanCount && `${skippedRxoVanCount} RXO van load(s) picking up in WI, IN, OH, MI, MN, SD, ND, UT or ID`,
           skippedSameCityCount && `${skippedSameCityCount} RXO load(s) picking up and delivering in the same city`,
@@ -8143,82 +9460,7 @@ export default function App({ sharing = null, userId = null } = {}) {
     }
     const zipData = zipModule.default || zipModule;
     const lookupZip = zip => zipData.codes?.[zip] || null;
-    const lookupCityState = (city, state) => {
-      const extraCities = {
-        'HAMBERG|ND': { zip: '58145', city: 'Hamberg', state: 'ND' },
-        'ROSEMONT|IL': { zip: '60018', city: 'Rosemont', state: 'IL' },
-        'MALTA|NY': { zip: '12020', city: 'Malta', state: 'NY' },
-        // Delanco's ZIP is filed under neighboring Riverside in the offline data.
-        'DELANCO|NJ': { zip: '08075', city: 'Delanco', state: 'NJ' },
-        // Pembroke's ZIP 03275 is filed under Suncook (a village in Pembroke) in the offline data.
-        'PEMBROKE|NH': { zip: '03275', city: 'Pembroke', state: 'NH' },
-        // Broker lists abbreviate North Smithfield; the offline data only has the full name.
-        'N SMITHFIELD|RI': { zip: '02896', city: 'North Smithfield', state: 'RI' },
-        // Logan Township's ZIPs are filed under Swedesboro/Bridgeport in the offline data.
-        'LOGAN TOWNSHIP|NJ': { zip: '08085', city: 'Logan Township', state: 'NJ' },
-        // Woolwich Township's ZIP 08085 is also filed under Swedesboro in the offline data.
-        'WOOLWICH TOWNSHIP|NJ': { zip: '08085', city: 'Woolwich Township', state: 'NJ' },
-        // Trappe's ZIP 19426 is filed under Collegeville in the offline data.
-        'TRAPPE|PA': { zip: '19426', city: 'Trappe', state: 'PA' },
-        // Westampton's ZIP 08060 is filed under Mount Holly in the offline data.
-        'WESTAMPTON|NJ': { zip: '08060', city: 'Westampton', state: 'NJ' },
-        // East Windsor's ZIP 08520 is filed under Hightstown in the offline data.
-        'EAST WINDSOR|NJ': { zip: '08520', city: 'East Windsor', state: 'NJ' },
-        // Brentwood's ZIPs outside NY/MD/TN/CA are filed under neighboring cities in the offline data.
-        'BRENTWOOD|MO': { zip: '63144', city: 'Brentwood', state: 'MO' },
-        'BRENTWOOD|PA': { zip: '15227', city: 'Brentwood', state: 'PA' },
-        'BRENTWOOD|NH': { zip: '03833', city: 'Brentwood', state: 'NH' },
-        // Colony, WY (AMERI's bentonite plants) shares ZIP 82710 with Aladdin. Landstar never
-        // finished a "Colony, WY 82710" upload (2026-11-25), so the posting goes out as the
-        // ZIP's own post office, Aladdin, WY 82710; the TMS still shows Colony.
-        'COLONY|WY': { zip: '82710', city: 'Aladdin', state: 'WY' },
-        // More AMERI stops whose ZIPs belong to a neighboring post office: posted as that post
-        // office (like Colony above) so Landstar's city/ZIP check matches.
-        'HOLIDAY CITY|OH': { zip: '43543', city: 'Montpelier', state: 'OH' },
-        'FIFE|WA': { zip: '98424', city: 'Tacoma', state: 'WA' },
-        // McKenzie, ND (the town in Burleigh County) shares Sterling's ZIP.
-        'MCKENZIE|ND': { zip: '58572', city: 'Sterling', state: 'ND' },
-        // Oakwood Village, OH (near Cleveland, 12/09 COOLM) is not in the offline data, and dropping
-        // "Village" finds the other Oakwood (45873): its ZIP 44146 is posted as Bedford.
-        'OAKWOOD VILLAGE|OH': { zip: '44146', city: 'Bedford', state: 'OH' },
-        'OAKWOOD VLG|OH': { zip: '44146', city: 'Bedford', state: 'OH' }
-      };
-      const extraKey = `${String(city || '').trim().toUpperCase()}|${String(state || '').trim().toUpperCase()}`;
-      if (extraCities[extraKey]) return extraCities[extraKey];
-      const rawCity = String(city || '').trim();
-      const cityName = rawCity
-        .replace(/\bMT\.?\s+/gi, 'Mount ').replace(/\bST\.?\s+/gi, 'Saint ').replace(/\bFT\.?\s+/gi, 'Fort ');
-      // Broker lists often abbreviate directions (N/S/E/W) or add suffixes the postal data omits.
-      const expandedCity = cityName
-        .replace(/^N\.?\s+/i, 'North ').replace(/^S\.?\s+/i, 'South ')
-        .replace(/^E\.?\s+/i, 'East ').replace(/^W\.?\s+/i, 'West ');
-      const strippedCity = expandedCity
-        .replace(/\s+(Township|Twp|Borough|Boro|Village|City)$/i, '');
-      const stateCode = String(state || '').trim();
-      // DAT's shorthand (MADISON HTS, MARGARETTSVL, PLEASANT PRAIE; Daniel 2026-12-09): src/app/datCities.js.
-      const datCity = expandDatCity(expandedCity);
-      const exactMatches = [cityName, rawCity, rawCity.replace(/\./g, ''), expandedCity, datCity, strippedCity, datCity.replace(/\s+(Village|Township)$/i, '')]
-        .map(name => zipData.lookupByName?.(name, stateCode) || [])
-        .find(matches => matches.length) || [];
-      const prefixCounts = exactMatches.reduce((counts, location) => {
-        const prefix = location.zip.slice(0, 3);
-        counts[prefix] = (counts[prefix] || 0) + 1;
-        return counts;
-      }, {});
-      const exactMatch = exactMatches.length > 1
-        ? exactMatches.find(location => prefixCounts[location.zip.slice(0, 3)] > 1 && !location.zip.endsWith('00')) || exactMatches[0]
-        : exactMatches[0];
-      if (exactMatch) return exactMatch;
-
-      const normalizeCity = value => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const normalizedCity = normalizeCity(cityName);
-      if (normalizedCity.length < 5) return null;
-
-      const prefixMatches = (zipData.lookupByState?.(stateCode) || [])
-        .filter(location => normalizeCity(location.city).startsWith(normalizedCity));
-      const matchingCities = Array.from(new Set(prefixMatches.map(location => normalizeCity(location.city))));
-      return matchingCities.length === 1 ? prefixMatches[0] || null : null;
-    };
+    const lookupCityState = makeCityStateLookup(zipData);
     let representativeZipCount = 0;
     const representativeZipExamples = [];
 
@@ -8389,12 +9631,15 @@ export default function App({ sharing = null, userId = null } = {}) {
       // origin region's $/mile (My Settings) x the load's miles. Carrier Amt stays the total.
       const fuelAmount = fuelSurchargeRate > 0 && miles > 0 && rate > 0
         ? Math.round(fuelSurchargeRate * miles * 100) / 100 : 0;
-      const postsFuel = fuelAmount > 0 && rate - fuelAmount >= 1;
+      // AMERI posts its whole amount as the Rate, no fuel (Daniel 12/17: an approved carrier booked on it is paid its own amount
+      // with no fuel, so there is no fuel to take off when he assigns one).
+      const postsFuel = !ameriAccount && fuelAmount > 0 && rate - fuelAmount >= 1;
       const linehaulRate = postsFuel ? Math.round((rate - fuelAmount) * 100) / 100 : rate;
 
       exportEntries.push({ ord, record: {
         "Customer ID(Required)": customerIdVal,
-        "Posting Call Back 10 Digits Phone Number": exportPhone,
+        // A customer's own call-back phone (customer rules, 12/13: NOLAN with AHP's phone), else My Settings.
+        "Posting Call Back 10 Digits Phone Number": getCustomerRules(profile.customerRules, exportBroker).callbackPhone || exportPhone,
         "Origin City": originCity,
         "Origin Zipcode(Required)": originZip,
         "Origin State": originPlace.state,
@@ -8837,6 +10082,9 @@ export default function App({ sharing = null, userId = null } = {}) {
     if (skippedEquipmentExportCount) {
       skippedNotes.push(`Left out ${skippedEquipmentExportCount} intermodal (INT) or oversized load(s) (never posted).`);
     }
+    if (skippedNoReferenceCount) {
+      skippedNotes.push(`Left out ${skippedNoReferenceCount} RXO DAT load(s) with no reference ID (only DAT loads with RXO's order number are posted).`);
+    }
     if (skippedPowerOnlyCount) {
       skippedNotes.push(`Left out ${skippedPowerOnlyCount} RXO power-only (UPS) load(s): UPS loads are never posted.`);
     }
@@ -8923,16 +10171,33 @@ export default function App({ sharing = null, userId = null } = {}) {
 
 
   const isGlobalSearch = Boolean(searchQuery.trim());
-  const isAllCustomersView = isGlobalSearch || filter === 'OFFER';
+  // A state-to-state filter looks across every customer (Daniel 2026-12-16: "when I use the state to state filters I want that
+  // to search for every customer not just the customer I'm on").
+  const isStateSearch = Boolean(loadFilters.pickupState || loadFilters.deliveryState);
+  const isAllCustomersView = isGlobalSearch || filter === 'OFFER' || isStateSearch;
+  // An offer is this agent's when they made it; one with no name on it counts on their own lists (for
+  // Daniel: not Ivan's SNB or AHP's list).
+  const isOwnOffer = (customer, load) => {
+    const by = String(load?.offer?.by?.userId || '');
+    if (by) return !userId || by === userId;
+    return !(isTmsOwner(userId) && isTeammateAccount(customer));
+  };
   const handleGlobalSearch = value => {
     setSearchQuery(value);
     if (value.trim()) setView('loads');
   };
   // The load list is filtered and sorted only when the loads or the filters change, not on
   // every screen update (bot status, timers, typing in other boxes).
-  const { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts } = useMemo(() => {
-  const statusOrderEntries = getLoadSearchEntries(customerOrdersMap, selectedBroker, searchQuery, filter === 'OFFER')
-    .filter(({ order: ord }) => isGlobalSearch || filter === 'ALL' || ord.status === filter);
+  // Typing stays instant: the list catches up with the search box a moment later (Daniel 2026-12-12:
+  // Ivan's search box took up to 2 seconds per key with 2,700 SNB loads).
+  const listSearchQuery = useDeferredValue(searchQuery);
+  const { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts, pickupDayCounts } = useMemo(() => {
+  // ⏱ "build list" in the speed log: how long finding, filtering and sorting the list takes (12/15).
+  const listBuilt = speedTimer('build list');
+  const statusOrderEntries = getLoadSearchEntries(customerOrdersMap, selectedBroker, listSearchQuery, filter === 'OFFER' || isStateSearch)
+    .filter(({ order: ord }) => isGlobalSearch || filter === 'ALL' || ord.status === filter)
+    // The Offer tab: only this agent's own offers (Daniel 2026-12-14: "I only want to see my offers").
+    .filter(({ customer, order: ord }) => isGlobalSearch || filter !== 'OFFER' || isOwnOffer(customer, ord));
   const rateCountOrders = statusOrderEntries.filter(({ customer }) => isAllCustomersView || customer === selectedBroker).map(({ order }) => order);
   const withRateCount = rateCountOrders.filter(hasLoadRate).length;
   const noRateCount = rateCountOrders.length - withRateCount;
@@ -8940,10 +10205,12 @@ export default function App({ sharing = null, userId = null } = {}) {
   const maxMilesFilter = Number(loadFilters.maxMiles);
   const hasMinMiles = loadFilters.minMiles !== '' && Number.isFinite(minMilesFilter);
   const hasMaxMiles = loadFilters.maxMiles !== '' && Number.isFinite(maxMilesFilter);
-  const visibleOrderEntries = statusOrderEntries.filter(({ order: ord }) => {
+  // 📅 How many loads pick up on each day with every other filter on (src/app/PickupCalendar.jsx shows it on
+  // the days), counted in the same pass as the list.
+  const pickupDayCounts = {};
+  const filteredOrderEntries = statusOrderEntries.filter(({ order: ord }) => {
     // A truck, trailer, load # or freight bill typed in full always shows (src/app/search.js).
-    if (isGlobalSearch && isExactNumberMatch(ord, searchQuery)) return true;
-    if (loadFilters.pickupDate && getPickupDay(ord) !== loadFilters.pickupDate) return false;
+    if (isGlobalSearch && isExactNumberMatch(ord, listSearchQuery)) return true;
     if (loadFilters.posting && getPostingState(ord) !== loadFilters.posting) return false;
     // Searching all customers still honors the state, rate and miles filters (Daniel 2026-11-27:
     // "searching Chicago, the Texas drop-down doesn't work").
@@ -8956,53 +10223,27 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (hasMinMiles && !(miles >= minMilesFilter)) return false;
       if (hasMaxMiles && !(miles <= maxMilesFilter)) return false;
     }
+    // The day filter last: a load that passes everything else counts on its day in the calendar.
+    const pickupDay = getPickupDay(ord);
+    if (pickupDay) pickupDayCounts[pickupDay] = (pickupDayCounts[pickupDay] || 0) + 1;
+    if (loadFilters.pickupDate && pickupDay !== loadFilters.pickupDate) return false;
     return true;
-  }).sort(({ order: left, customer: leftCustomer }, { order: right, customer: rightCustomer }) => {
-    const priority = Number(Boolean(String(right.needsCapacity || '').trim()))
-      - Number(Boolean(String(left.needsCapacity || '').trim()));
-    if (priority) return priority;
-    // 🔥 Hot lanes (other agents booking them) come next, so we stay on top of them.
-    const hot = Number(Boolean(getHotLane(right, hotLanes))) - Number(Boolean(getHotLane(left, hotLanes)));
-    if (hot) return hot;
-    // RXO VAN (the big list): into Texas, into Florida and out of Texas first (Daniel 2026-11-27).
-    const laneFirst = (customer, load) => Number(accountKey(customer) === 'RXO2429200ATZV' && isPriorityBigListLane(load));
-    const lane = laneFirst(rightCustomer, right) - laneFirst(leftCustomer, left);
-    if (lane) return lane;
-    if (!laneSort || laneSort === 'pickup-asc' || laneSort === 'pickup-desc') {
-      const difference = getPickupSortValue(left) - getPickupSortValue(right);
-      return (laneSort === 'pickup-desc' ? -difference : difference)
-        || String(left.id).localeCompare(String(right.id), undefined, { numeric: true });
-    }
-    const descending = laneSort.endsWith('-desc');
-    const sortKey = laneSort.replace(/-asc$|-desc$/, '');
-    const isOrigin = sortKey.startsWith('origin');
-    const [leftCity, leftState] = isOrigin
-      ? [left.origCity, left.origSt]
-      : [left.destCity, left.destSt];
-    const [rightCity, rightState] = isOrigin
-      ? [right.origCity, right.origSt]
-      : [right.destCity, right.destSt];
-    const stateFirst = sortKey.endsWith('-state');
-    const leftLocation = stateFirst ? [leftState, leftCity] : [leftCity, leftState];
-    const rightLocation = stateFirst ? [rightState, rightCity] : [rightCity, rightState];
-    const comparison = leftLocation.map(value => String(value || '').trim()).join(', ').localeCompare(
-      rightLocation.map(value => String(value || '').trim()).join(', '),
-      undefined,
-      { sensitivity: 'base', numeric: true }
-    );
-    return (descending ? -comparison : comparison) || String(left.id).localeCompare(String(right.id));
   });
+  // Needs capacity, 🔥 hot lanes and the big list's priority lanes first, then the chosen sort: worked out
+  // once per load instead of inside every comparison (src/app/listSort.js, 12/15: same order, ~20x faster).
+  const visibleOrderEntries = sortLoadEntries(filteredOrderEntries, { laneSort, hotLanes });
   const postingCounts = { posted: 0, sent: 0, unposted: 0, error: 0 };
   rateCountOrders.forEach(order => { const state = getPostingState(order); if (state) postingCounts[state] += 1; });
-  return { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts };
-  }, [customerOrdersMap, selectedBroker, searchQuery, filter, loadFilters, laneSort, isGlobalSearch, hotLanes]);
+  listBuilt();
+  return { rateCountOrders, withRateCount, noRateCount, visibleOrderEntries, postingCounts, pickupDayCounts };
+  }, [customerOrdersMap, selectedBroker, listSearchQuery, filter, loadFilters, laneSort, isGlobalSearch, hotLanes]);
   // Load cards are drawn a page at a time; more appear as you scroll to the bottom.
   const [listLimit, setListLimit] = useState(LOAD_LIST_PAGE);
   const listEndRef = useRef(null);
   useEffect(() => { setListLimit(LOAD_LIST_PAGE); }, [selectedBroker, searchQuery, filter, loadFilters, laneSort]);
   // The filters that are on, as tags under the day row (tap one to turn it off).
   const activeFilterTags = [
-    loadFilters.pickupDate && { key: 'date', label: `Pickup ${loadFilters.pickupDate.slice(5).replace('-', '/')}`, clear: () => setLoadFilters(prev => ({ ...prev, pickupDate: '' })) },
+    loadFilters.pickupDate && { key: 'date', label: `Pickup ${pickupDayLabel(loadFilters.pickupDate) || loadFilters.pickupDate.slice(5).replace('-', '/')}`, clear: () => setLoadFilters(prev => ({ ...prev, pickupDate: '' })) },
     (loadFilters.pickupState || loadFilters.deliveryState) && { key: 'states', label: `${loadFilters.pickupState || 'Any'} → ${loadFilters.deliveryState || 'Any'}`, clear: () => setLoadFilters(prev => ({ ...prev, pickupState: '', deliveryState: '' })) },
     loadFilters.rate && { key: 'rate', label: loadFilters.rate === 'with' ? 'With rate' : 'No rate', clear: () => setLoadFilters(prev => ({ ...prev, rate: '' })) },
     (loadFilters.minMiles || loadFilters.maxMiles) && { key: 'miles', label: `${loadFilters.minMiles || 0}–${loadFilters.maxMiles || '∞'} mi`, clear: () => setLoadFilters(prev => ({ ...prev, minMiles: '', maxMiles: '' })) },
@@ -9013,7 +10254,14 @@ export default function App({ sharing = null, userId = null } = {}) {
     ? visibleOrderEntries.findIndex(({ customer, order }) => customer === selectedBroker && order.id === selectedOrder.id)
     : -1;
   // The selected load is always drawn, even if it is further down the list.
-  const shownOrderEntries = visibleOrderEntries.slice(0, Math.max(listLimit, selectedCardIndex + 1));
+  // A load opened from a search, the Assistant, Calls or Billing is always on the list, at the top when the filters would
+  // hide it (Daniel 2026-12-16: "when you click on the load it doesn't show the load card on the left side").
+  const selectedHidden = Boolean(selectedOrder) && selectedCardIndex < 0 && openedLoad.current === `${selectedBroker}|${selectedOrder.id}`
+    && (customerOrdersMap[selectedBroker] || []).some(load => String(load.id) === String(selectedOrder.id));
+  const shownOrderEntries = [
+    ...(selectedHidden ? [{ customer: selectedBroker, order: (customerOrdersMap[selectedBroker] || []).find(load => String(load.id) === String(selectedOrder.id)) }] : []),
+    ...visibleOrderEntries.slice(0, Math.max(listLimit, selectedCardIndex + 1))
+  ];
   const hiddenLoadCount = visibleOrderEntries.length - shownOrderEntries.length;
   useEffect(() => {
     const end = listEndRef.current;
@@ -9029,7 +10277,10 @@ export default function App({ sharing = null, userId = null } = {}) {
     .map(({ order }) => order);
 
   const handleSelectSearchResult = (customer, order) => {
+    openedLoad.current = `${customer}|${order?.id}`;
     if (customer !== selectedBroker) {
+      // Opening one load: its customer's saved filters are not put back (they could hide it).
+      filterMemory.current.skipRestore = true;
       setSelectedBroker(customer);
       setSelectedIds([]);
       setExportErrorIds([]);
@@ -9125,6 +10376,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   const [showImportMenu, setShowImportMenu] = useState(false);
   const [showDataMenu, setShowDataMenu] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
+  // 📅 The pickup-day calendar under the day row (src/app/PickupCalendar.jsx).
+  const [showDatePicker, setShowDatePicker] = useState(false);
   const [showPostingDetails, setShowPostingDetails] = useState(false);
   const [openSchedulePickers, setOpenSchedulePickers] = useState({});
   const [chatWaitingCount, setChatWaitingCount] = useState(0);
@@ -9152,13 +10405,26 @@ export default function App({ sharing = null, userId = null } = {}) {
       box?.select?.();
     },
     exportLoads() { void handleExportToLandstar(); },
-    book() { if (selectedOrder) handleBookLoad(); }
+    book() { if (selectedOrder) handleBookLoad(); },
+    // 🎤 F2: talk to the TMS from anywhere (Daniel 2026-12-11, fewer taps); listening starts at once.
+    talk() {
+      if (!(canSeeCalls || isTeammate)) return;
+      setAssistantAutoListen(true);
+      setShowAssistant(true);
+    }
   };
   useEffect(() => {
     const onKey = event => {
       const target = event.target;
       const typing = target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || '');
       if (event.key === 'Escape') { setShowShortcuts(false); return; }
+      // F2 works everywhere, also in a text box. With the panel open it starts and stops listening there.
+      if (event.key === 'F2' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (document.querySelector('[role="dialog"][aria-label="Talk to the TMS"]')) return;
+        event.preventDefault();
+        shortcutActions.current.talk();
+        return;
+      }
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === '?') { event.preventDefault(); setShowShortcuts(open => !open); return; }
       // Another window (an import question, CH Offers, Today...) is open: leave its keys alone.
@@ -9201,17 +10467,74 @@ export default function App({ sharing = null, userId = null } = {}) {
   const teamExportKey = teamExport ? `${teamExport.account}\n${teamExport.loads.map(load => load.id).join(',')}` : '';
   useEffect(() => {
     if (!teamExport) return undefined;
-    const timer = setTimeout(() => {
+    let timer = null;
+    const attempt = () => {
       if (exportGuard.running || autoExportFor || pendingChatSheet) return;
       const { account, loads } = teamExport;
+      // The bot on this computer is not running: the loads wait as they are (not marked exported) and
+      // go out by themselves once it runs (src/lib/teamAutoExport.js holdTeamExport, 12/14).
+      if (holdTeamExport(teamBotSeen)) {
+        if (!teamBotSeen.told) {
+          teamBotSeen.told = true;
+          pushNotice(`⏸ Your Landstar bot is not running, so ${loads.length} new load${loads.length === 1 ? '' : 's'} in ${account} wait${loads.length === 1 ? 's' : ''}. Start the bot (Start Landstar Bot) and they export by themselves.`, 'warn');
+        }
+        timer = setTimeout(attempt, 15000);
+        return;
+      }
+      // Daniel is working: tried again in 10 seconds.
+      if (account !== selectedBroker && userIsBusy()) { timer = setTimeout(attempt, 10000); return; }
+      teamBotSeen.told = false;
       loads.forEach(load => triedIn(account).add(String(load.id)));
-      handleSelectBroker(account);
+      autoSwitchBroker(account);
       setSelectedIds(loads.map(load => selectionKey(account, load.id)));
       pushNotice(`🚀 ${loads.length} new load${loads.length === 1 ? '' : 's'} in ${account}: exporting to Landstar for your bot...`, 'auto');
       queueAutoExport(account);
-    }, TEAM_EXPORT_SETTLE_MS);
+    };
+    timer = setTimeout(attempt, TEAM_EXPORT_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [teamExportKey, autoExportFor, pendingChatSheet]);
+
+  // Lists Daniel posts for a teammate (AHP until his code works on Landstar, 12/14): from the TMS on his
+  // computer only, under his code, with the list's call-back phone. Same 90-second settle as above.
+  // Since 12/16 every account exports by itself from here (src/lib/teamAutoExport.js ownerAutoExportAccounts): only its loads
+  // not up under his code and with a rate; not UPS, not a teammate's list, not while away, not 7 PM - 6 AM (AMERI excepted).
+  const ownerIsHere = canStartBotHere() && isTmsOwner(userId);
+  const ownerAutoAccounts = ownerIsHere ? ownerAutoExportAccounts(brokers, {
+    isUps: account => isUpsAccount(normalizeCustomerName(account)), postedByOthers: massPostedByOthers,
+    paused: pausedPostingAccounts, away: Boolean(profile.awayFromOffice), isAmeri: isAmeriCustomer
+  }) : [];
+  const ownerPost = ownerIsHere
+    ? [...new Set([...OWNER_POSTS_FOR.map(name => findListedAccount(name, brokers)).filter(Boolean), ...ownerAutoAccounts])]
+      .map(account => ({ account, loads: ownerAutoExportLoads(customerOrdersMap[account] || [], [profile.postingCode], triedIn(account)) }))
+      .find(entry => entry.loads.length)
+    : null;
+  // AMERI loads with no rate (12/16): they go on DAT but wait for a rate before Landstar. Told once per load.
+  const ameriNoRateTold = useRef(null);
+  if (ameriNoRateTold.current === null) {
+    try { ameriNoRateTold.current = new Set(JSON.parse(localStorage.getItem('landstar_ameriNoRateTold') || '[]')); } catch { ameriNoRateTold.current = new Set(); }
+  }
+  const ameriNoRate = ownerIsHere ? ameriLoadsWithoutRate(customerOrdersMap, ameriNoRateTold.current) : [];
+  const ameriNoRateKey = ameriNoRate.map(item => `${item.customer}|${item.load.id}`).join(',');
+  useEffect(() => {
+    if (!ameriNoRate.length) return;
+    ameriNoRate.forEach(item => ameriNoRateTold.current.add(`${item.customer}|${item.load.id}`));
+    try { localStorage.setItem('landstar_ameriNoRateTold', JSON.stringify([...ameriNoRateTold.current].slice(-2000))); } catch { /* full */ }
+    const lanes = ameriNoRate.slice(0, 5).map(({ load }) => `${load.id} ${load.origCity || ''}, ${load.origSt || ''} → ${load.destCity || ''}, ${load.destSt || ''}`).join('; ');
+    pushNotice(`💲 ${ameriNoRate.length} AMERI load${ameriNoRate.length === 1 ? ' has' : 's have'} no rate: ${lanes}${ameriNoRate.length > 5 ? '; ...' : ''}. ${ameriNoRate.length === 1 ? 'It goes' : 'They go'} on DAT, but not on Landstar until you type a rate.`, 'warn');
+  }, [ameriNoRateKey]);
+  const ownerPostKey = ownerPost ? `${ownerPost.account}\n${ownerPost.loads.map(load => load.id).join(',')}` : '';
+  useEffect(() => {
+    if (!ownerPost) return undefined;
+    const timer = setTimeout(() => {
+      if (exportGuard.running || autoExportFor || pendingChatSheet) return;
+      const { account, loads } = ownerPost;
+      loads.forEach(load => triedIn(account).add(String(load.id)));
+      pushNotice(`🚀 ${loads.length} new load${loads.length === 1 ? '' : 's'} in ${account}: exporting to Landstar...`, 'auto');
+      // force: the RXO on/off switch no longer stops it (every account exports, 12/16); UPS, paused and away were left out above.
+      queueAutoExport(account, { force: true, ids: loads.map(load => String(load.id)) });
+    }, TEAM_EXPORT_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [ownerPostKey, autoExportFor, pendingChatSheet]);
 
   // Loads whose pickup day has passed are deleted (Daniel 2026-11-27), checked whenever the
   // loads change and every 30 minutes (a new day). Booked loads and loads with a truck stay.
@@ -9234,14 +10557,38 @@ export default function App({ sharing = null, userId = null } = {}) {
     const timer = setInterval(() => setPastPickupTick(tick => tick + 1), 30 * 60 * 1000);
     return () => clearInterval(timer);
   }, []);
-  const pastPickupCount = Object.values(customerOrdersMap || {}).reduce((sum, loads) => sum + (loads || []).filter(load => isPastPickupLoad(load)).length, 0);
+  // ☀️ Morning report (src/lib/exportGuard.js, Daniel 2026-12-16): after 7:30 AM, once a day, on the bot computer's TMS.
+  const [morningTick, setMorningTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setMorningTick(tick => tick + 1), 5 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId)) return;
+    const now = new Date();
+    if (now.getHours() * 60 + now.getMinutes() < 7 * 60 + 30) return;
+    const today = now.toDateString();
+    try { if (localStorage.getItem('landstar_morningReport') === today) return; localStorage.setItem('landstar_morningReport', today); } catch { return; }
+    void (async () => {
+      const signIn = [];
+      try {
+        const status = await fetch(BOT_STATUS_URL, { cache: 'no-store', signal: AbortSignal.timeout(8000) }).then(r => r.json());
+        if (status?.state === 'signing-in') signIn.push('posting bot');
+        for (const [name, part] of Object.entries(status || {})) if (part && typeof part === 'object' && part.state === 'signing-in') signIn.push(`${name} bot`);
+      } catch { signIn.push('the bots are not answering'); }
+      pushNotice(morningReport(paramountLatest.map || {}, { skip: account => isUpsAccount(normalizeCustomerName(account)), botsNeedingSignIn: signIn }), 'warn');
+    })();
+  }, [morningTick, userId]);
+  // Counted when the loads change and at each 30-minute tick (a day ending), not on every redraw (12/15).
+  const pastPickupCount = useMemo(() => Object.values(customerOrdersMap || {}).reduce((sum, loads) => sum + (loads || []).filter(load => shouldDeleteLoad(load)).length, 0), [customerOrdersMap, pastPickupTick]);
   useEffect(() => {
     if (!pastPickupCount) return;
     const { removed } = removePastPickupLoads(customerOrdersMap);
     setCustomerOrdersMap(prev => removePastPickupLoads(prev).orders);
-    setSelectedOrder(current => (current && isPastPickupLoad(current) ? null : current));
+    setSelectedOrder(current => (current && shouldDeleteLoad(current) ? null : current));
     const summary = Object.entries(removed).map(([customer, count]) => `${customer} ${count}`).join(', ');
-    if (summary) pushNotice(`🗑 Deleted ${pastPickupCount} load${pastPickupCount === 1 ? '' : 's'} whose pickup day has passed (${summary}).`, 'auto');
+    // Past pickup, off its list 48 hours, covered 48 hours, or booked with paperwork in 30 days ago (src/lib/pastPickupCleanup.js, 12/16).
+    if (summary) pushNotice(`🗑 Deleted ${pastPickupCount} old load${pastPickupCount === 1 ? '' : 's'} (${summary}).`, 'auto');
   }, [pastPickupCount, pastPickupTick]);
 
   // Every TMS, Daniel's included, reports to Daniel's Team status panel every 2 minutes: its upload
@@ -9291,7 +10638,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   const relayOffers = canStartBotHere() && isTmsOwner(userId)
     ? Object.entries(customerOrdersMap || {}).flatMap(([customer, loads]) => (loads || [])
       .filter(load => load?.offer?.sendState === 'relay' && load.offer.kind && load.offer.text && load.offer.key)
-      .map(load => ({ customer, id: String(load.id), kind: load.offer.kind, text: load.offer.text, key: load.offer.key })))
+      .map(load => ({ customer, id: String(load.id), kind: load.offer.kind, text: load.offer.text, key: load.offer.key, by: load.offer.by?.userId || '' })))
     : [];
   const relayKey = relayOffers.map(item => item.key).join('|');
   useEffect(() => {
@@ -9300,11 +10647,14 @@ export default function App({ sharing = null, userId = null } = {}) {
     (async () => {
       for (const item of relayOffers) {
         try {
-          const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: item.kind, text: item.text, key: item.key }) });
+          const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: item.kind, text: item.text, key: item.key, ...(item.by ? { by: item.by } : {}) }) });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const reply = await response.json().catch(() => ({}));
           if (cancelled) return;
           patchParamountLoad(item.customer, item.id, current => (current.offer?.key === item.key ? { ...current, offer: { ...current.offer, sendState: 'queued' } } : current));
-          pushNotice(`💬 A teammate's offer on load ${item.id} goes to the chat: ${item.text}`, 'auto');
+          // A teammate's second click on the same offer (12/15: Ivan's 32324375 went in twice) is not posted again.
+          pushNotice(reply.duplicate ? `💬 A teammate sent the same offer on load ${item.id} again; it already went to the chat, so it was not posted twice.`
+            : `💬 A teammate's offer on load ${item.id} goes to the chat: ${item.text}`, 'auto');
         } catch (error) {
           console.error(`Teammate offer on ${item.id} not handed to the chat bot yet:`, error);
         }
@@ -9315,13 +10665,19 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   // 💬 Driver offers waiting for the chat bot: every 20 seconds the load shows whether the message
   // went out (sent / check the chat / not sent). This computer's TMS only.
-  const offersWaiting = Object.values(customerOrdersMap || {}).some(loads => (loads || []).some(load => load?.offer?.sendState === 'queued'));
+  const offersWaiting = useMemo(() => Object.values(customerOrdersMap || {}).some(loads => (loads || []).some(load => load?.offer?.sendState === 'queued')), [customerOrdersMap]);
   useEffect(() => {
     const local = canStartBotHere();
-    if (!offersWaiting || (!local && !(supabase && isTmsOwner(userId)))) return undefined;
+    // A teammate: their offers' states come back through table chat_offers (bot/phone-control.js).
+    const teammateStates = Boolean(supabase && userId && !isTmsOwner(userId));
+    if (!offersWaiting || (!local && !teammateStates && !(supabase && isTmsOwner(userId)))) return undefined;
     let cancelled = false;
     // This computer asks the chat bot's outbox; the phone reads what the computer reported.
     const readStates = async () => {
+      if (teammateStates) {
+        const { data } = await supabase.from('chat_offers').select('item').eq('user_id', userId).order('at', { ascending: false }).limit(200);
+        return (data || []).map(row => [row.item?.key, offerSendState(row.item || {})]);
+      }
       if (local) {
         const { items = [] } = await fetch('/api/chat-outbox').then(response => response.json());
         return items.map(item => [item.key, offerSendState(item)]);
@@ -9357,12 +10713,273 @@ export default function App({ sharing = null, userId = null } = {}) {
   // 📞 Calls the AI phone helper answered (src/app/CallsPanel.jsx), Daniel only: the button shows
   // how many are new, checked every minute.
   const [showCalls, setShowCalls] = useState(false);
+  // 💬 Chat offers and the chat's replies to them (src/app/ChatOffersPanel.jsx; Daniel 2026-12-14). The chat
+  // bot's outbox on this computer, read every 30 seconds; reply keys already looked at are kept in this browser.
+  const [showChatOffers, setShowChatOffers] = useState(false);
+  const [chatOutbox, setChatOutbox] = useState({ items: null, error: '' });
+  const [chatReplySeen, setChatReplySeen] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('landstar_chatReplySeen') || '[]')); } catch { return new Set(); }
+  });
   const [newCallCount, setNewCallCount] = useState(0);
   // ⚙ Status menu: how many things the system check says to fix (a red count on the menu).
   const [systemProblems, setSystemProblems] = useState(0);
   // 📞 Calls -> Prepare offer: this load's offer box opens with the driver's rate filled in.
   const [offerPrefill, setOfferPrefill] = useState(null);
   const canSeeCalls = Boolean(supabase && userId && isTmsOwner(userId));
+  // Each agent sees only their own offers (Daniel 2026-12-14): Daniel from the chat bot on this computer, a
+  // teammate from table chat_offers, which the bot PC fills with their offers and replies (bot/phone-control.js).
+  const teammateChatOffers = Boolean(supabase && userId && !isTmsOwner(userId));
+  const chatOffersHere = (canSeeCalls && canStartBotHere()) || teammateChatOffers;
+  const readChatOutbox = async () => {
+    try {
+      if (teammateChatOffers) {
+        const { data, error } = await supabase.from('chat_offers').select('item').eq('user_id', userId).order('at', { ascending: false }).limit(200);
+        if (error) throw error;
+        setChatOutbox({ items: ownOffers((data || []).map(row => ({ ...row.item, by: userId })), userId), error: '' });
+        return;
+      }
+      const response = await fetch('/api/chat-outbox', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      const reply = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+      setChatOutbox({ items: ownOffers(reply.items || [], userId), error: '' });
+    } catch (error) {
+      setChatOutbox(current => ({ items: current.items, error: `Could not read the chat bot's offers: ${error.message}` }));
+    }
+  };
+  useEffect(() => {
+    if (!chatOffersHere) return undefined;
+    void readChatOutbox();
+    const timer = setInterval(readChatOutbox, showChatOffers ? 10000 : 30000);
+    return () => clearInterval(timer);
+  }, [chatOffersHere, showChatOffers]);
+  const newChatReplies = unreadReplyCount(chatOutbox.items, chatReplySeen);
+  // Opening the panel marks every reply seen (the newest 500 keys are kept).
+  useEffect(() => {
+    if (!showChatOffers || !newChatReplies) return;
+    const next = new Set([...chatReplySeen, ...replyKeys(chatOutbox.items)]);
+    setChatReplySeen(next);
+    try { localStorage.setItem('landstar_chatReplySeen', JSON.stringify([...next].slice(-500))); } catch { /* this browser only */ }
+  }, [showChatOffers, newChatReplies]);
+  const findLoadById = id => {
+    const wanted = String(id || '').replace(/\D/g, '');
+    if (!wanted) return null;
+    for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+      const load = (loads || []).find(item => String(item?.id || '').replace(/-ALT[A-Z]+$/i, '') === wanted);
+      if (load) return { customer, load };
+    }
+    return null;
+  };
+  // The load an offer in the list is about: named in the offer's own key (so a DAT load without a number is
+  // found too), else looked up by its load number (src/lib/chatReplies.js offerTarget).
+  const findOfferLoad = item => {
+    const named = offerTarget(item);
+    if (named) {
+      const load = (customerOrdersMap?.[named.customer] || []).find(entry => String(entry?.id) === named.loadId);
+      if (load) return { customer: named.customer, load };
+    }
+    return item?.loadId ? findLoadById(item.loadId) : null;
+  };
+  // 🚫 Covered in the chat takes the load off Landstar by itself (Daniel 2026-12-15, "you can do one through
+  // 4"): the same as the load's 🚫 Covered button, for an open load still posted whose offer the customer
+  // answered "covered" (src/lib/chatReplies.js coveredRemovals). Only on his own computer, never a
+  // teammate's list, each load once.
+  const coveredHandledRef = useRef(new Set());
+  useEffect(() => {
+    if (!canSeeCalls || !canStartBotHere() || !Array.isArray(chatOutbox.items)) return;
+    const due = coveredRemovals(chatOutbox.items, findOfferLoad, { skip: account => isTeammateAccount(account) })
+      .filter(({ customer, load }) => !coveredHandledRef.current.has(`${customer}|${load.id}`));
+    if (!due.length) return;
+    for (const { customer, load } of due) coveredHandledRef.current.add(`${customer}|${load.id}`);
+    addToUnpostQueue(due.map(({ customer, load }) => ({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
+    void sendUnpostQueueToBot();
+    for (const { customer, load, reply } of due) {
+      patchParamountLoad(customer, load.id, current => ({
+        ...markRemovalQueued(current, 'covered'),
+        notes: [current.notes, `Covered in the chat (${reply.from || 'customer'}: "${reply.text}"): sent to the removal bot`].filter(Boolean).join('\n')
+      }));
+    }
+  }, [chatOutbox.items]);
+  // 🚫 Hazmat out of New Philadelphia, OH already on the board comes off it (Daniel 2026-12-15: "make sure no agent
+  // is posting loads out at this location"): the same as the 🚫 Covered button, on this TMS's computer.
+  // 🔄 One-time van reset (src/app/vanReset.js, Daniel 2026-12-16): the RXO VAN, SNB, AHP and Para VAN loads that are
+  // not booked come off Landstar and out of the lists, then this morning's big list is imported again with the van cut.
+  // Only Daniel's TMS on the bot computer runs it, once (saved on this computer).
+  // 🔁 Bookings that could not go to the bot for want of ZIPs (12/16: #CH-PerhamMNVanBurenTownship) are sent again once
+  // the ZIPs are found from the cities (src/app/bookingZips.js). Only the TMS that runs the bots does it.
+  const bookingRetryTried = useRef(new Set());
+  useEffect(() => {
+    if (!canStartBotHere()) return;
+    const due = [];
+    for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+      for (const load of loads || []) {
+        const key = `${customer}|${load?.id}`;
+        if (needsBookingRetry(load) && !bookingRetryTried.current.has(key)) { bookingRetryTried.current.add(key); due.push({ customer, load }); }
+        // 💲 Carrier pay typed after the bot said "no carrier pay" (Daniel 12/17, 2555744): sent to the bot again once
+        // the pay has not changed for a minute, once per amount.
+        const pay = payToRetry(load);
+        const payKey = pay ? payRetryKey(customer, load, pay) : '';
+        if (payKey && !payRetries.has(payKey)) {
+          payRetries.set(payKey, 'waiting');
+          setTimeout(() => {
+            const current = (paramountLatest.map?.[customer] || []).find(item => String(item?.id) === String(load.id));
+            if (!current || payToRetry(current) !== pay) { payRetries.delete(payKey); return; }
+            const request = buildAssignRequest(customer, current);
+            if (!request.item) return;
+            payRetries.set(payKey, 'sent');
+            addToAssignQueue(request.item);
+            void sendAssignQueueToBot();
+          }, PAY_SETTLE_MS);
+        }
+      }
+    }
+    if (!due.length) return;
+    void (async () => {
+      for (const { customer, load } of due) {
+        const filled = await fillBookingZips(load);
+        const request = buildAssignRequest(customer, filled);
+        if (!request.item) continue;
+        const notes = String(filled.notes || '').split('\n').filter(line => !line.includes(MISSING_POSTING_NOTE)).join('\n');
+        patchParamountLoad(customer, load.id, current => ({ ...current, origZip: filled.origZip, destZip: filled.destZip, notes }));
+        addToAssignQueue(request.item);
+        void sendAssignQueueToBot();
+      }
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerOrdersMap]);
+  const vanResetIdle = useRef(0);
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId) || !chatInboxBase) return undefined;
+    const storeKey = `landstar_vanReset_${VAN_RESET_ID}`;
+    const read = () => { try { return JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch { return null; } };
+    const save = value => { try { localStorage.setItem(storeKey, JSON.stringify(value)); } catch { /* next check */ } };
+    const tick = async () => {
+      const state = read();
+      let removalIdle = false;
+      if (state?.phase === 'removing') {
+        try {
+          const status = await (await fetch('http://127.0.0.1:47615/status', { signal: AbortSignal.timeout(8000) })).json();
+          removalIdle = /Waiting for queued removals/i.test(String(status?.removal?.message || ''));
+        } catch { removalIdle = false; }
+        vanResetIdle.current = removalIdle ? vanResetIdle.current + 1 : 0;
+      }
+      const step = nextVanResetStep(state, { removalIdle, idleChecks: vanResetIdle.current });
+      if (step === 'start') {
+        const map = paramountLatest.map || customerOrdersMap;
+        // Only once every list is loaded (an empty list on a fresh start must not count as done).
+        if (!VAN_RESET_LISTS.every(name => Array.isArray(map?.[name]) && map[name].length)) return;
+        const plan = planVanReset(map);
+        if (plan.unpost.length) {
+          addToUnpostQueue(plan.unpost.map(({ customer, load }) => ({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
+          void sendUnpostQueueToBot();
+        }
+        setCustomerOrdersMap(prev => Object.fromEntries(Object.entries(prev).map(([customer, loads]) => [customer,
+          plan.remove[customer] && Array.isArray(loads) ? loads.filter(load => !plan.remove[customer].has(String(load.id))) : loads])));
+        save({ phase: 'removing', at: Date.now(), removed: plan.removed, unposted: plan.unpost.length, kept: plan.kept });
+        console.info(`🔄 Van reset: ${plan.removed} load(s) removed, ${plan.unpost.length} sent to the removal bot, ${plan.kept} booked kept.`);
+      } else if (step === 'reimport') {
+        try {
+          const reply = await (await fetch(`${chatInboxBase}/redo-big-list`, { method: 'POST' })).json();
+          save({ ...state, phase: 'reimported', reimportedAt: Date.now(), name: reply?.name || '' });
+          if (!reply?.name) pushNotice('🔄 Van reset: the removals are done, but this morning\'s big list was not found to import again. Import it by hand.', 'warn');
+        } catch (error) {
+          pushNotice(`🔄 Van reset: the big list could not be put back for import (${error.message}). It tries again in a minute.`, 'warn');
+        }
+      }
+    };
+    void tick();
+    const timer = setInterval(() => { void tick(); }, 60 * 1000);
+    return () => clearInterval(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, chatInboxBase, Boolean((paramountLatest.map || customerOrdersMap)?.[VAN_RESET_LISTS[0]]?.length)]);
+  const blockedHandledRef = useRef(new Set());
+  useEffect(() => {
+    if (!canStartBotHere()) return;
+    const due = [];
+    for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
+      for (const load of loads || []) {
+        if (!load?.landstarPosting || load.landstarRemoval?.state || String(load.status).toUpperCase() === 'BOOKED') continue;
+        if (!isBlockedHazmatOrigin(load, customer) || blockedHandledRef.current.has(`${customer}|${load.id}`)) continue;
+        due.push({ customer, load });
+      }
+    }
+    if (!due.length) return;
+    due.forEach(({ customer, load }) => blockedHandledRef.current.add(`${customer}|${load.id}`));
+    addToUnpostQueue(due.map(({ customer, load }) => ({ customer, loadId: String(load.id), posting: load.landstarPosting, landstarLoadId: String(load.landstarLoadId || '') })));
+    void sendUnpostQueueToBot();
+    for (const { customer, load } of due) {
+      patchParamountLoad(customer, load.id, current => ({
+        ...markRemovalQueued(current, 'blocked origin'),
+        notes: [current.notes, 'Hazmat out of New Philadelphia, OH: Landstar does not allow posting it; sent to the removal bot'].filter(Boolean).join('\n')
+      }));
+    }
+    pushNotice(`🚫 ${due.length} hazmat load(s) out of New Philadelphia, OH were posted: sent to the removal bot to take them off Landstar.`, 'warn');
+  }, [customerOrdersMap]);
+  // ✕ Remove on an offer in the list: hidden on this computer (the newest 500 are kept).
+  const [hiddenOffers, setHiddenOffers] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('landstar_hiddenOffers') || '[]')); } catch { return new Set(); }
+  });
+  const hideOffer = id => {
+    if (!id) return;
+    setHiddenOffers(current => {
+      const next = new Set([...current, id]);
+      try { localStorage.setItem('landstar_hiddenOffers', JSON.stringify([...next].slice(-500))); } catch { /* this browser only */ }
+      return next;
+    });
+  };
+  const postChatOutbox = async body => {
+    const response = await fetch('/api/chat-outbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const reply = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+    return reply;
+  };
+  // The panel's Add an offer: a load in the TMS goes through the normal offer (saved on the load, OFFER); any
+  // other load number is posted as a plain offer message.
+  // A teammate's offer that is not on a load: through the website's server to Daniel's chat bot, with who sent
+  // it in front ("ANP (Olga Castro): ..."), like sendDriverOffer.
+  const sendTeammateChatOffer = async body => {
+    let email = '';
+    try { email = (await supabase?.auth?.getSession?.())?.data?.session?.user?.email || ''; } catch { /* unknown */ }
+    const person = email.split('@')[0].split(/[._-]+/).filter(Boolean).map(part => part[0].toUpperCase() + part.slice(1)).join(' ');
+    const code = String(profile.postingCode || '').trim().toUpperCase();
+    const label = [code, person && (code ? `(${person})` : person)].filter(Boolean).join(' ');
+    const response = await fetch('/api/team-key', {
+      method: 'POST', headers: await signedInJsonHeaders(),
+      body: JSON.stringify({ action: 'offer', ...body, text: label ? `${label}: ${body.text}` : body.text }), signal: AbortSignal.timeout(15000)
+    });
+    const reply = await response.json().catch(() => ({}));
+    if (!response.ok || !reply.ok) throw new Error(reply.error || `HTTP ${response.status}`);
+  };
+  const sendManualOffer = async ({ kind, loadId, rate, note, found }) => {
+    if (found) {
+      const text = `${buildOfferMessage(found.load, { rate })}${note ? ` ${note.replace(/\.?$/, '.')}` : ''}`;
+      await sendDriverOffer(found.customer, found.load, { driverRate: rate, margin: 0, rate, eta: '', notes: note, text, kind });
+    } else if (teammateChatOffers) {
+      await sendTeammateChatOffer({ kind, text: manualOfferText(loadId, rate, note), key: `manual|${kind}|${loadId}|${Date.now()}`, loadId });
+      pushNotice(`💬 Offer on load ${loadId} ($${rate.toLocaleString('en-US')}) saved; Daniel's computer posts it in the chat within a minute.`, 'auto');
+    } else {
+      await postChatOutbox({ kind, text: manualOfferText(loadId, rate, note), key: `manual|${kind}|${loadId}|${Date.now()}`, loadId, by: userId });
+      pushNotice(`💬 Offer on load ${loadId} ($${rate.toLocaleString('en-US')}) goes to the chat in a few seconds.`, 'auto');
+    }
+    setTimeout(readChatOutbox, 1500);
+    return '';
+  };
+  // Save only: an offer already made in the chat by hand; written down (and on the load), never posted.
+  const saveManualOffer = async ({ kind, loadId, rate, note, found }) => {
+    const at = Date.now();
+    const key = `manual|${kind}|${loadId}|${at}`;
+    const text = found ? buildOfferMessage(found.load, { rate }) : manualOfferText(loadId, rate, note);
+    if (teammateChatOffers) await sendTeammateChatOffer({ kind, text, key, loadId, manual: true });
+    else await postChatOutbox({ kind, text, key, loadId, manual: true, by: userId });
+    if (found) {
+      patchParamountLoad(found.customer, found.load.id, current => ({
+        ...current, status: 'OFFER', tag: 'OFFER',
+        offer: { driverRate: rate, margin: 0, rate, eta: '', notes: note, at, key, sendState: 'manual' }
+      }));
+    }
+    void readChatOutbox();
+    return '';
+  };
+
   // A load with the driver's cell that is now an offer (typing the phone moves it to OFFER): that
   // driver's calls come off 📞 Calls (Daniel 2026-11-30). Each load and number is handled once.
   const offerPhoneDone = useRef(new Set());
@@ -9396,6 +11013,30 @@ export default function App({ sharing = null, userId = null } = {}) {
       if (cancelled || error) return;
       for (const call of data || []) {
         const found = findOfferedLoad(call.issue?.loadId || call.known_load?.loadId, paramountLatest.map);
+        // 📱 A driver's text with an ETA goes to the customer's tracking email (Daniel 2026-12-13: "if the
+        // driver responds to the text message with an ETA, respond to the customer email giving them that,
+        // except for customer AMERICO"): the same "driver ETA" email as a reply by email, from the computer
+        // that runs the bots (another one leaves the text for it).
+        const textEta = call.call_type === 'text' && found ? findDriverEta(call.summary) : '';
+        const etaEmail = Boolean(textEta) && getsDriverEtaEmail(found.customer);
+        if (etaEmail && !canStartBotHere()) continue;
+        if (etaEmail) {
+          const { customer, load } = found;
+          const id = `eta|text|${call.call_sid}`;
+          patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, textEta) }));
+          try {
+            const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) });
+            const draft = {
+              id, kind: 'driverEta', customer, loadId: String(load.id), request: call.summary,
+              text: buildParamountEtaEmail(load, load.paramountTracking || {}, textEta, { greetingName: greetingNameFrom(thread.to?.[0]), phone: paramountLatest.phone }),
+              to: thread.to || [], cc: thread.cc || []
+            };
+            if (readApprovedCount(trackingApprovedKey(customer)) >= PARAMOUNT_AUTO_SEND_AFTER) await sendParamountDraft(draft, { auto: true });
+            else setParamountDrafts(current => (current.some(item => item.id === id) ? current : [...current, draft]));
+          } catch (error) {
+            console.warn(`Could not prepare the ETA email for order ${load.id}: ${error.message}`);
+          }
+        }
         if (found) {
           const note = call.call_type === 'text'
             ? `📱 ${new Date(call.created_at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} driver texted: ${call.summary}`
@@ -9418,6 +11059,8 @@ export default function App({ sharing = null, userId = null } = {}) {
   laneTextDriversRef.current = profile.laneTextDrivers || {};
   // 🎤 Talk to the TMS (src/app/AssistantPanel.jsx), Daniel only.
   const [showAssistant, setShowAssistant] = useState(false);
+  // true when F2 opened it: listening starts without a tap on 🎤 Talk.
+  const [assistantAutoListen, setAssistantAutoListen] = useState(false);
   // 💵 Settlement check (Billing tab, src/app/SettlementPage.jsx): the TMS on this computer reads
   // Jorge's settlement emails from Gmail every 3 hours, keeps the last 6 in My Settings (so the phone
   // sees them), marks paid loads and learns freight bills of unpaid trips (src/lib/settlement.js).
@@ -9682,6 +11325,52 @@ export default function App({ sharing = null, userId = null } = {}) {
     return () => { cancelled = true; clearTimeout(first); clearInterval(timer); };
   }, [canSeeCalls]);
 
+  // 📱 Did the driver texts reach the phones? (Daniel 2026-12-15: "add delivery tracking for the driver
+  // texts"; src/lib/textDelivery.js.) A text was only ever known as "the texting service took it". Every
+  // 10 minutes the website asks that service what became of today's texts (api/voice.js ?mode=textstatus;
+  // nothing is sent): each booked load on the Tracking page shows its driver's text, and once a morning a
+  // notice says how the 7 AM check-in texts did and which drivers did not get theirs.
+  const [textDelivery, setTextDelivery] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('landstar_textDelivery'));
+      // Yesterday's texts are not today's.
+      return saved && Number(saved.since) >= new Date().setHours(0, 0, 0, 0) ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  useEffect(() => {
+    if (!canSeeCalls) return undefined;
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const token = (await supabase.auth.getSession())?.data?.session?.access_token;
+        if (!token || cancelled) return;
+        const since = new Date().setHours(0, 0, 0, 0);
+        const response = await fetch(`${publicSiteUrl}/api/voice?mode=textstatus`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ since }), signal: AbortSignal.timeout(20000)
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result || !Array.isArray(result.messages) || cancelled) return;
+        const delivery = { since, checkedAt: Date.now(), messages: result.messages, refused: Array.isArray(result.refused) ? result.refused : [] };
+        setTextDelivery(delivery);
+        try { localStorage.setItem('landstar_textDelivery', JSON.stringify(delivery)); } catch { /* shown all the same */ }
+        // The morning notice: once a day on this computer, when the texts have had time to arrive.
+        const report = morningTextReport(delivery, getBookedLoads(customerOrdersMapRef.current || {}));
+        if (report && localStorage.getItem('landstar_textDeliveryTold') !== report.day) {
+          try { localStorage.setItem('landstar_textDeliveryTold', report.day); } catch { /* told again next time */ }
+          pushNotice(report.text, report.tone);
+        }
+      } catch (error) {
+        console.warn('The text deliveries were not read this time:', error);
+      }
+    };
+    const first = setTimeout(check, 45000);
+    const timer = setInterval(check, 10 * 60000);
+    return () => { cancelled = true; clearTimeout(first); clearInterval(timer); };
+  }, [canSeeCalls]);
+
   const handleFieldChange = (field, value) => {
     handleInputChange(field, value);
   };
@@ -9699,9 +11388,13 @@ export default function App({ sharing = null, userId = null } = {}) {
 
   const entCount = orders.filter(o => o.status === 'ENT').length;
   const bookedCount = orders.filter(o => o.status === 'BOOKED').length;
-  const offerCount = Object.values(customerOrdersMap || {}).flat().filter(o => o?.status === 'OFFER').length;
-  const allBookedCount = Object.values(customerOrdersMap || {}).flat().filter(o => o?.status === 'BOOKED').length;
-  const driverDirectory = buildDriverDirectory(customerOrdersMap);
+  // Counts and the driver list over every load: worked out when the loads change, not on every redraw
+  // (Daniel 2026-12-15, "1 through 5": each redraw scanned all 14,600 loads five times).
+  const offerCount = useMemo(() => Object.entries(customerOrdersMap || {}).reduce((sum, [account, loads]) => sum + (loads || []).filter(o => o?.status === 'OFFER' && isOwnOffer(account, o)).length, 0), [customerOrdersMap, userId]);
+  // Daniel sees only his own booked loads on Booked Loads (12/11: Ivan's SNB loads hidden); Ivan still sees his.
+  const ownBookedMap = useMemo(() => (isTmsOwner(userId) ? Object.fromEntries(Object.entries(customerOrdersMap || {}).filter(([account]) => !isTeammateAccount(account))) : customerOrdersMap), [customerOrdersMap, userId]);
+  const allBookedCount = useMemo(() => Object.values(ownBookedMap || {}).reduce((sum, loads) => sum + (loads || []).filter(o => o?.status === 'BOOKED').length, 0), [ownBookedMap]);
+  const driverDirectory = useMemo(() => buildDriverDirectory(customerOrdersMap), [customerOrdersMap]);
 
   const handleBackupExport = () => {
     flushPendingSave(); // the backup includes what was typed a moment ago
@@ -9821,7 +11514,7 @@ export default function App({ sharing = null, userId = null } = {}) {
       {/* 📱 Phone menu bar (src/app/PhoneNav.jsx; hidden on computers). */}
       <PhoneNav view={view} hasOpenLoad={Boolean(selectedOrder)} onLoads={() => setView('loads')} onBilling={() => setView('booked')} onSettings={openProfileSettings}
         onCalls={canSeeCalls ? () => setShowCalls(true) : null} callCount={newCallCount}
-        onTalk={canSeeCalls || isTeammate ? () => setShowAssistant(true) : null} />
+        onTalk={canSeeCalls || isTeammate ? () => { setAssistantAutoListen(false); setShowAssistant(true); } : null} />
       {/* Left Sidebar - Order List */}
       <div className="tms-sidebar w-full md:w-96 border-b md:border-b-0 md:border-r border-[#1c2541] flex flex-col">
         <div className="tms-sidebar-header p-3 border-b border-[#1c2541]">
@@ -9832,6 +11525,8 @@ export default function App({ sharing = null, userId = null } = {}) {
               <PhoneBotSwitch supabase={supabase} />
             </div>
           )}
+          {/* 🔎 Type part of a customer name to open it (12/16). */}
+          <CustomerJump customers={brokers} selected={selectedBroker} onPick={name => { handleSelectBroker(name); setView('loads'); }} />
           <ToolsDrawer selected={selectedBroker} count={brokers.length}>
           <div className="tms-top-controls flex flex-col items-start gap-2 mb-2">
             <button
@@ -9884,6 +11579,31 @@ export default function App({ sharing = null, userId = null } = {}) {
                   >
                     ＋ Add Load
                   </button>
+                  {/* 📄 One pre-booked load from the customer's rate confirmation (src/app/rateConImport.js, 12/17). */}
+                  <label
+                    className={`tms-tool cursor-pointer ${isImportingScreenshot ? 'opacity-60 cursor-wait' : ''}`}
+                    data-accent="emerald"
+                    title="Choose (or drop here) the customer's rate confirmation, PDF or picture. The AI reads it and adds that one load to the selected customer, marked ⭐ Needs capacity, at the rate on the confirmation. Nothing is removed and nothing is exported: check it, then export it."
+                    onDragOver={event => event.preventDefault()}
+                    onDrop={event => {
+                      event.preventDefault();
+                      const file = event.dataTransfer?.files?.[0];
+                      if (file && !isImportingScreenshot) void importScreenshotFile([file], 'ai', selectedBroker, { rateCon: true, addOnly: true });
+                    }}
+                  >
+                    📄 Load from rate con
+                    <input
+                      type="file"
+                      accept={RATE_CON_FILE_TYPES}
+                      className="hidden"
+                      disabled={isImportingScreenshot}
+                      onChange={event => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        if (file) void importScreenshotFile([file], 'ai', selectedBroker, { rateCon: true, addOnly: true });
+                      }}
+                    />
+                  </label>
                   {/* Only on a section that takes loads from DAT (RXO: only its Haz section, 12/10). */}
                   {getCustomerRules(profile.customerRules, selectedBroker).datCompany && datGroupsFor(selectedBroker, datAccounts()).length > 0 && (
                     <button
@@ -9910,6 +11630,10 @@ export default function App({ sharing = null, userId = null } = {}) {
                     <span>Import Excel</span>
                     <input type="file" accept=".xlsx, .xls, .ods, .csv" multiple onChange={handleExcelImport} className="hidden" />
                   </label>
+                  {/* 🧹 Clear export files (12/16): the spreadsheets the bot is done with, deleted now instead of after a day. */}
+                  <button type="button" onClick={handleClearExportFiles} className="tms-tool" data-accent="amber" title="Delete the Landstar export spreadsheets the bot already posted or skipped (Downloads). Files still waiting to post are kept.">
+                    🧹 Clear export files
+                  </button>
                   <button
                     type="button"
                     onClick={() => setIsGmailImportOpen(open => !open)}
@@ -10208,11 +11932,12 @@ export default function App({ sharing = null, userId = null } = {}) {
           </ToolsDrawer>
 
           <div className="relative mb-2">
-            <input
+            <DraftInput
               type="text"
               placeholder="🔍 Search all customers: load #, truck #, city, state..."
               aria-label="Search loads across all customers"
               value={searchQuery}
+              delay={200}
               onChange={(e) => handleGlobalSearch(e.target.value)}
               className="w-full bg-[#0b132b] border-2 border-blue-500/60 rounded-lg px-3 py-2.5 text-sm text-white placeholder-gray-400 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/40"
             />
@@ -10225,7 +11950,7 @@ export default function App({ sharing = null, userId = null } = {}) {
           )}
 
           <div className="flex items-center justify-between text-[11px] text-gray-400 mb-2">
-            <span>{isAllCustomersView ? `${visibleOrderEntries.length} ${isGlobalSearch ? 'matches' : 'offers'} · All customers` : `${filteredOrders.length} shown · ${orders.length} loads · ${entCount} ENT · ${bookedCount} booked`}</span>
+            <span>{isAllCustomersView ? `${visibleOrderEntries.length} ${isGlobalSearch || isStateSearch ? 'matches' : 'offers'} · All customers` : `${filteredOrders.length} shown · ${orders.length} loads · ${entCount} ENT · ${bookedCount} booked`}</span>
             <span className={storageError ? 'text-amber-400' : 'text-emerald-400'} title={storageError || 'Loads are saved in this browser.'}>
               {storageError || '🔒 Saved in this browser'}
             </span>
@@ -10257,155 +11982,94 @@ export default function App({ sharing = null, userId = null } = {}) {
             ))}
           </div>
 
-          <div className="tms-day-row" role="group" aria-label="Quick pickup dates">
-            <button
-              type="button"
-              onClick={() => { setLoadFilters(prev => ({ ...prev, pickupDate: '' })); setSelectedIds([]); }}
-              aria-label="Clear pickup date filter"
-              data-tone="slate"
-              aria-pressed={!loadFilters.pickupDate}
-              className="tms-slim-btn tms-toggle"
-            >
-              All days
-            </button>
-            {[['Today', 0], ['Tomorrow', 1]].map(([label, offset]) => (
-              <button
-                key={label}
-                type="button"
-                data-tone={offset ? 'sky' : 'emerald'}
-                aria-pressed={loadFilters.pickupDate === pickupDayFromToday(offset)}
-                onClick={() => {
-                  setLoadFilters(prev => ({ ...prev, pickupDate: pickupDayFromToday(offset) }));
-                  setSelectedIds([]);
-                }}
-                className="tms-slim-btn tms-toggle"
-              >
-                {label}
-              </button>
-            ))}
-            <span className="tms-date-pick">
-              <input
-                id="pickup-date-filter"
-                type="date"
-                value={loadFilters.pickupDate}
-                onClick={event => {
-                  if (typeof event.currentTarget.showPicker === 'function') event.currentTarget.showPicker();
-                }}
-                onChange={e => { setLoadFilters(prev => ({ ...prev, pickupDate: e.target.value })); setSelectedIds([]); }}
-                className="tms-date-input focus-visible:ring-2"
-                title="Show only loads picking up on this day"
-                tabIndex={-1}
-              />
-              <button
-                type="button"
-                aria-label="Open pickup date calendar"
-                data-tone="violet"
-                aria-controls="pickup-date-filter"
-                aria-pressed={Boolean(loadFilters.pickupDate) && ![0, 1].some(offset => pickupDayFromToday(offset) === loadFilters.pickupDate)}
-                title="Pick a pickup day"
-                onClick={event => {
-                  const input = event.currentTarget.parentElement.querySelector('input');
-                  input.focus();
-                  if (typeof input.showPicker === 'function') input.showPicker();
-                }}
-                className="tms-slim-btn tms-toggle"
-              >
-                Date
-              </button>
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowFilters(open => !open)}
-              aria-expanded={showFilters}
-              className="tms-slim-btn tms-filters-toggle"
-              data-tone="cyan"
-              data-active={showFilters || activeFilterTags.length > 0}
-            >
-              Filters{activeFilterTags.length ? ` · ${activeFilterTags.length}` : ''}
-              <span className="tms-caret" aria-hidden="true">▾</span>
-            </button>
-            {/* Outside the Filters panel (Daniel 2026-11-30: "move that clear all filter button out of the filter button"). */}
-            <button
-              type="button"
-              onClick={handleClearAllFilters}
-              disabled={!searchQuery.trim() && !loadFilters.rate && !loadFilters.minMiles && !loadFilters.maxMiles && !loadFilters.pickupState && !loadFilters.deliveryState && !loadFilters.pickupDate && !loadFilters.posting && !laneSort}
-              title="Clear the search box and all lane filters and sorting"
-              className="tms-slim-btn"
-              data-tone="amber"
-            >
-              Clear All Filters
-            </button>
-          </div>
-
-          {/* Landstar posting (Daniel 2026-11-27): posted, not posted yet, and errors. */}
-          <div className="tms-day-row" role="group" aria-label="Landstar posting">
-            <span className="tms-filter-label">Landstar</span>
-            {[
-              ['', 'All', 'slate'],
-              ['posted', `Posted (${postingCounts.posted})`, 'emerald'],
-              ...(postingCounts.sent ? [['sent', `Sent to bot (${postingCounts.sent})`, 'violet']] : []),
-              ['unposted', `Not posted (${postingCounts.unposted})`, 'blue'],
-              ['error', `Errors (${postingCounts.error})`, 'red']
-            ].map(([value, label, tone]) => (
-              <button
-                key={value || 'all'}
-                type="button"
-                aria-pressed={(loadFilters.posting || '') === value}
-                onClick={() => { setLoadFilters(prev => ({ ...prev, posting: value })); setSelectedIds([]); }}
-                className="tms-slim-btn"
-                data-tone={tone}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className={`tms-filter-panel${showFilters ? '' : ' hidden'}`}>
-            <div className="tms-filter-line">
-              <span className="tms-filter-label">Rate</span>
-              {[
-                ['', `All (${rateCountOrders.length})`],
-                ['with', `With rate (${withRateCount})`],
-                ['without', `No rate (${noRateCount})`]
-              ].map(([value, label]) => (
-                <button
-                  key={value || 'all'}
-                  type="button"
-                  data-tone={value === 'with' ? 'emerald' : value === 'without' ? 'amber' : 'blue'}
-                  aria-pressed={loadFilters.rate === value}
-                  onClick={() => { setLoadFilters(prev => ({ ...prev, rate: value })); setSelectedIds([]); }}
-                  className="tms-slim-btn tms-toggle"
+          {/* 🎛 One slim filter bar (Daniel 2026-12-16: "make this easier for our workflow ... more professional and corporate";
+              the day row, Landstar row, states row and Filters box took half the panel and AHP could not reach his loads).
+              Each filter is a list to pick from; what is on shows as tags below, each with ✕. More: states, miles, sort. */}
+          {(() => {
+            const today = pickupDayFromToday(0);
+            const tomorrow = pickupDayFromToday(1);
+            const dayValue = !loadFilters.pickupDate ? '' : loadFilters.pickupDate === today ? 'today' : loadFilters.pickupDate === tomorrow ? 'tomorrow' : 'other';
+            const dayCount = day => (pickupDayCounts && pickupDayCounts[day]) || 0;
+            const pick = patch => { setLoadFilters(prev => ({ ...prev, ...patch })); setSelectedIds([]); };
+            const moreCount = activeFilterTags.filter(tag => ['miles', 'sort'].includes(tag.key)).length;
+            return (
+              <div className="tms-filter-bar" role="group" aria-label="Filters">
+                {/* One click for a day (Daniel 2026-12-16: "I like where I only had to click one button for today or tomorrow"). */}
+                <div className="tms-day-buttons" role="group" aria-label="Quick pickup dates">
+                  <button type="button" aria-label="Clear pickup date filter" aria-pressed={!dayValue} onClick={() => { setShowDatePicker(false); pick({ pickupDate: '' }); }} className="tms-slim-btn tms-toggle">All days</button>
+                  <button type="button" aria-pressed={dayValue === 'today'} onClick={() => { setShowDatePicker(false); pick({ pickupDate: today }); }} className="tms-slim-btn tms-toggle">{`Today (${dayCount(today)})`}</button>
+                  <button type="button" aria-pressed={dayValue === 'tomorrow'} onClick={() => { setShowDatePicker(false); pick({ pickupDate: tomorrow }); }} className="tms-slim-btn tms-toggle">{`Tomorrow (${dayCount(tomorrow)})`}</button>
+                  <button
+                    type="button"
+                    aria-label="Open pickup date calendar"
+                    aria-controls="pickup-date-filter"
+                    aria-expanded={showDatePicker}
+                    aria-pressed={dayValue === 'other'}
+                    title="Pick a pickup day from the calendar, or type one (Friday, 12/18)"
+                    onClick={() => setShowDatePicker(open => !open)}
+                    className="tms-slim-btn tms-toggle"
+                  >
+                    {dayValue === 'other' ? pickupDayLabel(loadFilters.pickupDate) || '📅 Date' : '📅 Date'}
+                  </button>
+                </div>
+                <select
+                  aria-label="Landstar posting"
+                  value={loadFilters.posting || ''}
+                  data-active={Boolean(loadFilters.posting)}
+                  onChange={e => pick({ posting: e.target.value })}
+                  className="tms-bar-select"
                 >
-                  {label}
+                  <option value="">Landstar: all</option>
+                  <option value="posted">{`Posted (${postingCounts.posted})`}</option>
+                  {(postingCounts.sent > 0 || loadFilters.posting === 'sent') && <option value="sent">{`Sent to bot (${postingCounts.sent})`}</option>}
+                  <option value="unposted">{`Not posted (${postingCounts.unposted})`}</option>
+                  <option value="error">{`Errors (${postingCounts.error})`}</option>
+                </select>
+                <select
+                  aria-label="Rate"
+                  value={loadFilters.rate || ''}
+                  data-active={Boolean(loadFilters.rate)}
+                  onChange={e => pick({ rate: e.target.value })}
+                  className="tms-bar-select"
+                >
+                  <option value="">{`Any rate (${rateCountOrders.length})`}</option>
+                  <option value="with">{`With rate (${withRateCount})`}</option>
+                  <option value="without">{`No rate (${noRateCount})`}</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setShowFilters(open => !open)}
+                  aria-expanded={showFilters}
+                  className="tms-slim-btn tms-filters-toggle"
+                  data-active={showFilters || moreCount > 0}
+                >
+                  {`More${moreCount ? ` · ${moreCount}` : ''}`}
+                  <span className="tms-caret" aria-hidden="true">▾</span>
                 </button>
-              ))}
-            </div>
-            <div className="tms-filter-line">
-              <span className="tms-filter-label">States</span>
-              <select
-                aria-label="Filter by pickup state"
-                value={loadFilters.pickupState}
-                onChange={e => { setLoadFilters(prev => ({ ...prev, pickupState: e.target.value })); setSelectedIds([]); }}
-                className="tms-slim-input flex-1 min-w-[6rem]"
-              >
-                <option value="">Pickup: any</option>
-                {sortedStateCodes.map(state => (
-                  <option key={state} value={state}>{state}</option>
-                ))}
-              </select>
-              <span className="tms-filter-arrow" aria-hidden="true">→</span>
-              <select
-                aria-label="Filter by delivery state"
-                value={loadFilters.deliveryState}
-                onChange={e => { setLoadFilters(prev => ({ ...prev, deliveryState: e.target.value })); setSelectedIds([]); }}
-                className="tms-slim-input flex-1 min-w-[6rem]"
-              >
-                <option value="">Delivery: any</option>
-                {sortedStateCodes.map(state => (
-                  <option key={state} value={state}>{state}</option>
-                ))}
-              </select>
-            </div>
+              </div>
+            );
+          })()}
+          <PickupCalendar
+            id="pickup-date-filter"
+            open={showDatePicker}
+            value={loadFilters.pickupDate}
+            counts={pickupDayCounts}
+            today={pickupDayFromToday(0)}
+            onChange={e => { setLoadFilters(prev => ({ ...prev, pickupDate: e.target.value })); setSelectedIds([]); }}
+            onClose={() => setShowDatePicker(false)}
+          />
+          <div className="tms-filter-line tms-states-line">
+            <span className="tms-filter-label">States</span>
+            {/* Always on screen, outside More (Daniel 2026-12-11, again 12/16: "always show the state to state filter"). */}
+            <StatePicker label="Pickup" value={loadFilters.pickupState} codes={sortedStateCodes}
+              counts={(orders || []).reduce((counts, load) => { const st = String(load?.origSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
+              onChange={code => { setLoadFilters(prev => ({ ...prev, pickupState: code })); setSelectedIds([]); }} />
+            <span className="tms-filter-arrow" aria-hidden="true">→</span>
+            <StatePicker label="Delivery" value={loadFilters.deliveryState} codes={sortedStateCodes}
+              counts={(orders || []).reduce((counts, load) => { const st = String(load?.destSt || '').trim().toUpperCase(); if (st) counts[st] = (counts[st] || 0) + 1; return counts; }, {})}
+              onChange={code => { setLoadFilters(prev => ({ ...prev, deliveryState: code })); setSelectedIds([]); }} />
+          </div>
+          <div className={`tms-filter-panel${showFilters ? '' : ' hidden'}`}>
             <div className="tms-filter-line">
               <span className="tms-filter-label">Miles</span>
               <input
@@ -10440,14 +12104,24 @@ export default function App({ sharing = null, userId = null } = {}) {
               </select>
             </div>
           </div>
-
-          {activeFilterTags.length > 0 && (
-            <div className="tms-tag-row">
+          {(
+            <div className="tms-tag-row tms-tag-row-with-clear">
               {activeFilterTags.map(tag => (
                 <button key={tag.key} type="button" onClick={() => { tag.clear(); setSelectedIds([]); }} aria-label={`Remove filter ${tag.label}`} className="tms-filter-tag">
                   {tag.label}<span aria-hidden="true">✕</span>
                 </button>
               ))}
+              {/* Always on screen (Daniel 2026-11-30 and again 12/16: "leave the Clear all Filters button on there"). */}
+              <button
+                type="button"
+                onClick={() => { handleClearAllFilters(); setSelectedIds([]); setShowDatePicker(false); }}
+                disabled={!searchQuery.trim() && !activeFilterTags.length}
+                title="Clear the search box and all filters and sorting"
+                className="tms-slim-btn tms-clear-filters"
+                data-tone="amber"
+              >
+                Clear All Filters
+              </button>
             </div>
           )}
 
@@ -10504,7 +12178,8 @@ export default function App({ sharing = null, userId = null } = {}) {
         </div>
 
         <div className="tms-list-bar">
-          <span className="tms-list-bar-title" title={selectedBroker}>{selectedBroker}</span>
+          {/* The Offer tab and a search show every customer's loads (12/14: with "NOLAN" up here, RXO offers looked like they were in Nolan). */}
+          <span className="tms-list-bar-title" title={isAllCustomersView ? 'Every customer' : selectedBroker}>{isAllCustomersView ? (isGlobalSearch ? 'All customers · search' : filter === 'OFFER' ? 'All customers · your offers' : 'All customers · state to state') : selectedBroker}</span>
           <button
             type="button"
             onClick={() => setListView(view => (view === 'table' ? 'cards' : 'table'))}
@@ -10514,6 +12189,13 @@ export default function App({ sharing = null, userId = null } = {}) {
           >
             {listView === 'table' ? '▤ Cards' : '▦ Table'}
           </button>
+          {selectedBroker && !isAllCustomersView && (
+            <>
+              {/* The whole customer: with more than one account the buttons name it ("⬆ Post all RXO"), Daniel 12/16. */}
+              <button type="button" onClick={handlePostAllForCustomer} title={massWholeCustomer ? `Post the open loads of ${massCustomerName} that are not on Landstar yet: all ${massAccountCount} accounts (${massAccountTags})` : `Post the open loads of ${selectedBroker} that are not on Landstar yet`} className="tms-list-bar-button">⬆ Post all{massWholeCustomer ? ` ${massCustomerName}` : ''}</button>
+              <button type="button" onClick={handleUnpostAllForCustomer} title={massWholeCustomer ? `Take every posted load of ${massCustomerName} off Landstar: all ${massAccountCount} accounts (${massAccountTags})` : `Take every posted load of ${selectedBroker} off Landstar`} className="tms-list-bar-button">⬇ Unpost all{massWholeCustomer ? ` ${massCustomerName}` : ''}</button>
+            </>
+          )}
           {selectedBroker && (
             <button
               type="button"
@@ -10576,7 +12258,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                   className="mt-1 cursor-pointer accent-blue-600"
                 />
                 <div className="flex-1 min-w-0">
-                  {isAllCustomersView && <div className="text-[10px] text-teal-200 mb-1">{customer}</div>}
+                  {(isAllCustomersView || customer !== selectedBroker || (selectedHidden && selectedOrder?.id === ord.id)) && <div className="tms-card-customer" title="Customer">{customer}{selectedHidden && customer === selectedBroker && selectedOrder?.id === ord.id ? ' · opened (hidden by your filters)' : ''}</div>}
                   {(() => {
                     const facts = getLoadCardFacts(ord);
                     const raise = ord.rateRaise || getTeamRateRaise(ord.id);
@@ -10621,7 +12303,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                         </div>
                         {/* Line 3: the order number and small badges. */}
                         <div className="tms-card-badges flex items-center gap-1 flex-wrap mt-0.5 min-w-0">
-                          <span className="font-mono text-[10px] text-blue-300" title="Order number">#{ord.id}</span>
+                          <span className="font-mono text-[10px] text-blue-300" title="Order number">#{displayLoadId(ord)}</span>
                           <span className="bg-blue-900/60 text-blue-300 text-[9px] px-1 py-px rounded font-mono" title={getEquipmentDescription(ord.eCode)}>{getDisplayEquipmentCode(ord.eCode)}</span>
                           {(getPostingState(ord) === 'error' || (customer === selectedBroker && exportErrorIds.includes(String(ord.id)))) && (
                             <span title={getPostingErrorText(ord) || 'This load could not be exported. Open it to see what to fix.'} className="tms-post-badge" data-state="error">
@@ -10733,11 +12415,36 @@ export default function App({ sharing = null, userId = null } = {}) {
                 📞 Calls{newCallCount ? ` (${newCallCount} new)` : ''}
               </button>
             )}
+            {chatOffersHere && (
+              <button
+                type="button"
+                onClick={() => { setShowChatOffers(true); void readChatOutbox(); }}
+                title="Your chat offers, what the chat answered, and a box to add an offer by hand"
+                className={`text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal ${newChatReplies ? 'bg-amber-600 hover:bg-amber-500' : 'bg-slate-700 hover:bg-slate-600'}`}
+              >
+                💬 Chat offers{newChatReplies ? ` (${newChatReplies} new)` : ''}
+              </button>
+            )}
+            {showChatOffers && (
+              <ChatOffersPanel
+                items={chatOutbox.items}
+                error={chatOutbox.error}
+                seen={chatReplySeen}
+                onClose={() => setShowChatOffers(false)}
+                findLoad={findLoadById}
+                findOfferLoad={findOfferLoad}
+                hidden={hiddenOffers}
+                onRemove={hideOffer}
+                onOpenLoad={(customer, load) => { setShowChatOffers(false); handleSelectSearchResult(customer, load); }}
+                onSend={sendManualOffer}
+                onSaveOnly={saveManualOffer}
+              />
+            )}
             {(canSeeCalls || isTeammate) && (
               <button
                 type="button"
-                onClick={() => setShowAssistant(true)}
-                title="Ask the TMS by voice or typing; changes wait for your tap"
+                onClick={() => { setAssistantAutoListen(false); setShowAssistant(true); }}
+                title="Ask the TMS by voice or typing (F2 opens it and starts listening)"
                 className="text-white text-xs px-2.5 py-1 rounded font-medium cursor-pointer normal-case tracking-normal bg-violet-700 hover:bg-violet-600"
               >
                 🎤 Talk
@@ -10749,7 +12456,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                 siteUrl={publicSiteUrl}
                 name={isTeammate && profile.postingCode ? `agent ${profile.postingCode}` : ''}
                 customerOrdersMap={customerOrdersMap}
-                onClose={() => setShowAssistant(false)}
+                autoListen={assistantAutoListen}
+                onClose={() => { setShowAssistant(false); setAssistantAutoListen(false); }}
                 onOpenLoad={(customer, load) => { setShowAssistant(false); handleSelectSearchResult(customer, load); }}
                 onAction={runAssistantAction}
                 onApply={action => {
@@ -10799,7 +12507,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             {!isTeammate && (
               <button
                 type="button"
-                onClick={profile.awayFromOffice ? handleBackInOffice : handleLeaveOffice}
+                onClick={() => (profile.awayFromOffice ? handleBackInOffice(false) : handleLeaveOffice())}
                 disabled={officeBusy}
                 title={profile.awayFromOffice
                   ? 'Back in the office: post again the loads that were up when you left, and turn posting back on'
@@ -10926,6 +12634,7 @@ export default function App({ sharing = null, userId = null } = {}) {
               <TodayPanel
                 today={today}
                 ordersMap={customerOrdersMap}
+                importRecords={importRecords}
                 isHotLane={load => Boolean(getHotLane(load, hotLanes))}
                 onOpenAccount={name => { handleSelectBroker(name); setView('loads'); }}
               />
@@ -11058,6 +12767,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                 ))}
               </div>
             )}
+            <ParaRateConPanel items={paraRateConCards} onAccept={handleParaAccept} />
+            <RaiseApprovalsPanel items={raiseApprovals} onApprove={handleApproveRaise} onDeny={handleDenyRaise} onApproveAll={handleApproveAllRaises} onDenyAll={handleDenyAllRaises} />
             <CarrierOffersPanel
               drafts={paramountDrafts.filter(draft => draft.kind === 'carrierOffer' || draft.kind === 'ameriAvailability')}
               onChangeMcConfirmed={(draft, mcConfirmed) => setParamountDrafts(current => current.map(item => (item.id === draft.id ? { ...item, mcConfirmed } : item)))}
@@ -11096,6 +12807,7 @@ export default function App({ sharing = null, userId = null } = {}) {
                         ['/', 'Search loads'],
                         ['Shift + E', 'Export to Landstar (checked loads, or the list shown)'],
                         ['Shift + B', 'Book the open load'],
+                        ['F2', '🎤 Talk to the TMS (starts listening)'],
                         ['?', 'Show or hide this card'],
                         ['Esc', 'Close this card']
                       ].map(([keys, action]) => (
@@ -11456,16 +13168,17 @@ export default function App({ sharing = null, userId = null } = {}) {
             onSendIvan={approveIvanSettlement}
           />
         ) : view === 'report' ? (
-          <BookingsReportPage onBack={() => setView('loads')} fuelRates={profile.fuelSurcharge} loadTeamBookings={isTmsOwner(userId) ? loadTeamBookings : null} />
+          <BookingsReportPage onBack={() => setView('loads')} fuelRates={profile.fuelSurcharge} paidIndex={settlementState?.paid || null} loadTeamBookings={isTmsOwner(userId) ? loadTeamBookings : null} />
         ) : view === 'booked' ? (
           <BookedLoadsPage
-            entries={getBookedLoads(customerOrdersMap)}
+            entries={getBookedLoads(ownBookedMap)}
             now={clock}
             onBack={() => setView('loads')}
             onOpen={openBookedLoad}
             onUpdate={updateCustomerLoad}
             searchQuery={searchQuery}
             onSearch={handleGlobalSearch}
+            textDelivery={textDelivery}
             emails={{
               drafts: paramountDrafts,
               replies: paramountReplies,
@@ -11484,6 +13197,7 @@ export default function App({ sharing = null, userId = null } = {}) {
             onRemoveCapacity={(customer, id) => {
               const load = (customerOrdersMap[customer] || []).find(o => String(o.id) === String(id));
               if (load && confirmRemoveCapacity(load)) {
+                voidInMercuryGate(customer, load);
                 dropBookingLogEntry(customer, id);
                 updateCustomerLoad(customer, id, removeCapacity(load));
               }
@@ -11503,7 +13217,7 @@ export default function App({ sharing = null, userId = null } = {}) {
 
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center space-x-3">
-                <h2 className="text-xl font-bold tracking-wide">{String(selectedOrder.id).startsWith('MANUAL-') ? 'NEW LOAD · ORDER # OPTIONAL' : `ORDER #${selectedOrder.id}`}</h2>
+                <h2 className="text-xl font-bold tracking-wide">{String(selectedOrder.id).startsWith('MANUAL-') ? 'NEW LOAD · ORDER # OPTIONAL' : `ORDER #${displayLoadId(selectedOrder)}`}</h2>
                 <button
                   onClick={() => copyToClipboard(formatOrderCopy(selectedOrder), 'Order #')}
                   title={String(selectedOrder.emptyLocation || '').trim() ? 'Copy the order # and previous empty location' : 'Copy the order #'}
@@ -11511,6 +13225,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                 >
                   <span>Copy Order #</span>
                 </button>
+                {/* Which customer the open load belongs to (12/16: hard to tell after a search or the Assistant). */}
+                <span className="tms-order-customer" title="Customer of this load">{selectedBroker}</span>
               </div>
               <div className="flex items-center gap-2">
                 {String(selectedOrder.needsCapacity || '').trim() && (
@@ -12130,38 +13846,83 @@ export default function App({ sharing = null, userId = null } = {}) {
                       <button type="button" onClick={() => copyToClipboard(selectedOrder.carrierMc || '', 'MC #')} title="Click to copy the mc #" className="tms-copy-label">MC #<span aria-hidden="true">⧉</span></button>
                       <input id="assignment-carrier-mc" type="text" inputMode="numeric" autoComplete="off" value={selectedOrder.carrierMc || ''} onChange={(e) => handleCarrierMcChange(e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="MC number, e.g. 547847" className="tms-slim-input w-full" />
                     </div>
+                    <div>
+                      {/* The carrier's own pay, typed into Landstar's "Pay Capacity" when the bot assigns it (Daniel 12/17: an approved
+                          carrier is paid what he booked it at, with no fuel, not the load's rate). */}
+                      <label htmlFor="assignment-carrier-pay" className="tms-copy-label">Carrier pay $</label>
+                      <input id="assignment-carrier-pay" type="text" inputMode="decimal" autoComplete="off" value={selectedOrder.carrierPay ?? ''} onChange={(e) => saveLoad({ ...selectedOrder, carrierPay: e.target.value.replace(/[^\d.]/g, '') })} placeholder="What you booked the carrier at, e.g. 2200" className="tms-slim-input w-full" />
+                    </div>
                     {getCarrierMc(selectedOrder) && (
                       <p className="tms-field-note">Book Load assigns this carrier on Landstar (Capacity type: Carrier) instead of a BCO truck, only when the MC search finds exactly one Qualified carrier.</p>
                     )}
                   </div>
                 )}
+                {/* Accessorial charges (Daniel 12/17): MercuryGate's exact "Select Charge to Add" names. After Book Load the
+                    MercuryGate bot adds each one to the Customer Rate (src/app/accessorials.js). */}
+                <div className="mb-3">
+                  <label htmlFor="assignment-accessorial" className="tms-detail-label">Accessorials</label>
+                  <select
+                    id="assignment-accessorial"
+                    value=""
+                    onChange={(e) => { if (e.target.value) saveLoad(addAccessorial(selectedOrder, e.target.value)); }}
+                    className="tms-slim-input w-full"
+                    title="Pick a charge to add to this load; type its amount next to it"
+                  >
+                    <option value="">＋ Add a charge…</option>
+                    {ACCESSORIAL_NAMES.map(name => (
+                      <option key={name} value={name} disabled={readAccessorials(selectedOrder).some(item => item.name === name)}>{name}</option>
+                    ))}
+                  </select>
+                  {readAccessorials(selectedOrder).map(item => (
+                    <div key={item.name} className="flex items-center gap-2 mt-1">
+                      <span className="text-xs text-white flex-1">{item.name}</span>
+                      <span className="text-xs text-white">$</span>
+                      <input
+                        type="text" inputMode="decimal" autoComplete="off" aria-label={`${item.name} amount`}
+                        value={item.amount}
+                        onChange={(e) => saveLoad(setAccessorialAmount(selectedOrder, item.name, e.target.value))}
+                        placeholder="Amount" className="tms-slim-input" style={{ width: '7rem' }}
+                      />
+                      <button type="button" onClick={() => saveLoad(removeAccessorial(selectedOrder, item.name))} title={`Take ${item.name} off this load`} className="tms-slim-btn" data-tone="red">✕</button>
+                    </div>
+                  ))}
+                  {readAccessorials(selectedOrder).length > 0 && (
+                    <p className="tms-field-note">
+                      Total ${accessorialsTotal(selectedOrder).toLocaleString('en-US', { maximumFractionDigits: 2 })}. Added to the Customer Rate in MercuryGate after the load is booked{selectedOrder.mercurygateAccessorials?.message ? ` · ${selectedOrder.mercurygateAccessorials.message}` : ''}.
+                    </p>
+                  )}
+                </div>
                 <div className="tms-field-grid">
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.truck || '', 'Truck #')} title="Click to copy the truck #" className="tms-copy-label">Truck #<span aria-hidden="true">⧉</span></button>
-                    <input id="assignment-truck" type="text" list="known-trucks" autoComplete="off" value={selectedOrder.truck || ''} onChange={(e) => handleTruckChange(e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Truck # brings back its driver" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-truck" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" list="known-trucks" autoComplete="off" value={selectedOrder.truck || ''} onChange={(e) => handleTruckChange(e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Truck # brings back its driver" className="tms-slim-input w-full" />
                     {savedTruck && <p className="tms-field-note">Saved: {savedTruck.driver}{savedTruck.driverPhone ? ` · ${savedTruck.driverPhone}` : ''}</p>}
                   </div>
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.driver || '', 'Driver name')} title="Click to copy the driver name" className="tms-copy-label">Driver name<span aria-hidden="true">⧉</span></button>
-                    <input id="assignment-driver" type="text" list="known-drivers" autoComplete="off" value={selectedOrder.driver || ''} onChange={(e) => handleDriverChange(e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Type or pick a driver" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-driver" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" list="known-drivers" autoComplete="off" value={selectedOrder.driver || ''} onChange={(e) => handleDriverChange(e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Type or pick a driver" className="tms-slim-input w-full" />
                   </div>
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.driverPhone || '', 'Driver cell')} title="Click to copy the driver cell" className="tms-copy-label">Driver cell<span aria-hidden="true">⧉</span></button>
-                    <input id="assignment-driver-phone" type="tel" list="known-driver-phones" autoComplete="off" value={selectedOrder.driverPhone || ''} onChange={(e) => handleFieldChange('driverPhone', e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Cell phone" title="Entering a phone number moves an unbooked load to OFFER. Book Load separately when accepted." className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-driver-phone" scope={`${selectedBroker}|${selectedOrder.id}`} type="tel" list="known-driver-phones" autoComplete="off" value={selectedOrder.driverPhone || ''} onChange={(e) => handleFieldChange('driverPhone', e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Cell phone" title="Entering a phone number moves an unbooked load to OFFER. Book Load separately when accepted." className="tms-slim-input w-full" />
                   </div>
                 </div>
                 <div className="tms-field-grid">
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.trailer || '', 'Trailer #')} title="Click to copy the trailer #" className="tms-copy-label">Trailer #<span aria-hidden="true">⧉</span></button>
-                    <input id="assignment-trailer" type="text" list="known-trailers" autoComplete="off" value={selectedOrder.trailer || ''} onChange={(e) => handleFieldChange('trailer', e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Trailer number" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-trailer" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" list="known-trailers" autoComplete="off" value={selectedOrder.trailer || ''} onChange={(e) => handleFieldChange('trailer', e.target.value)} onBlur={() => rememberCapacity(selectedOrder)} placeholder="Trailer number" className="tms-slim-input w-full" />
                   </div>
                   <div>
                     <label htmlFor="assignment-pickup-eta" className="tms-detail-label">Pickup ETA</label>
-                    <input id="assignment-pickup-eta" type="text" value={selectedOrder.pickupEta || ''} onChange={(e) => handleFieldChange('pickupEta', e.target.value)} placeholder="MM/DD/YYYY HH:mm (local)" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-pickup-eta" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" value={selectedOrder.pickupEta || ''} onChange={(e) => handleFieldChange('pickupEta', e.target.value)} onBlur={(e) => { const time = cleanPickupEta(e.target.value); if (time && time !== e.target.value) handleFieldChange('pickupEta', time); }} placeholder="MM/DD/YYYY HH:mm (local)" className="tms-slim-input w-full" />
+                  </div>
+                  <div>
+                    <label htmlFor="assignment-delivery-eta" className="tms-detail-label" title="The driver's own ETA to the receiver. Customer emails only give a delivery ETA that is here, and only for 18 hours after it was given.">Delivery ETA (from the driver)</label>
+                    <DraftInput id="assignment-delivery-eta" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" value={selectedOrder.deliveryEta || ''} onChange={(e) => handleFieldChange('deliveryEta', e.target.value)} onBlur={(e) => { const time = cleanPickupEta(e.target.value); if (time && time !== e.target.value) handleFieldChange('deliveryEta', time); }} placeholder="What the driver said, e.g. 2:30 PM" className="tms-slim-input w-full" />
                   </div>
                   <div>
                     <button type="button" onClick={() => copyToClipboard(selectedOrder.emptyLocation || '', 'Previous empty')} title="Click to copy the previous empty" className="tms-copy-label">Previous empty<span aria-hidden="true">⧉</span></button>
-                    <input id="assignment-empty-location" type="text" autoComplete="off" value={selectedOrder.emptyLocation || ''} onChange={(e) => handleFieldChange('emptyLocation', e.target.value)} placeholder="City, ST it empties before this load" className="tms-slim-input w-full" />
+                    <DraftInput id="assignment-empty-location" scope={`${selectedBroker}|${selectedOrder.id}`} type="text" autoComplete="off" value={selectedOrder.emptyLocation || ''} onChange={(e) => handleFieldChange('emptyLocation', e.target.value)} placeholder="City, ST it empties before this load" className="tms-slim-input w-full" />
                   </div>
                 </div>
                 {/* 💬 Driver offer from a call or text -> the customer's chat (src/app/OfferBox.jsx),
@@ -12174,6 +13935,8 @@ export default function App({ sharing = null, userId = null } = {}) {
                   customer={selectedBroker}
                   defaultMargin={profile.offerMargin ?? 200}
                   onSend={offer => sendDriverOffer(selectedBroker, selectedOrder, offer)}
+                  replies={repliesForOffer(chatOutbox.items, selectedOrder.offer?.key)}
+                  counter={chatCounter((chatOutbox.items || []).find(item => item?.key && item.key === selectedOrder.offer?.key))}
                 />
               </div>
                 );

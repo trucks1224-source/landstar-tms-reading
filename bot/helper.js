@@ -82,7 +82,13 @@ const PROFILE_DIR = path.join(__dirname, 'browser-profile-helper');
 const LOOP_MS = 5000;
 const HELPER_FAILING_ALERT_MS = 15 * 60 * 1000; // tasks failing this long = blocked (alert)
 const TRACKING_CHECK_MS = 5 * 60 * 1000;
+// A long export list waiting to be posted comes before the next Clarity pass and the duplicate check (Daniel
+// 2026-12-15, "1 through 5": the helper sat in Clarity passes while checked files waited, so it almost never
+// helped post). Clarity is never put off longer than this, so tracking emails keep going out.
+const TRACKING_MAX_DELAY_MS = 20 * 60 * 1000;
 const DUPLICATE_CHECK_MS = 30 * 60 * 1000;
+// Tenders waiting on the carrier (bot/tender-status.js): their MercuryGate status every 10 minutes (Daniel 12/17).
+const TENDER_CHECK_MS = 10 * 60 * 1000;
 const KEEP_ALIVE_MS = 15 * 60 * 1000;
 const timeNow = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -174,6 +180,7 @@ const off = () => {
   let trackingDueAt = Date.now() + 30 * 1000;
   let assignRetryAt = 0;
   let duplicatesDueAt = Date.now() + 2 * 60 * 1000;
+  let tendersDueAt = Date.now() + 3 * 60 * 1000;
   let lastActivity = Date.now();
   let failingSince = 0;
   while (!closed) {
@@ -206,22 +213,35 @@ const off = () => {
         }
         if (!assigned) assignRetryAt = Date.now() + 60 * 1000;
         lastActivity = Date.now();
+      } else if (require('./para-accept').hasParaAccept()) {
+        // Daniel clicked Accept on a Para rate confirmation in the TMS (bot/para-accept.js): right away, one at a time.
+        setStatus('working', 'Accepting a Para rate confirmation');
+        await require('./para-accept').runNextParaAccept(context, { log: line => console.log(line) });
+        lastActivity = Date.now();
       } else if (hasDueMercuryGateJob()) {
         setStatus('working', 'Filling in MercuryGate');
-        console.log(`\n[${timeNow()}] MercuryGate: filling in a booked Paramount load...`);
+        console.log(`\n[${timeNow()}] MercuryGate: filling in a booked load's freight bill...`);
         await runNextMercuryGateJob(context, line => console.log(line));
         lastActivity = Date.now();
-      } else if (Date.now() >= trackingDueAt && readTrackingWatch().length) {
+      } else if (Date.now() >= trackingDueAt && readTrackingWatch().length
+        && !(helperUpload.postingHelpWanted() && Date.now() - trackingDueAt < TRACKING_MAX_DELAY_MS - TRACKING_CHECK_MS)) {
         trackingDueAt = Date.now() + TRACKING_CHECK_MS;
         setStatus('working', 'Checking Clarity');
         console.log(`\n[${timeNow()}] Checking Clarity for booked loads...`);
         reportTrackingResults(await checkTracking(context, readTrackingWatch(), { log: line => console.log(line), candidateBills: readTrackingBills() }));
         lastActivity = Date.now();
-      } else if (Date.now() >= duplicatesDueAt && readTrackingBills().length) {
+      } else if (Date.now() >= duplicatesDueAt && readTrackingBills().length && !helperUpload.postingHelpWanted()) {
         duplicatesDueAt = Date.now() + DUPLICATE_CHECK_MS;
         setStatus('working', 'Checking MercuryGate for duplicated freight bills');
         console.log(`\n[${timeNow()}] MercuryGate: checking recent freight bills for duplicates...`);
         await checkDuplicateBills(context, line => console.log(line));
+        lastActivity = Date.now();
+      } else if (Date.now() >= tendersDueAt && !helperUpload.postingHelpWanted() && require('./tender-status').readPendingTenders().length) {
+        // Has the carrier accepted the load tender? Read only (Daniel's video 12/17: Tendered -> Booked).
+        tendersDueAt = Date.now() + TENDER_CHECK_MS;
+        setStatus('working', 'Checking MercuryGate for accepted load tenders');
+        console.log(`\n[${timeNow()}] MercuryGate: checking if carriers accepted their load tenders...`);
+        await require('./tender-status').checkTenderStatus(context, line => console.log(line));
         lastActivity = Date.now();
       // Long export lists (8+ files waiting, already rate-checked): the helper posts files from the
       // back while the posting bot posts from the front (bot/helper-upload.js; Daniel 2026-12-08:

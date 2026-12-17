@@ -758,6 +758,22 @@ test('RXO rate confirmation thread: exact load number only', () => {
   assert.equal(isRxoRateConSubject('Paramount Transportation Logistics Svcs Rate Confirmation for order: 2287775', '2287775'), false);
 });
 
+test("RXO full rate confirmation: the newest email without \"Tracking Required\" gives RXO's page; before it, wait (12/15)", async () => {
+  const { pickRxoRateConLink } = await import('./_lib/gmailThread.js');
+  const page = id => `<a href="https://u1.ct.sendgrid.net/ls/click?upn=x">https://carrier.rxoconnect.rxo.com/rate-confirmation?id=${id}</a>`;
+  const first = { subject: 'RXO - Rate Confirmation - Load 24951476 - Berlin, NJ 08009 to New Haven, CT 06511 - Tracking Required for Full Load Details', from: 'Pete <pete.bliek@rxo.com>', internalDate: '100', html: page('early_1') };
+  const full = { subject: 'RXO - Rate Confirmation - Load 24951476 - Berlin, NJ 08009 to New Haven, CT 06511', from: 'donotreply@rxo.com', internalDate: '200', html: page('Full-2') };
+  assert.match(pickRxoRateConLink([first], '24951476').message, /only sent the "Tracking Required/);
+  assert.equal(pickRxoRateConLink([first], '24951476').waiting, true);
+  assert.deepEqual(pickRxoRateConLink([first, full], '24951476'), { link: 'https://carrier.rxoconnect.rxo.com/rate-confirmation?id=Full-2' });
+  // Our own tracking reply on that thread, an RXO reply without the page, and another load's email don't count.
+  const ours = { ...full, subject: `RE: ${full.subject}`, from: 'trucks@example.com', internalDate: '300', html: page('ours') };
+  const reply = { ...full, subject: `Re: ${full.subject}`, from: 'pete.bliek@rxo.com', internalDate: '400', html: 'Thanks!' };
+  const other = { ...full, subject: full.subject.replace('24951476', '249514760'), internalDate: '500', html: page('other') };
+  assert.deepEqual(pickRxoRateConLink([ours, reply, other, first, full], '24951476'), { link: 'https://carrier.rxoconnect.rxo.com/rate-confirmation?id=Full-2' });
+  assert.equal(pickRxoRateConLink([ours, other], '24951476'), null);
+});
+
 test('any customer asking for an update on a booked load number gets found, with reply-all recipients', () => {
   const orders = { 2287775: 'ANQ', 24780780: 'ANQ' };
   const ask = { id: 'para', messages: [
@@ -846,6 +862,25 @@ test('AMERI carrier emails: DAT inquiries, the reply recipients, and what the ca
 
   const notDat = withBody(msg('b1', 1000, { From: 'x@y.com', Subject: 'Hello' }), 'posted on DAT');
   assert.deepEqual(summarizeCarrierThreads([{ id: 't2', messages: [notDat] }], me), []);
+
+  // 12/10 Habeck Trucking: the subject is only the load number, the lane is in the email.
+  const habeck = withBody(msg('h1', 1000, { From: 'Sam <Sam@habecktrucking.com>', To: 'daniel.gomez@landstarmail.com', Cc: 'tiffany.farinhas@landstarmail.com', Subject: '1214BEA1', 'Message-ID': '<h1@x>' }),
+    'Colony, WY to Beaver Dam, WI\n\nStill available for Monday? Details?\n\nMC #318168\n\nThanks,\nSamantha Habeck');
+  const [byNumber] = summarizeCarrierThreads([{ id: 't3', messages: [habeck] }], me);
+  assert.equal(byNumber.inquiry.loadId, '1214BEA1');
+  assert.equal(byNumber.inquiry.destCity, 'Beaver Dam');
+  assert.equal(byNumber.mc, '318168');
+  assert.equal(byNumber.replied, false);
+  assert.deepEqual(byNumber.to, ['Sam <Sam@habecktrucking.com>']);
+});
+
+test('the carrier email search also asks for the AMERI load numbers (12/10: "1214BEA1" was never found)', async () => {
+  const { carrierInquiryQuery } = await import('./_lib/gmailThread.js');
+  const plain = carrierInquiryQuery();
+  assert.match(plain, /subject:\(WY OR SD OR TX OR PA OR WA OR CO\)\)$/);
+  const withIds = carrierInquiryQuery(['1214BEA1', '1214her1', '2555768', '1214BEA1', 'x" OR from:anyone']);
+  assert.match(withIds, / OR subject:\(1214BEA1 OR 1214HER1 OR 2555768\)\)$/, 'AMERI load numbers only (7-digit orders too, 12/11), once each');
+  assert.equal(withIds.split('(').length, plain.split('(').length + 1, 'still one group');
 });
 
 import { laneThreadScore, laneRecipients, LANE_THREAD_DOMAINS } from './_lib/gmailThread.js';
@@ -970,4 +1005,38 @@ test('a driver saying the paperwork is already in (Landstar app, portal, sent ag
   ]) assert.equal(saysPaperworkIsIn(text), false, text);
   // Quoted text of Daniel's own reminder never counts.
   assert.equal(saysPaperworkIsIn('Ok\n\nOn Wed, Dec 9, 2026 at 7:32 AM Daniel wrote:\n> Reminder: I still need the signed POD. If you uploaded it to Landstar...'), false);
+});
+
+test('Coolmore rate confirmation: the lane and pickup day in its PDF pick the thread (12/11 #66077106)', async () => {
+  const { rateConMatches } = await import('./_lib/gmailThread.js');
+  const { readTurvoRateCon } = await import('./_lib/pdfText.js');
+  const info = readTurvoRateCon('Page 1 Dec 11, 2026 Rate confirmation Shipment ID 31486-74951 Reference # 66077106 Coolmore Logistics Route Dec 16, 2026 Apt NSAR - Blytheville 7301 E County Rd 142 Blytheville, AR 72315 Dec 17, 2026 07:00- 14:00 FCFS Vulcraft 175 County Rd 2345 Grapeland, TX 75844');
+  assert.equal(info.reference, '66077106');
+  assert.equal(info.pickupDay, '12/16');
+  assert.equal(rateConMatches(info, { origCity: 'BLYTHEVILLE', destCity: 'GRAPELAND', pickupDay: '12/16/2026' }), true);
+  assert.equal(rateConMatches(info, { origCity: 'BLYTHEVILLE', destCity: 'GRAPELAND', pickupDay: '12/15/2026' }), false, 'another day of the same lane');
+  assert.equal(rateConMatches(info, { origCity: 'MEMPHIS', destCity: 'GRAPELAND', pickupDay: '12/16/2026' }), false);
+});
+
+test('Nolan (12/11): reply-all on NTG\'s rate confirmation leaves out no-reply@ntgfreight.com', async () => {
+  const { laneRecipients } = await import('./_lib/gmailThread.js');
+  const rateCon = msg('n1', 1000, { From: 'no-reply@ntgfreight.com', To: me, Cc: 'Beon Coverage <beoncoverage@ntgfreight.com>, Keegan Williston <keegan.williston@ntgfreight.com>, cs.sw-atl.tracking@ntgfreight.com', Subject: 'NTG Rate confirmation: Load # 9901774 Rancho Dominguez, CA to Dallas, TX' });
+  assert.deepEqual(laneRecipients([rateCon], me, 'ntgfreight.com'), { to: [], cc: [] }, 'without the Nolan rule a no-reply sender stops it');
+  const nolan = laneRecipients([rateCon], me, 'ntgfreight.com', { dropNoReply: true });
+  const all = [...nolan.to, ...nolan.cc].join(' ');
+  assert.doesNotMatch(all, /no-reply/);
+  assert.match(all, /keegan\.williston@ntgfreight\.com/);
+  assert.ok(nolan.to.length >= 1);
+});
+
+test('offer email: a reply on the same lane email to the same person, else a new email; only allowed addresses (12/15)', async () => {
+  const { pickOfferThread, handleParamountEmail } = await import('./_lib/gmailThread.js');
+  const msg = (from, to, subject) => ({ payload: { headers: [{ name: 'From', value: from }, { name: 'To', value: to }, { name: 'Subject', value: subject }] } });
+  const subject = 'THOMASTON, GA → DEER CREEK, IL | PU: 12/15/2026 0800 - 1600 | DEL: 12/17/2026 0800 - 1600';
+  const mine = { id: 't1', messages: [msg('Daniel <me@example.com>', 'kevin@coolmorelogistics.com', subject), msg('Kevin <Kevin@coolmorelogistics.com>', 'me@example.com', `RE: ${subject}`)] };
+  const other = { id: 't2', messages: [msg('Daniel <me@example.com>', 'kevin@coolmorelogistics.com', subject.replace('DEER CREEK', 'PEORIA'))] };
+  assert.equal(pickOfferThread([other, mine], subject, 'kevin@coolmorelogistics.com', 'me@example.com').id, 't1');
+  assert.equal(pickOfferThread([other], subject, 'kevin@coolmorelogistics.com', 'me@example.com'), null);
+  const refused = await handleParamountEmail({ action: 'offerEmailSend', to: 'someone@else.com', subject, text: 'hi' });
+  assert.equal(refused.status, 400);
 });

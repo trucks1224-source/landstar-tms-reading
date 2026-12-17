@@ -31,13 +31,23 @@ function pickupDateMatches(scheduledStart, watched) {
   return !Number.isFinite(ours) || !Number.isFinite(theirs) || Math.abs(ours - theirs) <= PICKUP_TOLERANCE_MS;
 }
 
-function matchClarityLoad(list, watched) {
+// A freight bill picking up in another city that a second booked load of the same truck picks up in belongs to that load
+// (Daniel 2026-12-16: one truck on Para 2298548 Spartanburg -> Colquitt and 2298550 Colquitt -> Spartanburg; before the
+// second bill was in Clarity, both loads took 7742381).
+function belongsToOtherLoad(pickupCity, watched, watchList = []) {
+  const city = lower(pickupCity);
+  if (!city || !lower(watched.pickupCity) || city === lower(watched.pickupCity)) return false;
+  return watchList.some(other => other !== watched && other.key !== watched.key && digits(other.truck) === digits(watched.truck) && lower(other.pickupCity) === city);
+}
+
+function matchClarityLoad(list, watched, watchList = []) {
   const truck = digits(watched.truck);
   if (!truck) return null;
   const billTo = BILL_TO[watched.billTo] || BILL_TO.paramount;
   const candidates = (list || []).filter(item => digits(item.tractorId) === truck
     && billTo.test(item.freight?.billToCustomer || '')
-    && pickupDateMatches(item.origin?.scheduled?.start, watched));
+    && pickupDateMatches(item.origin?.scheduled?.start, watched)
+    && !belongsToOtherLoad(item.origin?.location?.city, watched, watchList));
   if (candidates.length <= 1) return candidates[0] || null;
   const city = lower(watched.pickupCity);
   const sameCity = candidates.filter(item => city && lower(item.origin?.location?.city) === city);
@@ -204,7 +214,8 @@ async function checkTracking(context, watchList, { log = console.log, candidateB
     try { require('./clarity-freight').saveClarityFreight(rows); } catch (error) { log(`  ! Could not save Clarity trucks: ${error.message}`); }
     const listed = new Set(rows.map(row => String(row.orderId)));
     for (const watched of watchList) {
-      const match = matchClarityLoad(rows, watched);
+      const match = matchClarityLoad(rows, watched, watchList);
+      const stopCity = detail => (detail?.stops || []).find(stop => /pick/i.test(stop.stopTypeCode || ''))?.location?.city;
       let freightBill = match ? String(match.orderId) : '';
       let opened = null;
       if (!match && watched.freightBill) {
@@ -213,14 +224,15 @@ async function checkTracking(context, watchList, { log = console.log, candidateB
         const result = await openFreightBill(watched.freightBill);
         const info = openedBills.get(String(watched.freightBill));
         const pickupStop = (result.detail?.stops || []).find(stop => /pick/i.test(stop.stopTypeCode || ''));
-        if (result.detail && info && (!info.tractors.length || info.tractors.includes(digits(watched.truck)))
-          && pickupDateMatches(pickupStop?.scheduled?.start, watched)) {
+        if (result.detail && info && (!watched.truck || !info.tractors.length || info.tractors.includes(digits(watched.truck)))
+          && pickupDateMatches(pickupStop?.scheduled?.start, watched) && !belongsToOtherLoad(stopCity(result.detail), watched, watchList)) {
           freightBill = String(watched.freightBill);
           opened = result;
         }
       }
-      if (!freightBill) {
+      if (!freightBill && digits(watched.truck)) {
         // Not in the list: try the freight bills Daniel just dispatched (BCO Load Detail emails).
+        // (An approved carrier's load has no truck to look for: only its own freight bill is opened.)
         for (const bill of candidateBills.map(String).filter(item => /^\d{5,}$/.test(item) && !listed.has(item))) {
           const known = openedBills.get(bill);
           // Re-read a non-matching bill after 30 minutes (the truck may be assigned since).
@@ -228,7 +240,8 @@ async function checkTracking(context, watchList, { log = console.log, candidateB
           const result = await openFreightBill(bill);
           const info = openedBills.get(bill);
           const pickupStop = (result.detail?.stops || []).find(stop => /pick/i.test(stop.stopTypeCode || ''));
-          if (result.detail && info && billMatchesWatched(info, watched) && pickupDateMatches(pickupStop?.scheduled?.start, watched)) {
+          if (result.detail && info && billMatchesWatched(info, watched) && pickupDateMatches(pickupStop?.scheduled?.start, watched)
+            && !belongsToOtherLoad(stopCity(result.detail), watched, watchList)) {
             freightBill = bill;
             opened = result;
             break;
@@ -256,7 +269,7 @@ async function checkTracking(context, watchList, { log = console.log, candidateB
   return results;
 }
 
-module.exports = { pickupDateMatches, matchClarityLoad, summarizeClarityLoad, trackingLinkFromToken, checkTracking, tractorsOf, billMatchesWatched };
+module.exports = { belongsToOtherLoad, pickupDateMatches, matchClarityLoad, summarizeClarityLoad, trackingLinkFromToken, checkTracking, tractorsOf, billMatchesWatched };
 
 if (require.main === module) {
   (async () => {

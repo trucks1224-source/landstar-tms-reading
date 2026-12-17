@@ -88,13 +88,17 @@ function findCompetitors(mine, boardLoads, trailerGroup, ownCodes = OWN_POSTING_
 // The raise for one posting, or null when it already pays the most on its lane.
 // The first raise on a load has no limit; once it was raised before (`beatenBefore`), any later
 // bump, by any agency code, stops at +$1,500 and is marked capped (agencies use several codes).
-function planRaise(mine, competitors, outbidBy = OUTBID_BY, beatenBefore = () => false) {
+// Since 2026-12-16 such a bump over +$1,500 is not raised at all: it is held for Daniel's OK in the TMS ("let me know so I
+// can approve if there are more than $1500"), unless he already approved that rate (approvedRate, bot/approved-raises.js).
+function planRaise(mine, competitors, outbidBy = OUTBID_BY, beatenBefore = () => false, approvedRate = () => 0) {
   const top = competitors.reduce((best, b) => (!best || Number(b.TotalRevenue) > Number(best.TotalRevenue) ? b : best), null);
   if (!top || Number(top.TotalRevenue) < Number(mine.TotalRevenue)) return null;
   const wanted0 = Number(top.TotalRevenue) + outbidBy;
   const comeback = beatenBefore(mine.LoadId, top.Agency);
-  const { to, capped, wanted } = comeback ? capRaise(mine.TotalRevenue, wanted0) : { to: wanted0, capped: false };
-  return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to, top, ...(capped ? { capped, wanted } : {}) };
+  const { capped, wanted } = comeback ? capRaise(mine.TotalRevenue, wanted0) : { capped: false };
+  if (!capped) return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to: wanted0, top };
+  if (Number(approvedRate(mine.LoadId)) >= wanted) return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to: wanted, top, approved: true };
+  return { loadId: mine.LoadId, from: Number(mine.TotalRevenue), to: wanted, top, held: true, wanted };
 }
 
 // "$8,275.00" -> 8275
@@ -194,6 +198,16 @@ async function raisePostingRate(context, loadId, rate, log) {
   }
 }
 
+// Which postings a round looks at first (Daniel 2026-12-16): loads an agent already raised against us (they come back),
+// then hazmat, then the soonest pickup. A round stops for the next AMERI pass and carries on, so the late ones still come.
+function checkOrder(postings, history = {}) {
+  const bumped = posting => Object.keys(history || {}).some(key => key.startsWith(`${posting.LoadId}|`));
+  const pickup = posting => { const at = boardPickupDate(posting); const ms = Date.parse(at || ''); return Number.isFinite(ms) ? ms : Infinity; };
+  return [...postings].sort((a, b) => Number(bumped(b)) - Number(bumped(a))
+    || Number(isHazmatPosting(b)) - Number(isHazmatPosting(a))
+    || pickup(a) - pickup(b));
+}
+
 // One full pass. Returns the raises made (or planned, without apply).
 // shouldYield: checked before each posting; when it returns true the pass stops early and the
 // result is marked yielded (raises already saved stay saved; the next pass picks up the rest).
@@ -217,7 +231,8 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
   const searches = new Map();
   const raises = [];
   const done = progress?.done instanceof Set ? progress.done : null;
-  const todo = done ? mine.filter(posting => !done.has(String(posting.LoadId ?? posting.loadId ?? ''))) : mine;
+  // The loads that matter most first (Daniel 2026-12-16, "smarter and faster"): see checkOrder.
+  const todo = checkOrder(done ? mine.filter(posting => !done.has(String(posting.LoadId ?? posting.loadId ?? ''))) : mine, readHistory());
   if (done && todo.length < mine.length) log(`  Rate check continues: ${mine.length - todo.length} of ${mine.length} posting(s) already checked this pass.`);
   let checkedThisCall = 0;
   for (const posting of todo) {
@@ -243,10 +258,17 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
     const key = `${posting.OriginState}|${posting.DestinationState}|${date}`;
     if (!searches.has(key)) searches.set(key, await searchBoard(board, posting.OriginState, posting.DestinationState, date));
     const history = readHistory();
+    const approved = require('./approved-raises').readApproved();
     const raise = planRaise(posting, findCompetitors(posting, searches.get(key), trailerGroup), OUTBID_BY,
-      loadId => hasBeaten(history, loadId));
+      loadId => hasBeaten(history, loadId), loadId => require('./approved-raises').approvedRate(loadId, approved));
     const lane = `${posting.OriginCityStateForDisplay} -> ${posting.DestinationCityStateForDisplay} ${posting.PickupFromDateForDisplay}`;
     if (!raise) continue;
+    // Bumped again by more than $1,500: not raised; it waits in the TMS's list for Daniel's OK (12/16).
+    if (raise.held) {
+      log(`  #${raise.loadId} ${lane}: ${raise.top.Agency} is at $${raise.top.TotalRevenue}, more than $1,500 over your $${raise.from} after your first raise: waiting for your OK in the TMS`);
+      if (apply) reportRateRaise({ ...rateRaiseReport(posting, raise), held: true, sweep: true });
+      continue;
+    }
     log(`  #${raise.loadId} ${lane}${isHazmatPosting(posting) ? ' [HAZMAT]' : ''}: $${raise.from} -> $${raise.to} (${raise.top.Agency} pays $${raise.top.TotalRevenue}${raise.capped ? `; bumped again after our first raise, CAPPED at +$1,500, would have been $${raise.wanted}` : ''})`);
     if (apply) {
       // One load that will not save must not stop the rest of the pass (hazmat first).
@@ -269,7 +291,7 @@ async function checkHazmatRates(context, { apply = true, log = console.log, shou
   return raises;
 }
 
-module.exports = { checkHazmatRates, findCompetitors, planRaise, isHazmatPosting, raisePostingRate, selectRateWatchPostings, eligibleExport, fixedRateExport, rateRaiseReport };
+module.exports = { checkOrder, checkHazmatRates, findCompetitors, planRaise, isHazmatPosting, raisePostingRate, selectRateWatchPostings, eligibleExport, fixedRateExport, rateRaiseReport };
 
 if (require.main === module) {
   const { chromium } = require('playwright');

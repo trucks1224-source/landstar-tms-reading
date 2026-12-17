@@ -1,4 +1,5 @@
 import { getAccessToken, getServiceClient, sendGmail } from './_lib/server.js';
+import { paperworkPage, savePaperworkFile } from './_lib/paperworkUpload.js';
 
 // Public endpoint behind the driver link (public/inquire.html?t=<token>).
 //   GET  /api/load-inquiry?t=<token>  -> the load details you chose to share
@@ -39,6 +40,11 @@ export function createLoadInquiryHandler({ getClient = getServiceClient, getToke
   if (!supabase) return res.status(503).json({ error: 'Load inquiries are not set up yet.' });
 
   try {
+    // 📎 The driver's paperwork page (public/paperwork.html, /p/<token>): api/_lib/paperworkUpload.js.
+    if (req.method === 'GET' && req.query.p) {
+      const page = await paperworkPage(supabase, req.query.p);
+      return res.status(page.status).json(page.body);
+    }
     if (req.method === 'GET') {
       const link = await findLink(supabase, req.query.t);
       if (!link) return res.status(404).json({ error: 'This load link is no longer available.' });
@@ -51,6 +57,10 @@ export function createLoadInquiryHandler({ getClient = getServiceClient, getToke
     }
 
     const body = readBody(req);
+    if (body.p) {
+      const saved = await savePaperworkFile(supabase, body);
+      return res.status(saved.status).json(saved.body);
+    }
     // Hidden "website" field: real people leave it empty, spam bots fill it in.
     if (clean(body.website, 200)) return res.status(200).json({ ok: true });
 

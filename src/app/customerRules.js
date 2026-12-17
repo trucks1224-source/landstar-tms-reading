@@ -41,15 +41,22 @@ export const EXCEL_FIELDS = [
 // like our RXO"). The groups are api/_lib/datSearch.js's DAT_LOAD_GROUPS.
 export const DAT_LOAD_CHOICES = [['van', 'Vans'], ['reefer', 'Reefers'], ['flatbed', 'Flatbeds'], ['hazmat', 'Hazmat']];
 
-const EMPTY = { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '', datCompany: '', datLoads: [] };
+const EMPTY = { importEquipment: [], equipment2: 'auto', rateSource: 'default', laneRates: [], excelColumns: {}, capacity: 'bco', screenshotInstructions: '', datCompany: '', datLoads: [], callbackPhone: '' };
 const key = name => String(name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 // The rules for one customer (all rules default to "as usual").
+// Lists posted under Daniel's code with an agent's phone until that agent's own Landstar code works: Landstar callers reach
+// the agent. A phone saved in the customer's ⚙ Rules still wins. (Daniel 2026-12-16: "all Nolan transportation van, post
+// them for AHP, still post under my code with his phone number, we don't have his account set up yet".)
+const AHP_PHONE = '4843340138';
+const POSTED_FOR_AGENT = { NOLAN965974VAN: AHP_PHONE, NOLAN965974VANS: AHP_PHONE };
+
 export function getCustomerRules(allRules, customer) {
   const saved = allRules && typeof allRules === 'object'
     ? allRules[customer] || Object.entries(allRules).find(([name]) => key(name) === key(customer))?.[1]
     : null;
-  return normalizeCustomerRules(saved);
+  const rules = normalizeCustomerRules(saved);
+  return rules.callbackPhone || !POSTED_FOR_AGENT[key(customer)] ? rules : { ...rules, callbackPhone: POSTED_FOR_AGENT[key(customer)] };
 }
 
 export function normalizeCustomerRules(raw) {
@@ -73,6 +80,9 @@ export function normalizeCustomerRules(raw) {
     screenshotInstructions: String(rules.screenshotInstructions || '').trim().slice(0, 3000),
     // 📡 Get from DAT (12/09): the company name exactly as DAT shows it ("Coolmore Logistics").
     datCompany: String(rules.datCompany || '').trim().slice(0, 120),
+    // 📞 Call-back phone on this customer's Landstar postings (Daniel 2026-12-13: NOLAN posts under his
+    // code with AHP's phone). 10 digits, or blank = the phone in My Settings.
+    callbackPhone: (digits => (digits.length === 10 ? digits : ''))(String(rules.callbackPhone || '').replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '')),
     // In the choices' order; all four picked is the same as none (everything).
     datLoads: (() => {
       const picked = DAT_LOAD_CHOICES.map(([id]) => id).filter(id => Array.isArray(rules.datLoads) && rules.datLoads.includes(id));
@@ -86,7 +96,7 @@ export function hasCustomerRules(rules) {
   const normal = normalizeCustomerRules(rules);
   return Boolean(normal.importEquipment.length || normal.equipment2 !== EMPTY.equipment2 || normal.rateSource !== EMPTY.rateSource
     || normal.laneRates.length || Object.keys(normal.excelColumns).length || normal.capacity !== EMPTY.capacity || Boolean(normal.screenshotInstructions)
-    || Boolean(normal.datCompany) || normal.datLoads.length > 0);
+    || Boolean(normal.datCompany) || normal.datLoads.length > 0 || Boolean(normal.callbackPhone));
 }
 
 // van / reefer / flatbed / stepdeck / other, from a TMS equipment code.

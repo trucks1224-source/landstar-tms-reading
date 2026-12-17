@@ -93,7 +93,7 @@ export function createProspectEmailHandler({
         const landstarCc = /@landstarmail\.com$/i.test(String(user.email || '')) ? String(user.email).toLowerCase() : '';
         const run = body.action === 'ameriAvailabilitySend'
           ? () => ameriAvailability({ contact: String(body.contact || ''), subject: String(body.subject || ''), text: String(body.text || '') }, { connectGmail: gmail })
-          : () => carrierOffers({ action: body.action, threadId: String(body.threadId || ''), text: String(body.text || '') }, { connectGmail: gmail, landstarCc });
+          : () => carrierOffers({ action: body.action, threadId: String(body.threadId || ''), text: String(body.text || ''), loadIds: Array.isArray(body.loadIds) ? body.loadIds.slice(0, 200).map(String) : [] }, { connectGmail: gmail, landstarCc });
         if (body.action === 'carrierInquiries') {
           const result = await run();
           return res.status(result.status).json(result.body);

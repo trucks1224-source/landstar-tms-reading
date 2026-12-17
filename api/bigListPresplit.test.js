@@ -34,7 +34,9 @@ test('big list on the bot PC: only SNB\'s 450-900 non-Texas loads go to SNB, wit
   const ids = saved.next.map(load => load.id).sort();
   assert.deepEqual(ids, ['900005', '900007', 'LOWES-1'], 'Ivan\'s other lists stay');
   const ohio = saved.next.find(load => load.id === '900005');
-  assert.equal(ohio.rateInput, '2100');
+  // DAT's $2,100 less the van cut ($250 for $2,000-2,999; Daniel 2026-12-16 "Yes, cut them too").
+  assert.equal(ohio.rateInput, '1850');
+  assert.equal(ohio.datRateBeforeCut, 2100);
   assert.equal(ohio.rateSource, 'dat-api');
   assert.equal(ohio.snbList, 'big');
   assert.equal(ohio.status, 'OPEN');

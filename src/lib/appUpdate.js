@@ -5,6 +5,10 @@
 
 const CHECK_MS = 3 * 60 * 1000;
 const IDLE_MS = 2 * 60 * 1000;
+// Daniel's own TMS (127.0.0.1, served prepared by TMS Server.bat): checked every minute and reloaded after
+// 20 quiet seconds (Daniel 2026-12-14, "Auto-update": he pressed F5 after every update, about ten times a day).
+const LOCAL_CHECK_MS = 60 * 1000;
+const LOCAL_IDLE_MS = 20 * 1000;
 const NOTE_KEY = 'tms_updatedNote';
 const RELOAD_KEY = 'tms_reloadedForUpdateAt';
 
@@ -16,8 +20,8 @@ export function entryScriptOf(html) {
 }
 
 // Reload only when nothing would be lost: not typing, no recent taps, no big window open.
-export function safeToReload({ idleFor, typing, visible }) {
-  return !typing && (!visible || idleFor >= IDLE_MS);
+export function safeToReload({ idleFor, typing, visible, idleMs = IDLE_MS, windowOpen = false }) {
+  return !typing && !windowOpen && (!visible || idleFor >= idleMs);
 }
 
 const storage = {
@@ -68,8 +72,8 @@ export function startQuietUpdates() {
     reloadForUpdate('The TMS updated. Tap that again.');
   });
 
-  // The PC's own TMS (127.0.0.1) updates itself live; only the website checks.
-  if (['127.0.0.1', 'localhost'].includes(window.location.hostname)) return;
+  // The PC's own TMS (127.0.0.1) checks too; in development mode there is no prepared file and it updates live.
+  const local = ['127.0.0.1', 'localhost'].includes(window.location.hostname);
   const current = entryScriptOf(document.documentElement.outerHTML);
   if (!current) return;
 
@@ -85,11 +89,17 @@ export function startQuietUpdates() {
         newVersion = Boolean(latest && latest !== current);
       } catch { return; }
     }
-    if (newVersion && safeToReload({ idleFor: Date.now() - lastUse, typing: isTyping(), visible: document.visibilityState === 'visible' })) {
+    // A window open on top (an offer box, a panel, an email waiting for Send) is work in progress.
+    let unsaved = false;
+    try { unsaved = Boolean(window.__tmsUnsaved?.()); } catch { unsaved = false; }
+    const windowOpen = unsaved || (local && Boolean(document.querySelector('[role="dialog"]')));
+    if (newVersion && safeToReload({ idleFor: Date.now() - lastUse, typing: isTyping(), visible: document.visibilityState === 'visible', idleMs: local ? LOCAL_IDLE_MS : IDLE_MS, windowOpen })) {
       reloadForUpdate('The TMS updated to the newest version.');
     }
   };
-  setInterval(check, CHECK_MS);
+  // Once a new version is known, the local TMS looks for a quiet moment every 5 seconds.
+  if (local) setInterval(() => { if (newVersion) void check(); }, 5000);
+  setInterval(check, local ? LOCAL_CHECK_MS : CHECK_MS);
   // Coming back to the tab (phone unlocked, app reopened) is the best moment to update.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') { lastUse = 0; check().finally(() => { lastUse = Date.now(); }); }

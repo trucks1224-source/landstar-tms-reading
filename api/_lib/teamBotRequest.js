@@ -72,11 +72,14 @@ export async function processTeamBotRequest({ method, body, teamKey, authorizati
     const kind = String(request.kind || '');
     const text = String(request.text || '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').trim().slice(0, 1500);
     const key = String(request.key || '').slice(0, 200);
-    if (!['rxo', 'para'].includes(kind) || !text || !key) return { status: 400, body: { error: 'Not an offer.' } };
+    if (!['rxo', 'para', 'ch'].includes(kind) || !text || !key) return { status: 400, body: { error: 'Not an offer.' } };
+    // manual: an offer the teammate made in the chat by hand, only written down (its replies are read).
+    const manual = request.manual === true;
+    const loadId = String(request.loadId || '').replace(/\D/g, '').slice(0, 12);
     const value = await readValue(client, 'chatOutbox');
     const list = Array.isArray(value) ? value : [];
     if (!list.some(item => item?.key === key)) {
-      await writeValue(client, 'chatOutbox', [...list, { kind, text, key, at: now, by: user.id }].slice(-30));
+      await writeValue(client, 'chatOutbox', [...list, { kind, text, key, at: now, by: user.id, ...(manual ? { manual } : {}), ...(loadId ? { loadId } : {}) }].slice(-30));
     }
     return { status: 200, body: { ok: true } };
   }

@@ -202,3 +202,104 @@ test('not-sent from the batch check ends the wait as "not submitted" (the file i
     error => error.notSubmitted === true && /NOT sent/.test(error.message)
   );
 });
+
+// Daniel 2026-12-15 ("check on my exports"): three files in one morning waited the full 12 minutes after
+// Landstar answered the file (502 / 504) or its check step (504) with an error and its page stopped.
+test('the file itself answered with an error: the bot moves on 90 seconds later, never before', () => {
+  const { decideSend, newBatchTracker, noteRequest, noteResponse, FAILED_UPLOAD_HANDOFF_MS } = require('./upload-batch-watch');
+  const upload = 'https://portal.landstaronline.com/loadboards/v1/bulkUpload';
+  const batch = newBatchTracker(0);
+  noteRequest(batch, upload, null, '', 1000, 'POST');
+  assert.equal(decideSend({ ...batch, now: 10 * 60 * 1000 }), 'sent', 'sent and still no answer: Landstar may be slow, keep waiting');
+  noteResponse(batch, 'POST', upload, 502, '<html>Bad Gateway</html>', 40000);
+  assert.equal(batch.uploadStatus, 502);
+  assert.equal(batch.uploadFailedAt, 40000);
+  assert.equal(batch.id, '');
+  assert.equal(decideSend({ ...batch, now: 40000 + FAILED_UPLOAD_HANDOFF_MS - 1 }), 'waiting');
+  assert.equal(decideSend({ ...batch, now: 40000 + FAILED_UPLOAD_HANDOFF_MS }), 'upload-failed');
+  // Reading the drafts list failing is not the file failing.
+  const other = newBatchTracker(0);
+  noteResponse(other, 'POST', `${upload}/unpostedDrafts`, 504, '', 5);
+  assert.equal(other.uploadFailedAt, 0);
+  // Landstar takes the file after all (the page sent it again): a normal upload from there on.
+  noteResponse(batch, 'POST', upload, 201, '{"batchId":372771,"count":6}', 60000);
+  assert.equal(batch.id, '372771');
+  assert.equal(batch.uploadFailedAt, 0);
+  assert.equal(decideSend({ ...batch, now: 40000 + FAILED_UPLOAD_HANDOFF_MS * 5 }), 'sent');
+  // No answer at all (the connection dropped): the same, said as status 0.
+  const dropped = newBatchTracker(0);
+  noteResponse(dropped, 'POST', upload, 0, '', 7000);
+  assert.equal(decideSend({ ...dropped, now: 7000 + FAILED_UPLOAD_HANDOFF_MS }), 'upload-failed');
+});
+
+test('the check step answered with an error and Landstar lists no loads for the batch: the bot moves on after 2 minutes', () => {
+  const { decideBatch, newBatchTracker, noteResponse, FAILED_VALIDATE_HANDOFF_MS, NUDGE_AFTER_MS } = require('./upload-batch-watch');
+  const validate = 'https://portal.landstaronline.com/loadboards/v1/bulkUpload/validateBatch/372666';
+  const batch = newBatchTracker(0);
+  noteResponse(batch, 'POST', 'https://portal.landstaronline.com/loadboards/v1/bulkUpload', 201, '{"batchId":372666,"count":22}', 20000);
+  noteResponse(batch, 'PUT', validate, 504, '<h1>504</h1> Gateway Timeout', 80000);
+  assert.equal(batch.validateStatus, 504);
+  assert.equal(batch.validateFailedAt, 80000);
+  assert.equal(decideBatch({ ...batch, drafts: [], now: 80000 + FAILED_VALIDATE_HANDOFF_MS - 1 }), 'waiting');
+  assert.equal(decideBatch({ ...batch, drafts: [], now: 80000 + FAILED_VALIDATE_HANDOFF_MS }), 'handoff');
+  // Landstar finished the check late after all: its loads show as drafts, and the bot posts them as before.
+  const clean = [{ draftId: '1', reasons: [] }];
+  assert.equal(decideBatch({ ...batch, drafts: clean, sawDrafts: true, now: 80000 + FAILED_VALIDATE_HANDOFF_MS }), 'waiting');
+  assert.equal(decideBatch({ ...batch, drafts: clean, sawDrafts: true, now: NUDGE_AFTER_MS }), 'nudge');
+  assert.equal(decideBatch({ ...batch, drafts: [], sawDrafts: true, now: 80000 + FAILED_VALIDATE_HANDOFF_MS }), 'posted', 'drafts seen, then gone: posted');
+  // The page's own second try of the check step worked: nothing to give up on.
+  noteResponse(batch, 'PUT', validate, 200, '{}', 90000);
+  assert.equal(batch.validateFailedAt, 0);
+  assert.equal(decideBatch({ ...batch, drafts: [], now: 80000 + FAILED_VALIDATE_HANDOFF_MS * 3 }), 'waiting');
+  // No error anywhere and no drafts yet: wait, as before.
+  assert.equal(decideBatch({ drafts: [], sawDrafts: false, startedAt: 0, now: 11 * 60 * 1000 }), 'waiting');
+});
+
+test('checkBatch hands the file off with the reason, and says when Landstar made no batch at all', async () => {
+  const { checkBatch, newBatchTracker, noteResponse, FAILED_UPLOAD_HANDOFF_MS, FAILED_VALIDATE_HANDOFF_MS } = require('./upload-batch-watch');
+  const upload = 'https://portal.landstaronline.com/loadboards/v1/bulkUpload';
+  const lines = [];
+  const noPage = { evaluate: async () => { throw new Error('the page must not be read when there is no batch'); } };
+  // The file got a 502 two minutes ago.
+  const failed = newBatchTracker(Date.now() - 3 * 60 * 1000);
+  noteResponse(failed, 'POST', upload, 502, '', Date.now() - FAILED_UPLOAD_HANDOFF_MS - 1000);
+  assert.equal(await checkBatch(noPage, failed, line => lines.push(line)), 'handoff');
+  assert.equal(failed.noBatch, true);
+  assert.match(failed.handoffReason, /answered the file with HTTP 502 and made no batch/);
+  assert.match(lines.pop(), /HTTP 502 9\d seconds ago .*the next file goes now/);
+  // ...and only 30 seconds ago: keep waiting (a result window may still come).
+  const fresh = newBatchTracker(Date.now() - 60000);
+  noteResponse(fresh, 'POST', upload, 504, '', Date.now() - 30000);
+  assert.equal(await checkBatch(noPage, fresh, line => lines.push(line)), 'waiting');
+  assert.equal(fresh.noBatch, false);
+  // The check step got a 504 long enough ago and Landstar lists no loads for the batch (or cannot be read).
+  for (const answer of [[], null]) {
+    const batch = newBatchTracker(Date.now() - 5 * 60 * 1000);
+    noteResponse(batch, 'POST', upload, 201, '{"batchId":372666,"count":22}');
+    noteResponse(batch, 'PUT', `${upload}/validateBatch/372666`, 504, '', Date.now() - FAILED_VALIDATE_HANDOFF_MS - 1000);
+    const page = { evaluate: async () => answer };
+    assert.equal(await checkBatch(page, batch, line => lines.push(line)), 'handoff');
+    assert.equal(batch.noBatch, false, 'Landstar has the batch: the usual 15-minute rule applies to it');
+    assert.match(batch.handoffReason, /check step for batch #372666 answered HTTP 504/);
+    assert.match(lines.pop(), /Batch #372666: Landstar's check step answered HTTP 504/);
+  }
+  // The check step failed a moment ago and Landstar cannot be read: still waiting.
+  const early = newBatchTracker(Date.now() - 60000);
+  noteResponse(early, 'POST', upload, 201, '{"batchId":5,"count":2}');
+  noteResponse(early, 'PUT', `${upload}/validateBatch/5`, 504, '', Date.now() - 10000);
+  assert.equal(await checkBatch({ evaluate: async () => null }, early, line => lines.push(line)), 'waiting');
+  assert.deepEqual(lines, []);
+});
+
+test('a hand-off for a failed file says why, is not a timeout, and carries "no batch" for the review check', async () => {
+  const page = {
+    waitForFunction: async () => { throw new Error('Timeout 1ms exceeded'); },
+    evaluate: async () => {}, waitForTimeout: async () => {}, $: async () => null, keyboard: { press: async () => {} }
+  };
+  const batchCheck = async () => 'handoff';
+  batchCheck.handoffReason = 'Landstar answered the file with HTTP 502 and made no batch for it';
+  batchCheck.noBatch = true;
+  await assert.rejects(closeSuccessfulUploadConfirmation(page, { timeout: 60000, checkEvery: 1, batchCheck }),
+    error => error.handedOff === true && error.noBatch === true && /HTTP 502 and made no batch for it; the bot moved on after \d+ seconds/.test(error.message)
+      && !/never showed|post step did not finish/.test(error.message));
+});

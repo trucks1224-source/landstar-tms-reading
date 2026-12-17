@@ -129,7 +129,7 @@ test('copy_load: the same load on other pickup days, dates moved together, never
   assert.equal(nextCopyId(load, '12/15/2026', taken), 'IMG-1-0-ALTB');
   assert.equal(nextCopyId({ id: '1209BLY1' }, '12/15/2026', new Set(['1215BLY1'])), '1215BLY2', 'AMERI numbers get the new day');
   assert.match(describeAction({ type: 'copy_load', loadId: 'IMG-1-0', dates: ['12/14/2026', '12/15/2026'], post: true }, { customer: 'COOLM 698845', load }),
-    /Copy load IMG-1-0 \(BLYTHEVILLE → PRINCE GEORGE\) to 2 pickup days \(12\/14, 12\/15\) and post them on Landstar/);
+    /Copy load IMG-1-0 \(BLYTHEVILLE → PRINCE GEORGE\) to 2 pickup days \(Mon 12\/14, Tue 12\/15\) and post them on Landstar/);
 });
 
 test('copy_load ids are all different, even when a normalizer turns every -ALT id into the same digits (12/09)', async () => {
@@ -308,4 +308,100 @@ test('found too: a driver named Mark, a 3-digit truck, ids with letters, the who
   assert.equal(findActionLoad(two, { loadId: '55123' }).load.id, '24911111', 'the Landstar # wins over an order number with the same ending');
   assert.equal(findActionLoad(two, { loadId: '193600900' }).load.id, '24933333');
   assert.equal(findActionLoad(two, { loadId: '600900' }).load.id, '24933333');
+});
+
+// Daniel 2026-12-10: "post my Blytheville Arkansas to Grapeland Texas for next week every day to deliver next
+// day" (heard as "boost my livelihood Arkansas to gravel Texas"): five copies came out with five-day pickup
+// windows, delivery a week later, at the raised $2,725 instead of Coolmore's $2,300.
+test('copies: one pickup day each, delivery as said, the customer\'s rate, earlier assistant copies replaced', async () => {
+  const { planLoadCopies, relevantLoads, describeAction } = await import('./assistantActions.js');
+  const source = { id: 'DAT-12UD69C', status: 'OPEN', fromDat: true, eCode: 'F', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX', miles: '507',
+    pickupTime: '12/06/2026 0800 - 12/11/2026 1600', deliveryTime: '12/14/2026 0800 - 1600', puDate: 'PU: 12/06/2026', rateInput: '2725', rateSource: 'user-entered',
+    rateRaise: { from: 2300, to: 2725 }, landstarPosting: { key: 'k' } };
+  const oldCopy = { ...source, id: 'DAT-12UD69C-ALTA', fromDat: undefined, rateRaise: undefined, manualEntry: true,
+    pickupTime: '12/14/2026 0800 - 12/19/2026 1600', deliveryTime: '12/21/2026 0800 - 1600', planningComment: 'Copied from DAT-12UD69C by the assistant', landstarPosting: { key: 'a' } };
+  const booked = { ...oldCopy, id: 'DAT-12UD69C-ALTB', pickupTime: '12/15/2026 0800 - 12/20/2026 1600', driver: 'Joe' };
+  const map = { 'COOLM 2698845 - FLAT': [source, oldCopy, booked] };
+  const now = new Date(2026, 11, 10, 18).getTime();
+  const week = ['12/14/2026', '12/15/2026', '12/16/2026', '12/17/2026', '12/18/2026'];
+  const { copies, skipped } = planLoadCopies(map, { customer: 'COOLM 2698845 - FLAT', load: source }, week, now, { deliveryDays: '1' });
+  assert.deepEqual(copies.map(copy => copy.fields.pickupTime), ['12/14/2026 0800 - 1600', '12/16/2026 0800 - 1600', '12/17/2026 0800 - 1600', '12/18/2026 0800 - 1600']);
+  assert.deepEqual(copies.map(copy => copy.fields.deliveryTime), ['12/15/2026 0800 - 1600', '12/17/2026 0800 - 1600', '12/18/2026 0800 - 1600', '12/21/2026 0800 - 1600'], 'next day; Friday delivers Monday');
+  assert.ok(copies.every(copy => copy.fields.rateInput === '2300'), 'Coolmore\'s rate, not the raise');
+  assert.deepEqual(copies[0].replaces, ['DAT-12UD69C-ALTA'], 'the earlier copy for Monday is replaced');
+  assert.deepEqual(skipped.map(item => item.reason), ['a load on this lane already picks up that day'], 'a copy with a driver is left alone');
+  // Not said: delivery by the miles, as before.
+  assert.equal(planLoadCopies(map, { customer: 'COOLM 2698845 - FLAT', load: source }, ['12/16/2026', '12/17/2026'], now).copies[0].fields.deliveryTime, '12/17/2026 0800 - 1600');
+  assert.match(describeAction({ type: 'copy_load', loadId: source.id, dates: week, post: true, deliveryDays: '1' }, { customer: 'COOLM 2698845 - FLAT', load: source }), /delivering the next day and post them/);
+  // The places the assistant gets for "livelihood Arkansas to gravel Texas": the real lanes AR -> TX, with a load to act on.
+  const { places } = relevantLoads(map, 'boost my livelihood Arkansas to gravel Texas', new Date(2026, 11, 10));
+  assert.match(places[0], /Blytheville, AR -> Grapeland, TX \(3; customer=COOLM 2698845 - FLAT id=DAT-12UD69C\)/);
+});
+
+test('the question\'s own lane goes first; earlier messages count less (12/10: Lebanon->San Antonio hid Blytheville->Grapeland)', () => {
+  const day = new Date(2026, 11, 10, 13, 0);
+  const many = Array.from({ length: 120 }, (_, i) => ({ id: String(30000000 + i), status: 'OPEN', origCity: i % 2 ? 'SAN ANTONIO' : 'LEBANON', origSt: i % 2 ? 'TX' : 'TN', destCity: 'SAN ANTONIO', destSt: 'TX', pickupTime: '12/11/2026 0800' }));
+  const map = { 'R X O 2429200 - VAN': many, 'COOLM 2698845 - FLAT': [{ id: 'DAT-12UD69C', status: 'OPEN', origCity: 'BLYTHEVILLE', origSt: 'AR', destCity: 'GRAPELAND', destSt: 'TX', pickupTime: '12/11/2026 0800' }] };
+  const { lines } = relevantLoads(map, 'post my Blytheville to Grapeland every day next week', day, 80, 'Lebanon TN to San Antonio TX Found 2 loads from Lebanon, TN to San Antonio, TX.');
+  assert.match(lines[0], /id=DAT-12UD69C/);
+  // An earlier message still brings its loads in when the question names none ("book it").
+  assert.match(relevantLoads(map, 'book it for Steve', day, 5, 'Blytheville to Grapeland').lines[0], /id=DAT-12UD69C/);
+});
+
+test('create_load: a new load per pickup day from what was said (12/10: "just create a load if I tell it to")', async () => {
+  const { planNewLoads, describeAction, APP_ACTIONS } = await import('./assistantActions.js');
+  assert.ok(APP_ACTIONS.has('create_load'));
+  const action = { type: 'create_load', customer: 'COOLM 2698845 - FLAT', rate: '2300', dates: ['12/14/2026', '12/18/2026', '12/09/2026'], deliveryDays: '1', post: true,
+    newLoad: { origCity: 'Blytheville', origSt: 'ar', destCity: 'Grapeland', destSt: 'TX', equipment: 'flatbed', weight: '', pickupHours: '', commodity: '' } };
+  const { loads, problem } = planNewLoads(action, new Date(2026, 11, 10).getTime());
+  assert.equal(problem, '');
+  assert.deepEqual(loads.map(item => item.date), ['12/14/2026', '12/18/2026'], 'a past day is left out');
+  assert.equal(loads[0].fields.pickupTime, '12/14/2026 0800 - 1600');
+  assert.equal(loads[0].fields.deliveryTime, '12/15/2026 0800 - 1600');
+  assert.equal(loads[1].fields.deliveryTime, '12/21/2026 0800 - 1600', 'Friday delivers Monday');
+  assert.equal(loads[0].fields.eCode, 'F');
+  assert.equal(loads[0].fields.rateInput, '2300');
+  assert.equal(loads[0].fields.origSt, 'AR');
+  assert.match(describeAction(action, null), /Create 3 new loads in COOLM 2698845 - FLAT: Blytheville, ar → Grapeland, TX, flatbed at \$2300/);
+  assert.match(planNewLoads({ ...action, customer: '' }).problem, /Which customer/);
+  assert.match(planNewLoads({ ...action, newLoad: { origCity: 'Blytheville' } }).problem, /city and state/);
+});
+
+test('near a city: loads within the miles asked, closest first; none in the city itself looks around it (12/11)', async () => {
+  const { searchLoads } = await import('./assistantActions.js');
+  const points = { 'MEMPHIS|TN': { lat: 35.15, lon: -90.05 }, 'W MEMPHIS|AR': { lat: 35.15, lon: -90.18 }, 'SOUTHAVEN|MS': { lat: 34.99, lon: -90.0 }, 'NASHVILLE|TN': { lat: 36.16, lon: -86.78 }, 'ATLANTA|GA': { lat: 33.75, lon: -84.39 } };
+  const locate = ({ city, state }) => {
+    const key = `${String(city || '').toUpperCase()}|${String(state || '').toUpperCase()}`;
+    if (points[key]) return [points[key]];
+    return state ? [] : Object.entries(points).filter(([name]) => name.startsWith(`${String(city).toUpperCase()}|`)).map(([, point]) => point);
+  };
+  const load = (id, origCity, origSt) => ({ id, status: 'OPEN', origCity, origSt, destCity: 'ATLANTA', destSt: 'GA', pickupTime: '12/14/2026 0800' });
+  const map = { A: [load('1', 'SOUTHAVEN', 'MS'), load('2', 'W MEMPHIS', 'AR'), load('3', 'NASHVILLE', 'TN')] };
+  const now = new Date(2026, 11, 11);
+  const near = searchLoads(map, { originCities: ['Memphis'], originStates: ['TN'], radiusMiles: '50' }, now, { locate });
+  assert.deepEqual(near.results.map(item => item.load.id), ['2', '1'], 'West Memphis (8 mi) before Southaven (11 mi); Nashville is 200 mi away');
+  assert.deepEqual(near.nearby, { miles: 50, asked: true, cities: ['Memphis'] });
+  const none = searchLoads(map, { originCities: ['Memphis'], originStates: ['TN'] }, now, { locate });
+  assert.equal(none.count, 2, 'nothing in Memphis itself: 150 miles around it (75 until 12/16)');
+  assert.equal(none.nearby.asked, false);
+  assert.equal(searchLoads(map, { originCities: ['Memphis'], originStates: ['TN'] }, now).count, 0, 'without the ZIP data (the TMS page): as before');
+});
+
+test('a new load goes to the account the short name and the equipment mean (Daniel 2026-12-14: "COOLM and post that 2700")', async () => {
+  const { accountForNewLoad, equipmentSection } = await import('./assistantActions.js');
+  const names = ['COOLM 2698845 - VAN', 'COOLM 2698845 - FLAT', 'COOLM 2698845 - REEFER', 'COOLM 2698845 - HAZ', 'AMERI 18347- ATZ', 'AMERI 18347- ATZ - FLAT',
+    'R X O 2429200 - VAN', 'R X O 2429200 - REEFER', 'R X O 2429200 - SNB', 'Para 1522166 - VAN', 'Para 1522166 - HAZ', 'Square 2570577 - ATZ'];
+  const pick = (said, equipment) => accountForNewLoad(said, names, equipment).account;
+  assert.equal(pick('COOLM 2698845', 'van'), 'COOLM 2698845 - VAN');
+  assert.equal(pick('COOLM', ''), 'COOLM 2698845 - VAN');
+  assert.equal(pick('Coolmore', 'reefer'), 'COOLM 2698845 - REEFER');
+  assert.equal(pick('coolm', 'step deck'), 'COOLM 2698845 - FLAT');
+  assert.equal(pick('square', 'hazmat'), 'Square 2570577 - ATZ', 'the only account of that name, whatever the equipment');
+  assert.equal(pick('Americo', 'van'), 'AMERI 18347- ATZ', 'a van load and no VAN section: the plain account');
+  assert.equal(pick('AMERI', 'flatbed'), 'AMERI 18347- ATZ - FLAT');
+  assert.equal(pick('rxo', 'van'), 'R X O 2429200 - VAN');
+  assert.equal(pick('COOLM 2698845 - HAZ', 'van'), 'COOLM 2698845 - HAZ', 'a full name is taken as said');
+  assert.deepEqual(accountForNewLoad('para', names, 'flatbed'), { account: '', choices: ['Para 1522166 - VAN', 'Para 1522166 - HAZ'] }, 'no such section: it asks');
+  assert.deepEqual(accountForNewLoad('Nolan', names, 'van'), { account: '', choices: [] });
+  assert.deepEqual(['van', 'dry van', 'reefer', 'flatbed', 'step deck', 'hazmat van', ''].map(equipmentSection), ['van', 'van', 'reefer', 'flatbed', 'flatbed', 'hazmat', 'van']);
 });

@@ -13,6 +13,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { visibleProblems, newProblems, summarizeTodayByAccount, todayTotals, todayTimeline } from './lib/todayPanel';
 import { trackingGaps } from './app/trackingGaps.js';
+import { todaysImports, describeImport, unaccountedRows } from './app/importRecords.js';
 
 const hiddenKey = 'landstar_hiddenProblems';
 const timeOf = ms => (ms ? new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '');
@@ -197,13 +198,14 @@ export function ProblemBanner({ problems = [] }) {
   );
 }
 
-export function TodayPanel({ today, ordersMap = {}, isHotLane = () => false, onOpenAccount = null }) {
+export function TodayPanel({ today, ordersMap = {}, importRecords = [], isHotLane = () => false, onOpenAccount = null }) {
   const [open, setOpen] = useState(false);
   const rows = summarizeTodayByAccount(today, ordersMap, isHotLane);
   const totals = todayTotals(today, rows);
   const timeline = todayTimeline(today);
   const problems = today?.problems || [];
   const gaps = trackingGaps(ordersMap);
+  const imports = todaysImports(importRecords);
 
   return (
     <>
@@ -229,15 +231,16 @@ export function TodayPanel({ today, ordersMap = {}, isHotLane = () => false, onO
                 ['Exported', totals.exported, 'Loads exported to Landstar from the TMS'],
                 ['Booked', totals.booked, 'Loads booked today'],
                 ['Files posted', totals.filesPosted, 'Spreadsheets the upload bot posted on Landstar'],
-                ['Files failed', totals.filesFailed, 'Upload attempts that did not go through', totals.filesFailed ? 'text-red-300' : ''],
+                ['Files failed', totals.filesFailed, `Files that are not up: their last try today did not go through. A file that went up on a later try is not counted.${totals.failedTries ? ` ${totals.failedTries} failed tries in all today.` : ''}`, totals.filesFailed ? 'text-red-300' : '', totals.failedTries > totals.filesFailed ? `${totals.failedTries} retries` : ''],
                 ['Rates raised', totals.raised, 'Rates the bot raised to beat another agent on the board'],
                 ['ATZ had it', totals.skippedAtz, 'Loads not posted because ATZ already has them'],
                 ['To check', totals.reviews, 'Uploads Landstar never confirmed (Downloads\\landstar-upload-review)', totals.reviews ? 'text-amber-300' : ''],
                 ['From chat', totals.chat, 'Lists and loads that came in from Google Chat']
-              ].map(([label, value, title, color = '']) => (
+              ].map(([label, value, title, color = '', note = '']) => (
                 <div key={label} title={title} className="bg-slate-800/60 border border-slate-700 rounded p-2 text-center">
                   <div className={`text-xl font-bold ${color || 'text-white'}`}>{value}</div>
                   <div className="text-[10px] uppercase text-gray-400">{label}</div>
+                  {note && <div className="text-[10px] text-gray-500">{note}</div>}
                 </div>
               ))}
             </div>
@@ -272,6 +275,27 @@ export function TodayPanel({ today, ordersMap = {}, isHotLane = () => false, onO
               </div>
             )}
 
+            <div className="mb-4">
+              <h3 className="text-xs font-bold text-gray-300 uppercase mb-1" title="Every list imported today (Google Chat or by hand): the rows in the file and where each went">📥 Lists imported today ({imports.length})</h3>
+              {imports.length === 0 ? (
+                <p className="text-xs text-gray-500">No lists imported today on this computer yet.</p>
+              ) : (
+                <ul className="space-y-1">
+                  {imports.map(item => (
+                    <li key={`${item.at}|${item.account}`} className={`text-xs rounded px-2 py-1 ${unaccountedRows(item) || !item.listed && !item.toSnb ? 'bg-amber-950/70 text-amber-100' : 'bg-slate-800/60 text-gray-200'}`}>
+                      <b>{new Date(item.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</b>
+                      {' · '}
+                      {onOpenAccount && ordersMap[item.account] ? (
+                        <button type="button" onClick={() => { onOpenAccount(item.account); setOpen(false); }} className="font-bold text-sky-300 hover:text-white cursor-pointer">{item.account}</button>
+                      ) : <b>{item.account}</b>}
+                      {item.source === 'chat' ? ` · 💬 ${item.label || 'chat'}` : item.files?.[0] ? ` · ${item.files[0]}` : ''}
+                      {' · '}{describeImport(item)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
             <h3 className="text-xs font-bold text-gray-300 uppercase mb-1">By account</h3>
             {rows.length === 0 ? (
               <p className="text-xs text-gray-500 mb-4">Nothing exported, posted or booked yet today.</p>
@@ -282,7 +306,7 @@ export function TodayPanel({ today, ordersMap = {}, isHotLane = () => false, onO
                     <th className="text-left py-1 pr-2">Account</th>
                     <th className="text-right pr-2" title="Loads exported to Landstar today">Exported</th>
                     <th className="text-right pr-2">Booked</th>
-                    <th className="text-right pr-2" title="Spreadsheets posted / failed">Files ok / failed</th>
+                    <th className="text-right pr-2" title="Spreadsheets posted / files that are not up (their last try failed)">Files ok / failed</th>
                     <th className="text-right pr-2" title="Loads the bot checked on the Landstar board">Checked</th>
                     <th className="text-right pr-2">Raised</th>
                     <th className="text-right pr-2" title="Not posted: ATZ already has the load">ATZ had it</th>

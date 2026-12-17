@@ -42,7 +42,19 @@ export function dueCheckins(customerOrdersMap, sent = {}, now = new Date()) {
   return due;
 }
 
-export function checkinText(load) {
+// Pickup day, truck not loaded yet (Daniel 2026-12-12: "send drivers a text message in the morning asking
+// if they're good to go for the load and the ETA"): the morning text asks that instead of location.
+const isPickupMorning = (load, now) => {
+  const pickup = dayOf(load?.pickupTime);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Boolean(pickup) && pickup.getTime() === today.getTime() && !/loaded|transit|delivery|deliver/i.test(String(load?.trackingStage || ''));
+};
+export function checkinText(load, now = new Date()) {
+  if (isPickupMorning(load, now)) {
+    const number = load?.landstarLoadId ? `Landstar #${load.landstarLoadId}` : `load ${load?.id}`;
+    const where = load?.origCity ? ` in ${title(load.origCity)}${load.origSt ? `, ${load.origSt}` : ''}` : '';
+    return `Good morning${load?.driver ? ` ${String(load.driver).trim()}` : ''}, Daniel with Landstar here. Are you good to go for today's pickup${where} (${number})? Please reply with your ETA to the shipper. Thank you! Reply STOP to stop texts.`;
+  }
   const lane = load?.origCity && load?.destCity ? ` (${title(load.origCity)} -> ${title(load.destCity)})` : '';
   const number = load?.landstarLoadId ? `Landstar #${load.landstarLoadId}` : `load ${load?.id}`;
   return `Good morning${load?.driver ? ` ${String(load.driver).trim()}` : ''}, Daniel with Landstar here. Please reply with your location and ETA for ${number}${lane}. Thank you! Reply STOP to stop texts.`;

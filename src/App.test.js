@@ -13,6 +13,14 @@ import * as textLoads from './lib/textLoads.js';
 import * as emailWorker from './lib/emailWorker.js';
 import * as gmailRetry from './lib/gmailRetry.js';
 import * as hotLanes from './lib/hotLanes.js';
+import * as coolmRateCut from './lib/coolmRateCut.js';
+import * as exportGuard from './lib/exportGuard.js';
+import * as removalLog from './lib/removalLog.js';
+import * as vanRateCut from './lib/vanRateCut.js';
+import * as vanReset from './app/vanReset.js';
+import * as cityZipLookup from './app/cityZipLookup.js';
+import * as bookingZips from './app/bookingZips.js';
+import * as textDelivery from './lib/textDelivery.js';
 import * as backgroundBrightness from './lib/backgroundBrightness.js';
 import * as teamLogos from './lib/teamLogos.js';
 import * as teamData from './lib/teamData.js';
@@ -32,6 +40,12 @@ import * as teamStatus from './lib/teamStatus.js';
 import * as snbLists from './lib/snbLists.js';
 import * as rxoPosting from './lib/rxoPosting.js';
 import * as offers from './lib/offers.js';
+import * as chatReplies from './lib/chatReplies.js';
+import { confirmedDeliveryEta, driverEtaPatch } from './lib/trackingEmails.js';
+import * as mixedLists from './lib/mixedLists.js';
+import * as ordersJsonLib from './lib/ordersJson.js';
+import * as savedLoadsLib from './lib/savedLoads.js';
+import * as pickupCalendarLib from './lib/pickupCalendar.js';
 import * as callLeads from './lib/callLeads.js';
 import * as boardPostings from './lib/boardPostings.js';
 import * as repostDropped from './lib/repostDropped.js';
@@ -44,6 +58,7 @@ import * as usZipLib from './lib/usZip.js';
 import * as laneHistory from './lib/laneHistory.js';
 import * as laneTexts from './lib/laneTexts.js';
 import * as assistantActions from './lib/assistantActions.js';
+import * as locatePlace from './lib/locatePlace.js';
 import * as settlementLib from './lib/settlement.js';
 import * as aiScreenshot from './lib/aiScreenshot.js';
 import zipcodes from 'zipcodes';
@@ -157,6 +172,8 @@ const context = {
     if (name === './lib/trackingEmails.js') return trackingEmails;
     if (name === './lib/gmailRetry.js') return gmailRetry;
     if (name === './lib/hotLanes.js') return hotLanes;
+    if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/removalLog.js') return removalLog; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
+    if (name === './lib/textDelivery.js') return textDelivery;
     if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
     if (name === './lib/teamLogos.js') return teamLogos;
     if (name === './lib/teamData.js') return teamData;
@@ -177,6 +194,11 @@ const context = {
       if (name === './lib/snbLists.js') return snbLists;
       if (name === './lib/rxoPosting.js') return rxoPosting;
       if (name === './lib/offers.js') return offers;
+      if (name === './lib/chatReplies.js') return chatReplies;
+      if (name === './lib/mixedLists.js') return mixedLists;
+      if (name === './lib/ordersJson.js') return ordersJsonLib;
+      if (name === './lib/savedLoads.js') return savedLoadsLib;
+      if (name === './lib/pickupCalendar.js') return pickupCalendarLib;
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
       if (name === './lib/repostDropped.js') return repostDropped;
@@ -189,6 +211,7 @@ const context = {
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
+      if (name === './lib/locatePlace.js') return locatePlace;
       if (name === './lib/settlement.js') return settlementLib;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
     if (name === './lib/emailWorker.js') return emailWorker;
@@ -764,7 +787,7 @@ test('Google Chat spreadsheets: the account is remembered by the list name above
     ['Para 1522166 - ATZ', 'Para 1522166 - ATZ H'], 'NTG cards are never spreadsheets');
 });
 
-test('load cards: hand-added loads show their cities and dates, imported loads keep theirs', () => {
+test('load cards: loads show their own cities and dates as edited; the import text only when they have none', () => {
   const manual = policy.createManualLoad('576220745', {
     origCity: 'BLOOMINGTON', origSt: 'il', destCity: 'RENO', destSt: 'NV',
     pickupTime: '12/1/2026 1900 - 2300', deliveryTime: '12/6/2026 0800 - 1600'
@@ -777,7 +800,8 @@ test('load cards: hand-added loads show their cities and dates, imported loads k
   assert.equal(policy.getLoadCardRoute({ ...blank, destCity: 'RENO', destSt: 'NV' }), '? → RENO, NV');
   const imported = { route: 'COLONY, WY → RENO, NV', puDate: 'PU: 11/30', delDate: 'DFL: 12/2', origCity: 'X', pickupTime: '12/9/2026 0800' };
   assert.equal(policy.getLoadCardRoute(imported), 'COLONY, WY → RENO, NV');
-  assert.equal(policy.getLoadCardDates(imported), 'PU: 11/30 DFL: 12/2');
+  // Since 12/16 the load's own times win over the import's text (an edited date shows on the card).
+  assert.equal(policy.getLoadCardDates(imported), 'PU: 12/9/2026 DFL: 12/2');
 });
 
 test('AMERI 18347- ATZ: one Landstar posting offers VAN and REEFER', () => {
@@ -1054,6 +1078,17 @@ test('2279568 preserves VERNON rather than the preferred postal city for ZIP 900
   assert.equal(policy.getLandstarCity('MT. VERNON', { city: 'Mount Vernon' }), 'Mount Vernon');
 });
 
+// Daniel 2026-12-15: "We cannot post New Philadelphia hazmat loads" (Landstar's ESM agency).
+test('hazmat loads out of New Philadelphia, OH are never posted', async () => {
+  const { isBlockedHazmatOrigin } = await import('./app/importRules.js');
+  const load = { origCity: 'NEW PHILADELPHIA', origSt: 'OH', origZip: '44663', eCode: 'V' };
+  assert.equal(isBlockedHazmatOrigin({ ...load, hazmat: 'true' }), true);
+  assert.equal(isBlockedHazmatOrigin(load, 'R X O 2429200 - Haz'), true, 'a Haz list counts as hazmat');
+  assert.equal(isBlockedHazmatOrigin(load, 'R X O 2429200 - VAN'), false, 'not hazmat: still posts');
+  assert.equal(isBlockedHazmatOrigin({ ...load, origSt: 'PA', origZip: '17959' }, 'Para 1522166 - HAZ'), false, 'New Philadelphia, PA');
+  assert.equal(isBlockedHazmatOrigin({ origCity: 'Dover', origSt: 'OH', origZip: '44663' }, 'COOLM 2698845 - HAZ'), true, 'by ZIP');
+});
+
 test('Landstar city names are capped at 18 characters with known abbreviations', () => {
   assert.equal(policy.toLandstarCity('Washington Court House'), 'Washington CH');
   assert.equal(policy.toLandstarCity('WASHINGTON COURT HOUSE'), 'Washington CH');
@@ -1063,6 +1098,12 @@ test('Landstar city names are capped at 18 characters with known abbreviations',
   // Landstar rejected "EDMONTON INTERNATI" (2026-11-17 to 11-25): the city alone is found.
   assert.equal(policy.toLandstarCity('Edmonton International Airport'), 'Edmonton');
   assert.equal(policy.toLandstarCity('EDMONTON INTERNATIONAL'), 'EDMONTON');
+  // 12/14-12/15: cut at 18 characters and refused as Invalid Destination; the Post Office's short names instead.
+  assert.equal(policy.toLandstarCity('LUTHERVILLE TIMONIUM'), 'Luthvle Timon');
+  assert.equal(policy.toLandstarCity('Saint Stephens Church'), 'St Stephens Ch');
+  assert.equal(policy.toLandstarCity('Port Jefferson Station'), 'Port Jefferson Sta');
+  assert.equal(policy.toLandstarCity('Saint-Jean-sur-Richelieu').length <= 18, true);
+  assert.equal(policy.toLandstarCity('Saint Louis'), 'Saint Louis', 'a name that fits is left alone');
   // Westborough, MA 01580 is a business-only ZIP Landstar does not know; 01581 is the town's.
   assert.equal(policy.toLandstarZip('01580'), '01581');
   assert.equal(policy.toLandstarZip('77001'), '77001');
@@ -1619,38 +1660,30 @@ test('email posting codes use load overrides, profile defaults and fail closed f
   assert.equal(codes['87654321'], 'SNB');
 });
 
-test('pickup calendar has a large labeled trigger, keyboard focus and preserves date filtering', () => {
+test('pickup day buttons: one click for Today and Tomorrow, the big calendar from Date, the picked day on the button (12/16)', () => {
   const harness = createAppHarness(customers[0], [load]);
   const dateInput = () => harness.find(node => node.props.id === 'pickup-date-filter');
-  const trigger = harness.find(node => node.props['aria-label'] === 'Open pickup date calendar');
-  assert.equal(trigger.type, 'button');
-  assert.equal(trigger.props['aria-controls'], dateInput().props.id);
-  assert.match(trigger.props.className, /tms-slim-btn/);
-  assert.match(dateInput().props.className, /focus-visible:ring-2/);
-  let focused = 0;
-  let opened = 0;
-  const input = { focus() { focused++; }, showPicker() { opened++; } };
-  const event = { currentTarget: { parentElement: { querySelector: () => input } } };
-  trigger.props.onClick(event);
-  assert.equal(focused, 1);
-  assert.equal(opened, 1);
-  dateInput().props.onClick({ currentTarget: input });
-  assert.equal(opened, 2, 'the entire date field opens the picker');
-  delete input.showPicker;
-  trigger.props.onClick(event);
-  assert.equal(focused, 2, 'older browsers can still focus and edit the date');
+  const dateButton = () => harness.find(node => node.props['aria-label'] === 'Open pickup date calendar');
+  const button = start => harness.find(node => node.type === 'button' && String([node.props.children].flat(Infinity).join('')).startsWith(start));
+  assert.equal(dateInput().props.open, false);
+  assert.equal(dateInput().props.today, '2026-10-01');
+  dateButton().props.onClick();
+  harness.render();
+  assert.equal(dateInput().props.open, true, 'the Date button opens the calendar');
+  assert.equal(dateInput().props.counts['2026-10-27'], 1);
   dateInput().props.onChange({ target: { value: '2026-10-27' } });
+  dateInput().props.onClose();
   harness.render();
   assert.equal(dateInput().props.value, '2026-10-27');
-  const clear = harness.find(node => node.props['aria-label'] === 'Clear pickup date filter');
-  clear.props.onClick();
+  assert.ok(String(dateButton().props.children).includes('10/27'), 'the picked day shows on the Date button');
+  assert.equal(dateButton().props['aria-pressed'], true);
+  harness.find(node => node.props['aria-label'] === 'Clear pickup date filter').props.onClick();
   harness.render();
   assert.equal(dateInput().props.value, '');
-  const shortcut = label => harness.find(node => node.type === 'button' && node.props.children.includes(label));
-  shortcut('Today').props.onClick();
+  button('Today (').props.onClick();
   harness.render();
   assert.equal(dateInput().props.value, '2026-10-01');
-  shortcut('Tomorrow').props.onClick();
+  button('Tomorrow (').props.onClick();
   harness.render();
   assert.equal(dateInput().props.value, '2026-10-02');
 });
@@ -1689,10 +1722,14 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       effects.push(run);
     },
     useMemo: compute => compute(),
+    useDeferredValue: value => value,
     useRef: initial => react.useState({ current: initial })[0]
   };
   const appContext = {
     Date: TestDate,
+    // Every save in these tests compares the fast text of the load list with JSON.stringify's (App.jsx
+    // checkedOrdersText) and throws on a difference: a load changed in place that the fast save missed.
+    __tmsCheckSaves: true,
     module: { exports: {} },
     console: { ...console, error: (...args) => errors.push(args) },
     localStorage: {
@@ -1718,6 +1755,8 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/trackingEmails.js') return trackingEmails;
       if (name === './lib/gmailRetry.js') return gmailRetry;
       if (name === './lib/hotLanes.js') return hotLanes;
+      if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/removalLog.js') return removalLog; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
+      if (name === './lib/textDelivery.js') return textDelivery;
       if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
       if (name === './lib/teamLogos.js') return teamLogos;
       if (name === './lib/teamData.js') return teamData;
@@ -1738,6 +1777,11 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/snbLists.js') return snbLists;
       if (name === './lib/rxoPosting.js') return rxoPosting;
       if (name === './lib/offers.js') return offers;
+      if (name === './lib/chatReplies.js') return chatReplies;
+      if (name === './lib/mixedLists.js') return mixedLists;
+      if (name === './lib/ordersJson.js') return ordersJsonLib;
+      if (name === './lib/savedLoads.js') return savedLoadsLib;
+      if (name === './lib/pickupCalendar.js') return pickupCalendarLib;
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
       if (name === './lib/repostDropped.js') return repostDropped;
@@ -1750,6 +1794,7 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
+      if (name === './lib/locatePlace.js') return locatePlace;
       if (name === './lib/settlement.js') return settlementLib;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
       if (name === './lib/emailWorker.js') return extraContext.emailWorkerModule || emailWorker;
@@ -1812,12 +1857,12 @@ function createAppHarness(customer, existing, supabase = null, savedRates = {}, 
       await this.importExcelFiles([rows]);
     },
     // Several files picked together in the file dialog (one list per file).
-    async importExcelFiles(fileRows, bookType = 'xlsx') {
+    async importExcelFiles(fileRows, bookType = 'xlsx', names = []) {
       const files = fileRows.map((rows, index) => {
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), 'Loads');
         const buffer = XLSX.write(workbook, { type: 'array', bookType });
-        return { name: `loads-${index + 1}.${bookType}`, arrayBuffer: async () => buffer };
+        return { name: names[index] || `loads-${index + 1}.${bookType}`, arrayBuffer: async () => buffer };
       });
       const input = findExcelInput(tree);
       assert.ok(input, 'Excel import control exists');
@@ -1968,6 +2013,8 @@ function createSyncContext(storage) {
       if (name === './lib/trackingEmails.js') return trackingEmails;
       if (name === './lib/gmailRetry.js') return gmailRetry;
       if (name === './lib/hotLanes.js') return hotLanes;
+      if (name === './lib/coolmRateCut.js') return coolmRateCut; if (name === './lib/exportGuard.js') return exportGuard; if (name === './lib/removalLog.js') return removalLog; if (name === './lib/vanRateCut.js') return vanRateCut; if (name === './app/vanReset.js') return vanReset; if (name === './app/cityZipLookup.js') return cityZipLookup; if (name === './app/bookingZips.js') return bookingZips;
+      if (name === './lib/textDelivery.js') return textDelivery;
       if (name === './lib/backgroundBrightness.js') return backgroundBrightness;
       if (name === './lib/teamLogos.js') return teamLogos;
       if (name === './lib/teamData.js') return teamData;
@@ -1988,6 +2035,11 @@ function createSyncContext(storage) {
       if (name === './lib/snbLists.js') return snbLists;
       if (name === './lib/rxoPosting.js') return rxoPosting;
       if (name === './lib/offers.js') return offers;
+      if (name === './lib/chatReplies.js') return chatReplies;
+      if (name === './lib/mixedLists.js') return mixedLists;
+      if (name === './lib/ordersJson.js') return ordersJsonLib;
+      if (name === './lib/savedLoads.js') return savedLoadsLib;
+      if (name === './lib/pickupCalendar.js') return pickupCalendarLib;
       if (name === './lib/callLeads.js') return callLeads;
       if (name === './lib/boardPostings.js') return boardPostings;
       if (name === './lib/repostDropped.js') return repostDropped;
@@ -2000,6 +2052,7 @@ function createSyncContext(storage) {
       if (name === './lib/laneHistory.js') return laneHistory;
       if (name === './lib/laneTexts.js') return laneTexts;
       if (name === './lib/assistantActions.js') return assistantActions;
+      if (name === './lib/locatePlace.js') return locatePlace;
       if (name === './lib/settlement.js') return settlementLib;
       if (name === './lib/aiScreenshot.js') return aiScreenshot;
       if (name === './lib/emailWorker.js') return emailWorker;
@@ -2257,8 +2310,11 @@ test('With rate and No rate buttons show only those loads', () => {
     { ...load, id: '3', rateInput: '0' }
   ]);
   const shownIds = () => ['1', '2', '3'].filter(id => app.find(node => node.props?.['aria-label'] === `Rate for load ${id}`));
-  const clickButton = prefix => app.find(node => node.type === 'button'
-    && String([node.props.children].flat(Infinity).join('')).startsWith(prefix)).props.onClick();
+  // 12/16: the rate filter is a list in the slim filter bar.
+  const clickButton = prefix => {
+    const value = prefix.startsWith('With') ? 'with' : prefix.startsWith('No') ? 'without' : '';
+    app.find(node => node.type === 'select' && node.props['aria-label'] === 'Rate').props.onChange({ target: { value } });
+  };
   assert.deepEqual(shownIds(), ['1', '2', '3']);
   clickButton('With rate (1)');
   app.render();
@@ -2639,6 +2695,27 @@ test('RXO allLoadsSearch export imports pickup and delivery times from its own c
   assert.equal(imported.deliveryTime, '11/06/2026 0800 - 1200');
   assert.equal(imported.miles, '500');
   assert.equal(app.errors.length, 0);
+});
+
+test("an RXO list file is not imported into another customer; into an RXO customer it is (12/14)", async () => {
+  const rows = [
+    ['Order Number', 'Equipment Type', 'Origin - City', 'Origin - State', 'Origin - Zip',
+      'Pickup Time', 'Destination - City', 'Destination - State', 'Destination - Zip',
+      'Delivery Time', 'Weight', 'Commodity', 'Loaded Miles'],
+    ['24950817', 'Van - 53 Feet', 'Saint Joseph', 'MO', '64503', 46331.833333333336,
+      'Blue Springs', 'MO', '64014', 46332.541666666664, '44000lbs', 'HAZMAT', '60 miles']
+  ];
+  const rxoName = 'allLoadsSearch_Export - 2026-12-14T125657.264.xlsx';
+  // Para is picked: the RXO list replaces nothing and adds nothing.
+  const para = createAppHarness(customers[0], [load]);
+  await para.importExcelFiles([rows], 'xlsx', [rxoName]);
+  const kept = JSON.parse(para.storage.get('landstar_customerOrdersMap'))[customers[0]];
+  assert.deepEqual(kept.map(order => order.id), [load.id], 'the customer keeps its own loads');
+  assert.ok(para.alerts.some(message => /is an RXO list/.test(String(message)) && String(message).includes(customers[0])));
+  // The RXO customer is picked: imported as always.
+  const rxo = createAppHarness(customers[1], []);
+  await rxo.importExcelFiles([rows], 'xlsx', [rxoName]);
+  assert.ok(JSON.parse(rxo.storage.get('landstar_customerOrdersMap'))[customers[1]].some(order => order.id === '24950817'));
 });
 
 test('equipment dropdowns save two alternates and allow removing automatic alternates', () => {
@@ -3090,16 +3167,16 @@ test('pickup and delivery state filters narrow a global search across customers 
     return cards.map(card => card.props.id).sort();
   };
   assert.equal(ids().length, 4);
-  app.find(node => node.props?.['aria-label'] === 'Filter by delivery state')
-    .props.onChange({ target: { value: 'NC' } });
+  app.find(node => node.props?.label === 'Delivery' && typeof node.props?.onChange === 'function')
+    .props.onChange('NC');
   app.render();
   assert.deepEqual(ids(), ['load-card-foreign-nc', 'load-card-to-nc', 'load-card-wrong-origin'], 'delivery NC');
-  app.find(node => node.props?.['aria-label'] === 'Filter by pickup state')
-    .props.onChange({ target: { value: 'AR' } });
+  app.find(node => node.props?.label === 'Pickup' && typeof node.props?.onChange === 'function')
+    .props.onChange('AR');
   app.render();
   assert.deepEqual(ids(), ['load-card-foreign-nc', 'load-card-to-nc'], 'AR to NC');
-  app.find(node => node.props?.['aria-label'] === 'Filter by delivery state')
-    .props.onChange({ target: { value: '' } });
+  app.find(node => node.props?.label === 'Delivery' && typeof node.props?.onChange === 'function')
+    .props.onChange('');
   app.render();
   assert.deepEqual(ids(), ['load-card-foreign-nc', 'load-card-to-nc', 'load-card-to-tx'], 'pickup AR');
 });
@@ -3146,9 +3223,9 @@ test('OFFER Select All selects every customer using distinct identities for repe
   assert.equal(cards().length, 2);
   assert.ok(cards().some(card => textOf(card).includes(customers[0])));
   assert.ok(cards().some(card => textOf(card).includes(customers[1])));
-  assert.ok(app.find(node => node.type === 'button' && textOf(node) === 'All (2)'));
-  assert.ok(app.find(node => node.type === 'button' && textOf(node) === 'With rate (1)'));
-  assert.ok(app.find(node => node.type === 'button' && textOf(node) === 'No rate (1)'));
+  assert.ok(app.find(node => node.type === 'option' && textOf(node) === 'Any rate (2)'));
+  assert.ok(app.find(node => node.type === 'option' && textOf(node) === 'With rate (1)'));
+  assert.ok(app.find(node => node.type === 'option' && textOf(node) === 'No rate (1)'));
   const selectAll = () => app.find(node => node.type === 'input' && node.props.className === 'w-6 h-6 cursor-pointer accent-blue-600');
   selectAll().props.onChange();
   app.render();
@@ -3220,7 +3297,7 @@ test('an Excel import clears a leftover search and leaves Booked Loads so the ne
   const app = createAppHarness(customers[0], [
     { ...load, id: '2', status: 'BOOKED', tag: 'BOOKED', driver: 'Alex Driver' }
   ]);
-  const search = () => app.find(node => node.type === 'input' && node.props['aria-label'] === 'Search loads across all customers');
+  const search = () => app.find(node => node.props?.['aria-label'] === 'Search loads across all customers');
   search().props.onChange({ target: { value: 'Shepardsville' } });
   app.render();
   app.find(node => node.type === 'button' && textOf(node) === 'BOOKED (1)').props.onClick();
@@ -3397,6 +3474,14 @@ test('automated email imports replace per-customer lists only after loading ever
 
 const textOf = node => (node?.props?.children || []).flat(Infinity)
   .map(child => (typeof child === 'string' || typeof child === 'number' ? String(child) : textOf(child))).join('');
+
+test('booking a load DAT had dropped clears the dropped marks, so no check reopens it (12/11)', () => {
+  const booked = policy.bookLoad({ ...load, driver: 'Carlos', status: 'ENT', fromDat: true, datGoneAt: '2026-12-11T15:30:00.000Z', coveredAt: '2026-12-11T15:30:00.000Z' });
+  assert.equal(booked.status, 'BOOKED');
+  assert.equal('datGoneAt' in booked, false);
+  assert.equal('coveredAt' in booked, false);
+  assert.equal(booked.fromDat, true);
+});
 
 test('booking needs a driver and moves the load to BOOKED', () => {
   assert.throws(() => policy.bookLoad({ ...load, driver: '  ' }), /driver name/);
@@ -3841,11 +3926,13 @@ test('full customer lists automatically queue missing postings, including Paramo
   const queued = [];
   let sends = 0;
   let confirmations = 0;
+  const notices = [];
   const handler = source.slice(source.indexOf('  const queueDroppedPostings ='), source.indexOf('  const unseenInquiryCount ='));
   const queueDropped = vm.runInNewContext(`${handler}; queueDroppedPostings`, {
     LARGE_DROP_MIN: 10,
     addToUnpostQueue: items => queued.push(...items),
     sendUnpostQueueToBot: () => { sends += 1; },
+    pushNotice: text => notices.push(text),
     window: { confirm: () => { confirmations += 1; return false; } }
   });
   const dropped = [{ customer: 'Para 1522166 - ATZ', loadId: '222222', posting: { originZip: '60007' } }];
@@ -3857,6 +3944,7 @@ test('full customer lists automatically queue missing postings, including Paramo
   const posted = many.map(() => ({ landstarPosting: {} }));
   assert.equal(queueDropped({ droppedPostings: many }, posted, { interactive: false }), 0);
   assert.equal(confirmations, 0, 'background imports cannot confirm a large drop');
+  assert.match(notices.join(' '), /left up/, 'and Daniel is told the loads were left on Landstar (12/16)');
   assert.equal(queueDropped({ droppedPostings: many }, posted), 0);
   assert.equal(confirmations, 1, 'interactive Paramount imports retain the large-drop safeguard');
   assert.equal(queued.length, 1);
@@ -4186,6 +4274,8 @@ test('RXO ATZ van loads priced from DAT export under the DAT rate, by tier', () 
   assert.equal(discount(1200, { ...van, eCode: 'R' }), 0, 'van loads only');
   assert.equal(discount(1200, { ...van, hazmat: 'true' }), 0, 'hazmat keeps the full rate');
   assert.equal(discount(1200, van, 'R X O 2429200 - ATZ P'), 0, 'RXO ATZ only, not ATZ P');
+  assert.equal(discount(1200, van, 'R X O 2429200 - VAN'), 100, 'RXO VAN (the renamed ATZ list) again, 12/11');
+  assert.equal(discount(1200, van, 'R X O 2429200 - SNB'), 0, 'not SNB');
 });
 
 test('RXO ATZ loads that pick up and deliver in the same city are not exported', () => {
@@ -4193,7 +4283,11 @@ test('RXO ATZ loads that pick up and deliver in the same city are not exported',
   assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - ATZ', load), true);
   assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - ATZ', { ...load, destCity: 'Joliet' }), false);
   assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - ATZ', { ...load, destSt: 'IN' }), false, 'same name, other state');
-  assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - ATZ P', load), false, 'RXO ATZ only');
+  assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - ATZ P', load), false, 'not the Panels list');
+  assert.equal(policy.isRxoSameCityLoad('R X O 2429200 - Panels', load), false, 'not the Panels list');
+  // 12/11: the sections renamed from ATZ (REEFER, VAN, Flat, Haz) have the rule too.
+  for (const name of ['R X O 2429200 - REEFER', 'R X O 2429200 - VAN', 'R X O 2429200 - Flat', 'R X O 2429200 - Haz']) assert.equal(policy.isRxoSameCityLoad(name, load), true, name);
+  assert.equal(policy.isRxoSameCityLoad('Nolan 965974 - VAN', load), false);
 });
 
 test('Para ATZ H screenshots put red order numbers on hold too; other customers stay open', () => {
@@ -4489,7 +4583,19 @@ test('Paramount tracking emails: both Para accounts, the right emails at the rig
   const left = { ...arrived, leftShipperAt: '2026-11-06T15:00:00Z', deliveryEta: '2026-11-07T14:00:00Z' };
   assert.deepEqual([...policy.getDueParamountEmails(sent, left, now)], ['departed'], 'left before the arrived email went out: one email covers both');
   assert.equal(policy.applyParamountTrackingInfo(sent, left).trackingStage, 'Loaded');
-  assert.match(policy.buildParamountEmail('departed', booked, left), /left the shipper in Kearny, NJ .*heading to Jacksonville, FL\. The estimated arrival at delivery is 11\/07 at 09:00 EST/);
+  // 12/14: Clarity's delivery ETA (11/07 at 09:00) is never sent; only an ETA the driver confirmed, and only while fresh.
+  assert.match(policy.buildParamountEmail('departed', booked, left), /left the shipper in Kearny, NJ .*heading to Jacksonville, FL\. We will send the delivery ETA as soon as the driver confirms it\./);
+  assert.doesNotMatch(policy.buildParamountEmail('departed', booked, left), /09:00|estimated arrival/);
+  const etaNow = Date.parse('2026-11-06T16:00:00Z');
+  const confirmed = { ...booked, deliveryEta: 'ETA 2:30 PM', deliveryEtaAt: '2026-11-06T15:00:00Z' };
+  assert.match(policy.buildParamountEmail('departed', confirmed, left, { now: etaNow }), /heading to Jacksonville, FL\. The driver's estimated arrival at delivery is 2:30 PM\./);
+  assert.match(policy.buildParamountEmail('location', confirmed, { ...left, lastLocation: 'Florence, SC' }, { now: etaNow }), /the truck is in Florence, SC.*The driver's estimated arrival at delivery is 2:30 PM\./);
+  assert.doesNotMatch(policy.buildParamountEmail('location', booked, { ...left, lastLocation: 'Florence, SC' }, { now: etaNow }), /estimated arrival|09:00/, 'a location email still goes, without an ETA');
+  assert.doesNotMatch(policy.buildParamountEmail('departed', confirmed, left, { now: etaNow + 19 * 60 * 60 * 1000 }), /2:30 PM/, 'an ETA given 19 hours ago is not sent');
+  assert.equal(confirmedDeliveryEta({ deliveryEta: '2:30 PM' }, etaNow), '', 'no time it was given: not confirmed');
+  assert.deepEqual(driverEtaPatch(booked, left, 'ETA 2:30 PM', etaNow), { deliveryEta: '2:30 PM', deliveryEtaAt: '2026-11-06T16:00:00.000Z' }, 'loaded: the driver\'s answer is the delivery ETA');
+  assert.deepEqual(driverEtaPatch(booked, {}, 'I will be there at 11:00 AM', etaNow), { pickupEta: '11:00 AM' }, 'not loaded: the pickup ETA');
+  assert.deepEqual(driverEtaPatch(booked, left, 'on my way', etaNow), {});
   const done = policy.markParamountEmail(sent, 'departed');
   assert.equal(done.paramountTracking.emails.arrived.skipped, true);
   assert.deepEqual([...policy.getDueParamountEmails(done, left)], []);
@@ -4529,7 +4635,9 @@ test('RXO update requests: reply with status, location, typed pickup ETA and tra
   assert.equal(email.complete, true);
   email = policy.buildRxoUpdateEmail(booked, { ...tracking, leftShipperAt: 'done', deliveryEta: '2026-11-06T18:00:00Z', deliveryTimezone: 'America/New_York' });
   assert.match(email.text, /loaded and on the way to Pittston, PA/);
-  assert.match(email.text, /Delivery ETA: 11\/06 at 13:00 EST/);
+  // 12/14: not Clarity's ETA (11/06 at 13:00); the driver's, or a line saying it is being confirmed.
+  assert.match(email.text, /Delivery ETA: we are confirming it with the driver and will send it shortly\./);
+  assert.doesNotMatch(email.text, /13:00/);
   assert.doesNotMatch(email.text, /Pickup ETA/);
   assert.equal(email.complete, true);
   assert.equal(policy.buildRxoUpdateEmail(booked, {}).complete, false, 'not found in Clarity yet');
@@ -5051,7 +5159,7 @@ test('tracking emails go on Paramount\'s or RXO\'s rate confirmation; every RXO 
   for (const account of ['R X O 2429200 - ATZ', 'R X O 2429200 - ATZ H', 'R X O 2429200 - ATZ P', 'R X O 2429200 - ATZ V', 'R X O 2429200 - ATZ F', 'R X O 2429200 - ATZ R']) {
     assert.equal(policy.getTrackingEmailBroker(account), 'rxo', account);
   }
-  assert.equal(policy.getTrackingEmailBroker('Nolan 965974 - ATZ H'), '');
+  assert.equal(policy.getTrackingEmailBroker('Nolan 965974 - ATZ H'), 'ntg', 'Nolan is tracked since 12/11');
 });
 
 test('customer update requests are matched only against booked, undelivered loads', () => {
@@ -5334,8 +5442,11 @@ test('Landstar posting filter: posted, not posted and errors, with counts and ca
     { ...load, id: '8103', status: 'OPEN', destCity: 'Reno', exportError: { message: 'Weight is missing', at } }
   ]);
   app.render();
-  const button = label => app.find(node => node.type === 'button' && textOf(node) === label);
-  assert.ok(button('Posted (1)') && button('Not posted (1)') && button('Errors (1)'));
+  // 12/16: the Landstar filter is a list in the slim filter bar.
+  const option = label => app.find(node => node.type === 'option' && textOf(node) === label);
+  assert.ok(option('Posted (1)') && option('Not posted (1)') && option('Errors (1)'));
+  const values = { 'Posted (1)': 'posted', 'Not posted (1)': 'unposted', 'Errors (1)': 'error', All: '' };
+  const button = label => ({ props: { onClick: () => app.find(node => node.type === 'select' && node.props['aria-label'] === 'Landstar posting').props.onChange({ target: { value: values[label] } }) } });
   const cards = () => {
     const found = [];
     app.find(node => { if (node.props?.className?.includes?.('tms-load-card')) found.push(node.props.id); return false; });
@@ -5612,4 +5723,97 @@ test('Book Load on a load that is not on Landstar: the bot is asked, and the loa
   assert.equal(policy.mayPostFirst(carrier, { ...answer, truck: '', carrierMc: '547847' }, now), true);
   assert.equal(policy.mayPostFirst(carrier, { ...answer, truck: '', carrierMc: '111111' }, now), false);
   assert.equal(policy.mayPostFirst(carrier, answer, now), false, 'the answer was about a truck, the load now has a carrier');
+});
+
+// Daniel 2026-12-16: "give me the ability to mass post and mass unpost per customer".
+test('Unpost all sends every posted open load of the customer to the removal bot; booked loads stay', () => {
+  const posting = { originZip: '33830', destZip: '28625', pickupThru: '10/27/26 17:00', weight: 42000 };
+  const app = createAppHarness(customers[0], [
+    { ...load, id: 'P1', status: 'OPEN', landstarPosting: posting },
+    { ...load, id: 'P2', status: 'OPEN' },
+    { ...load, id: 'P3', status: 'BOOKED', landstarPosting: posting }
+  ], null, {}, { window: { confirm: () => true, location: { origin: 'http://localhost:5173' } }, AbortController, fetch: async () => ({ ok: true, json: async () => ({ ok: true }) }) });
+  app.render();
+  assert.ok(app.find(node => node.type === 'button' && textOf(node) === '⬆ Post all'));
+  app.find(node => node.type === 'button' && textOf(node) === '⬇ Unpost all').props.onClick();
+  app.render();
+  const queue = JSON.parse(app.storage.get('landstar_unpostQueue') || '[]');
+  assert.deepEqual(queue.map(item => item.loadId), ['P1']);
+});
+
+// Daniel 2026-12-16: "I wanted it to be the whole customer, not just certain accounts within the customer".
+test('Unpost all and Post all work on every account of the customer, whichever one is open', () => {
+  const posting = { originZip: '33830', destZip: '28625', pickupThru: '10/27/26 17:00', weight: 42000 };
+  const van = 'R X O 2429200 - VAN';
+  const haz = 'R X O 2429200 - Haz';
+  const para = 'Para 1522166 - ATZ';
+  const asked = [];
+  const app = createAppHarness(van, [], null, {}, {
+    window: { confirm: text => { asked.push(text); return true; }, location: { origin: 'http://localhost:5173' } },
+    AbortController, fetch: async () => ({ ok: true, json: async () => ({ ok: true }) }),
+    initialStorage: {
+      landstar_brokers: JSON.stringify([van, para, haz]),
+      landstar_customerOrdersMap: JSON.stringify({
+        [van]: [{ ...load, id: 'V1', status: 'OPEN', landstarPosting: posting }, { ...load, id: 'V2', status: 'OPEN' }],
+        [haz]: [{ ...load, id: 'H1', status: 'OPEN', landstarPosting: posting }, { ...load, id: 'H2', status: 'BOOKED', landstarPosting: posting }],
+        [para]: [{ ...load, id: 'X1', status: 'OPEN', landstarPosting: posting }]
+      })
+    }
+  });
+  app.render();
+  // The buttons name the customer when it has more than one account.
+  assert.ok(app.find(node => node.type === 'button' && textOf(node) === '⬆ Post all RXO'));
+  app.find(node => node.type === 'button' && textOf(node) === '⬇ Unpost all RXO').props.onClick();
+  app.render();
+  const queue = JSON.parse(app.storage.get('landstar_unpostQueue') || '[]');
+  assert.deepEqual(queue.map(item => [item.customer, item.loadId]), [[van, 'V1'], [haz, 'H1']], 'both RXO accounts; Para and the booked load stay');
+  assert.match(asked[0], /^Take all 2 posted load\(s\) of RXO off Landstar\?\n\n• VAN: 1\n• Haz: 1\n/);
+});
+
+// Daniel 2026-12-16: "show me all the loads in one list, that way I can approve or deny which load".
+test('loads held over $1,500 go into one list; Approve posts the load at their rate + $25, Deny drops it', async () => {
+  const listeners = new Map();
+  const posting = { originZip: '60440', destZip: '59801', pickupThru: '12/17/26 17:00', weight: 42000 };
+  const app = createAppHarness(customers[1], [
+    { ...load, id: 'R1', status: 'OPEN', rateInput: '4045', landstarPosting: posting },
+    { ...load, id: 'R2', status: 'OPEN', rateInput: '2084', landstarPosting: { ...posting, destZip: '45402' } }
+  ], null, {}, {
+    window: { confirm: () => true, location: { origin: 'http://localhost:5173' }, addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) },
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {}, AbortController, AbortSignal, fetch: async () => ({ ok: true, json: async () => ({ ok: true }) })
+  });
+  app.render();
+  app.effects.findLast(effect => String(effect).includes('landstar-rate-raises'))();
+  const held = (dest, from, rate) => ({ held: true, landstarLoadId: '', posting: { ...posting, destZip: dest }, lane: 'A -> B', from, to: rate + 25, competitor: 'UNT', competitorRate: rate });
+  listeners.get('landstar-rate-raises')({ detail: [held('59801', 4045, 5550), held('45402', 2084, 5500)] });
+  app.render();
+  const panel = () => app.find(node => node.props?.onApproveAll && Array.isArray(node.props.items));
+  assert.equal(JSON.stringify(panel().props.items.map(item => [item.loadId, item.to])), JSON.stringify([['R1', 5575], ['R2', 5525]]));
+  await panel().props.onApprove(panel().props.items[0]);
+  for (let i = 0; i < 3; i += 1) await new Promise(resolve => setImmediate(resolve));
+  app.render();
+  panel().props.onDeny(panel().props.items[0]);
+  app.render();
+  assert.equal(app.find(node => node.props?.onApproveAll && Array.isArray(node.props.items) && node.props.items.length) ?? undefined, undefined, 'the list is empty');
+  const ordersMap = app.states.find(state => state && typeof state === 'object' && !Array.isArray(state) && Array.isArray(state[customers[1]]));
+  const r1 = ordersMap[customers[1]].find(item => item.id === 'R1');
+  assert.equal(JSON.stringify([r1.rateInput, r1.rateSource]), JSON.stringify(['5575', 'approved-raise']));
+  assert.equal(ordersMap[customers[1]].find(item => item.id === 'R2').rateInput, '2084', 'denied: unchanged');
+  // The same held report again: the denied load does not come back.
+  listeners.get('landstar-rate-raises')({ detail: [held('45402', 2084, 5500)] });
+  app.render();
+  assert.equal(app.find(node => node.props?.onApproveAll && Array.isArray(node.props.items) && node.props.items.length) ?? undefined, undefined);
+});
+
+// Daniel 2026-12-16: "when I use the state to state filters I want that to search for every customer".
+test('a state-to-state filter shows matching loads from every customer', () => {
+  const app = createAppHarness(customers[0], [{ ...load, id: 'A1', origSt: 'TX', destSt: 'OK' }, { ...load, id: 'A2', origSt: 'GA', destSt: 'FL' }]);
+  app.states[2][customers[1]] = [{ ...load, id: 'B1', origSt: 'TX', destSt: 'OK' }];
+  app.render();
+  const pickers = [];
+  app.find(node => { if (node.props?.label === 'Pickup' && typeof node.props.onChange === 'function') pickers.push(node); return false; });
+  pickers[0].props.onChange('TX');
+  app.render();
+  const cards = [];
+  app.find(node => { if (node.props?.className?.includes?.('tms-load-card')) cards.push(node.props.id); return false; });
+  assert.deepEqual(cards.sort(), ['load-card-A1', 'load-card-B1']);
 });

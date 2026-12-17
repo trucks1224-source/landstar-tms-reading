@@ -18,6 +18,22 @@ function exportedRetentionMsFor(customer) {
 
 // Para 1522166 - HAZ / N HAZ (any spelling).
 const isParaAccount = customer => /^PARA1522166/.test(accountKey(normalizeCustomerName(customer)));
+
+// 📋 On the customer's own list, and on DAT too (Daniel 2026-12-11: "When I import into P ... it's not
+// removing the old loads"). #2296654 came in on Para's morning picture, DAT showed it as well, and from
+// then on only DAT could take it off: Para's afternoon picture no longer had it and it stayed posted.
+// Para: a load that was on Para's own list goes when a full list no longer has it, whatever DAT shows.
+// A load only DAT ever brought (never on a list) still follows DAT (12/10 rule).
+// onCustomerList is set by every list import (mergeImportedLoads); loads from before it are told by
+// their comment (the DAT search writes "Imported from DAT search ...", a list writes its own).
+const DAT_SEARCH_COMMENT = /^Imported from DAT search/i;
+const wasOnCustomerList = load => load?.onCustomerList === true
+  || (load?.onCustomerList === undefined && Boolean(load?.fromDat)
+    && Boolean(String(load?.planningComment || '').trim()) && !DAT_SEARCH_COMMENT.test(String(load.planningComment)));
+const followsDatOnly = (customer, load) => Boolean(load?.fromDat) && !(isParaAccount(customer) && wasOnCustomerList(load));
+// A covered load that DAT may still show stays as a covered card this long, so the DAT search does not
+// bring it straight back as a new load.
+const DAT_TWIN_SHIELD_MS = 24 * 60 * 60 * 1000;
 // Not on Landstar: never got a Landstar #, or its removal went through.
 const isOffLandstar = load => !load.landstarLoadId || ['gone', 'removed'].includes(load.landstarRemoval?.state);
 
@@ -40,8 +56,9 @@ function findDroppedPostings(customer, importedLoads, existingLoads, equipmentSc
   // Loads added by hand are never taken off Landstar for being missing from the list.
   // With an equipment scope (RXO's separate van/flatbed/reefer/hazmat lists), only postings in
   // the uploaded categories are candidates; the other lists' postings stay up.
-  // Loads the DAT search brought in (fromDat) follow DAT, never a customer's list (2026-12-09).
-  return existingLoads.filter(load => load.landstarPosting && !load.manualEntry && !load.fromDat
+  // Loads the DAT search brought in (fromDat) follow DAT, never a customer's list (2026-12-09);
+  // except a Para load that was on Para's own list (followsDatOnly, 12/11).
+  return existingLoads.filter(load => load.landstarPosting && !load.manualEntry && !followsDatOnly(customer, load)
     && !String(load.needsCapacity || '').trim() && load.status !== 'BOOKED'
     && !isLoadBeingWorked(load)
     && (!equipmentScope || equipmentScope.has(getRxoEquipmentListCategory(load)))
@@ -53,7 +70,7 @@ function findDroppedPostings(customer, importedLoads, existingLoads, equipmentSc
 function findCoveredLoads(customer, importedLoads, existingLoads, equipmentScope = null) {
   const importedIds = new Set(importedLoads.map(load => normalizeLoadId(getBaseLoadId(load))).filter(Boolean));
   if (!importedIds.size) return [];
-  return existingLoads.filter(load => (load.landstarPosting || load.landstarExportedAt) && !load.manualEntry && !load.fromDat
+  return existingLoads.filter(load => (load.landstarPosting || load.landstarExportedAt) && !load.manualEntry && !followsDatOnly(customer, load)
     && !String(load.needsCapacity || '').trim() && load.status !== 'BOOKED' && !load.coveredAt
     && !isLoadBeingWorked(load)
     && (!equipmentScope || equipmentScope.has(getRxoEquipmentListCategory(load)))
@@ -105,6 +122,19 @@ function isHazmatLoad(load) {
     || String(load?.eCode || '').trim().toUpperCase() === 'FV'
     || String(load?.hazmat || '').toLowerCase() === 'true'
     || /\bhazmat\b/i.test(String(load?.planningComment || ''));
+}
+
+// Hazmat never posts from these places (Daniel 2026-12-15, Landstar's ESM agency: "We cannot post New Philadelphia
+// hazmat loads. Please make sure no agent is posting loads out at this location"). The bots' copy, which also takes
+// such rows out of every export file, is bot/blocked-origins.js. customer: a Haz list counts as hazmat too.
+const BLOCKED_HAZMAT_ORIGINS = [{ city: 'NEWPHILADELPHIA', state: 'OH', zips: ['44663'] }];
+function isBlockedHazmatOrigin(load, customer = '') {
+  const hazmat = isHazmatLoad(load) || /\bHAZ\b/i.test(String(customer || ''));
+  if (!hazmat) return false;
+  const city = String(load?.origCity || '').toUpperCase().replace(/\bNEW\s*PHILA\b\.?/, 'NEW PHILADELPHIA').replace(/[^A-Z]/g, '');
+  const state = String(load?.origSt || '').trim().toUpperCase();
+  const zip = String(load?.origZip || '').trim().slice(0, 5);
+  return BLOCKED_HAZMAT_ORIGINS.some(place => place.zips.includes(zip) || (city === place.city && (!state || state === place.state)));
 }
 
 function isTankerLoad(load) {
@@ -216,6 +246,9 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
   additive = !preservesImportedLoadStatus(customer), allowGeneratedIds = additive, now = Date.now(), keepManualEnt = false,
   // false for partial lists (DAT rate screenshots, screenshots with unreadable rows)
   reportDroppedPostings = true,
+  // A DAT import (📡, Daniel 2026-12-10): every load that did not come from DAT stays, whatever the
+  // other clean-up rules say; only DAT loads are DAT's to change.
+  keepOtherLoads = false,
   // Load numbers read off rows that were skipped for another reason (e.g. equipment unreadable):
   // still on the list, so an existing load with one of these numbers is kept as it is.
   keepLoadIds = []
@@ -254,25 +287,44 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     }
     importedById.set(key, { ...load, id, sourceLoadId: id });
   });
+  // The customer's own order number on a picture row (AMERI: "AMERI order 2555594"). Two rows on the
+  // same lane and pickup day with different order numbers are two loads (Daniel 2026-12-14: AMERI's
+  // list had two Colony -> Holiday City on 12/14, two York -> Fort Pierce on 12/17 and two York ->
+  // Smyrna on 12/18; the second of each was skipped as a duplicate).
+  const customerOrderOf = load => (String(load?.planningComment || '').match(/AMERI order\s*(\d{6,8})/i) || [])[1] || '';
+  const laneDayOrders = new Map();
   const importedLaneDays = new Set();
   const matchedIds = new Set();
   const mergedLoads = [];
   let laneDayDuplicateCount = 0;
   for (const load of importedById.values()) {
     const laneDay = createLaneDayKey(load);
-    if (laneDay && importedLaneDays.has(laneDay)) {
+    const order = customerOrderOf(load);
+    const seenOrders = laneDay ? laneDayOrders.get(laneDay) : null;
+    const anotherOrder = Boolean(order) && Boolean(seenOrders) && !seenOrders.has(order) && !seenOrders.has('');
+    if (laneDay) {
+      if (!laneDayOrders.has(laneDay)) laneDayOrders.set(laneDay, new Set());
+      laneDayOrders.get(laneDay).add(order);
+    }
+    if (laneDay && importedLaneDays.has(laneDay) && !anotherOrder) {
       laneDayDuplicateCount += 1;
       console.warn(`[import] skipped same-lane/pickup-day duplicate #${getBaseLoadId(load)}: ${load.origCity}, ${load.origSt} → ${load.destCity}, ${load.destSt} pickup ${load.pickupTime || load.puDate || ''}`);
       continue;
     }
     if (laneDay) importedLaneDays.add(laneDay);
+    // By lane and day only a load not already taken by another row of this import (two loads on one
+    // lane and day each keep their own, 12/14).
     const existing = existingLoads.find(order => loadKey(order) === loadKey(load) && !isNewDayForExistingLoad(order, load))
-      || (allowGeneratedIds && existingLoads.find(order => laneDay && createLaneDayKey(order) === laneDay))
+      || (allowGeneratedIds && existingLoads.find(order => laneDay && createLaneDayKey(order) === laneDay && !matchedIds.has(String(order.id))))
       || existingLoads.find(order => loadKey(order) === loadKey(load));
+    // DAT import: a load imported another way with the same number or lane and day stays exactly as it is.
+    if (keepOtherLoads && existing && !existing.fromDat) continue;
     const populatedFields = Object.fromEntries(Object.entries(load).filter(([, value]) =>
       value !== undefined && value !== null && String(value).trim() !== ''
     ));
     const merged = { ...existing, ...populatedFields, status: 'OPEN', tag: 'OPEN' };
+    // On the customer's own list (not a DAT search): the list decides when it goes (wasOnCustomerList).
+    if (!keepOtherLoads && !load.fromDat) merged.onCustomerList = true;
     // Back on the customer's list after it was taken off Landstar only because it dropped off an
     // earlier list (Daniel 2026-11-30: 142 RXO loads stayed off the board while still on the
     // lists): it is a live load again, so it posts again. A load marked Covered stays removed.
@@ -360,6 +412,7 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
   const stillListedIds = new Set(keepLoadIds.map(id => normalizeLoadId(id)).filter(Boolean));
   const retained = existingLoads.filter(load => {
     if (matchedIds.has(String(load.id))) return false;
+    if (keepOtherLoads && !load.fromDat) return true;
     if (stillListedIds.has(normalizeLoadId(getBaseLoadId(load)))) return true;
     // Booked loads are covered; keep them even when the customer drops them from the list.
     if (load.status === 'BOOKED') return true;
@@ -370,7 +423,7 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     // Loads added by hand stay until you delete them.
     if (load.manualEntry || String(load.needsCapacity || '').trim()) return true;
     // Loads from the DAT search stay until DAT drops them (the DAT check takes them off).
-    if (load.fromDat) return true;
+    if (followsDatOnly(customer, load)) return true;
     // Loads from before the RXO van state rule was added are cleared out on the next import.
     if (isRxoSkippedVanLoad(customer, load)) return false;
     // Same for loads to or from Mexico imported before that rule.
@@ -386,7 +439,9 @@ function replaceImportedCustomerLoads(customer, importedLoads, existingLoads, {
     const coveredAt = Date.parse(load.coveredAt);
     // Para (Daniel 2026-12-01: "take my old loads away from PARA"): a covered load leaves the
     // account at the next list once it is off Landstar (never posted, or its removal went through).
-    if (load.status === 'ENT' && Number.isFinite(coveredAt) && isParaAccount(customer)) return !isOffLandstar(load);
+    if (load.status === 'ENT' && Number.isFinite(coveredAt) && isParaAccount(customer)) {
+      return !isOffLandstar(load) || (Boolean(load.fromDat) && now - coveredAt < DAT_TWIN_SHIELD_MS);
+    }
     if (load.status === 'ENT' && Number.isFinite(coveredAt)) return now - coveredAt < exportedRetentionMsFor(customer);
     if (!additive) return load.status === 'ENT' && !Number.isFinite(exportedAt) && keepManualEnt;
     // Screenshot imports also keep loads moved to ENT by hand (no export date).
@@ -532,6 +587,7 @@ export {
   getRxoEquipmentListCategory,
   getLandstarCommodity,
   isHazmatLoad,
+  isBlockedHazmatOrigin,
   isTankerLoad,
   rxoSkippedVanOriginStates,
   vanEquipmentCodes,

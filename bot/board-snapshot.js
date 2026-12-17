@@ -31,7 +31,9 @@ async function takeBoardSnapshot(context, log = console.log) {
   const { listPostings } = require('./dedupe');
   const board = await openBoard(context, () => {});
   const postings = await listPostings(board, OWN_POSTING_CODES, () => {});
-  const snapshot = snapshotFromPostings(postings);
+  // Which codes this copy covers (12/14), so the TMS leaves other agents' postings alone even when
+  // none of a code's postings is live.
+  const snapshot = { ...snapshotFromPostings(postings), codes: OWN_POSTING_CODES.map(code => String(code).trim().toUpperCase()) };
   const temp = `${SNAPSHOT_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(snapshot));
   fs.renameSync(temp, SNAPSHOT_FILE);

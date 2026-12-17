@@ -22,7 +22,7 @@ export const MAX_JOBS = 200;
 // reach their own bot (Jorge's Chrome blocks 127.0.0.1).
 // 'tracking' (Daniel 2026-12-08, teammate tracking step 1): the teammate's booked loads for their bot
 // to look up in Clarity under their own Landstar sign-in. Only the newest list is kept.
-export const JOB_TYPES = ['unpost', 'mass-unpost', 'assign', 'tracking'];
+export const JOB_TYPES = ['unpost', 'mass-unpost', 'assign', 'tracking', 'clear-exports'];
 export const KEY_FORMAT = /^[\w-]{20,100}$/;
 
 const clean = (value, max) => String(value ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
@@ -46,6 +46,13 @@ export function makeReport(status, now = Date.now(), computer = '') {
     removalMessage: clean(status?.removal?.message || '', 320),
     rates: clean(status?.rates?.state || '', 30),
     computer: clean(computer, 60),
+    // Which code the bot runs (a fingerprint of its files) and since when (12/13): shows a bot on old code.
+    ...(/^[0-9a-f]{12}$/.test(String(status?.code || '')) ? { code: String(status.code) } : {}),
+    ...(Number(status?.startedAt) > 0 ? { startedAt: Number(status.startedAt) } : {}),
+    // File by file, and how its last update check went (12/14): which file differs, and whether the
+    // updater could reach the update site at all.
+    ...(() => { const files = reportCodeFiles(status?.codeFiles); return Object.keys(files).length ? { codeFiles: files } : {}; })(),
+    ...(() => { const check = reportUpdateCheck(status?.updateCheck); return check ? { updateCheck: check } : {}; })(),
     // The bot's rate raises on Landstar (Daniel 2026-12-07: "ATZ is not showing banners when the
     // bots jack up the loads"): the teammate's TMS sets the load's rate and shows ⬆ RAISED.
     ...(() => { const raises = reportRaises(status?.rateRaises); return raises.length ? { raises } : {}; })(),
@@ -55,7 +62,29 @@ export function makeReport(status, now = Date.now(), computer = '') {
     ...(() => { const assigns = reportAssigns(status?.assignResults, now); return assigns.length ? { assigns } : {}; })(),
     // Its Clarity results for the teammate's booked loads (tracking stage, ETA, stops on the load card).
     ...(() => { const tracking = reportTracking(status?.trackingResults, now); return tracking.length ? { tracking } : {}; })(),
+    // Its newest export files and what is on the board under its code (12/12), for Daniel's checks.
+    ...(() => { const exports = reportExports(status?.activityExports); return exports.length ? { exports } : {}; })(),
+    ...(() => { const board = reportBoard(status?.boardPostings); return board ? { board } : {}; })(),
     at: now
+  };
+}
+
+export function reportCodeFiles(files) {
+  const out = {};
+  if (!files || typeof files !== 'object' || Array.isArray(files)) return out;
+  for (const [name, mark] of Object.entries(files).slice(0, 150)) {
+    if (/^[\w.-]{1,60}$/.test(name) && /^([0-9a-f]{8}|missing)$/.test(String(mark))) out[name] = String(mark);
+  }
+  return out;
+}
+export function reportUpdateCheck(check) {
+  if (!check || typeof check !== 'object' || !(Number(check.at) > 0)) return null;
+  const result = ['up to date', 'update waiting', 'failed'].includes(check.result) ? check.result : '';
+  if (!result) return null;
+  return {
+    at: Number(check.at), result,
+    ...(Array.isArray(check.changed) && check.changed.length ? { changed: check.changed.slice(0, 20).map(name => clean(name, 60)) } : {}),
+    ...(check.error ? { error: clean(check.error, 200) } : {})
   };
 }
 
@@ -167,4 +196,20 @@ export function approveRequest(keys, requests, hash, userId, email, now = new Da
   const nextRequests = { ...requests };
   delete nextRequests[hash];
   return { keys: nextKeys, requests: nextRequests };
+}
+
+// The newest export files and where each stands (uploaded, needs review, failed...). The bot lists
+// them newest first (bot/activity.js); until 12/14 this kept the LAST 15, so a busy bot's report
+// showed only its 15 oldest files of the day and none of the uploads happening now.
+export function reportExports(exports) {
+  return (Array.isArray(exports) ? exports : []).slice().sort((a, b) => (Number(b?.changedAt) || 0) - (Number(a?.changedAt) || 0)).slice(0, 15).map(item => ({
+    file: clean(item?.file, 90), customer: clean(item?.customer, 60), stage: clean(item?.stage, 30), label: clean(item?.label, 120),
+    exportedAt: Number(item?.exportedAt) || 0, changedAt: Number(item?.changedAt) || 0
+  }));
+}
+// The board under the bot's posting code: when it was read, how many postings, their Landstar #s.
+export function reportBoard(board) {
+  if (!board || typeof board !== 'object' || !board.postings) return null;
+  const ids = Object.values(board.postings).map(item => clean(item?.loadId, 12)).filter(Boolean).slice(0, 3000);
+  return { at: Number(board.at) || 0, count: ids.length, ids };
 }

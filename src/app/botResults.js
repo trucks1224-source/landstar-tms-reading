@@ -8,8 +8,21 @@ const sameZip = (a, b) => /\d/.test(String(a || '')) && !/^0+$/.test(String(a ||
 
 // The TMS load a raise belongs to: its saved Landstar posting has the same origin ZIP,
 // destination ZIP, pickup end and weight as the raised posting.
+// A load with no saved Landstar posting (Daniel 2026-12-16: RXO Haz #32335314 was up at $2,325 while the TMS showed
+// $1,144 and had lost its posting link): its own ZIPs, pickup end ("12/16/2026 0800 - 1600" -> "12/16/26 16:00") and weight.
+function postingFromLoad(load) {
+  const match = String(load?.pickupTime || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+\d{4}\s*-\s*(\d{2})(\d{2})/);
+  if (!match || !load?.origZip || !load?.destZip) return null;
+  const [, month, day, year, hour, minute] = match;
+  return {
+    originZip: load.origZip, destZip: load.destZip,
+    pickupThru: `${month.padStart(2, '0')}/${day.padStart(2, '0')}/${year.slice(-2)} ${hour}:${minute}`,
+    weight: Number(String(load.weight ?? '').replace(/[^\d.]/g, '')) || 0
+  };
+}
+
 function loadMatchesRateRaise(load, raise) {
-  const mine = load?.landstarPosting;
+  const mine = load?.landstarPosting || postingFromLoad(load);
   const theirs = raise?.posting;
   if (!mine || !theirs) return false;
   return sameZip(mine.originZip, theirs.originZip) && sameZip(mine.destZip, theirs.destZip)
@@ -61,6 +74,13 @@ function getRemovalBadge(load) {
   return { text: '⚠ NOT REMOVED', className: 'bg-red-600 text-white', title: `Still on Landstar after 3 tries (${when}): posted by hand or Landstar refused. Remove it on LandstarOnline.` };
 }
 
+// A refused assignment whose truck is already assigned on another posting of the order: { kept, duplicate } or null.
+function duplicatePostingOf(result) {
+  const dup = result?.duplicatePosting;
+  return dup && /^\d+$/.test(String(dup.duplicate)) && /^\d+$/.test(String(dup.kept)) && String(dup.duplicate) !== String(dup.kept)
+    ? { kept: String(dup.kept), duplicate: String(dup.duplicate) } : null;
+}
+
 // The load's note after the bot's assignment: "Landstar: Assigned 420371 - LDWY ..." or why not.
 function applyAssignResult(load, result) {
   const capacity = result.carrierMc ? `carrier MC ${result.carrierMc}` : `truck ${result.truck}`;
@@ -72,8 +92,10 @@ function applyAssignResult(load, result) {
   return {
     ...load,
     ...(result.ok && result.posting ? { landstarPosting: result.posting } : {}),
-    landstarAssignment: { ok: Boolean(result.ok), truck: result.truck, ...(result.carrierMc ? { carrierMc: result.carrierMc } : {}), landstarLoadId: result.landstarLoadId || '', message: result.message, at: result.at },
-    notes: load.notes ? `${load.notes}\n${line}` : line
+    landstarAssignment: { ok: Boolean(result.ok), truck: result.truck, ...(result.carrierMc ? { carrierMc: result.carrierMc } : {}), landstarLoadId: result.landstarLoadId || '', message: result.message, at: result.at,
+      // The truck is on another posting already: this one is an open copy of a covered load (12/17, RXO 25021572).
+      ...(duplicatePostingOf(result) ? { duplicatePosting: duplicatePostingOf(result) } : {}) },
+    notes: [load.notes, line, duplicatePostingOf(result) ? `Landstar: posting #${duplicatePostingOf(result).duplicate} is a second copy of this load (the truck is on #${duplicatePostingOf(result).kept}) - sent to the removal bot.` : ''].filter(Boolean).join('\n')
   };
 }
 
@@ -86,5 +108,6 @@ export {
   markRemovalQueued,
   applyRemovalResult,
   getRemovalBadge,
+  duplicatePostingOf,
   applyAssignResult
 };

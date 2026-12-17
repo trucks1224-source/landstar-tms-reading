@@ -11,3 +11,9 @@ test('DAT city shorthand becomes the full name (12/09 COOLM export: no ZIP)', ()
   assert.equal(expandDatCity('Jefferson City'), 'Jefferson City', 'full names stay');
   assert.equal(expandDatCity('Blytheville'), 'Blytheville');
 });
+
+test("DAT's WASHINGTON CH is Washington Court House (12/14)", async () => {
+  const { expandDatCity } = await import('./datCities.js');
+  assert.equal(expandDatCity('WASHINGTON CH').toUpperCase(), 'WASHINGTON COURT HOUSE');
+  assert.equal(expandDatCity('CH'), 'CH', 'a city named only CH is left alone');
+});

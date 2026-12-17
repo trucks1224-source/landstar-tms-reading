@@ -30,6 +30,12 @@ const RETRY_AFTER_MS = 15 * 60 * 1000;
 // A saved board reading judges a file only when it was taken this long after the file was made:
 // Landstar finishes a file (or the bot posts its leftover drafts) within about 10 minutes.
 const BOARD_AFTER_MS = 10 * 60 * 1000;
+// Landstar made NO batch for the file: it answered the file itself with an error (502 / 504) and the bot
+// moved on (bot/upload-batch-watch.js, Daniel 2026-12-15). Nothing of it is left for Landstar to finish,
+// so its loads go again after 5 minutes instead of 15 - still only the loads that a board reading taken
+// after the try does not show (12/15: both such files were "0 of N on the board" and waited 15 minutes).
+const NO_BATCH_RETRY_AFTER_MS = 5 * 60 * 1000;
+const NO_BATCH_BOARD_AFTER_MS = 2 * 60 * 1000;
 const TOO_OLD_MS = 24 * 60 * 60 * 1000;
 
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
@@ -88,7 +94,7 @@ function sendState(file, processAlive = pid => { try { process.kill(pid, 0); ret
   const note = require('./upload-safety').readSendNote(file);
   const at = Number(note?.at) || 0;
   const pid = Number(note?.pid) || 0;
-  return { sentAt: at, sending: Boolean(at && !note.endedAt && pid > 0 && processAlive(pid)) };
+  return { sentAt: at, sending: Boolean(at && !note.endedAt && pid > 0 && processAlive(pid)), noBatch: note?.noBatch === true };
 }
 
 // postings: the board's postings (the duplicate check's reading), or null with boardSignatures: a
@@ -117,7 +123,7 @@ async function settleReviewFiles(postings, {
     const file = path.join(reviewFolder, name);
     try {
       // A bot is still sending this file: nothing is decided about it yet.
-      const { sentAt, sending } = sendState(file, processAlive);
+      const { sentAt, sending, noBatch } = sendState(file, processAlive);
       if (sending) continue;
       let rows = [];
       try { rows = fileRowSignatures(file); } catch { continue; }
@@ -150,8 +156,11 @@ async function settleReviewFiles(postings, {
         }
         // Came back after its second try: Daniel's to look at.
         if (retried.has(retryKey(name, rows.map(item => item.signature)))) { waiting(); continue; }
-        // Too new to judge, or the board reading is from before Landstar could have finished it.
-        if (now - madeAt < RETRY_AFTER_MS || boardAt < madeAt + BOARD_AFTER_MS) { waiting(); continue; }
+        // Too new to judge, or the board reading is from before Landstar could have finished it. (Sooner
+        // for a file Landstar made no batch from: there is nothing for it to finish.)
+        const retryAfter = noBatch ? NO_BATCH_RETRY_AFTER_MS : RETRY_AFTER_MS;
+        const boardAfter = noBatch ? NO_BATCH_BOARD_AFTER_MS : BOARD_AFTER_MS;
+        if (now - madeAt < retryAfter || boardAt < madeAt + boardAfter) { waiting(); continue; }
         if (!sameLocalDay(madeAt, now)) {
           moveInto(file, archiveFolder);
           archiveNotes();

@@ -1,6 +1,7 @@
 import { supabase } from './supabase.js';
 import { partsOf, rememberParts, partsFromText, partsFromEntries, sameEntries } from './ordersJson.js';
 import { readSharedCache, writeSharedCache, changesSince, mergeSharedRows, toCacheRows, newestUpdate } from './sharedLoadsCache.js';
+import { stampOrders, mergeOrders as mergeOrderSaves } from './ordersMerge.js';
 
 // Personal workspace keys, stored per user in app_data.
 export const syncedKeys = [
@@ -152,6 +153,13 @@ const pending = {};
 // Values this browser recently uploaded, per key, to recognize realtime echoes of them.
 const ownPushes = {};
 const ownPushLimit = 3;
+// Older cloud copies of the load list this browser saw, newest first (ordersMerge.js finds in them the version
+// another session started from). 12/17: a second session's older copy overwrote a booking.
+let ordersHistory = [];
+function rememberOrdersCopy(text) {
+  if (typeof text !== 'string' || ordersHistory[0] === text) return;
+  ordersHistory = [text, ...ordersHistory].slice(0, 4);
+}
 // Shared customers as last saved in the database, keyed by customer name:
 // { ownerId, memberIds, loadOrder: [loadId], loads: { loadId: json }, rates: { rateKey: rate } }
 let shared = {};
@@ -634,15 +642,24 @@ async function doFlush(force = false) {
         continue;
       }
       if (big) lastBigFlushAt = Date.now();
-      const row = { user_id: currentUserId, key, value: pending[key], updated_at: new Date().toISOString() };
+      const waiting = pending[key];
+      // The load list goes up with each changed load stamped (ordersMerge.js), so another session can tell
+      // a newer version from an older copy.
+      const value = key === ordersKey ? (stampOrders(lastSynced[key], waiting, window.__tmsSyncClock ? window.__tmsSyncClock() : Date.now()) ?? waiting) : waiting;
+      if (value === lastSynced[key]) {
+        if (pending[key] === waiting) delete pending[key];
+        continue;
+      }
+      const row = { user_id: currentUserId, key, value, updated_at: new Date().toISOString() };
       const { error } = await supabase.from('app_data').upsert([row], { onConflict: 'user_id,key' });
       if (error) {
         firstError = firstError || error;
         continue;
       }
       ownPushes[row.key] = [...(ownPushes[row.key] || []), row.value].slice(-ownPushLimit);
+      if (key === ordersKey) rememberOrdersCopy(lastSynced[key]);
       lastSynced[row.key] = row.value;
-      if (pending[row.key] === row.value) delete pending[row.key];
+      if (pending[row.key] === waiting) delete pending[row.key];
     }
     if (firstError) throw firstError;
     await flushShared(pendingLoads, 'shared_loads', 'load_id', 'data', 'id', 'data', 'loads');
@@ -916,9 +933,29 @@ export function clearLocalWorkspace() {
 // skipped: they can arrive after a newer local save and would roll it back.
 export function applyRemoteValue(key, value) {
   if (typeof value !== 'string') return false;
+  if ((ownPushes[key] || []).includes(value)) return false;
+  // The load list: put together load by load with this browser's list (12/17: a second session's older copy
+  // of RXO 25021572 overwrote its booking). What this browser has that the other save lacks is uploaded again.
+  if (key === ordersKey && typeof lastSynced[key] === 'string' && lastSynced[key] !== value) {
+    const merged = mergeOrderSaves({ baseText: lastSynced[key], localText: key in pending ? pending[key] : lastSynced[key], remoteText: value, historyTexts: ordersHistory });
+    if (merged) {
+      rememberOrdersCopy(lastSynced[key]);
+      lastSynced[key] = value;
+      if (merged.text === value) delete pending[key];
+      else {
+        pending[key] = merged.text;
+        scheduleFlush();
+      }
+      const shownNow = window.localStorage.getItem(key);
+      const shown = fastOrders && sharedNames().length ? mergeOrders(pending[key] ?? value, shownNow).text : mergedValue(key, shownNow);
+      if (shown === shownNow) return false;
+      writeLocal(key, shown);
+      notifyData();
+      return true;
+    }
+  }
   // Local edits waiting to upload win; they will overwrite the remote value shortly.
   if (key in pending) return false;
-  if ((ownPushes[key] || []).includes(value)) return false;
   lastSynced[key] = value;
   const local = window.localStorage.getItem(key);
   if (key === ordersKey && fastOrders && sharedNames().length) {

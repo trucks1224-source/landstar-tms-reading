@@ -9,6 +9,7 @@ import vm from 'node:vm';
 import { transform } from 'esbuild';
 import * as ordersJson from './ordersJson.js';
 import * as sharedLoadsCache from './sharedLoadsCache.js';
+import * as ordersMerge from './ordersMerge.js';
 import { slimLoad } from '../app/slimLoads.js';
 
 const source = await readFile(new URL('./cloudSync.js', import.meta.url), 'utf8');
@@ -90,6 +91,7 @@ function setup(tables, { maxValueLength = Infinity, fast = true } = {}) {
   const handlers = [];
   const timers = [];
   const window = {
+    __tmsSyncClock: () => 1000,
     localStorage,
     dispatchEvent: event => events.push(event.type),
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
@@ -110,6 +112,7 @@ function setup(tables, { maxValueLength = Infinity, fast = true } = {}) {
       if (name === './supabase.js') return { supabase };
       if (name === './ordersJson.js') return ordersJson;
       if (name === './sharedLoadsCache.js') return sharedLoadsCache;
+      if (name === './ordersMerge.js') return ordersMerge;
       throw new Error(`Unexpected dependency: ${name}`);
     }
   };

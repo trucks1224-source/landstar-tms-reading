@@ -43,10 +43,10 @@ export async function readScreenshotLoads({ images = [], instructions = '', cust
   if (!images.length) return { status: 400, body: { error: 'No picture was sent.' } };
   const client = new Anthropic();
   const content = [
-    ...images.slice(0, 6).map(image => ({
-      type: 'image',
-      source: { type: 'base64', media_type: image.mediaType || 'image/png', data: String(image.data || '') }
-    })),
+    // A rate confirmation PDF (12/17) goes as a document; pictures as images.
+    ...images.slice(0, 6).map(image => (image.mediaType === 'application/pdf'
+      ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: String(image.data || '') } }
+      : { type: 'image', source: { type: 'base64', media_type: image.mediaType || 'image/png', data: String(image.data || '') } })),
     {
       type: 'text',
       text: `Customer: ${customer || 'unknown'}\nToday: ${today.toLocaleDateString('en-US')}\n\nHow to read this customer's screenshots:\n${String(instructions || '').trim() || '(no special instructions)'}\n\nList every load.`

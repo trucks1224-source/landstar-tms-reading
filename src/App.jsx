@@ -51,6 +51,7 @@ import ParaRateConPanel from './app/ParaRateConPanel.jsx';
 import { recallDatRate, rememberDatRate } from './app/datRateMemory.js';
 import { countExport, overExportLimit, boardMismatches, describeMismatches, morningReport, MAX_EXPORTS_PER_DAY } from './lib/exportGuard.js';
 import { createWriterLog, findRemovedLoads, buildRemovalRecord } from './lib/removalLog.js';
+import { RATE_CON_INSTRUCTIONS, RATE_CON_FILE_TYPES, isRateConFile, rateConToLoad } from './app/rateConImport.js';
 import { accountKey, findListedAccount } from './lib/accountAliases.js';
 import { UPS_WEIGHT, isUpsAccount, upsSchedule, upsDeliveryAfterPickup } from './app/upsRules.js';
 import { applyDatScheduleDefaults } from './app/datSchedule.js';
@@ -5235,7 +5236,7 @@ export default function App({ sharing = null, userId = null } = {}) {
   // coming in as screenshots, they're just coming in as an email"), read by the same city reader.
   // presetLoads: loads already read (📡 Get from DAT, 12/09); they go through the same import steps.
   // quiet (12/09, the automatic 📡 Get from DAT): no screen change and no summary window, a short notice only.
-  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null, presetLoads = null, quiet = false } = {}) => {
+  const importScreenshotFile = async (fileInput, importMode, customerOverride = '', { addOnly = false, textLines = null, presetLoads = null, quiet = false, rateCon = false } = {}) => {
     const files = (Array.isArray(fileInput) ? fileInput : [fileInput]).filter(Boolean);
     if (!files.length && !textLines && !presetLoads) return;
     const brokerName = customerOverride || selectedBroker;
@@ -5268,12 +5269,14 @@ export default function App({ sharing = null, userId = null } = {}) {
     setIsImportingScreenshot(true);
     setScreenshotImportProgress(importMode === 'dat' ? 'Preparing DAT screenshot...' : importMode === 'ntg' ? 'Preparing NTG screenshot...' : importMode === 'ch' ? 'Preparing CH screenshot...' : 'Preparing customer screenshot...');
     try {
-      if (files.some(file => !String(file.type || '').startsWith('image/'))) {
+      // 📄 A rate confirmation may be a PDF (src/app/rateConImport.js, 12/17).
+      if (files.some(file => (rateCon ? !isRateConFile(file) : !String(file.type || '').startsWith('image/')))) {
         throw new Error(files.length > 1 ? 'Please choose only image files.' : 'Please choose an image file.');
       }
 
       // ⚙ Rules say how to read this customer's screenshots: read by AI, no OCR engine needed.
-      const aiInstructions = importMode === 'ai' && !textLines && !presetLoads ? getCustomerRules(profile.customerRules, brokerName).screenshotInstructions : '';
+      const aiInstructions = rateCon ? RATE_CON_INSTRUCTIONS
+        : importMode === 'ai' && !textLines && !presetLoads ? getCustomerRules(profile.customerRules, brokerName).screenshotInstructions : '';
       let createWorker = null;
       if (!aiInstructions && !textLines && !presetLoads) {
         setScreenshotImportProgress('Loading OCR module...');
@@ -5597,7 +5600,13 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (!response.ok) throw new Error(`${result.error || `The AI reader answered HTTP ${response.status}.`} Nothing was imported.`);
         if (!Array.isArray(result.loads) || !result.loads.length) throw new Error('The AI found no loads in the picture. Nothing was imported.');
         const now = Date.now();
-        recognizedLoads = result.loads.map((row, index) => aiRowToLoad(row, { index, now, holdsOnHold: true }));
+        if (rateCon) {
+          const read = rateConToLoad(result, { now });
+          if (read.error) throw new Error(read.error);
+          recognizedLoads = [read.load];
+        } else {
+          recognizedLoads = result.loads.map((row, index) => aiRowToLoad(row, { index, now, holdsOnHold: true }));
+        }
         if (result.unreadable) gridSkippedRows.push(`AI could not read: ${result.unreadable}`);
       }
       for (const [fileIndex, file] of (aiInstructions ? [] : files).entries()) {
@@ -5864,13 +5873,14 @@ export default function App({ sharing = null, userId = null } = {}) {
       const ameriAddOnly = importMode === 'ai' && isAmeriCustomer(brokerName);
       // Read off the customer's list today: the past-pickup cleanup leaves it until tomorrow
       // (lib/pastPickupCleanup.js; AMERI lists show the early pickup day).
-      if (importMode === 'ai') {
+      // A rate confirmation is not a list: no listedAt (the 48-hour list cleanup is for list loads).
+      if (importMode === 'ai' && !rateCon) {
         const listedAt = new Date().toISOString();
         recognizedLoads = recognizedLoads.map(load => ({ ...load, listedAt }));
       }
       // AMERI rows have no load # (ids like 1208PAL1 = pickup day + destination + count), so two
       // pictures can give two different loads the same id: the later one gets the next number.
-      if (importMode === 'ai' && isAmeriCustomer(brokerName)) {
+      if (importMode === 'ai' && isAmeriCustomer(brokerName) && !rateCon) {
         const sameLoad = (a, b) => a.route === b.route && a.pickupTime === b.pickupTime;
         const taken = new Map(existingOrders.map(order => [String(order.id), order]));
         recognizedLoads = recognizedLoads.map(load => {
@@ -11399,6 +11409,31 @@ export default function App({ sharing = null, userId = null } = {}) {
                   >
                     ＋ Add Load
                   </button>
+                  {/* 📄 One pre-booked load from the customer's rate confirmation (src/app/rateConImport.js, 12/17). */}
+                  <label
+                    className={`tms-tool cursor-pointer ${isImportingScreenshot ? 'opacity-60 cursor-wait' : ''}`}
+                    data-accent="emerald"
+                    title="Choose (or drop here) the customer's rate confirmation, PDF or picture. The AI reads it and adds that one load to the selected customer, marked ⭐ Needs capacity, at the rate on the confirmation. Nothing is removed and nothing is exported: check it, then export it."
+                    onDragOver={event => event.preventDefault()}
+                    onDrop={event => {
+                      event.preventDefault();
+                      const file = event.dataTransfer?.files?.[0];
+                      if (file && !isImportingScreenshot) void importScreenshotFile([file], 'ai', selectedBroker, { rateCon: true, addOnly: true });
+                    }}
+                  >
+                    📄 Load from rate con
+                    <input
+                      type="file"
+                      accept={RATE_CON_FILE_TYPES}
+                      className="hidden"
+                      disabled={isImportingScreenshot}
+                      onChange={event => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        if (file) void importScreenshotFile([file], 'ai', selectedBroker, { rateCon: true, addOnly: true });
+                      }}
+                    />
+                  </label>
                   {/* Only on a section that takes loads from DAT (RXO: only its Haz section, 12/10). */}
                   {getCustomerRules(profile.customerRules, selectedBroker).datCompany && datGroupsFor(selectedBroker, datAccounts()).length > 0 && (
                     <button

@@ -99,8 +99,10 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
     // Nothing but the delivery stop. Until RXO's full rate confirmation is out the job waits (the TMS asks again later).
     // A Para load (12/16): Para's own rate confirmation (bot/ratecon.js), one delivery.
     const order = String(job.loadId);
-    const para = /^\s*para\b/i.test(String(job.customer || ''));
-    log(`  MercuryGate: reading ${para ? 'Para' : "RXO"}'s rate confirmation for load ${order}...`);
+    // AMERI's rate confirmation is the same McLeod form as Para's (12/17: read the same way); its shipper is not typed yet.
+    const ameri = /^\s*ameri/i.test(String(job.customer || ''));
+    const para = /^\s*para\b/i.test(String(job.customer || '')) || ameri;
+    log(`  MercuryGate: reading ${ameri ? 'AMERI' : para ? 'Para' : "RXO"}'s rate confirmation for load ${order}...`);
     // Para's PDF not in Gmail yet: waits and is asked again later, like RXO's (12/16: 2298548/2298550 failed for good instead).
     const rateCon = para ? await screens.readParaRateConfirmation(context, order).catch(error => /No PDF|No "Rate Confirmation|quota limit|Email checks are paused/i.test(error.message) ? { waiting: true, message: String(error.message).split('\n')[0] } : Promise.reject(error)) : await screens.readRxoRateConfirmation(context, order);
     if (rateCon.waiting) return { ok: false, waiting: true, message: rateCon.message, results: [] };
@@ -143,7 +145,7 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
         // stops the delivery: it is said in the results.
         const pickupMode = policy.pickupMode || PICKUP_MODE;
         // Para loads too (12/16: Daniel asked to practice the pickup on them); their rate confirmation names the shipper.
-        if (pickupMode !== 'off' && rateCon.pickup) {
+        if (pickupMode !== 'off' && rateCon.pickup && !ameri) {
           const shownPickup = String(dedupeRoute(await screens.stopTexts(loadPage))[0] || '').replace(/\s+/g, ' ').trim();
           if (/\bTBD\b/i.test(shownPickup)) {
             try {

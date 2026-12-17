@@ -218,3 +218,21 @@ test('12/17 Para 2296909: INEOS BARTOW picks an Ineos row at 2801 State Road (Da
     '2726985-SC\tShipper/Consignee\tIneos Composites\t2801 State Road 60 W\t\tBartow\tFL', '2726984-SC\tShipper/Consignee\tIneos Composites\t2801 State Road 60 W\t\tBartow\tFL', '2743363-SC\tShipper/Consignee\tIneos Chemical\t2801 Fl 60 W\t\tBartow\tFL'];
   assert.equal(pickLocationRow(rows, { name: 'INEOS BARTOW', address: '2801 STATE ROAD 60 WEST' }), 2);
 });
+
+test('12/17 AMERI: delivery from its Para-style rate confirmation, the shipper left alone', async () => {
+  const { runMercuryGateJob } = require('./mercurygate-job');
+  const drop = { kind: 'drop', name: 'MENARDS', address: '5101 MENARD DR', city: 'Eau Claire', state: 'WI', zip: '54703', early: { date: '12/29/2026', time: '07:00' }, late: { date: '12/29/2026', time: '07:00' } };
+  const calls = [];
+  const screens = {
+    openMercuryGate: async () => {}, openLoadWindow: async () => ({ close: async () => {} }),
+    stopTexts: async () => ['TBD TBD Cedarburg, WI 53012 US', 'TBD TBD Eau Claire, WI 54703 US'],
+    readParaRateConfirmation: async (context, order) => { calls.push(`ratecon ${order}`); return { order, drop, pickup: { name: 'GHL', address: 'N144 W5660 PIONEER ROAD' } }; },
+    readRxoRateConfirmation: async () => { throw new Error('RXO reader must not be used for AMERI'); },
+    fillPickupStop: async () => { calls.push('pickup'); return { message: 'x' }; },
+    fillStop: async (loadPage, index, stop) => { calls.push(`delivery ${stop.name}`); return { message: 'Saved delivery' }; }
+  };
+  const result = await runMercuryGateJob({ newPage: async () => ({ close: async () => {} }) }, { customer: 'AMERI 18347- ATZ', loadId: '2555415', freightBill: '7000001', step: 'delivery' },
+    { dryRun: false, log() {}, onStepDone() {}, policy: { dispatch: false, referenceMode: 'off', deliveryMode: 'save', pickupMode: 'save' }, screens });
+  assert.deepEqual(calls, ['ratecon 2555415', 'delivery MENARDS']);
+  assert.equal(result.ok, true);
+});

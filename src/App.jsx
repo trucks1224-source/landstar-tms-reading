@@ -8000,8 +8000,10 @@ export default function App({ sharing = null, userId = null } = {}) {
       // 🧾 RXO: the delivery stop's name, street and appointment from RXO's full rate confirmation (12/15).
       for (const { customer, load } of getBookedLoads(paramountLatest.map)) {
         const para = isParamountTrackingCustomer(customer);
+        // AMERI too (12/17): its rate confirmation reads like Para's. Loads booked from 11:10 AM on.
+        const ameri = /^\s*AMERI/i.test(String(customer || '')) && !(customer in sharedAccounts);
         if (sharedBill(load)) continue;
-        const due = getDueRxoDelivery(load, load.paramountTracking || {}, { isRxo: isRxoOwnSection(customer) || para, mode: automationPolicy.rxoDelivery, ...(para ? { from: PARA_MERCURYGATE_FROM } : {}) });
+        const due = getDueRxoDelivery(load, load.paramountTracking || {}, { isRxo: isRxoOwnSection(customer) || para || ameri, mode: automationPolicy.rxoDelivery, ...(para ? { from: PARA_MERCURYGATE_FROM } : ameri ? { from: ALL_MERCURYGATE_REFERENCE_FROM } : {}) });
         if (!due) continue;
         const id = `mg|${customer}|${load.id}|${due.key}`;
         if (paramountBusy.has(id)) continue;

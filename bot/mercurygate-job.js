@@ -104,6 +104,7 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
     // Para's PDF not in Gmail yet: waits and is asked again later, like RXO's (12/16: 2298548/2298550 failed for good instead).
     const rateCon = para ? await screens.readParaRateConfirmation(context, order).catch(error => /No PDF|No "Rate Confirmation/i.test(error.message) ? { waiting: true, message: String(error.message).split('\n')[0] } : Promise.reject(error)) : await screens.readRxoRateConfirmation(context, order);
     if (rateCon.waiting) return { ok: false, waiting: true, message: rateCon.message, results: [] };
+    if (rateCon.error && rateCon.readText) log(`  MercuryGate: what the bot read on order ${order}: ${rateCon.readText}`);
     if (rateCon.error) return { ok: false, message: rateCon.error, results: [] };
     // Every delivery of the rate confirmation (12/16: same-address SO rows are already one drop). The delivery MercuryGate
     // already has (TBD) gets the drop with its ZIP (usually the last); the others are added with Append New Drop, in order.

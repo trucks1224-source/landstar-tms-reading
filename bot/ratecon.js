@@ -136,6 +136,12 @@ async function readRateConfirmation(context, orderNumber) {
   const pdfFile = await downloadRateCon(orderNumber);
   const text = await ocr(await renderFirstPage(context, pdfFile));
   const parsed = parseParamountRateCon(text);
+  // 12/17: the bot PC could not read the delivery that this PC reads from the same PDF: what it read is saved and shown in the log.
+  if (parsed.error) {
+    try { fs.writeFileSync(path.join(RATECON_DIR, `${orderNumber}.txt`), text); } catch {}
+    const from = Math.max(0, text.search(/^\s*(PU|S[O05]0?|50)\s*\d/im));
+    parsed.readText = text.slice(from, from + 1600).split('\n').map(line => line.trim()).filter(Boolean).join(' | ');
+  }
   if (!parsed.error && parsed.order !== String(orderNumber)) {
     return { error: `The rate confirmation is for order ${parsed.order}, not ${orderNumber}.`, pdfFile };
   }

@@ -96,6 +96,20 @@ function ameriSaturdayHours(city, state, pickupDate) {
   return new Date(year, month - 1, day).getDay() === 6 ? hours : null;
 }
 
+// Every way an AMERI load gets its pickup time (DAT/AI screenshot import, the assistant's copies and
+// new loads) ends here, so a Saturday Colony pickup is 0800 - 1200 and never the 0800 - 1600 default
+// (Daniel 2026-12-17: 2555985 Colony -> Hopkinsville on Saturday 12/19 showed 0800 - 1600).
+// One-day windows only; a window spanning several days is left as it is.
+function withAmeriSaturdayPickup(customer, load) {
+  if (!load || !isAmeriCustomer(customer)) return load;
+  const dates = String(load.pickupTime || '').match(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/g) || [];
+  if (new Set(dates).size !== 1) return load;
+  const hours = ameriSaturdayHours(load.origCity, load.origSt, dates[0]);
+  if (!hours) return load;
+  const pickupTime = `${dates[0]} ${hours[0]} - ${hours[1]}`;
+  return pickupTime === load.pickupTime ? load : { ...load, pickupTime };
+}
+
 const AMERI_MENARDS_WEIGHT = '43500 lbs';
 
 const AMERI_WEIGHT = '41500 lbs';
@@ -253,6 +267,7 @@ export {
   ameriPlaceKey,
   isAmeriMenardsLoad,
   applyAmeriLoadDefaults,
+  withAmeriSaturdayPickup,
   normalizeFixedLaneCity,
   getFixedLaneRate,
   fixedLaneEquipment,

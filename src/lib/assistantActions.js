@@ -1,4 +1,5 @@
 import { scheduledDelivery, deliveryDayFor, DEFAULT_HOURS } from '../app/datSchedule.js';
+import { withAmeriSaturdayPickup } from '../app/laneRates.js';
 // 🎤 Talk to the TMS (Daniel 2026-11-28): the loads the assistant may see, and what it may do. The
 // assistant (api/assistant.js) only answers and suggests one action; the TMS does it, and anything
 // that changes a load waits for Daniel's tap (needsConfirm). Texts only open the phone's Messages
@@ -737,6 +738,8 @@ export function planLoadCopies(customerOrdersMap, found, dates, now = Date.now()
       fields.deliveryTime = delivery.text;
       fields.delDate = `DFL: ${delivery.day}`;
     }
+    // AMERI Colony on a Saturday: 0800 - 1200 (Daniel 2026-12-17).
+    if (fields.pickupTime) fields.pickupTime = withAmeriSaturdayPickup(found.customer, { ...load, ...fields }).pickupTime;
     if (prior.length === 1 && prior[0].pickupTime === fields.pickupTime && prior[0].deliveryTime === fields.deliveryTime && String(prior[0].rateInput || '') === String(fields.rateInput || '')) {
       skipped.push({ date: key, reason: 'that copy is already there' });
       continue;
@@ -784,7 +787,7 @@ export function planNewLoads(action, now = Date.now()) {
         planningComment: 'Created by the assistant'
       }
     };
-  });
+  }).map(item => ({ ...item, fields: withAmeriSaturdayPickup(action.customer, item.fields) }));
   return { loads, problem: '' };
 }
 

@@ -8579,13 +8579,15 @@ export default function App({ sharing = null, userId = null } = {}) {
           // RXO too since 12/13 (never AMERI: getsDriverEtaEmail).
           if (getsDriverEtaEmail(customer)) {
             for (const reply of etaReplies) {
-              const eta = findDriverEta(reply.snippet);
-              if (!eta) continue;
+              const found = findDriverEta(reply.snippet);
+              if (!found) continue;
+              const etaPatch = driverEtaPatch(load, load.paramountTracking || {}, found, Date.now(), reply.snippet);
+              const eta = etaPatch.deliveryEta || etaPatch.pickupEta || found;
               const id = `eta|${reply.id}`;
               if (paramountBusy.has(id)) continue;
               paramountBusy.add(id);
               // The driver's ETA is kept on the load (Pickup ETA, or Delivery ETA once loaded): the only ETA a customer email uses.
-              patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, eta), etaReplyIds: [...(current.etaReplyIds || []), reply.id].slice(-30) }));
+              patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, found, Date.now(), reply.snippet), etaReplyIds: [...(current.etaReplyIds || []), reply.id].slice(-30) }));
               try {
                 const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) });
                 const draft = {
@@ -11028,7 +11030,7 @@ export default function App({ sharing = null, userId = null } = {}) {
         if (etaEmail) {
           const { customer, load } = found;
           const id = `eta|text|${call.call_sid}`;
-          patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, textEta) }));
+          patchParamountLoad(customer, load.id, current => ({ ...current, ...driverEtaPatch(current, current.paramountTracking || {}, textEta, Date.now(), call.summary) }));
           try {
             const thread = await callParamountEmail({ action: 'thread', orderNumber: String(load.id), ...trackingThreadParams(customer, load) });
             const draft = {

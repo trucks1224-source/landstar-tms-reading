@@ -608,9 +608,34 @@ export function confirmedPickupEta(load, now = Date.now()) {
   if (!eta || !Number.isFinite(at) || now - at > PICKUP_ETA_GOOD_HOURS * 60 * 60 * 1000 || at - now > 5 * 60 * 1000) return '';
   return eta;
 }
+// The day goes with every ETA a customer reads (Daniel 2026-12-17: "1:30 PM" alone, which day?). An ETA with
+// a date in it ("12/18 at 6:00 PM") is kept; otherwise the day it was given, or the next day when the time is
+// already more than an hour past then (a 6 AM ETA given at 9 PM is for tomorrow).
+export function etaWithDay(eta, givenAt) {
+  const text = String(eta || '').trim();
+  const given = typeof givenAt === 'number' ? givenAt : Date.parse(givenAt || '');
+  if (!text || /\b\d{1,2}\/\d{1,2}\b/.test(text) || !Number.isFinite(given)) return text;
+  const match = text.match(/\b(\d{1,2}):(\d{2})\b/);
+  if (!match) return text;
+  const meridiem = (text.match(/\b(AM|PM)\b/i) || [])[1];
+  // With AM/PM a 12-hour time; without, the 24-hour time from the box ("13:30").
+  const hour = meridiem ? (Number(match[1]) % 12) + (meridiem.toUpperCase() === 'PM' ? 12 : 0) : Number(match[1]);
+  const day = new Date(given);
+  const givenMinutes = day.getHours() * 60 + day.getMinutes();
+  if (hour * 60 + Number(match[2]) < givenMinutes - 60) day.setDate(day.getDate() + 1);
+  return `${text} on ${day.getMonth() + 1}/${day.getDate()}`;
+}
+// A driver's answer that says "tomorrow" keeps that day on the ETA ("12/18 at 6:00 PM").
+function withTomorrow(time, text, now) {
+  if (!/\btomorrow\b/i.test(String(text || '').split(QUOTE_HEADER)[0]) || /\b\d{1,2}\/\d{1,2}\b/.test(time)) return time;
+  const day = new Date(now);
+  day.setDate(day.getDate() + 1);
+  return `${day.getMonth() + 1}/${day.getDate()} at ${time}`;
+}
 // What a driver's ETA answer changes on the load: the Delivery ETA once loaded, else the Pickup ETA.
-export function driverEtaPatch(load, tracking = {}, eta, now = Date.now()) {
-  const time = cleanPickupEta(eta);
+// text: the driver's own words, for "tomorrow".
+export function driverEtaPatch(load, tracking = {}, eta, now = Date.now(), text = '') {
+  const time = withTomorrow(cleanPickupEta(eta), text, now);
   if (!time) return {};
   const loaded = hasLeftShipper(tracking) || ['Loaded', 'In Transit', 'At Delivery'].includes(load?.trackingStage);
   return loaded ? { deliveryEta: time, deliveryEtaAt: new Date(now).toISOString() } : { pickupEta: time, pickupEtaAt: new Date(now).toISOString() };
@@ -625,9 +650,9 @@ export function buildParamountEmail(kind, load, info = {}, { greetingName = '', 
   const deliveryPlace = info.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ');
   // Pickup ETA: only the load's Pickup ETA box (the driver's reply or what Daniel typed), never Clarity's
   // (often wrong), only the time in it, and only while fresh (confirmedPickupEta).
-  const pickupEta = confirmedPickupEta(load, now);
+  const pickupEta = etaWithDay(confirmedPickupEta(load, now), load.pickupEtaAt);
   // Delivery ETA: only the driver's own (confirmedDeliveryEta), never Clarity's estimate or the appointment.
-  const deliveryEta = confirmedDeliveryEta(load, now);
+  const deliveryEta = etaWithDay(confirmedDeliveryEta(load, now), load.deliveryEtaAt);
   const link = info.trackingLink ? `\n\nHere is the live tracking link for this load, so you can follow the truck at any time:\n${info.trackingLink}` : '';
   const sign = `\n\n${paramountSignature(phone)}`;
   if (kind === 'initial') {
@@ -635,8 +660,8 @@ export function buildParamountEmail(kind, load, info = {}, { greetingName = '', 
       ? ` (${info.arrivedShipperAt ? `checked in ${formatParamountTime(info.arrivedShipperAt, info.pickupTimezone)}, ` : ''}loaded and left ${formatParamountTime(info.leftShipperAt, info.pickupTimezone)})`
       : '';
     const status = hasLeftShipper(info)
-      ? `Our driver, ${driver}, has already picked up in ${pickupPlace}${pickupTimes} and is on the way to ${deliveryPlace}${deliveryEta ? `, with a driver-confirmed estimated arrival of ${deliveryEta}` : ''}.`
-      : `Our driver, ${driver}, is scheduled to pick up in ${pickupPlace}${pickupEta ? `, with an estimated arrival of ${pickupEta}` : ''}.`;
+      ? `Our driver, ${driver}, has already picked up in ${pickupPlace}${pickupTimes} and is on the way to ${deliveryPlace}${deliveryEta ? `. The driver told us they expect to arrive at delivery around ${deliveryEta}` : ''}.`
+      : `Our driver, ${driver}, is scheduled to pick up in ${pickupPlace}${pickupEta ? `. The driver told us they expect to arrive at the shipper around ${pickupEta}` : ''}.`;
     return `${hello}\n\nThank you so much for trusting us with ${order}! We truly appreciate the business.${link}\n\n${status}\n\n`
       + 'We will keep you updated right here on this thread when the driver arrives at the shipper and once the truck is loaded and rolling. '
       + 'If you need anything at all, please don\'t hesitate to reach out. We\'re always happy to help.\n\nThank you again, and have a wonderful day!'
@@ -644,7 +669,7 @@ export function buildParamountEmail(kind, load, info = {}, { greetingName = '', 
   }
   if (kind === 'pickupEta') {
     return `${hello}\n\nGood morning! Quick update on ${order}: ${driver} is picking up in ${pickupPlace} today`
-      + `${pickupEta ? `, with an estimated arrival at the shipper of ${pickupEta}` : ''}. `
+      + `${pickupEta ? `, and the driver told us they expect to arrive at the shipper around ${pickupEta}` : ''}. `
       + 'We\'ll confirm as soon as the driver checks in at the shipper.'
       + `${info.trackingLink ? `\n\nLive tracking: ${info.trackingLink}` : ''}\n\nThank you!${sign}`;
   }
@@ -670,12 +695,12 @@ export function buildParamountEmail(kind, load, info = {}, { greetingName = '', 
     const where = String(info.lastLocation || '').trim();
     const when = info.lastLocationAt ? ` (as of ${formatParamountTime(info.lastLocationAt, info.deliveryTimezone || info.pickupTimezone)})` : '';
     return `${hello}\n\nDaily update on ${order}: the truck is in ${where}${when}, on the way to ${deliveryPlace}.`
-      + `${deliveryEta ? ` The driver's estimated arrival at delivery is ${deliveryEta}.` : ''}`
+      + `${deliveryEta ? ` The driver told us they expect to arrive at delivery around ${deliveryEta}.` : ''}`
       + `${info.trackingLink ? `\n\nLive tracking: ${info.trackingLink}` : ''}\n\nThank you!${sign}`;
   }
   return `${hello}\n\nGreat news on ${order}: the truck is loaded and has left the shipper in ${pickupPlace}`
     + `${isTime(info.leftShipperAt) ? ` (${formatParamountTime(info.leftShipperAt, info.pickupTimezone)})` : ''}, heading to ${deliveryPlace}.`
-    + `${deliveryEta ? ` The driver's estimated arrival at delivery is ${deliveryEta}.` : ' We will send the delivery ETA as soon as the driver confirms it.'}`
+    + `${deliveryEta ? ` The driver told us they expect to arrive at delivery around ${deliveryEta}.` : ' We will send the delivery ETA as soon as the driver confirms it.'}`
     + `${info.trackingLink ? `\n\nLive tracking: ${info.trackingLink}` : ''}\n\nThank you for working with us, and please reach out if you need anything!${sign}`;
 }
 
@@ -1096,19 +1121,38 @@ export function getPendingDriverStatusReply(load, replies, now = Date.now()) {
 // A driver's reply like "ETA 11 to 11:30 AM" or "I'll be there at 1130": the ETA, or ''.
 // Only the driver's own words count (the quoted email below "On ... wrote:" is cut off), and a
 // time needs AM/PM or the word ETA next to it, so dates and appointment windows aren't taken.
+// Daniel 2026-12-17 ("complaints of emails being sent with ETAs that are not confirmed by the drivers"):
+//  - the TMS reads Gmail's snippet, where the quote header is cut before "wrote:" ("Loaded on my way On Thu,
+//    Dec 17, 2026, 9:48 AM <sender> <..."), so the time of Daniel's own quoted email went to a customer as
+//    "our driver confirmed an ETA of 9:48 AM". The header is now cut at "On <date>" too.
+//  - "Departure time 7:23am" / "Arrived at shipper 8:54am" are times something already happened, not ETAs,
+//    but one went to a customer as a confirmed ETA. A time right after such words is skipped, and
+//    a longer reply needs ETA words (ETA, arrive, be there, should be, around, by ...) for any time to count.
+const QUOTE_HEADER = /\bOn\b[^\n]{0,160}?\bwrote:|\bOn\s+(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}|\bOn\s+(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+\d{4}|\bOn\s+\d{1,2}\/\d{1,2}\/\d{2,4}|-{2,}\s*Original Message|\bFrom:\s|Sent from my|Get Outlook for/i;
+const ETA_WORDS = /\b(?:eta|e\.t\.a|arriv(?:e|ing|al)|be there|get there|be at|should be|will be|i'?ll be|i will|by|around|about|approx(?:imately)?|expect(?:ed|ing)?)\b/i;
+const DONE_WORDS = /\b(?:arrived|departed|departure|left|leaving|loaded|unloaded|delivered|empty|picked up|check(?:ed)?[\s-]*(?:in|out)|in at|out at|out time|in time)\b[^.!?\n]{0,25}$/i;
 export function findDriverEta(text) {
-  const own = String(text || '').split(/\bOn\b[^\n]{0,120}\bwrote:|-{2,}\s*Original Message|\bFrom:\s|Sent from my|Get Outlook for/i)[0];
+  const own = String(text || '').split(QUOTE_HEADER)[0];
+  // ETA words, or a short answer that is just the time ("11:00 to 11:30 am" to "What is your ETA?").
+  if (!ETA_WORDS.test(own) && own.trim().length > 40) return '';
   const ampm = value => String(value || '').toUpperCase().replace(/\./g, '');
   const time = (hour, minute) => `${Number(hour)}:${minute || '00'}`;
-  const range = own.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\s*(?:-|–|to|and)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)/i);
-  if (range && Number(range[1]) <= 12 && Number(range[4]) <= 12) {
+  // The first time that is not a time something already happened ("Arrived 8:54am, ETA to the receiver 2 PM").
+  const firstUndone = (pattern, ok) => {
+    for (const match of own.matchAll(new RegExp(pattern.source, 'gi'))) {
+      if (ok(match) && !DONE_WORDS.test(own.slice(Math.max(0, match.index - 40), match.index))) return match;
+    }
+    return null;
+  };
+  const range = firstUndone(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\s*(?:-|–|to|and)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)/, m => Number(m[1]) <= 12 && Number(m[4]) <= 12);
+  if (range) {
     const first = `${time(range[1], range[2])}${range[3] && ampm(range[3]) !== ampm(range[6]) ? ` ${ampm(range[3])}` : ''}`;
     return `${first} to ${time(range[4], range[5])} ${ampm(range[6])}`;
   }
-  const single = own.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)/i);
-  if (single && Number(single[1]) <= 12) return `${time(single[1], single[2])} ${ampm(single[3])}`;
-  const military = own.match(/\beta\b[^\d\n]{0,15}(\d{1,2}):?(\d{2})\b/i);
-  if (military && Number(military[1]) <= 23 && Number(military[2]) <= 59) return `${String(military[1]).padStart(2, '0')}:${military[2]}`;
+  const single = firstUndone(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)/, m => Number(m[1]) <= 12);
+  if (single) return `${time(single[1], single[2])} ${ampm(single[3])}`;
+  const military = firstUndone(/\beta\b[^\d\n]{0,15}(\d{1,2}):?(\d{2})\b/, m => Number(m[1]) <= 23 && Number(m[2]) <= 59);
+  if (military) return `${String(military[1]).padStart(2, '0')}:${military[2]}`;
   return '';
 }
 
@@ -1131,14 +1175,14 @@ export function cleanPickupEta(value) {
 }
 
 // The email to Paramount's thread with the ETA the driver gave (pickup, or delivery once loaded).
-export function buildParamountEtaEmail(load, tracking = {}, eta, { greetingName = '', phone = '' } = {}) {
+export function buildParamountEtaEmail(load, tracking = {}, eta, { greetingName = '', phone = '', now = Date.now() } = {}) {
   const hello = greetingName ? `Hi ${greetingName} and team,` : 'Hello team,';
   const loaded = hasLeftShipper(tracking) || ['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage);
   const place = loaded
     ? tracking.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ')
     : tracking.pickupCity || [titleCase(load.origCity), load.origSt].filter(Boolean).join(', ');
   const link = tracking.trackingLink ? `\n\nLive tracking: ${tracking.trackingLink}` : '';
-  return `${hello}\n\nQuick update on ${orderReference(load)}: our driver confirmed an ETA of ${eta} to the ${loaded ? 'receiver' : 'shipper'} in ${place}.`
+  return `${hello}\n\nQuick update on ${orderReference(load)}: our driver told us they expect to arrive at the ${loaded ? 'receiver' : 'shipper'} in ${place} around ${etaWithDay(eta, now)}.`
     + `${link}\n\nWe'll keep you posted. Thank you!\n\n${paramountSignature(phone)}`;
 }
 
@@ -1343,10 +1387,10 @@ export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', available
     }
     if (!delivered) {
       if (departed || load.trackingStage === 'Loaded') {
-        const eta = confirmedDeliveryEta(load, now);
+        const eta = etaWithDay(confirmedDeliveryEta(load, now), load.deliveryEtaAt);
         lines.push(eta ? `Delivery ETA confirmed by the driver: ${eta}.` : 'Delivery ETA has not yet been confirmed by the driver.');
       } else {
-        const pickupEta = confirmedPickupEta(load, now);
+        const pickupEta = etaWithDay(confirmedPickupEta(load, now), load.pickupEtaAt);
         lines.push(pickupEta ? `Pickup ETA confirmed by the driver: ${pickupEta}.` : 'Pickup ETA has not yet been confirmed by the driver.');
       }
     }
@@ -1362,7 +1406,7 @@ export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', available
   const deliveryPlace = tracking.deliveryCity || [titleCase(load.destCity), load.destSt].filter(Boolean).join(', ');
   const loaded = hasLeftShipper(tracking) || ['Loaded', 'In Transit', 'At Delivery'].includes(load.trackingStage);
   const atShipper = !loaded && (Boolean(tracking.arrivedShipperAt) || load.trackingStage === 'At Pickup');
-  const typedEta = confirmedPickupEta(load, now);
+  const typedEta = etaWithDay(confirmedPickupEta(load, now), load.pickupEtaAt);
   const lines = [];
   if (loaded) lines.push(`The truck is loaded and on the way to ${deliveryPlace}.`);
   else if (atShipper) lines.push(`The driver is at the shipper in ${pickupPlace}.`);
@@ -1373,7 +1417,7 @@ export function buildRxoUpdateEmail(load, tracking = {}, { phone = '', available
   }
   if (!loaded && !atShipper) lines.push(`Pickup ETA: ${typedEta || RXO_ETA_BLANK}`);
   if (loaded) {
-    const deliveryEta = confirmedDeliveryEta(load, now);
+    const deliveryEta = etaWithDay(confirmedDeliveryEta(load, now), load.deliveryEtaAt);
     lines.push(deliveryEta ? `Delivery ETA (confirmed by the driver): ${deliveryEta}` : 'Delivery ETA: we are confirming it with the driver and will send it shortly.');
   }
   if (tracking.trackingLink) lines.push(`Live tracking: ${tracking.trackingLink}`);

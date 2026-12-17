@@ -4568,12 +4568,12 @@ test('Paramount tracking emails: both Para accounts, the right emails at the rig
   assert.match(first, /order 2283600/);
   assert.match(first, /customer\?token=abc%2B1/);
   assert.match(first, /scheduled to pick up in Kearny, NJ\./, 'no ETA from Clarity');
-  assert.doesNotMatch(first, /estimated arrival/);
+  assert.doesNotMatch(first, /estimated arrival|expect to arrive/);
   const typed = policy.buildParamountEmail('initial', { ...booked, pickupEta: '11/06/2026 09:30', pickupEtaAt: '2026-11-06T11:00:00Z' }, info, { greetingName: 'Heather', now });
-  assert.match(typed, /pick up in Kearny, NJ, with an estimated arrival of 11\/06\/2026 09:30\./, 'the ETA typed in the TMS');
+  assert.match(typed, /pick up in Kearny, NJ\. The driver told us they expect to arrive at the shipper around 11\/06\/2026 09:30\./, 'the ETA typed in the TMS');
   // 12/17: a pickup ETA with no time stamp, or one older than a day, is not the driver's current word: not sent.
-  assert.doesNotMatch(policy.buildParamountEmail('initial', { ...booked, pickupEta: '11/06/2026 09:30' }, info, { now }), /estimated arrival/, 'no time stamp');
-  assert.doesNotMatch(policy.buildParamountEmail('initial', { ...booked, pickupEta: '11/06/2026 09:30', pickupEtaAt: '2026-11-05T11:00:00Z' }, info, { now }), /estimated arrival/, 'given 25 hours ago');
+  assert.doesNotMatch(policy.buildParamountEmail('initial', { ...booked, pickupEta: '11/06/2026 09:30' }, info, { now }), /expect to arrive/, 'no time stamp');
+  assert.doesNotMatch(policy.buildParamountEmail('initial', { ...booked, pickupEta: '11/06/2026 09:30', pickupEtaAt: '2026-11-05T11:00:00Z' }, info, { now }), /expect to arrive/, 'given 25 hours ago');
   assert.match(first, /484-575-6486/);
 
   const sent = policy.markParamountEmail(policy.applyParamountTrackingInfo(booked, info), 'initial', { at: '2026-11-06T12:01:00Z' });
@@ -4591,9 +4591,9 @@ test('Paramount tracking emails: both Para accounts, the right emails at the rig
   assert.doesNotMatch(policy.buildParamountEmail('departed', booked, left), /09:00|estimated arrival/);
   const etaNow = Date.parse('2026-11-06T16:00:00Z');
   const confirmed = { ...booked, deliveryEta: 'ETA 2:30 PM', deliveryEtaAt: '2026-11-06T15:00:00Z' };
-  assert.match(policy.buildParamountEmail('departed', confirmed, left, { now: etaNow }), /heading to Jacksonville, FL\. The driver's estimated arrival at delivery is 2:30 PM\./);
-  assert.match(policy.buildParamountEmail('location', confirmed, { ...left, lastLocation: 'Florence, SC' }, { now: etaNow }), /the truck is in Florence, SC.*The driver's estimated arrival at delivery is 2:30 PM\./);
-  assert.doesNotMatch(policy.buildParamountEmail('location', booked, { ...left, lastLocation: 'Florence, SC' }, { now: etaNow }), /estimated arrival|09:00/, 'a location email still goes, without an ETA');
+  assert.match(policy.buildParamountEmail('departed', confirmed, left, { now: etaNow }), /heading to Jacksonville, FL\. The driver told us they expect to arrive at delivery around 2:30 PM on 11\/6\./);
+  assert.match(policy.buildParamountEmail('location', confirmed, { ...left, lastLocation: 'Florence, SC' }, { now: etaNow }), /the truck is in Florence, SC.*The driver told us they expect to arrive at delivery around 2:30 PM on 11\/6\./);
+  assert.doesNotMatch(policy.buildParamountEmail('location', booked, { ...left, lastLocation: 'Florence, SC' }, { now: etaNow }), /expect to arrive|estimated arrival|09:00/, 'a location email still goes, without an ETA');
   assert.doesNotMatch(policy.buildParamountEmail('departed', confirmed, left, { now: etaNow + 19 * 60 * 60 * 1000 }), /2:30 PM/, 'an ETA given 19 hours ago is not sent');
   assert.equal(confirmedDeliveryEta({ deliveryEta: '2:30 PM' }, etaNow), '', 'no time it was given: not confirmed');
   assert.deepEqual(driverEtaPatch(booked, left, 'ETA 2:30 PM', etaNow), { deliveryEta: '2:30 PM', deliveryEtaAt: '2026-11-06T16:00:00.000Z' }, 'loaded: the driver\'s answer is the delivery ETA');
@@ -4853,9 +4853,14 @@ test('a driver ETA reply becomes an update on Paramount\'s email thread', () => 
   assert.equal(policy.findDriverEta('Received, thank you'), '');
   const booked = { ...load, id: '2283600', origCity: 'KEARNY', origSt: 'NJ', destCity: 'JACKSONVILLE', destSt: 'FL' };
   const text = policy.buildParamountEtaEmail(booked, { trackingLink: 'https://clarity.landstaronline.com/customer?token=t', pickupCity: 'Kearny, NJ' }, '11:00 to 11:30 AM', { greetingName: 'Heather' });
-  assert.match(text, /^Hi Heather and team,\n\nQuick update on order 2283600: our driver confirmed an ETA of 11:00 to 11:30 AM to the shipper in Kearny, NJ\./);
+  assert.match(text, /^Hi Heather and team,\n\nQuick update on order 2283600: our driver told us they expect to arrive at the shipper in Kearny, NJ around 11:00 to 11:30 AM on \d{1,2}\/\d{1,2}\./);
   assert.match(text, /Live tracking: https:\/\/clarity/);
-  assert.match(policy.buildParamountEtaEmail({ ...booked, trackingStage: 'Loaded' }, {}, '3:00 PM'), /ETA of 3:00 PM to the receiver in Jacksonville, FL/);
+  assert.match(policy.buildParamountEtaEmail({ ...booked, trackingStage: 'Loaded' }, {}, '3:00 PM'), /arrive at the receiver in Jacksonville, FL around 3:00 PM on \d{1,2}\/\d{1,2}\./);
+  // 12/17: times that already happened, and the time of Daniel's own email in the quote, are never an ETA.
+  assert.equal(policy.findDriverEta('Departure time 7:23am On Thu, Dec 17, 2026 at 5:54 AM Sam Driver <driver@example.com> wrote: Arrived'), '', 'a departure time');
+  assert.equal(policy.findDriverEta('Arrived at shipper being loaded Sample Trucking Sam Driver 555-010-0000 Loaded on my way On Thu, Dec 17, 2026, 9:48 AM Agent Name <agent@example.com'), '', 'the quoted email time');
+  assert.equal(policy.findDriverEta('Arrived 8:54am, ETA to the receiver 2 PM'), '2:00 PM');
+  assert.equal(policy.findDriverEta('Good Morning, My ETA around 01:30 pm Sent from my iPhone'), '1:30 PM');
 });
 
 test('MercuryGate dispatch and PDF uploads stay manual after booking and pickup', () => {
@@ -4969,7 +4974,7 @@ test('morning pickup ETA email on pickup day; a late loaded email does not block
   assert.deepEqual(due(withEmails({ initial: { at: 'x' }, pickupEta: { at: 'x' } }), info, at(7, 8)), [], 'once only');
   assert.deepEqual(due(withEmails({ initial: { at: 'x' } }), info, at(6, 9)), [], 'not before pickup day');
   const text = policy.buildParamountEmail('pickupEta', base, { trackingLink: 'https://t' }, { greetingName: 'Heather', now: at(7, 7) });
-  assert.match(text, /Good morning! Quick update on order 2281075: .* is picking up in Chicago, IL today, with an estimated arrival at the shipper of 11\/07\/2026 13:30\./);
+  assert.match(text, /Good morning! Quick update on order 2281075: .* is picking up in Chicago, IL today, and the driver told us they expect to arrive at the shipper around 11\/07\/2026 13:30\./);
   assert.match(text, /Live tracking: https:\/\/t/);
   // The truck left on the 7th, but the loaded email only went out on the 8th (bots were
   // off): the 8th still gets its daily location update.

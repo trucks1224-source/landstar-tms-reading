@@ -60,7 +60,9 @@ export function parseDatInquirySubject(subject) {
 export function parseLaneSubject(subject) {
   const dat = parseDatInquirySubject(subject);
   if (dat) return { ...dat, loadId: findLoadIdInSubject(subject) };
-  const text = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '');
+  // A load number glued to the lane ("DATK7EDO Colony, WY Saginaw, MI", 12/17: read as "EDO Colony", so the Colony load was never
+  // found and the carrier got no answer): words mixing letters and digits are load numbers, never part of a city.
+  const text = String(subject || '').replace(/^\s*(?:(?:re|fw|fwd)\s*:\s*)+/i, '').replace(LOAD_NUMBER_WORD, ' ');
   // Anywhere in the subject (12/09: "1209BEN1 - Colony, WY to Bentonville, AR load",
   // "Load from Belle Fourche, SD to Saginaw, MI", "Vancouver, WA to Lovell, WY 948 1 12/8").
   // A number in brackets between the two places is the truck's miles to the pickup, as DAT's search
@@ -84,8 +86,16 @@ export function parseLaneSubject(subject) {
 
 // An AMERI load number in the subject ("1209BEN1 - Colony, WY to ..."): DAT shows the TMS load # as
 // the posting's reference, so a carrier's email can name the exact load.
+// A word mixing letters and digits ("1209BEN1", "DATK7EDO"): a load number.
+const LOAD_NUMBER_WORD = /\b(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9-]{4,}\b/gi;
+// The reference DAT shows for a TMS load (api/_lib/datPosting.js: letters and digits only, first 8): "DAT-K7EDOK" -> "DATK7EDO".
+export const datReferenceOf = id => String(id || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+
 export function findLoadIdInSubject(subject) {
   const text = String(subject || '').toUpperCase();
+  // A load the TMS made from DAT, as DAT shows it to carriers ("DATK7EDO", 12/17: Star BG got no answer).
+  const datMade = text.match(/\b(DAT-?[A-Z0-9]{3,7})\b/)?.[1];
+  if (datMade && /\d/.test(datMade)) return datReferenceOf(datMade);
   const lettered = text.match(/\b(\d{4}[A-Z]{3}\d{1,2})\b/)?.[1];
   if (lettered) return lettered;
   // "Ref # 2555145 - Aladdin, WY to Plainview, TX for 12/16": the 7-digit order number right after "Ref #".
@@ -251,7 +261,9 @@ export function findAmeriLoadForInquiry(customerOrdersMap, inquiry, now = new Da
   if (inquiry.loadId) {
     for (const [customer, loads] of Object.entries(customerOrdersMap || {})) {
       if (!isAmeriCustomer(customer) || !Array.isArray(loads)) continue;
-      const load = loads.find(item => String(item?.id || '').toUpperCase() === inquiry.loadId);
+      // Or as DAT shows it: the TMS's DAT-made numbers are cut to 8 letters and digits there ("DATK7EDO" = DAT-K7EDOK).
+      const load = loads.find(item => String(item?.id || '').toUpperCase() === inquiry.loadId)
+        || (/^DAT/.test(inquiry.loadId) ? loads.find(item => /^DAT/i.test(String(item?.id || '')) && datReferenceOf(item.id) === inquiry.loadId) : null);
       if (load) return { customer, load };
     }
   }

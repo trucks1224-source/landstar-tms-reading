@@ -15,7 +15,7 @@ import { DISPATCH_QUERY, parseDispatchSubject, parseDispatchPdf, isAmeriDispatch
   AMERI_POD_MARK, POD_DRAFTS_FIRST, buildPodReminder, findAmeriLoad, podDeliveryDay, podReminderDue,
   POD_FORWARD_DRAFTS_FIRST, buildPodForward, pickCarrierPodFiles } from './ameriDispatch.js';
 import { TENDER_DRAFTS_FIRST, TENDER_REMINDERS_FROM, buildTenderReminder, dayStart, tenderReminderDue } from './tenderReminders.js';
-import { parseCarrierInquiry, isCarrierInquiry, isAmeriLoadNumber, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
+import { parseCarrierInquiry, isCarrierInquiry, isAmeriLoadNumber, datReferenceOf, authoredText as carrierAuthoredText, findMcNumber, findCarrierRate, AMERI_CONTACTS, ameriContactKey } from '../../src/lib/carrierOffers.js';
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const oneLine = value => String(value || '').replace(/[\r\n]+/g, ' ').trim();
@@ -390,7 +390,10 @@ const CARRIER_INQUIRY_QUERY = 'newer_than:3d -from:me -from:mineralstech.com -fr
 // ...plus emails whose subject holds one of the TMS's AMERI load numbers (12/10: Habeck Trucking's
 // "1214BEA1" has no state in its subject and was never found).
 export function carrierInquiryQuery(loadIds = []) {
-  const ids = [...new Set((Array.isArray(loadIds) ? loadIds : []).map(id => String(id || '').toUpperCase().trim()).filter(isAmeriLoadNumber))].slice(0, 150);
+  // DAT-made loads as DAT shows them to carriers ("DAT-K7EDOK" -> "DATK7EDO", 12/17).
+  const asSearched = id => (/^DAT-/.test(id) ? datReferenceOf(id) : id);
+  const ids = [...new Set((Array.isArray(loadIds) ? loadIds : []).map(id => asSearched(String(id || '').toUpperCase().trim()))
+    .filter(id => isAmeriLoadNumber(id) || (/^DAT[A-Z0-9]{3,5}$/.test(id) && /\d/.test(id))))].slice(0, 150);
   return ids.length ? CARRIER_INQUIRY_QUERY.replace(/\)$/, ' OR subject:(' + ids.join(' OR ') + '))') : CARRIER_INQUIRY_QUERY;
 }
 

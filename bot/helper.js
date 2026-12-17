@@ -87,6 +87,8 @@ const TRACKING_CHECK_MS = 5 * 60 * 1000;
 // helped post). Clarity is never put off longer than this, so tracking emails keep going out.
 const TRACKING_MAX_DELAY_MS = 20 * 60 * 1000;
 const DUPLICATE_CHECK_MS = 30 * 60 * 1000;
+// Tenders waiting on the carrier (bot/tender-status.js): their MercuryGate status every 10 minutes (Daniel 12/17).
+const TENDER_CHECK_MS = 10 * 60 * 1000;
 const KEEP_ALIVE_MS = 15 * 60 * 1000;
 const timeNow = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -178,6 +180,7 @@ const off = () => {
   let trackingDueAt = Date.now() + 30 * 1000;
   let assignRetryAt = 0;
   let duplicatesDueAt = Date.now() + 2 * 60 * 1000;
+  let tendersDueAt = Date.now() + 3 * 60 * 1000;
   let lastActivity = Date.now();
   let failingSince = 0;
   while (!closed) {
@@ -232,6 +235,13 @@ const off = () => {
         setStatus('working', 'Checking MercuryGate for duplicated freight bills');
         console.log(`\n[${timeNow()}] MercuryGate: checking recent freight bills for duplicates...`);
         await checkDuplicateBills(context, line => console.log(line));
+        lastActivity = Date.now();
+      } else if (Date.now() >= tendersDueAt && !helperUpload.postingHelpWanted() && require('./tender-status').readPendingTenders().length) {
+        // Has the carrier accepted the load tender? Read only (Daniel's video 12/17: Tendered -> Booked).
+        tendersDueAt = Date.now() + TENDER_CHECK_MS;
+        setStatus('working', 'Checking MercuryGate for accepted load tenders');
+        console.log(`\n[${timeNow()}] MercuryGate: checking if carriers accepted their load tenders...`);
+        await require('./tender-status').checkTenderStatus(context, line => console.log(line));
         lastActivity = Date.now();
       // Long export lists (8+ files waiting, already rate-checked): the helper posts files from the
       // back while the posting bot posts from the front (bot/helper-upload.js; Daniel 2026-12-08:

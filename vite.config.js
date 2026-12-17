@@ -918,7 +918,15 @@ export default defineConfig(({ mode }) => {
                 // Checked every 10 minutes (every 5th pass), so Gmail is asked little.
                 globalThis.__tenderPass = ((globalThis.__tenderPass || 0) + 1) % 5
                 if (globalThis.__tenderPass === 1) {
-                  for (const item of await runTenderReminders({ store: ameriDispatchStore, readPdfText })) {
+                  // Accepted on Landstar, as the helper bot read it in MercuryGate (bot/tender-status.js).
+                  const tenderFiles = path.resolve(process.cwd(), 'bot')
+                  let acceptedTenders = {}
+                  try { acceptedTenders = JSON.parse(readFileSync(path.join(tenderFiles, 'tender-accepted.json'), 'utf8')) || {} } catch { /* none yet */ }
+                  for (const bill of Object.keys(acceptedTenders)) if (!ameriDispatchStore.has(`tenderAccepted|${bill}`)) ameriDispatchStore.add(`tenderAccepted|${bill}`)
+                  const waitingTenders = []
+                  const tenderResults = await runTenderReminders({ store: ameriDispatchStore, readPdfText, waiting: waitingTenders })
+                  try { writeFileSync(path.join(tenderFiles, 'tender-pending.json'), JSON.stringify({ at: Date.now(), bills: waitingTenders }, null, 2)) } catch { /* the helper reads it next time */ }
+                  for (const item of tenderResults) {
                     if (item.accepted) console.log(`Load tender ${item.freightBill}: carrier answered (${item.accepted}), no more reminders`)
                     else console.log(`Load tender reminder ${item.reminder} ${item.drafted ? 'saved as a Gmail draft' : 'sent'}: ${item.freightBill} to ${item.to.join(', ')}`)
                   }

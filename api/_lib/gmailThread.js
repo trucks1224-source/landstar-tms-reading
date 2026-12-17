@@ -2044,9 +2044,11 @@ export async function runAmeriPodReminders({ store, readPdfText, loadAmeriLoads,
 // and never reminded again, when the carrier wrote after the tender (on it or in any other email), or the
 // store says Landstar shows it accepted (`tenderAccepted|<freight bill>`, set by a Landstar check).
 // store: { has, add } (the AMERI dispatch store). readPdfText(buffer) -> text (the pickup day).
+const DAY_MS = 86400000;
 export const TENDER_QUERY = `from:landstarmail.com subject:"Load Tender" newer_than:3d`;
 const tenderPickup = new Map();
-export async function runTenderReminders({ store, readPdfText, now = Date.now(), dryRun = false }, { connectGmail = connect } = {}) {
+// waiting: an array that gets the freight bills still waiting on the carrier (the helper bot looks them up in MercuryGate).
+export async function runTenderReminders({ store, readPdfText, now = Date.now(), dryRun = false, waiting = [] }, { connectGmail = connect } = {}) {
   const { accessToken, myEmail } = await connectGmail();
   const list = await gmailJson(accessToken, `${GMAIL}/threads?q=${encodeURIComponent(TENDER_QUERY)}&maxResults=20`);
   const results = [];
@@ -2088,6 +2090,7 @@ export async function runTenderReminders({ store, readPdfText, now = Date.now(),
       tenderPickup.set(fb, pickupDay);
     }
     const pickupDay = tenderPickup.get(fb);
+    if (now < (pickupDay ?? tenderAt + DAY_MS) + DAY_MS) waiting.push(fb);
     if (!tenderReminderDue({ tenderAt, lastAt, pickupDay, now })) continue;
     // Any email from the carrier since the tender counts as their answer (AF Transport's "Yes, I got it"
     // came on the load-question email, 12/17). Asked only when a reminder is due, so it costs one search an hour.

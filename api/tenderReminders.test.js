@@ -80,3 +80,29 @@ test('the carrier answered on the tender, or in any other email since: no more r
   assert.ok(replied.store.has('tenderDone|7785171'));
   assert.ok(!replied.calls.some(call => call.method === 'POST'));
 });
+
+test('accepted on Landstar (the helper bot read Booked in MercuryGate): no reminder; still waiting: listed for the helper', async () => {
+  const waiting = [];
+  const realFetch = globalThis.fetch;
+  process.env.GMAIL_REQUEST_SPACING_MS = '0';
+  const messages = [msg('m1', LANDSTAR, '2026-12-17T11:40:00')];
+  globalThis.fetch = async url => {
+    const u = String(url);
+    const json = u.includes('/threads?q=') ? { threads: [{ id: 'thL' }] } : u.includes('/threads/thL') ? { id: 'thL', messages } : u.includes('format=full') ? { payload: { parts: [] } } : {};
+    return { ok: true, status: 200, json: async () => json, headers: { get: () => null } };
+  };
+  try {
+    const keys = new Set();
+    const store = { has: key => keys.has(key), add: key => keys.add(key) };
+    const deps = { connectGmail: async () => ({ accessToken: 'tL1', myEmail: ME }) };
+    await runTenderReminders({ store, readPdfText: async () => '', now: at('2026-12-17T12:10:00'), waiting }, deps);
+    assert.deepEqual(waiting, ['7785171']);
+    keys.add('tenderAccepted|7785171');
+    const results = await runTenderReminders({ store, readPdfText: async () => '', now: at('2026-12-17T12:45:00') }, { connectGmail: async () => ({ accessToken: 'tL2', myEmail: ME }) });
+    assert.equal(results[0].accepted, 'landstar');
+    assert.ok(keys.has('tenderDone|7785171'));
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.GMAIL_REQUEST_SPACING_MS;
+  }
+});

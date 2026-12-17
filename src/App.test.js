@@ -5718,6 +5718,9 @@ test('Book Load on a load that is not on Landstar: the bot is asked, and the loa
   assert.equal(policy.mayPostFirst({ ...booked, truck: '572203' }, answer, now), false);
   assert.equal(policy.mayPostFirst({ ...booked, truck: '' }, { ...answer, truck: '' }, now), false, 'no truck and no carrier: nothing to assign');
   assert.equal(policy.mayPostFirst(undefined, answer, now), false, 'the load was deleted meanwhile');
+  // 12/17: already assigned on Landstar, or with a freight bill: never posted a second time.
+  assert.equal(policy.mayPostFirst({ ...booked, landstarAssignment: { ok: true, truck: '433225', landstarLoadId: '195201424' } }, answer, now), false, 'already assigned');
+  assert.equal(policy.mayPostFirst({ ...booked, paramountTracking: { freightBill: '7846251' } }, answer, now), false, 'has a freight bill');
   // Once per booking: after it was posted for this booking, a second "not on Landstar" is shown as it is.
   const posted = { ...booked, landstarPostFirst: { at: new Date(now - 31 * 60 * 1000).toISOString(), truck: '433225' } };
   assert.equal(policy.mayPostFirst(posted, answer, now), false);

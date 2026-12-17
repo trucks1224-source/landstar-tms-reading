@@ -118,6 +118,10 @@ const POST_FIRST_ONCE_MS = 12 * 60 * 60 * 1000;
 // answered about, and once per booking. result: the bot's answer { truck, carrierMc }.
 function mayPostFirst(load, result, now = Date.now()) {
   if (!load || String(load.status || '').toUpperCase() !== 'BOOKED') return false;
+  // Already assigned on Landstar, or it already has a freight bill (Daniel 12/17, 2298551: booked again after its truck was
+  // assigned; the posting had left the board because the truck took it, so the bot said "not posted" and the TMS posted the
+  // load a second time). Such a load is never posted again: a second posting would make a second freight bill.
+  if (load.landstarAssignment?.ok || String(load.paramountTracking?.freightBill || '').trim()) return false;
   const triedAt = Date.parse(load.landstarPostFirst?.at || '');
   if (Number.isFinite(triedAt) && now - triedAt < POST_FIRST_ONCE_MS) return false;
   const carrierMc = getCarrierMc(load);

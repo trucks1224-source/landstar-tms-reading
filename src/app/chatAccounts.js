@@ -62,6 +62,15 @@ function isRxoPausedNow(now = Date.now()) {
   return now < RXO_PAUSED_UNTIL;
 }
 
+// ⏰ RXO posting back on by itself (Daniel 2026-12-17 evening: "remove all my RXO loads off my board" then "start my RXO list
+// again in the morning first thing 6:00 AM"): at RXO_RESUME_AT (the bot computer's own clock) the TMS turns RXO posting on once,
+// as if Resume RXO were pressed but without exporting the loads already in the TMS: the morning lists from Google Chat post as
+// they come. Once only (rxoResumeDone): an Unpost RXO pressed after that time stays off.
+const RXO_RESUME_AT = new Date(2026, 11, 18, 6, 0, 0).getTime();
+function isRxoResumeDue(profile, stopped, now = Date.now(), resumeAt = RXO_RESUME_AT) {
+  return Boolean(stopped) && now >= resumeAt && now - resumeAt < 24 * 60 * 60 * 1000 && profile?.rxoResumeDone !== new Date(resumeAt).toISOString();
+}
+
 function isChatAutoExportAccount(customer) {
   const key = accountKey(normalizeCustomerName(customer));
   return chatAutoExportAccounts.has(key) && !chatImportOnlyAccounts.has(key);
@@ -164,6 +173,8 @@ export {
   RXO_AUTO_EXPORT_STOPPED,
   RXO_PAUSED_UNTIL,
   isRxoPausedNow,
+  isRxoResumeDue,
+  RXO_RESUME_AT,
   SNB_CHAT_ACCOUNT,
   getSnbChatSheetAccount,
   getChatSheetKey,

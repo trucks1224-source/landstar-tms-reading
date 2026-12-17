@@ -419,6 +419,8 @@ import {
   isRxoVanAccount,
   RXO_AUTO_EXPORT_STOPPED,
   isRxoPausedNow,
+  isRxoResumeDue,
+  RXO_RESUME_AT,
   SNB_CHAT_ACCOUNT,
   getSnbChatSheetAccount,
   getChatSheetKey,
@@ -6950,6 +6952,23 @@ export default function App({ sharing = null, userId = null } = {}) {
       console.error('Could not save RXO posting on/off:', error);
     }
   };
+  // ⏰ RXO posting back on at RXO_RESUME_AT (src/app/chatAccounts.js), checked every minute on the bot computer.
+  useEffect(() => {
+    if (!canStartBotHere() || !isTmsOwner(userId)) return undefined;
+    const check = () => {
+      if (!isRxoResumeDue(profile, rxoPostingStopped)) return;
+      const nextProfile = { ...profile, rxoPostingStopped: false, rxoResumeDone: new Date(RXO_RESUME_AT).toISOString() };
+      try {
+        if (writeSyncedKey('landstar_profile', JSON.stringify(nextProfile))) setProfile(nextProfile);
+        pushNotice('⏰ RXO posting is back on (6:00 AM, as you asked): new RXO lists from Google Chat post by themselves again. Loads already in the TMS were not re-exported.', 'auto');
+      } catch (error) {
+        console.error('Could not turn RXO posting back on:', error);
+      }
+    };
+    check();
+    const timer = setInterval(check, 60 * 1000);
+    return () => clearInterval(timer);
+  }, [profile, rxoPostingStopped, userId]);
   const queueAutoExport = (account, { force = false, ids = null } = {}) => {
     if (!account) return;
     if (ids?.length) autoExportIds.set(account, [...new Set([...(autoExportIds.get(account) || []), ...ids.map(String)])]);

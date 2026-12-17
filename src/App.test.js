@@ -142,7 +142,7 @@ export {
   getBookedLoads, getTrackingAlert, logCheckCall, parseScheduleStart, loadMatchesSearch, isExactNumberMatch, isBookedLoadComplete, getPaperworkStatus, getDeliveredAt, buildPaperworkEmail, getPaperworkTarget, getPaperworkSince, checkBeforePodRequest, isDailyCustomerUpdateDue, getLoadedTimeWarning, getNearStopWarning, getTrackingEmailWarning, milesBetween, createStatusStore, emailCheckRow, mergeSystemCheck, toUsPhoneE164, getGoogleVoiceUrl, buildDriverText, rememberLaneRate, fetchDatRateForImport,
   buildInquiryDetails, getInquiryUrl, getLandstarExportComment, getExportPlace, addRateHistoryEntries,
   getEarliestPickupSerial, adjustPickupWindow, adjustDeliveryEnd, removeCapacity, formatDriverInfo, formatOrderCopy, describeBotProgress, isNolanCustomer, isParaCustomer, createManualLoad, copyLoadDetails, estimateRoadMilesFromZips, getGoogleRoadMiles, getRoadMilesLaneKey, buildAssignRequest, applyAssignResult, getRxoAtzDatVanDiscount, isRxoSameCityLoad, getParamountWatchList, buildParamountEmail, getDueParamountEmails, markParamountEmail, applyParamountTrackingInfo, greetingNameFrom, isParamountTrackingCustomer, formatParamountTime, getRxoWatchList, findRxoLoadForRequest, getTrackingEmailBroker, getCustomerRequestOrders, buildRxoUpdateEmail, getDueDriverEmails, buildDriverEmail, markDriverEmail, findTruckerToolsStart, markTrackingStarted, isTrackingReminderDue, getTruckerToolsStatus, getTrackingWatchList, findDriverEta, buildParamountEtaEmail, getDueMercuryGateStep, applyMercuryGateResult, tenderTimeMismatches, describeTenderMismatch, getFreightBillSync, applyFreightBillSyncResult, paramountMaySendItself,
-  buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory, mayPostFirst, isLiveOnLandstar, cleanWeightText
+  buildLandstarPosting, markRemovalQueued, applyRemovalResult, getRemovalBadge, takeNewRemovalResults, excelSerialToBoardTime, findDroppedPostings, getLoadSheetNames, loadMatchesRateRaise, applyRateRaise, applyLandstarError, hasOpenLandstarError, isRxoSkippedVanLoad, isMexicoLoad, getImportedHazmatTanker, describeLoadListSummary, moveCustomer, getEquipmentListCategory, mayPostFirst, isRxoResumeDue, isLiveOnLandstar, cleanWeightText
 };`, { loader: 'jsx', format: 'cjs', supported: { 'dynamic-import': false } }); // import() -> the harness require (xlsx loads on first use)
 // Test loads are dated October 2026, so "today" inside the TMS code is 10/1/2026:
 // those pickups are still ahead, and past-date rules use September dates.
@@ -5871,4 +5871,15 @@ test('freight bill sync: a change to a booked load\'s times or rate goes to the 
   assert.equal(policy.getFreightBillSync(saved, '7817510'), null, 'saved: nothing left to do');
   assert.equal(policy.applyFreightBillSyncResult(sent, { step: 'rate', ok: false }), sent, 'a failure keeps the load as it was');
   assert.equal(j(policy.getFreightBillSync({ ...saved, rateInput: '1900' }, '7817510').jobs)[0].amount, 1900, 'a later change is sent again');
+});
+
+test('RXO posting comes back on by itself once at 6:00 AM on 12/18 (Daniel 12/17)', () => {
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+  const resumeAt = at(18, 6);
+  assert.equal(policy.isRxoResumeDue({}, true, at(18, 5, 59), resumeAt), false, 'not before 6:00');
+  assert.equal(policy.isRxoResumeDue({}, true, at(18, 6), resumeAt), true);
+  assert.equal(policy.isRxoResumeDue({}, true, at(18, 9, 30), resumeAt), true, 'the TMS opened later that morning: still once');
+  assert.equal(policy.isRxoResumeDue({}, false, at(18, 6), resumeAt), false, 'already posting');
+  assert.equal(policy.isRxoResumeDue({ rxoResumeDone: new Date(resumeAt).toISOString() }, true, at(18, 14), resumeAt), false, 'done once: a later Unpost RXO stays off');
+  assert.equal(policy.isRxoResumeDue({}, true, at(19, 7), resumeAt), false, 'a day later it no longer applies');
 });

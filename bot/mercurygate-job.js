@@ -145,7 +145,8 @@ async function runMercuryGateJob(context, job, { dryRun = true, log = console.lo
         // stops the delivery: it is said in the results.
         const pickupMode = policy.pickupMode || PICKUP_MODE;
         // Para loads too (12/16: Daniel asked to practice the pickup on them); their rate confirmation names the shipper.
-        if (pickupMode !== 'off' && rateCon.pickup && !ameri) {
+        // AMERI too (Daniel 12/17, his video): the pickup with every BOL and reference number in its comments.
+        if (pickupMode !== 'off' && rateCon.pickup) {
           const shownPickup = String(dedupeRoute(await screens.stopTexts(loadPage))[0] || '').replace(/\s+/g, ' ').trim();
           if (/\bTBD\b/i.test(shownPickup)) {
             try {

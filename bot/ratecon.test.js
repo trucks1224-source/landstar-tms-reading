@@ -60,3 +60,17 @@ test('Para rate confirmation: the bot PC reads the SO2 stop label as 802 (229855
   assert.equal(parsed.drop.zip, '29301');
   assert.equal(parsed.drop.late.time, '17:00');
 });
+
+test('12/17 AMERI: every BOL and reference number goes on the pickup, slashes and two values included', () => {
+  const stops = '\nPU1 Name: AMERICAN COLLOID Date: 12/18/2026 0800\nAddress: 92 HWY 37\nLOVELL WY 82431 Contact:\nS02 Name: SHIPPER TWO Date: 12/21/2026 0800\nAddress: 1 MAIN ST\nTACOMA WA 98421 Contact:\nPayment Carrier Freight Pay: $1.00';
+  const one = parseParamountRateCon(`Load Confirmation 2556294\nOrder: 2556294 Commodity: BENTONITE\nBOL: 60031101 Reference: 003/2569${stops}`);
+  assert.equal(one.bol, '60031101');
+  assert.equal(one.reference, '003/2569');
+  assert.match(one.pickup.comments, /^BOL number 60031101\nreference number 003\/2569$/);
+  const two = parseParamountRateCon(`Order: 2556295\nBOL: 60031101, 60031102 Reference: 003/2569, 004/2570${stops}`);
+  assert.equal(two.bol, '60031101, 60031102');
+  assert.equal(two.reference, '003/2569, 004/2570');
+  const none = parseParamountRateCon(`Order: 2298550\nBOL: Reference:${stops}`);
+  assert.equal(none.bol, '');
+  assert.equal(none.reference, '');
+});

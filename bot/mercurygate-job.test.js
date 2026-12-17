@@ -219,7 +219,7 @@ test('12/17 Para 2296909: INEOS BARTOW picks an Ineos row at 2801 State Road (Da
   assert.equal(pickLocationRow(rows, { name: 'INEOS BARTOW', address: '2801 STATE ROAD 60 WEST' }), 2);
 });
 
-test('12/17 AMERI: delivery from its Para-style rate confirmation, the shipper left alone', async () => {
+test('12/17 AMERI: delivery from its Para-style rate confirmation, and its pickup (Daniel\'s video 12/17)', async () => {
   const { runMercuryGateJob } = require('./mercurygate-job');
   const drop = { kind: 'drop', name: 'MENARDS', address: '5101 MENARD DR', city: 'Eau Claire', state: 'WI', zip: '54703', early: { date: '12/29/2026', time: '07:00' }, late: { date: '12/29/2026', time: '07:00' } };
   const calls = [];
@@ -233,6 +233,6 @@ test('12/17 AMERI: delivery from its Para-style rate confirmation, the shipper l
   };
   const result = await runMercuryGateJob({ newPage: async () => ({ close: async () => {} }) }, { customer: 'AMERI 18347- ATZ', loadId: '2555415', freightBill: '7000001', step: 'delivery' },
     { dryRun: false, log() {}, onStepDone() {}, policy: { dispatch: false, referenceMode: 'off', deliveryMode: 'save', pickupMode: 'save' }, screens });
-  assert.deepEqual(calls, ['ratecon 2555415', 'delivery MENARDS']);
+  assert.deepEqual(calls, ['ratecon 2555415', 'pickup', 'delivery MENARDS']);
   assert.equal(result.ok, true);
 });

@@ -2799,7 +2799,8 @@ export function BotStatusLight() {
         let mgSeen = 0;
         try { mgSeen = Number(localStorage.getItem(mercurygateSeenKey)) || 0; } catch { /* first time */ }
         const mgFresh = (Array.isArray(next.mercurygateResults) ? next.mercurygateResults : [])// (a practice run of the RXO reference shows too: it is how Daniel sees what the bot would type)
-          .filter(result => Number(result.at) > mgSeen && (result.mode === 'save' || result.step === 'reference' || result.step === 'delivery'));
+          // Para accept results too (12/17: 2296909's "could not accept" never reached the TMS, so its card stayed hidden).
+          .filter(result => Number(result.at) > mgSeen && (result.mode === 'save' || result.step === 'reference' || result.step === 'delivery' || result.step === 'paraAccept'));
         if (mgFresh.length) {
           try { localStorage.setItem(mercurygateSeenKey, String(Math.max(...mgFresh.map(result => Number(result.at))))); } catch { /* shown again */ }
           mgFresh.forEach(result => window.dispatchEvent(new CustomEvent('landstar-mercurygate-result', { detail: result })));

@@ -390,7 +390,8 @@ import {
   markRemovalQueued,
   applyRemovalResult,
   getRemovalBadge,
-  applyAssignResult
+  applyAssignResult,
+  duplicatePostingOf
 } from './app/botResults.js';
 import {
   MERCURYGATE_FROM,
@@ -643,6 +644,8 @@ function getPostingRefreshDetails(load) {
 
 function getPostingMaintenanceLoads(customerOrders) {
   return Object.entries(customerOrders).flatMap(([customer, loads]) => loads
+    // A booked load whose truck is on another posting already: its open copy is not kept (12/17, RXO 25021572).
+    .filter(load => !load.landstarAssignment?.duplicatePosting)
     .filter(load => load.landstarPosting && (load.manualEntry || String(load.needsCapacity || '').trim() || load.status === 'BOOKED'))
     .map(load => ({
       customer, loadId: String(load.id), posting: load.landstarPosting,
@@ -6339,6 +6342,13 @@ export default function App({ sharing = null, userId = null } = {}) {
       setSelectedOrder(current => (current && String(current.id) === String(result.loadId)
         ? applyAssignResult(current, result) : current));
       const capacity = result.carrierMc ? `carrier MC ${result.carrierMc}` : `truck ${result.truck}`;
+      // The truck is on another posting of this order already: the open copy goes to the removal bot (12/17, RXO 25021572).
+      const duplicate = duplicatePostingOf(result);
+      if (duplicate && result.posting) {
+        addToUnpostQueue([{ customer: result.customer, loadId: String(result.loadId), posting: result.posting, landstarLoadId: duplicate.duplicate }]);
+        void sendUnpostQueueToBot();
+        return;
+      }
       if (!result.ok && result.refused) {
         // The bot would not try an order a second time; nothing was clicked (the message says what to do).
         pushNotice(`Landstar Assign Capacity: load #${result.loadId} (${capacity}) was not assigned by the bot. ${result.message}`);

@@ -17,7 +17,7 @@ const { openBoard, OWN_POSTING_CODES } = require('./rate-check');
 const { listPostings, cancelPostings } = require('./dedupe');
 const { findMatchingPostings, statesFor } = require('./unpost');
 const { isBotPosting, uploadedSignatures } = require('./bot-postings');
-const { readAssignQueue, dueAssignQueue, writeAssignQueue, reportAssignResult, setStatus, ASSIGN_QUEUE_FILE } = require('./status-server');
+const { readAssignQueue, dueAssignQueue, writeAssignQueue, reportAssignResult, setStatus, ASSIGN_QUEUE_FILE, readResults } = require('./status-server');
 
 // The lock is taken over when its worker is gone, or when it is older than STALE_LOCK_MS (Windows
 // reuses process numbers, so a lock left by a closed bot can name a running program - 12/09: Book
@@ -106,10 +106,43 @@ function reserveAssignment(landstarLoadId, truck, loadId) {
 // posting it had never touched, and he could not tell whether anything had been assigned). The earlier
 // attempt is named with its time and posting; this time nothing was clicked. The rule itself stays: an order
 // the bot tried once is never tried again by itself, because that try may have made a freight bill.
-function alreadyAttemptedMessage(landstarLoadId, truck, loadId) {
+const orderRecordName = loadId => `order-${createHash('sha256').update(String(loadId).trim()).digest('hex')}.json`;
+function earlierAttempt(landstarLoadId, loadId) {
   const directory = `${ASSIGN_QUEUE_FILE}.attempts`;
   const read = name => { try { return JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8')); } catch { return null; } };
-  const earlier = (loadId ? read(`order-${createHash('sha256').update(String(loadId).trim()).digest('hex')}.json`) : null) || read(`${landstarLoadId}.json`);
+  return (loadId ? read(orderRecordName(loadId)) : null) || read(`${landstarLoadId}.json`);
+}
+
+// The order's first try worked (12/17): noted on its attempt record, so a later refusal can tell a duplicate posting.
+function markAssignmentOk(landstarLoadId, loadId) {
+  const directory = `${ASSIGN_QUEUE_FILE}.attempts`;
+  [loadId ? orderRecordName(loadId) : null, `${landstarLoadId}.json`].filter(Boolean).forEach(name => {
+    const file = path.join(directory, name);
+    try {
+      const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (String(record.landstarLoadId) === String(landstarLoadId)) fs.writeFileSync(file, JSON.stringify({ ...record, ok: true }));
+    } catch { /* no record: nothing to note */ }
+  });
+}
+
+// A refused order whose first try ASSIGNED the truck on another posting (12/17: RXO 25021572 was assigned on
+// #195025043; its booking was lost and booking it again posted #195040579, an open copy of a covered load).
+// -> { kept, duplicate } or null. Older records carry no ok flag: the bot's reported results are asked instead.
+function duplicatePostingFor(landstarLoadId, loadId) {
+  const earlier = earlierAttempt(landstarLoadId, loadId);
+  if (!earlier || !earlier.landstarLoadId || String(earlier.landstarLoadId) === String(landstarLoadId)) return null;
+  let assigned = earlier.ok === true;
+  if (!assigned) {
+    try {
+      assigned = (readResults().assign || []).some(result => result.ok && String(result.landstarLoadId) === String(earlier.landstarLoadId)
+        && (!loadId || String(result.loadId) === String(loadId)));
+    } catch { assigned = false; }
+  }
+  return assigned ? { kept: String(earlier.landstarLoadId), duplicate: String(landstarLoadId) } : null;
+}
+
+function alreadyAttemptedMessage(landstarLoadId, truck, loadId) {
+  const earlier = earlierAttempt(landstarLoadId, loadId);
   const when = earlier?.at ? new Date(earlier.at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
   const other = earlier && String(earlier.landstarLoadId) !== String(landstarLoadId);
   const tried = earlier ? `The bot already tried this order${when ? ` on ${when}` : ''}${other ? ` on Landstar load #${earlier.landstarLoadId}` : ''}, so it did NOT click Assign on #${landstarLoadId} now.` : `An assignment was already attempted for Landstar load #${landstarLoadId}; nothing was clicked now.`;
@@ -320,7 +353,7 @@ async function assignOnLandstarOnce(context, landstarLoadId, truck, log, loadId,
 
     // The extra try was reserved by assignOnLandstar (reserveSecondTry); the first try reserves here.
     if (!secondTry && !reserveAssignment(landstarLoadId, truck, loadId)) {
-      return { ok: false, retry: false, unconfirmed: true, refused: true, message: alreadyAttemptedMessage(landstarLoadId, truck, loadId) };
+      return { ok: false, retry: false, unconfirmed: true, refused: true, message: alreadyAttemptedMessage(landstarLoadId, truck, loadId), ...(duplicatePostingFor(landstarLoadId, loadId) ? { duplicatePosting: duplicatePostingFor(landstarLoadId, loadId) } : {}) };
     }
     const assigned = page.waitForResponse(r => /assign-capacity(\?|$)/.test(r.url()) && r.request().method() === 'POST', { timeout: 45000 })
       .then(r => ({ kind: 'response', status: r.status(), body: r.text().catch(() => '') }));
@@ -437,7 +470,7 @@ async function assignCarrierOnLandstar(context, landstarLoadId, mc, log, loadId,
     }, null, { timeout: 15000 });
 
     if (!reserveAssignment(landstarLoadId, `MC ${mc}`, loadId)) {
-      return { ok: false, retry: false, unconfirmed: true, refused: true, message: alreadyAttemptedMessage(landstarLoadId, `MC ${mc}`, loadId) };
+      return { ok: false, retry: false, unconfirmed: true, refused: true, message: alreadyAttemptedMessage(landstarLoadId, `MC ${mc}`, loadId), ...(duplicatePostingFor(landstarLoadId, loadId) ? { duplicatePosting: duplicatePostingFor(landstarLoadId, loadId) } : {}) };
     }
     const assigned = page.waitForResponse(r => /assign-capacity(\?|$)/.test(r.url()) && r.request().method() === 'POST', { timeout: 45000 })
       .then(r => ({ kind: 'response', status: r.status(), body: r.text().catch(() => '') }));
@@ -516,6 +549,7 @@ async function processClaimedAssignQueue(context, { log }) {
         : await assignOnLandstar(context, posting.LoadId, item.truck, log, item.loadId);
       if (result.ok) {
         assignedCount += 1;
+        markAssignmentOk(posting.LoadId, item.loadId);
         // Other copies of the same load would stay posted for a covered load: remove them.
         const others = matches.filter(m => m.LoadId !== posting.LoadId).map(m => m.LoadId);
         if (others.length) await cancelPostings(boardPage, others, log).catch(error => log(`  ! Could not remove ${others.length} older copies: ${error.message}`));
@@ -531,7 +565,7 @@ async function processClaimedAssignQueue(context, { log }) {
         ...(result.ok ? { posting: item.posting } : {}),
         // Not on Landstar at all: the TMS posts the load and books it again (judgeMissingPosting).
         ...(result.notPosted ? { notPosted: true } : {}),
-        landstarLoadId: posting?.LoadId ? String(posting.LoadId) : '', message: result.message, unconfirmed: Boolean(result.unconfirmed), ...(result.refused ? { refused: true } : {})
+        landstarLoadId: posting?.LoadId ? String(posting.LoadId) : '', message: result.message, unconfirmed: Boolean(result.unconfirmed), ...(result.refused ? { refused: true } : {}), ...(result.duplicatePosting ? { duplicatePosting: result.duplicatePosting, posting: item.posting } : {})
       });
     }
   }
@@ -563,7 +597,7 @@ function reconcileAssignQueue(queue, done) {
   });
 }
 
-module.exports = { alreadyAttemptedMessage, processAssignQueue, assignOnLandstar, assignOnLandstarOnce, reserveSecondTry, assignCarrierOnLandstar, pickCarrierOption, isTractorOption, findTractorOption, pickPosting, claimAssignQueue, reserveAssignment, reconcileAssignQueue, judgeAssignCheck, checkUnconfirmedAssign, judgeMissingPosting, POSTING_WAIT_MS };
+module.exports = { alreadyAttemptedMessage, duplicatePostingFor, markAssignmentOk, processAssignQueue, assignOnLandstar, assignOnLandstarOnce, reserveSecondTry, assignCarrierOnLandstar, pickCarrierOption, isTractorOption, findTractorOption, pickPosting, claimAssignQueue, reserveAssignment, reconcileAssignQueue, judgeAssignCheck, checkUnconfirmedAssign, judgeMissingPosting, POSTING_WAIT_MS };
 
 if (require.main === module) {
   const { chromium } = require('playwright');

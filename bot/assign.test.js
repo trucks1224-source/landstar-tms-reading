@@ -223,3 +223,15 @@ test('a refused second assignment says when the bot tried before, that nothing w
   assert.match(message, /If you deleted it, assign truck 433754 by hand on #990000002, once\./);
   assert.match(alreadyAttemptedMessage('990000009', 'MC 215020', 'never-seen'), /nothing was clicked now.*assign MC 215020 by hand/);
 });
+
+test('12/17 RXO 25021572: a refused order whose first try assigned the truck reports the new posting as a duplicate', () => {
+  const { reserveAssignment, markAssignmentOk, duplicatePostingFor } = require('./assign');
+  const order = 'dup-25021572';
+  assert.equal(reserveAssignment('990000101', '581822', order), true);
+  // First try not known to have worked: no duplicate claimed (the person may have to assign by hand).
+  assert.equal(duplicatePostingFor('990000102', order), null);
+  markAssignmentOk('990000101', order);
+  assert.deepEqual(duplicatePostingFor('990000102', order), { kept: '990000101', duplicate: '990000102' });
+  // The same posting refused again is not a duplicate of itself.
+  assert.equal(duplicatePostingFor('990000101', order), null);
+});

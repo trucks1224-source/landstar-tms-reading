@@ -74,6 +74,13 @@ function getRemovalBadge(load) {
   return { text: '⚠ NOT REMOVED', className: 'bg-red-600 text-white', title: `Still on Landstar after 3 tries (${when}): posted by hand or Landstar refused. Remove it on LandstarOnline.` };
 }
 
+// A refused assignment whose truck is already assigned on another posting of the order: { kept, duplicate } or null.
+function duplicatePostingOf(result) {
+  const dup = result?.duplicatePosting;
+  return dup && /^\d+$/.test(String(dup.duplicate)) && /^\d+$/.test(String(dup.kept)) && String(dup.duplicate) !== String(dup.kept)
+    ? { kept: String(dup.kept), duplicate: String(dup.duplicate) } : null;
+}
+
 // The load's note after the bot's assignment: "Landstar: Assigned 420371 - LDWY ..." or why not.
 function applyAssignResult(load, result) {
   const capacity = result.carrierMc ? `carrier MC ${result.carrierMc}` : `truck ${result.truck}`;
@@ -85,8 +92,10 @@ function applyAssignResult(load, result) {
   return {
     ...load,
     ...(result.ok && result.posting ? { landstarPosting: result.posting } : {}),
-    landstarAssignment: { ok: Boolean(result.ok), truck: result.truck, ...(result.carrierMc ? { carrierMc: result.carrierMc } : {}), landstarLoadId: result.landstarLoadId || '', message: result.message, at: result.at },
-    notes: load.notes ? `${load.notes}\n${line}` : line
+    landstarAssignment: { ok: Boolean(result.ok), truck: result.truck, ...(result.carrierMc ? { carrierMc: result.carrierMc } : {}), landstarLoadId: result.landstarLoadId || '', message: result.message, at: result.at,
+      // The truck is on another posting already: this one is an open copy of a covered load (12/17, RXO 25021572).
+      ...(duplicatePostingOf(result) ? { duplicatePosting: duplicatePostingOf(result) } : {}) },
+    notes: [load.notes, line, duplicatePostingOf(result) ? `Landstar: posting #${duplicatePostingOf(result).duplicate} is a second copy of this load (the truck is on #${duplicatePostingOf(result).kept}) - sent to the removal bot.` : ''].filter(Boolean).join('\n')
   };
 }
 
@@ -99,5 +108,6 @@ export {
   markRemovalQueued,
   applyRemovalResult,
   getRemovalBadge,
+  duplicatePostingOf,
   applyAssignResult
 };
